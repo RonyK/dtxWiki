@@ -345,6 +345,27 @@ def list_context_drafts(session, *, workspace_id, page_id, actor, limit=5, curso
     return _project_open_drafts(session, page, actor, limit=limit, boundary=boundary)
 
 
+def shared_context_draft_id(session, page, actor) -> UUID | None:
+    """The draft Edit continues: the most recently saved open draft that
+    already contains the published version, under the open-draft list's
+    rules (draft readers, pages in ordinary discovery)."""
+    from backend.services.actor_visible_read import context_page_visible
+
+    if not actor_can_read_drafts(actor) or not context_page_visible(
+        page, actor, workspace_id=page.workspace_id
+    ):
+        return None
+    parents = _topology(session, page.workspace_id, [page.id])
+    for version_id in session.scalars(
+        _select_open_drafts(
+            session, page.workspace_id, page.id, None
+        ).with_only_columns(ContextPageVersion.id)
+    ):
+        if _behind(page, version_id, parents) is False:
+            return version_id
+    return None
+
+
 def count_drafts_in_review(session, page, actor) -> int:
     """Open drafts of a page that carry an open review request.
 

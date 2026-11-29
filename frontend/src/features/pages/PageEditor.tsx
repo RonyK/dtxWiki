@@ -505,6 +505,10 @@ export function PageEditor({
     defaultValue:
       "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
   });
+  const discardUnsavedChangesMessage = t("editor.discardUnsavedChanges", {
+    defaultValue:
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
+  });
   const discardPendingUploadsMessage = t("editor.discardPendingUploads", {
     defaultValue:
       "Leave this editor? Unresolved uploads and unsaved edits cannot be recovered and will be lost.",
@@ -872,9 +876,24 @@ export function PageEditor({
   const contextMediaInputAccept = uploadAcceptValue(
     contextMediaUploadPolicy(contextMediaCapabilities),
   );
-  const fromReview = searchParams.get("from") === "review";
+  // A review link names one draft and its review. Once the editor holds
+  // another version, that review is not this one: the page is edited as
+  // ordinary, and the link's review leaves the address.
+  const reviewLinkVersionRef = useRef(searchParams.get("from") === "review" ? searchParams.get("version_id") : null);
+  const [reviewLinkLeft, setReviewLinkLeft] = useState(false);
+  const leaveReviewLinkFor = useCallback((versionId: string) => {
+    if (!reviewLinkVersionRef.current || versionId === reviewLinkVersionRef.current) return;
+    reviewLinkVersionRef.current = null;
+    setReviewLinkLeft(true);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("from") === "review") url.searchParams.delete("from");
+    url.searchParams.delete("reviewItemId");
+    url.searchParams.delete("review_item_id");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
+  const fromReview = !reviewLinkLeft && searchParams.get("from") === "review";
   const reviewItemId =
-    mode === "edit"
+    mode === "edit" && !reviewLinkLeft
       ? searchParams.get("reviewItemId") ?? searchParams.get("review_item_id")
       : null;
   const createParentNodeId = mode === "create" ? searchParams.get("parent") : null;
@@ -932,7 +951,8 @@ export function PageEditor({
       if (updated.version_status === "draft") url.searchParams.delete("start_from");
       window.history.replaceState(window.history.state, "", url);
     }
-  }, [mode]);
+    leaveReviewLinkFor(updated.version_id);
+  }, [leaveReviewLinkFor, mode]);
   const ensureEditableDraft = useCallback(async (selected: PagePayload): Promise<PagePayload> => {
     if (editableDraftPromiseRef.current) return editableDraftPromiseRef.current;
     const workspace = workspaceIdRef.current;
@@ -1426,9 +1446,12 @@ export function PageEditor({
   const hasUnpublishedChanges =
     hasUnsavedChanges || (Boolean(page) && publicationState !== "published" && draftContainsChanges);
   const hasDismissalRisk = hasUnpublishedChanges || hasPendingImageUpload;
+  // Leaving sends nothing more: the message says what is not saved yet.
   const dismissalRiskMessage = hasPendingImageUpload
     ? discardPendingUploadsMessage
-    : discardChangesMessage;
+    : hasUnsavedChanges
+      ? discardUnsavedChangesMessage
+      : discardChangesMessage;
   const navigationBlocker = useBlocker(({ currentLocation, nextLocation }) =>
     hasDismissalRisk &&
     !navigationConfirmedRef.current &&
@@ -2138,16 +2161,20 @@ export function PageEditor({
           url.searchParams.set("version_id", loaded.version_id);
           window.history.replaceState(window.history.state, "", url);
         }
-        if (!entry?.ended && entry?.draftNo != null) {
-          setStatus(translationRef.current("editor.joinedDraft", { version: entry.draftNo }));
+        leaveReviewLinkFor(loaded.version_id);
+        const joinedNo = entry?.joined?.versionNo ?? null;
+        if (!entry?.ended && entry?.joined) {
+          setStatus(joinedNo != null
+            ? translationRef.current("editor.joinedDraft", { version: joinedNo })
+            : translationRef.current("editor.joinedLatestDraft"));
         }
         if (entry?.ended) {
           setStatus(translationRef.current("editor.endedDraftOpened", {
             reason: translationRef.current(`editor.endedDraftReason.${entry.ended.closed_reason ?? "discarded"}`),
             opened: loaded.version_status !== "draft"
               ? translationRef.current("editor.openedPublished")
-              : entry.draftNo != null
-                ? translationRef.current("editor.openedDraft", { version: entry.draftNo })
+              : joinedNo != null
+                ? translationRef.current("editor.openedDraft", { version: joinedNo })
                 : translationRef.current("editor.openedLatestDraft"),
           }));
         }
@@ -2185,7 +2212,7 @@ export function PageEditor({
     return () => {
       cancelled = true;
     };
-  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved]);
+  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkFor]);
 
   useEffect(() => {
     if (mode === "create") {
@@ -2925,8 +2952,6 @@ export function PageEditor({
       return;
     }
     if (window.confirm(dismissalRiskMessage)) {
-      autosaveBackstopRef.current({ allowInFlight: true });
-      saveRef.current({ source: "auto" });
       navigationConfirmedRef.current = true;
       navigationBlocker.proceed();
       return;
@@ -2951,6 +2976,9 @@ export function PageEditor({
     // dismissal, and the backstop never updates lastSavedFingerprintRef, so
     // it cannot dedupe itself the way save() does.
     function flushDismissalAutosave() {
+      // The person already chose to leave in the editor's own warning (a
+      // plain link can still unload the page): leaving sends nothing.
+      if (navigationConfirmedRef.current) return;
       const fingerprint = draftSaveFingerprint(
         latestDraftRef.current,
         frontmatterExtraLinesRef.current,
@@ -2963,7 +2991,7 @@ export function PageEditor({
       }
     }
     function handleBeforeUnload(event: BeforeUnloadEvent) {
-      if (!hasDismissalRisk) {
+      if (!hasDismissalRisk || navigationConfirmedRef.current) {
         return;
       }
       flushDismissalAutosave();
@@ -3018,8 +3046,6 @@ export function PageEditor({
         return;
       }
       if (window.confirm(dismissalRiskMessage)) {
-        autosaveBackstopRef.current({ allowInFlight: true });
-        saveRef.current({ source: "auto" });
         navigationConfirmedRef.current = true;
         return;
       }
@@ -3087,6 +3113,8 @@ export function PageEditor({
 
   useEffect(() => {
     function flushCheckpoint() {
+      // After the person chose to leave, the page hiding sends nothing.
+      if (navigationConfirmedRef.current) return;
       saveRef.current({ source: "auto" });
     }
     function handleVisibilityChange() {
@@ -3645,8 +3673,11 @@ export function PageEditor({
       if (exc instanceof ApiError && exc.status === 409) {
         sessionVersionIdRef.current = null;
         setConflict({ kind: "other" });
-        if (exc.body.error_code === "editing_revision_conflict" && targetVersionId) {
-          void detectEndedDraft(targetVersionId);
+        // The server names the version it refused: the draft this session's
+        // key started can differ from the version the editor opened.
+        const refusedVersionId = exc.body.server_version_id || targetVersionId;
+        if (exc.body.error_code === "editing_revision_conflict" && refusedVersionId) {
+          void detectEndedDraft(refusedVersionId);
         }
         return;
       }
@@ -3926,7 +3957,8 @@ export function PageEditor({
       pageIdRef.current === requestPageId &&
       editorGenerationRef.current === requestEditorGeneration;
     try {
-      const latest = await readPage(requestWorkspaceId, requestPageId, page?.version_id);
+      // The open draft again, or what Edit opens once it ended.
+      const latest = (await readEditablePage(requestWorkspaceId, requestPageId, { versionId: page?.version_id })).page;
       if (!isCurrentReload()) return false;
       if (!latest) return false;
       const restoredPublication = readPagePublicationState(latest);
@@ -4100,10 +4132,6 @@ export function PageEditor({
     if ((hasUnsavedChanges || hasPendingImageUpload) &&
         !window.confirm(dismissalRiskMessage)) {
       return;
-    }
-    if (hasUnsavedChanges) {
-      autosaveBackstopRef.current({ allowInFlight: true });
-      saveRef.current({ source: "auto" });
     }
     navigationConfirmedRef.current = true;
     if (fromReview) {

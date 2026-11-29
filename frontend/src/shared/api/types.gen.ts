@@ -22173,6 +22173,8 @@ export interface operations {
         parameters: {
             query?: {
                 version_id?: string | null;
+                /** @description Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version. */
+                for_edit?: boolean;
             };
             header?: never;
             path: {

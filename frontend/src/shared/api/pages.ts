@@ -1,6 +1,5 @@
 import { ApiError, apiRequest, getApiBaseUrl, getApiToken } from "./client";
 import type { components, paths } from "./types.gen";
-import { listContextDrafts } from "./context";
 
 // P8.5: one idempotency key per autosave attempt, generated before the first
 // send (a retry reuses the same key; a new edit generates a new one). Falls
@@ -163,10 +162,12 @@ export async function readPage(
   workspaceId: string,
   id: string,
   versionId?: string,
+  { forEdit = false }: { forEdit?: boolean } = {},
 ) {
-  const query = versionId
-    ? `?${new URLSearchParams({ version_id: versionId }).toString()}`
-    : "";
+  const params = new URLSearchParams(
+    versionId ? { version_id: versionId } : forEdit ? { for_edit: "true" } : {},
+  ).toString();
+  const query = params ? `?${params}` : "";
   const response = await apiRequest<PageReadResponse>(
     pagesPath(workspaceId, `/${id}${query}`),
   );
@@ -186,39 +187,35 @@ type PageDetail = Awaited<ReturnType<typeof readPage>>;
 
 /**
  * What the editor opens, the ended draft an editing link named instead, and
- * the number of the open draft it joined (when the draft list gave one).
+ * the open draft Edit continued (its number when the draft list shows it).
  */
-export type EditableEntry = { page: PageDetail; ended: PageDetail | null; draftNo: number | null };
+export type EditableEntry = {
+  page: PageDetail;
+  ended: PageDetail | null;
+  joined: { versionNo: number | null } | null;
+};
 
 // Opening the editor writes nothing: the first saved change starts a draft.
 // A named open draft is edited as it is, and a version chosen to start from
 // (History) is the starting point. Every other entry -- none named, a finished
-// version, or an ended draft -- joins the most recently saved open draft that
-// already contains the published version, or else starts from the published
-// version. Drafts started from older versions are opened only by name.
+// version, or an ended draft -- reads what Edit opens in one server read: the
+// most recently saved open draft that already contains the published version,
+// or else the published version. Drafts started from older versions are
+// opened only by name.
 export async function readEditablePage(
   workspaceId: string,
   id: string,
   { versionId, startFrom }: { versionId?: string; startFrom?: string } = {},
 ): Promise<EditableEntry> {
-  if (startFrom) return { page: await readPage(workspaceId, id, startFrom), ended: null, draftNo: null };
+  if (startFrom) return { page: await readPage(workspaceId, id, startFrom), ended: null, joined: null };
   const named = versionId ? await readPage(workspaceId, id, versionId) : null;
-  if (named?.version_status === "draft") return { page: named, ended: null, draftNo: null };
+  if (named?.version_status === "draft") return { page: named, ended: null, joined: null };
   const ended = named?.version_status === "closed" || named?.version_status === "discarded" ? named : null;
-  const current = await readPage(workspaceId, id);
-  let drafts = current.open_drafts ?? null;
-  let joined = drafts?.items?.find((draft) => draft.is_behind === false) ?? null;
-  while (!joined && drafts?.next_cursor) {
-    drafts = await listContextDrafts(workspaceId, current.id, drafts.next_cursor);
-    joined = drafts.items?.find((draft) => draft.is_behind === false) ?? null;
-  }
-  if (!joined || joined.version_id === current.version_id) {
-    return { page: current, ended, draftNo: joined?.version_no ?? null };
-  }
-  const draft = await readPage(workspaceId, id, joined.version_id);
-  // Ended between the list and this read: start from the published version.
-  if (draft.version_status !== "draft") return { page: current, ended, draftNo: null };
-  return { page: draft, ended, draftNo: joined.version_no };
+  const page = await readPage(workspaceId, id, undefined, { forEdit: true });
+  const joined = page.version_status === "draft"
+    ? { versionNo: page.open_drafts?.items?.find((draft) => draft.version_id === page.version_id)?.version_no ?? null }
+    : null;
+  return { page, ended, joined };
 }
 
 /**

@@ -580,6 +580,7 @@ class PageService:
         version_id: UUID | None = None,
         *,
         actor: ActorContext | None = None,
+        for_edit: bool = False,
     ) -> tuple[ContextPage, ContextPageVersion, PagePayload]:
         """Session-scoped variant of ``read_page`` (P9.1).
 
@@ -588,6 +589,8 @@ class PageService:
         ``/context/pages/{page_id}`` REST route) can layer additional
         read-only projection onto the same page/version without re-running
         this exact version-selection/visibility logic a second time.
+        ``for_edit`` without a version reads the version Edit opens: the
+        shared draft when there is one, else the default version.
         """
         page, version = self.resolve_page_version_for_read(
             session,
@@ -596,10 +599,11 @@ class PageService:
             slug=slug,
             version_id=version_id,
             actor=actor,
+            for_edit=for_edit,
         )
         visible_version_id = (
             version.id
-            if version_id is None
+            if version_id is None and not for_edit
             else visible_context_version_id(page, actor)[0]
         )
         payload = self._payload_from_page(
@@ -621,13 +625,28 @@ class PageService:
         version_id: UUID | None = None,
         *,
         actor: ActorContext | None = None,
+        for_edit: bool = False,
     ) -> tuple[ContextPage, ContextPageVersion]:
         """Resolve an actor-visible version without constructing its payload."""
+        from backend.services.context_drafts import shared_context_draft_id
+
         page = self._resolve_page(session, page_id, workspace_slug, slug)
-        selected_version_id = version_id
+        shared_id = (
+            shared_context_draft_id(session, page, actor)
+            if for_edit and version_id is None
+            else None
+        )
+        selected_version_id = version_id or shared_id
         if selected_version_id is None:
             selected_version_id = visible_context_version_id(page, actor)[0]
         version = self._require_page_version(session, page, selected_version_id)
+        if shared_id is not None and version.version_status != "draft":
+            # The draft ended after it was chosen (it may be the published
+            # version now): Edit opens the page's default as it stands.
+            session.refresh(page)
+            version = self._require_page_version(
+                session, page, visible_context_version_id(page, actor)[0]
+            )
         if not context_version_is_visible(version, actor):
             raise PageNotFoundError("page version not found")
         return page, version

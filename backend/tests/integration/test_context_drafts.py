@@ -13,7 +13,11 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.context_drafts import list_context_drafts, project_context_draft
+from backend.services.context_drafts import (
+    list_context_drafts,
+    project_context_draft,
+    shared_context_draft_id,
+)
 from backend.services.read_errors import ReadValidationError
 
 
@@ -202,6 +206,19 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
                 actor=actor,
                 cursor=first.next_cursor,
             )
+
+        # Edit continues the newest open draft that contains the published
+        # version, past a newer draft forked from an older version.
+        tie_row = session.get(ContextPageVersion, expected[3])
+        saved_at, tie_row.last_saved_at = (
+            tie_row.last_saved_at,
+            instant + timedelta(hours=1),
+        )
+        session.flush()
+        assert shared_context_draft_id(session, page, actor) == expected[0]
+        assert shared_context_draft_id(session, page, viewer) is None
+        tie_row.last_saved_at = saved_at
+        session.flush()
 
         # Never-published default reads may select closed review evidence;
         # closed rows remain absent from the open-draft count.

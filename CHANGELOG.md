@@ -115,7 +115,10 @@
 - Opening the editor no longer starts or reopens a draft. Edit joins the most
   recently saved open draft that already contains the published version, or
   starts from the published version; the first saved change starts one draft.
-  An editing link to a draft that has ended opens the same way and says so.
+  An editing link to a draft that has ended opens the same way and says so;
+  a review link whose draft ended edits the opened draft as an ordinary edit.
+  REST `GET /context/pages/{page_id}?for_edit=true` reads that version in one
+  request.
   Drafts started from older versions open from History ("Edit this draft"),
   and History "Start from this version" starts a draft only when a change is
   saved.
@@ -124,7 +127,11 @@
   review is offered only for a draft.
 - REST autosave and begin-edit accept an optional `new_draft_key`: requests
   with the same key that start a draft from the same version (an editor's
-  saves, its close-time save, retries and uploads) reach one draft.
+  saves, retries and uploads) reach one draft.
+- Leaving the editor from Close, an in-app link or navigation sends no extra
+  save. The confirmation says that changes still saving may not be saved.
+  When a draft the editor saved to has ended, "Start a new draft with my
+  changes" starts from that draft instead of failing again.
 
 ## 0.3.2 — 2026-11-21
 

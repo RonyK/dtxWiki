@@ -41123,6 +41123,18 @@
               ],
               "title": "Version Id"
             }
+          },
+          {
+            "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+            "in": "query",
+            "name": "for_edit",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+              "title": "For Edit",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

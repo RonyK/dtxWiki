@@ -335,6 +335,16 @@ def get_context_page(
     page_id: UUID,
     actor: RestActorDep,
     version_id: UUID | None = None,
+    for_edit: Annotated[
+        bool,
+        Query(
+            description=(
+                "Without version_id, read the version Edit opens: the most "
+                "recently saved open draft that contains the published "
+                "version, else the published version."
+            )
+        ),
+    ] = False,
 ):
     services = get_container_from_app(request).get_services()
     try:
@@ -347,6 +357,7 @@ def get_context_page(
                 page_id=page_id,
                 version_id=version_id,
                 actor=actor,
+                for_edit=for_edit,
             )
             enrichment = services.domain_read.context_page_read_enrichment(
                 session,

@@ -122,7 +122,19 @@ function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "f
   const fetchImplementation = fetchMock.getMockImplementation();
   const readSnapshots = new Map<string, Record<string, unknown>>();
   if (fetchImplementation) fetchMock.mockImplementation(async (input, init) => {
-    const url = String(input);
+    let url = String(input);
+    if (url.endsWith("?for_edit=true")) {
+      // The mocked server picks what Edit opens as the real one does: the
+      // newest open draft containing the published version, else the default.
+      url = url.slice(0, -"?for_edit=true".length);
+      const current = await fetchImplementation(url, init);
+      if (!current.ok) return current;
+      const data = (await current.clone().json()).data;
+      const joined = data?.open_drafts?.items?.find((draft: { is_behind?: boolean | null }) => draft.is_behind === false);
+      if (joined && joined.version_id !== data.version_id) url = `${url}?version_id=${encodeURIComponent(joined.version_id)}`;
+      else return current;
+      input = url;
+    }
     if (url.endsWith("/begin-edit")) {
       const from = JSON.parse(String(init?.body)).from;
       const readUrl = url.slice(0, -"/begin-edit".length) + (from ? `?version_id=${encodeURIComponent(from)}` : "");
@@ -1925,6 +1937,41 @@ describe("PageEditor", () => {
     });
   });
 
+  it("edits an ended review's link as an ordinary edit of the draft Edit opens", async () => {
+    // Review A's draft was discarded; its old link opens draft B. Publishing
+    // B from there is an ordinary publish, not the completion of review A.
+    const pagePath = `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222`;
+    const fetchMock = mockPublicationFlow();
+    const baseFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${pagePath}?version_id=vA`) {
+        return jsonResponse({ data: { ...page, version_id: "vA", version_status: "discarded", closed_reason: "discarded" } });
+      }
+      if (url === pagePath) {
+        return jsonResponse({ data: { ...page, version_status: "published_snapshot", current_published_version_id: "v1",
+          open_drafts: { total: 1, next_cursor: null, items: [{ version_id: "vB", version_no: 9, version_status: "draft",
+            is_behind: false, is_mine: false, state: "writing", is_editing: true, last_saved_at: "2026-05-08T00:00:00Z",
+            parent_version_ids: ["v1"], author: { actor_kind: "human", actor_id: "u2" } }] } } });
+      }
+      if (url === `${pagePath}?version_id=vB`) return jsonResponse({ data: { ...page, version_id: "vB", version_status: "draft" } });
+      return baseFetch(input, init);
+    });
+    const address = `${window.location.pathname}${window.location.search}`;
+    onTestFinished(() => window.history.replaceState(null, "", address));
+    window.history.replaceState(null, "", "/edit?version_id=vA&from=review&reviewItemId=review-a");
+    const router = renderWithRouter(
+      "/pages/hello/edit?version_id=vA&from=review&reviewItemId=review-a",
+      <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />,
+    );
+    await setEditorTitle(await findTitleEditor(), "Hello revised");
+    expect(window.location.search).toBe("?version_id=vB");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(publicationActions().getByRole("button", { name: "Publish" })).toBeEnabled());
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(router.state.location.state).toMatchObject({ contextPublishNotice: { kind: "published" } }));
+  });
+
   it.each(["network", "server"] as const)(
     "replays the prepared publication after an uncertain %s response",
     async (outcome) => {
@@ -3413,8 +3460,8 @@ describe("PageEditor", () => {
     expect(screen.getByTestId("page-title-editor")).toBeInTheDocument();
   });
 
-  it("queues an autosave backstop before leaving after a failed SPA flush", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  it("leaves without sending a save once the person confirms the unsaved-changes warning", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
@@ -3426,17 +3473,6 @@ describe("PageEditor", () => {
       if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
         return jsonResponse({ data: [page], next_cursor: null });
       }
-      if (init?.method === "POST" && url.endsWith("/autosave")) {
-        return jsonResponse(
-          {
-            error_code: "internal_error",
-            message: "save failed",
-            request_id: "req-nav",
-            warnings: [],
-          },
-          500,
-        );
-      }
       return jsonResponse({ data: page });
     });
     const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true);
@@ -3444,7 +3480,7 @@ describe("PageEditor", () => {
       configurable: true,
       value: sendBeacon,
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderWithRouter(
       "/pages/hello/edit",
       <>
@@ -3462,15 +3498,14 @@ describe("PageEditor", () => {
     );
     await setEditorTitle(await findTitleEditor(), "Leaving now");
     fireEvent.click(screen.getByRole("button", { name: "Programmatic nav" }));
-    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
-    expect(sendBeacon).toHaveBeenCalledTimes(1);
-    expect(sendBeacon.mock.calls[0][0]).toBe(`${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222/autosave`);
-    expect(JSON.parse(await readBlobText(sendBeacon.mock.calls[0][1] as Blob))).toMatchObject({
-      title: "Leaving now",
-      base_version_id: "v1",
-      base_content_hash: "a".repeat(64),
-    });
     expect(await screen.findByText("dashboard route")).toBeInTheDocument();
+    // The warning says the change may not be saved, and leaving sends nothing
+    // that could overlap a save already on its way.
+    expect(confirmSpy).toHaveBeenCalledWith(
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
+    );
+    expect(autosaveCalls(fetchMock)).toHaveLength(0);
+    expect(sendBeacon).not.toHaveBeenCalled();
   });
 
   it("does not request a checkpoint when the outbound fingerprint is unchanged", async () => {
@@ -3700,6 +3735,59 @@ describe("PageEditor", () => {
       }));
       await Promise.resolve();
     });
+  });
+
+  it("recovers from the draft a lost first save started, as the server names it", async () => {
+    // The first save started draft v2 but its answer never arrived, and v2 was
+    // merged into another version before the next save. The server refuses
+    // that save naming v2; recovery starts from v2 with a new draft key
+    // instead of reaching v2 again through the opened version.
+    const published = { ...page, version_status: "published_snapshot", current_published_version_id: "v1" };
+    let autosaves = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        return jsonResponse({ data: contextTreeNodes() });
+      }
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
+        return jsonResponse({ data: [] });
+      }
+      if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
+        return jsonResponse({ data: [page], next_cursor: null });
+      }
+      if (init?.method === "POST" && url.endsWith("/autosave")) {
+        autosaves += 1;
+        const payload = JSON.parse(String(init.body));
+        if (autosaves === 1) throw new TypeError("The answer was lost after the server saved");
+        if (autosaves === 2) {
+          return jsonResponse({ error_code: "editing_revision_conflict", message: "conflict", request_id: "r2",
+            warnings: [], server_version_id: "v2", server_content_hash: "b".repeat(64) }, 409);
+        }
+        return jsonResponse({ data: { ...page, title: payload.title, version_id: "v3", version_status: "draft", editing_revision: 2 } });
+      }
+      if (url.endsWith("?version_id=v2")) {
+        return jsonResponse({ data: { ...published, version_id: "v2", version_status: "closed", closed_reason: "merged" } });
+      }
+      return jsonResponse({ data: published });
+    });
+    renderWithRouter(
+      "/pages/hello/edit",
+      <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />,
+    );
+    await setEditorTitle(await findTitleEditor(), "First change");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(await screen.findByText("Could not save changes. Try again.")).toBeInTheDocument();
+    await setEditorTitle(getTitleEditor(), "Second change");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(await screen.findByText("This draft was published or discarded. Your changes are not saved yet.")).toBeInTheDocument();
+    const [lost, refused] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(refused).toMatchObject({ title: "Second change", version_id: "v1", new_draft_key: lost.new_draft_key });
+    await typist().click(screen.getByRole("button", { name: "Start a new draft with my changes" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(true));
+    const begin = JSON.parse(String(fetchMock.mock.calls.find(([input]) => String(input).endsWith("/begin-edit"))?.[1]?.body));
+    expect(begin).toMatchObject({ from: "v2", new_draft_key: expect.any(String) });
+    expect(begin.new_draft_key).not.toBe(lost.new_draft_key);
   });
 
   it("does not send an unload autosave after a save error", async () => {
@@ -4272,7 +4360,7 @@ describe("PageEditor", () => {
     await typist().click(screen.getByRole("button", { name: "Close editor" }));
 
     expect(confirmSpy).toHaveBeenCalledWith(
-      "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     );
     expect(screen.queryByText("pages landing")).not.toBeInTheDocument();
   });
@@ -4383,7 +4471,7 @@ describe("PageEditor", () => {
     await typist().click(screen.getByRole("button", { name: "Programmatic nav" }));
 
     expect(confirmSpy).toHaveBeenCalledWith(
-      "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     );
     expect(screen.queryByText("dashboard")).not.toBeInTheDocument();
   });
@@ -4425,7 +4513,7 @@ describe("PageEditor", () => {
 
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(confirmSpy).toHaveBeenCalledWith(
-      "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     );
     expect(await screen.findByText("dashboard")).toBeInTheDocument();
   });
@@ -4476,7 +4564,7 @@ describe("PageEditor", () => {
       expect(confirmSpy).toHaveBeenCalledTimes(1);
     });
     expect(confirmSpy).toHaveBeenCalledWith(
-      "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+      "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     );
     expect(screen.queryByText("dashboard")).not.toBeInTheDocument();
   });

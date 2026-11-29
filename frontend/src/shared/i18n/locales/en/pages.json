@@ -248,6 +248,7 @@
       }
     },
     "discardChanges": "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+    "discardUnsavedChanges": "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     "discardPendingUploads": "Leave this editor? Unresolved uploads and unsaved edits cannot be recovered and will be lost.",
     "loadingPage": "Loading page",
     "location": "Page location",
@@ -281,6 +282,7 @@
     "openedLatestDraft": "the latest draft",
     "openedPublished": "the published version",
     "joinedDraft": "Continuing the latest draft v{{version}}.",
+    "joinedLatestDraft": "Continuing the latest draft.",
     "syncPillStartsFromPublished": "Published v{{version}} · your first change starts a draft",
     "syncPillStartsFromVersion": "Earlier version · your first change starts a draft",
     "endedDraftReason": {
