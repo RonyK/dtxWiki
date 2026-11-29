@@ -260,6 +260,7 @@
     "syncLoading": "Loading…",
     "conflictBannerMessage": "Someone else updated this page. A newer version is available.",
     "conflictBannerReloadLatest": "Reload latest",
+    "reloadDiscardsUnsavedChanges": "Reloading replaces your unsaved changes with the latest saved content.",
     "syncPillConflict": "Out of date · Resolve",
     "syncPillError": "Couldn't save or publish · Retry",
     "syncSavingDraft": "Saving…",

@@ -2700,6 +2700,63 @@ describe("PageEditor", () => {
     );
   });
 
+  it("can save a fresh draft after Reload latest abandons a lost save", async () => {
+    const published = { ...page, version_status: "published_snapshot", current_published_version_id: page.version_id };
+    const closedDraft = { ...page, version_id: "closed-draft", version_status: "closed", closed_reason: "discarded" };
+    const fetchMock = mockPublicationFlow({ initialPage: published });
+    const otherResponses = fetchMock.getMockImplementation()!;
+    let lostStartKey: string | null = null;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("version_id") === closedDraft.version_id) {
+        return jsonResponse({ data: closedDraft });
+      }
+      if (init?.method === "POST" && url.pathname.endsWith("/autosave")) {
+        const { new_draft_key: key, title, body_md } = JSON.parse(String(init.body));
+        if (lostStartKey === null) {
+          // The first request started a draft, but its result never reached the editor.
+          lostStartKey = key;
+          throw new TypeError("Connection lost");
+        }
+        if (key === lostStartKey) {
+          return jsonResponse({
+            error_code: "editing_revision_conflict",
+            message: "The draft has ended.",
+            request_id: "ended-after-lost-save",
+            server_version_id: closedDraft.version_id,
+            warnings: [],
+          }, 409);
+        }
+        return jsonResponse({ data: {
+          ...published, title, body_md, version_id: "new-draft", version_status: "draft",
+        } });
+      }
+      return otherResponses(input, init);
+    });
+    renderWithRouter("/pages/hello/edit", <></>);
+
+    await setEditorTitle(await findTitleEditor(), "Unconfirmed edit");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await typist().click(await screen.findByRole("button", { name: /Couldn't save or publish.*Retry/ }));
+    await screen.findByRole("button", { name: "Start a new draft with my changes" });
+
+    const reload = screen.getByRole("button", { name: "Reload latest" });
+    expect(reload).toHaveAccessibleDescription(
+      "Reloading replaces your unsaved changes with the latest saved content.",
+    );
+    await typist().click(reload);
+    await expectEditorTitle(published.title);
+    await setEditorTitle(getTitleEditor(), "Edit after reloading");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+
+    await screen.findByText("Your change started a new draft.");
+    expect(autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      expect.objectContaining({ new_draft_key: expect.any(String), title: "Unconfirmed edit" }),
+      expect.objectContaining({ new_draft_key: lostStartKey, title: "Unconfirmed edit" }),
+      expect.objectContaining({ new_draft_key: expect.any(String), title: "Edit after reloading" }),
+    ]);
+  });
+
   it("treats a stale publish target as a publish-eligibility failure, not a base conflict", async () => {
     // PUB-07: a 409 stale_context_draft means the publish target is not the
     // latest linear eligible draft (a second session, or a review that
@@ -4516,6 +4573,36 @@ describe("PageEditor", () => {
       "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     );
     expect(await screen.findByText("dashboard")).toBeInTheDocument();
+  });
+
+  it("continues autosaving after a Markdown preview link retains the editor", async () => {
+    const editPath = canonicalEditorEntry("/pages/hello/edit");
+    const fetchMock = mockPublicationFlow({ initialPage: {
+      body_md: `# Hello\n\n[Resume this editor](${editPath})\n\n[Same editor with a view parameter](${editPath}?view=source)`,
+      version_status: "draft",
+    } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const router = renderWithRouter(editPath, <></>);
+    const titleEditor = await findTitleEditor();
+    await typist().click(screen.getByRole("tab", { name: "Split" }));
+    const link = await screen.findByRole("link", { name: /Resume this editor/ });
+    const viewLink = await screen.findByRole("link", { name: /Same editor with a view parameter/ });
+
+    vi.useFakeTimers();
+    await setEditorTitle(titleEditor, "Unsaved before following link");
+    const entryKey = router.state.location.key;
+    await act(async () => { fireEvent.click(link); });
+    expect(router.state.location.key).not.toBe(entryKey);
+    await act(async () => { fireEvent.click(viewLink); });
+    expect(router.state.location.search).toBe("?view=source");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(getTitleEditor()).toHaveValue("Unsaved before following link");
+
+    await setEditorTitle(getTitleEditor(), "Still editing after following link");
+    await advanceAutosaveCheckpoint();
+    expect(autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      expect.objectContaining({ title: "Still editing after following link" }),
+    ]);
   });
 
   it("does not double-fire the programmatic navigation confirm under StrictMode", async () => {

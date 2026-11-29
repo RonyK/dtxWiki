@@ -260,6 +260,7 @@
     "location": "페이지 위치",
     "conflictBannerMessage": "다른 사용자가 이 페이지를 업데이트했습니다. 새 버전이 있습니다.",
     "conflictBannerReloadLatest": "최신 버전 다시 불러오기",
+    "reloadDiscardsUnsavedChanges": "다시 불러오면 저장되지 않은 변경이 사라지고 마지막으로 저장된 내용이 표시됩니다.",
     "syncPillConflict": "오래됨 · 해결",
     "syncPillError": "저장 또는 게시 실패 · 다시 시도",
     "syncSavingDraft": "저장 중…",

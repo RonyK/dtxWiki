@@ -146,6 +146,8 @@ import { TreeRail } from "../../shared/components/TreeRail";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import { useMobileModalFocus } from "../../shared/components/useMobileModalFocus";
 import { isAbortError } from "../../shared/lib/abortError";
+import { isSafeBrowserQuery, matchBrowserRoute } from "../../shared/lib/browserRoutes";
+import { BROWSER_ROUTES } from "../../shared/lib/browserRoutes.gen";
 import type { ContextPublishNotice } from "../../shared/lib/contextPublishNavigation";
 import {
   contextEditHref,
@@ -852,6 +854,8 @@ export function PageEditor({
 
   const propertiesPopoverId = useId();
   const propertiesPopoverTitleId = useId();
+  const reloadDiscardWarningId = useId();
+  const stalePublishReloadWarningId = useId();
 
   const normalizedSlug = slugify(pageSlug);
   const normalizedTags = useMemo(() => normalizeTags(tagInput), [tagInput]);
@@ -1456,13 +1460,31 @@ export function PageEditor({
     : hasUnsavedChanges
       ? discardUnsavedChangesMessage
       : discardChangesMessage;
-  const navigationBlocker = useBlocker(({ currentLocation, nextLocation }) =>
-    hasDismissalRisk &&
-    !navigationConfirmedRef.current &&
-    (currentLocation.pathname !== nextLocation.pathname ||
-      currentLocation.search !== nextLocation.search ||
-      currentLocation.hash !== nextLocation.hash),
-  );
+  const reloadDiscardWarning = hasUnsavedChanges ? t("editor.reloadDiscardsUnsavedChanges") : null;
+  const navigationBlocker = useBlocker(({ nextLocation }) => {
+    if (!hasDismissalRisk || navigationConfirmedRef.current) return false;
+    const { pathname, search } = nextLocation;
+    const next = matchBrowserRoute(pathname);
+    const editorRoute = mode === "edit" ? BROWSER_ROUTES.context_page_edit : BROWSER_ROUTES.context_page_new;
+    if (
+      next?.route !== editorRoute ||
+      next.params.workspaceId !== routeWorkspaceId ||
+      (next.params.pageId ?? "") !== pageId ||
+      !isSafeBrowserQuery(search, pathname)
+    ) {
+      return true;
+    }
+
+    // Presentation parameters and fragments keep the current editor. These
+    // parameters identify a different version or reload the create form.
+    const params = new URLSearchParams(search);
+    return params.get("version_id") !== searchParams.get("version_id") ||
+      params.get("start_from") !== searchParams.get("start_from") ||
+      (mode === "create" && (
+        params.get("parent") !== createParentNodeId ||
+        normalizeInitialTitle(params.get("title")) !== createInitialTitle
+      ));
+  });
   const canSave =
     isEditorReady &&
     !referenceRetryAvailable &&
@@ -3013,9 +3035,8 @@ export function PageEditor({
   ]);
 
   useEffect(() => {
-    // Keep this with useBlocker: same-origin same-tab plain <a href> clicks can
-    // bypass useNavigate/<Link>. DO NOT remove without an explicit replacement
-    // for markdown-rendered or server-rendered anchor navigation.
+    // Handle native links after React Router has had a chance to handle the
+    // click. Router links prevent the default and use the navigation blocker.
     function handleDocumentLinkClick(event: MouseEvent) {
       if (
         !hasDismissalRisk ||
@@ -3056,8 +3077,8 @@ export function PageEditor({
       event.preventDefault();
       event.stopPropagation();
     }
-    document.addEventListener("click", handleDocumentLinkClick, true);
-    return () => document.removeEventListener("click", handleDocumentLinkClick, true);
+    document.addEventListener("click", handleDocumentLinkClick);
+    return () => document.removeEventListener("click", handleDocumentLinkClick);
   }, [dismissalRiskMessage, hasDismissalRisk]);
 
   useEffect(() => {
@@ -3968,6 +3989,8 @@ export function PageEditor({
       if (!latest) return false;
       const restoredPublication = readPagePublicationState(latest);
       const content = editorContentOf(serverDraftOf(latest), contextTree);
+      // Reload replaces the editing baseline even if the published ID is the same.
+      newDraftKeyRef.current = null;
       adoptEditablePage(latest);
       setEditorReview(openReviewOf(latest));
       sessionVersionIdRef.current = restoredPublication.sessionVersionId;
@@ -5748,6 +5771,7 @@ export function PageEditor({
             tone="warning"
             action={
               <button
+                aria-describedby={reloadDiscardWarning ? stalePublishReloadWarningId : undefined}
                 className="inline-action"
                 disabled={stalePublishState === "reloading"}
                 onClick={() => void reloadAfterStalePublish()}
@@ -5770,6 +5794,7 @@ export function PageEditor({
                   defaultValue:
                     "This draft is no longer the latest one for this page. Reload to publish the current draft.",
                 })}
+            {reloadDiscardWarning ? <div id={stalePublishReloadWarningId}>{reloadDiscardWarning}</div> : null}
           </StatusBanner>
         ) : null}
         <ContextImageUploadStatusRegion
@@ -5796,9 +5821,11 @@ export function PageEditor({
                     {t("editor.startFromEnded")}
                   </button>
                 ) : null}
-                <button aria-label={t("editor.conflictBannerReloadLatest", {
+                <button
+                  aria-label={t("editor.conflictBannerReloadLatest", {
                     defaultValue: "Reload latest",
                   })}
+                  aria-describedby={reloadDiscardWarning ? reloadDiscardWarningId : undefined}
                   className="inline-action"
                   type="button"
                   onClick={() => void reloadLatest()}
@@ -5816,6 +5843,7 @@ export function PageEditor({
                 : t("editor.conflictBannerMessage", {
                     defaultValue: "Someone else updated this page. A newer version is available.",
                   })}
+            {reloadDiscardWarning ? <div id={reloadDiscardWarningId}>{reloadDiscardWarning}</div> : null}
           </StatusBanner>
         ) : null}
         <div className="editor-page-header">
