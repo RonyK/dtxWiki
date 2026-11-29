@@ -876,14 +876,18 @@ export function PageEditor({
   const contextMediaInputAccept = uploadAcceptValue(
     contextMediaUploadPolicy(contextMediaCapabilities),
   );
-  // A review link names one draft and its review. Once the editor holds
-  // another version, that review is not this one: the page is edited as
+  // A review link names one draft and its review. Unless the editor holds
+  // that open draft, the review is not this one: the page is edited as
   // ordinary, and the link's review leaves the address.
   const reviewLinkVersionRef = useRef(searchParams.get("from") === "review" ? searchParams.get("version_id") : null);
   const [reviewLinkLeft, setReviewLinkLeft] = useState(false);
-  const leaveReviewLinkFor = useCallback((versionId: string) => {
-    if (!reviewLinkVersionRef.current || versionId === reviewLinkVersionRef.current) return;
+  // Read by a save already running when the link is left.
+  const reviewLinkLeftRef = useRef(false);
+  const leaveReviewLinkUnlessHeld = useCallback((held: { version_id: string; version_status?: string | null }) => {
+    if (!reviewLinkVersionRef.current ||
+        (held.version_id === reviewLinkVersionRef.current && held.version_status === "draft")) return;
     reviewLinkVersionRef.current = null;
+    reviewLinkLeftRef.current = true;
     setReviewLinkLeft(true);
     const url = new URL(window.location.href);
     if (url.searchParams.get("from") === "review") url.searchParams.delete("from");
@@ -951,8 +955,8 @@ export function PageEditor({
       if (updated.version_status === "draft") url.searchParams.delete("start_from");
       window.history.replaceState(window.history.state, "", url);
     }
-    leaveReviewLinkFor(updated.version_id);
-  }, [leaveReviewLinkFor, mode]);
+    leaveReviewLinkUnlessHeld(updated);
+  }, [leaveReviewLinkUnlessHeld, mode]);
   const ensureEditableDraft = useCallback(async (selected: PagePayload): Promise<PagePayload> => {
     if (editableDraftPromiseRef.current) return editableDraftPromiseRef.current;
     const workspace = workspaceIdRef.current;
@@ -2161,7 +2165,7 @@ export function PageEditor({
           url.searchParams.set("version_id", loaded.version_id);
           window.history.replaceState(window.history.state, "", url);
         }
-        leaveReviewLinkFor(loaded.version_id);
+        leaveReviewLinkUnlessHeld(loaded);
         const joinedNo = entry?.joined?.versionNo ?? null;
         if (!entry?.ended && entry?.joined) {
           setStatus(joinedNo != null
@@ -2212,7 +2216,7 @@ export function PageEditor({
     return () => {
       cancelled = true;
     };
-  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkFor]);
+  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkUnlessHeld]);
 
   useEffect(() => {
     if (mode === "create") {
@@ -3113,8 +3117,6 @@ export function PageEditor({
 
   useEffect(() => {
     function flushCheckpoint() {
-      // After the person chose to leave, the page hiding sends nothing.
-      if (navigationConfirmedRef.current) return;
       saveRef.current({ source: "auto" });
     }
     function handleVisibilityChange() {
@@ -3153,7 +3155,8 @@ export function PageEditor({
   }, []);
 
   function completeReviewEditIfNeeded(source: SaveOptions["source"]): ContextPublishNotice | null {
-    if (source === "auto" || !fromReview || !reviewItemId || reviewEditCompletedRef.current) return null;
+    if (source === "auto" || !fromReview || !reviewItemId || reviewLinkLeftRef.current ||
+        reviewEditCompletedRef.current) return null;
     // Publishing approves reviews for this exact draft in the same transaction.
     reviewEditCompletedRef.current = true;
     return { kind: "review_completed" };
@@ -3208,6 +3211,8 @@ export function PageEditor({
   /** Saves the draft; resolves with the overlap when it overlapped another save. */
   async function save(options: SaveOptions = {}): Promise<ContextMergeConflict | undefined> {
     const source = options.source ?? "manual";
+    // After the person chose to leave, nothing saves on its own.
+    if (source === "auto" && navigationConfirmedRef.current) return;
     // The draft this save writes: a caller's (a merge resolution) or the editor's.
     const authored: DraftSnapshot = options.draft ?? {
       ...currentDraft,
@@ -4134,7 +4139,8 @@ export function PageEditor({
       return;
     }
     navigationConfirmedRef.current = true;
-    if (fromReview) {
+    // Back to the review, unless the editor is the tab's first page.
+    if (fromReview && (window.history.state?.idx ?? 0) > 0) {
       navigate(-1);
       return;
     }
