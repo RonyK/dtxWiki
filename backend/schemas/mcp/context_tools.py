@@ -30,6 +30,7 @@ from backend.schemas.page import (
     ContextPageCreateRequest,
     DiscardContextEditCommand,
     DiscardContextEditResult,
+    DraftPlacement,
     DraftReviewReason,
     ListMyContextEditsResult,
     PageMetadataPatch,
@@ -121,6 +122,7 @@ class ContextEditResult(BaseModel):
     placement_parent_node_id: UUID | None = None
     review_item_id: UUID | None = None
     change_set_id: UUID | None = None
+    draft_placement: DraftPlacement | None = None
     publish_blocked_reasons: list[DraftReviewReason] = Field(default_factory=list)
     lint_report: dict[str, Any] = Field(
         default_factory=lambda: {"fixes": [], "findings": []},

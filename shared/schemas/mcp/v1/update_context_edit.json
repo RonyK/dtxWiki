@@ -138,7 +138,7 @@
         "x-normalized-maxLength": 256
       },
       "version_id": {
-        "description": "The shared draft version_id, from your last create/begin/update/patch response (or read_structure_map with that version_id). The save applies only to that edit: if it was closed or the editing revision has changed, the call is a conflict and nothing is saved.",
+        "description": "The version_id from your last create/begin/update/patch response (or read_structure_map with that version_id). If that draft was published or merged since, the save continues the page's latest shared draft; if it was discarded or rejected, or the editing revision has changed, the call is a conflict and nothing is saved.",
         "format": "uuid",
         "title": "Version Id",
         "type": "string"
@@ -183,6 +183,17 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Content Hash",
             "type": "string"
+          },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DraftPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "edit_receipt": {
             "anyOf": [
@@ -284,6 +295,52 @@
           "slug"
         ],
         "title": "ContextEditResult",
+        "type": "object"
+      },
+      "DraftPlacement": {
+        "properties": {
+          "ended_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "published",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ended Reason"
+          },
+          "outcome": {
+            "enum": [
+              "joined",
+              "started",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DraftPlacement",
         "type": "object"
       },
       "DraftReviewReason": {

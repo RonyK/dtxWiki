@@ -5369,6 +5369,11 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
+            /**
+             * New Draft Key
+             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
+             */
+            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
@@ -6234,6 +6239,8 @@ export interface components {
             blocking_workspaces?: components["schemas"]["RESTBlockingWorkspace"][] | null;
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
+            /** Closed Reason */
+            closed_reason?: ("discarded" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -6461,6 +6468,7 @@ export interface components {
             /** Current Version Id */
             current_version_id?: string | null;
             draft?: components["schemas"]["ContextDraftInfo"] | null;
+            draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Draft Saved At */
             draft_saved_at?: string | null;
             /**
@@ -6771,6 +6779,7 @@ export interface components {
             current_published_version_id?: string | null;
             /** Current Version Id */
             current_version_id?: string | null;
+            draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Draft Saved At */
             draft_saved_at?: string | null;
             /**
@@ -7237,6 +7246,18 @@ export interface components {
             page_metadata?: {
                 [key: string]: unknown;
             };
+        };
+        /** DraftPlacement */
+        DraftPlacement: {
+            /** Ended Reason */
+            ended_reason?: ("published" | "merged") | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "joined" | "started" | "unchanged";
+            /** Version No */
+            version_no?: number | null;
         };
         /**
          * DraftReviewReason
@@ -10599,6 +10620,11 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
+            /**
+             * New Draft Key
+             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
+             */
+            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
@@ -11329,6 +11355,8 @@ export interface components {
             blocking_workspaces?: components["schemas"]["RESTBlockingWorkspace"][] | null;
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
+            /** Closed Reason */
+            closed_reason?: ("discarded" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -22163,6 +22191,8 @@ export interface operations {
         parameters: {
             query?: {
                 version_id?: string | null;
+                /** @description Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version. */
+                for_edit?: boolean;
             };
             header?: never;
             path: {

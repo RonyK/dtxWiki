@@ -53,9 +53,10 @@ def metadata_dict(value: PageMetadata) -> dict:
 
 
 def metadata_for(page, version=None) -> PageMetadata:
-    data = (
-        (getattr(version, "page_metadata", None) or {}) if version is not None else {}
-    )
+    return metadata_from_dict(page, getattr(version, "page_metadata", None) or {})
+
+
+def metadata_from_dict(page, data: Mapping) -> PageMetadata:
     return PageMetadata(
         data.get("title", page.title),
         data.get("page_type", page.page_type),

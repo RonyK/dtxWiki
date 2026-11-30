@@ -248,6 +248,7 @@
       }
     },
     "discardChanges": "Leave this editor? Your changes are saved as a draft but are not yet visible to readers.",
+    "discardUnsavedChanges": "Leave this editor? Some changes have not finished saving. If you leave now, they may not be saved.",
     "discardPendingUploads": "Leave this editor? Unresolved uploads and unsaved edits cannot be recovered and will be lost.",
     "loadingPage": "Loading page",
     "location": "Page location",
@@ -259,6 +260,7 @@
     "syncLoading": "Loading…",
     "conflictBannerMessage": "Someone else updated this page. A newer version is available.",
     "conflictBannerReloadLatest": "Reload latest",
+    "reloadDiscardsUnsavedChanges": "Reloading replaces your unsaved changes with the latest saved content.",
     "syncPillConflict": "Out of date · Resolve",
     "syncPillError": "Couldn't save or publish · Retry",
     "syncSavingDraft": "Saving…",
@@ -275,6 +277,20 @@
     "syncPillNeverPublished": "Not published yet",
     "syncPillDraftNeverPublished": "Draft saved · not published yet",
     "syncPillDraftSaved": "Unpublished draft saved",
+    "draftStarted": "Your change started a new draft.",
+    "endedDraftOpened": "The draft you opened {{reason}}. Now editing {{opened}}.",
+    "openedDraft": "the latest draft v{{version}}",
+    "openedLatestDraft": "the latest draft",
+    "openedPublished": "the published version",
+    "joinedDraft": "Continuing the latest draft v{{version}}.",
+    "joinedLatestDraft": "Continuing the latest draft.",
+    "syncPillStartsFromPublished": "Published v{{version}} · your first change starts a draft",
+    "syncPillStartsFromVersion": "Earlier version · your first change starts a draft",
+    "endedDraftReason": {
+      "merged": "was merged",
+      "rejected": "was rejected in review",
+      "discarded": "was discarded"
+    },
     "neverPublishedIndicator": "Not published yet. This draft is visible only to editors until you publish it.",
     "unpublishedChangesIndicator": "Unpublished changes are saved as a draft and are not yet visible to readers.",
     "publishedReviewCompleted": "Published and completed the review request.",
@@ -434,9 +450,23 @@
     "relatedLinkDismiss": "Dismiss",
     "mergeDestinationUnavailable": "Destination unavailable",
     "combineChanges": "Merge changes",
-    "startFromEnded": "Start a new draft with my changes",
     "conflictOverlap": "Someone else saved changes that overlap yours. Choose how to merge them.",
-    "conflictEnded": "This draft was published or discarded. Your changes are not saved yet."
+    "savedToLatestDraft": "Saved to the latest draft v{{version}}.",
+    "savedToLatestDraftUnnumbered": "Saved to the latest draft.",
+    "savedToNewDraft": "Your change started a new draft v{{version}}.",
+    "nothingMoreToSave": "There are no further changes to save.",
+    "draftEndedBy": {
+      "published": "The draft was published.",
+      "merged": "The draft was merged."
+    },
+    "draftClosed": {
+      "discarded": "This draft was discarded. Keep what the editor shows as a new draft?",
+      "rejected": "This draft was rejected in review. Keep what the editor shows as a new draft?",
+      "other": "This draft can no longer be edited. Keep what the editor shows as a new draft?"
+    },
+    "keepUnsavedChanges": "Keep changes",
+    "discardUnsavedChangesAction": "Discard changes",
+    "restartedClosedDraft": "Started a new draft with the earlier draft's content and your unsaved changes."
   },
   "blocks": {
     "groups": {

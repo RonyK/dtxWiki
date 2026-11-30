@@ -224,6 +224,10 @@ class LintFixWriter:
                 idempotency_key=key + ":begin",
                 base_version_id=base_version_id,
                 base_content_hash=base_content_hash,
+                # The fix replaces the whole body with the published text, so
+                # it starts its own draft rather than joining a shared one.
+                from_version_id=base_version_id,
+                new_draft_key=key + ":draft",
             )
             saved = service._save_prepared_context_edit_in_session(
                 session=session,

@@ -4415,6 +4415,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "new_draft_key": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.",
+            "title": "New Draft Key"
+          },
           "on_conflict": {
             "anyOf": [
               {
@@ -6683,6 +6698,21 @@
             ],
             "title": "Candidates"
           },
+          "closed_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "discarded",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Reason"
+          },
           "envelope": {
             "$ref": "#/components/schemas/RESTResultEnvelope"
           },
@@ -7421,6 +7451,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ContextDraftInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftPlacement"
               },
               {
                 "type": "null"
@@ -8179,6 +8219,16 @@
               }
             ],
             "title": "Current Version Id"
+          },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "draft_saved_at": {
             "anyOf": [
@@ -9349,6 +9399,50 @@
           "body_md"
         ],
         "title": "DraftBaseSnapshot",
+        "type": "object"
+      },
+      "DraftPlacement": {
+        "properties": {
+          "ended_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "published",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Reason"
+          },
+          "outcome": {
+            "enum": [
+              "joined",
+              "started",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DraftPlacement",
         "type": "object"
       },
       "DraftReviewReason": {
@@ -19086,6 +19180,21 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "new_draft_key": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.",
+            "title": "New Draft Key"
+          },
           "on_conflict": {
             "anyOf": [
               {
@@ -21036,6 +21145,21 @@
               }
             ],
             "title": "Candidates"
+          },
+          "closed_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "discarded",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Reason"
           },
           "envelope": {
             "$ref": "#/components/schemas/RESTResultEnvelope"
@@ -41092,6 +41216,18 @@
                 }
               ],
               "title": "Version Id"
+            }
+          },
+          {
+            "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+            "in": "query",
+            "name": "for_edit",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+              "title": "For Edit",
+              "type": "boolean"
             }
           }
         ],

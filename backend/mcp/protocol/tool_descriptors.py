@@ -277,22 +277,22 @@ TOOL_META = {
     ),
     "begin_context_edit": (
         "Begin context edit",
-        "Open a shared Context draft idempotently. With from naming a draft, "
-        "join that exact draft. With a commit, start a new draft parented on "
-        "that commit. A list of commits starts a merged draft; on_conflict "
-        "selects keep_both or latest when needed. Omit from to create a new "
-        "draft from the published version. It never implicitly resumes another "
-        "open draft or a previous chat submission. The response includes the "
+        "Omit from or name the current published version to continue the same "
+        "shared draft people edit in the browser. Start one only if no shared draft "
+        "is open. Naming an open draft joins it. An older commit starts a separate "
+        "draft. A list of commits starts a merged draft; on_conflict selects "
+        "keep_both or latest when needed. The response includes the "
         "body, version_id and editing_revision. Requires conversation_token: "
         "echo one from an earlier envelope or pass the literal new. ",
         False,
     ),
     "update_context_edit": (
         "Update context edit",
-        "Replace a shared draft body in place. Send page_id, version_id and "
-        "expected_editing_revision from the last read/write. A changed revision "
-        "returns a conflict: read that exact version before retrying. "
-        "Successful saves retain version_id and return an edit receipt. Prefer "
+        "Save a whole body using page_id, version_id and expected_editing_revision "
+        "from the last read/write. A stale revision or overlapping edit returns "
+        "a conflict. A published or merged draft continues the latest shared draft. "
+        "A discarded or rejected draft returns context_draft_closed. "
+        "Use the returned version_id for the next edit. Prefer "
         "patch_context_edit for local changes. Request review once the task is "
         "ready; the draft remains editable afterward. "
         f"{CONTEXT_LINKING_INSTRUCTION} "
