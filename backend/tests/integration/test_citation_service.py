@@ -467,7 +467,9 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
             result_hash=seen["result"]["result_hash"],
         ).page
 
-    left, right = begin(), begin()
+    seed = publish(begin())
+    sources = [seed.version_id, owner.version_id]
+    left, right = begin(sources), begin(sources)
     left, right = cite(left, target_a), cite(right, target_b)
     publish(left)
     merged = publish(right)

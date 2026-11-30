@@ -122,16 +122,34 @@
   Drafts started from older versions open from History ("Edit this draft"),
   and History "Start from this version" starts a draft only when a change is
   saved.
-- A save onto a published, earlier or ended version that changes nothing
-  starts no draft (REST autosave and MCP `update_context_edit`). Request
-  review is offered only for a draft.
-- REST autosave and begin-edit accept an optional `new_draft_key`: requests
-  with the same key that start a draft from the same version (an editor's
-  saves, retries and uploads) reach one draft.
+- People and agents editing a page write into one shared draft. A save that
+  names the published version, an earlier published version, or a draft that
+  has since been published or merged continues the page's latest shared draft
+  (the one Edit opens) with the writer's changes since what it last saved;
+  only places someone else also changed ask with the merge cards. A draft is
+  started only when none is open and the save changes something. The editor
+  says where the save went (the latest draft, a new draft, or nothing more to
+  save), and REST autosave and begin-edit results carry `draft_placement`.
+  Editor uploads and references join the same draft. Request review is
+  offered only for a draft.
+- MCP `begin_context_edit` without `from`, or naming the published version,
+  joins the page's latest shared draft and starts one from the published
+  version only when none is open; an older commit still starts a separate
+  draft. `update_context_edit` follows the save rule above, and
+  `patch_context_edit` naming an ended draft returns `no_open_edit` so the
+  agent begins again.
+- A save that names a draft that was discarded or rejected returns
+  `context_draft_closed` (409, with `closed_reason`). The editor says so and
+  offers to keep what it shows -- the closed draft's text and the unsaved
+  changes -- as a new draft started from the closed one, or to discard the
+  unsaved changes. Agents restart the same way with `begin_context_edit`
+  `from` naming the closed draft.
+- History "Start from this version" sends `new_draft_key` (REST autosave and
+  begin-edit) to start a separate draft from that version, including the
+  published one; requests with the same key (saves, retries, uploads) reach
+  that one draft. Lint auto-fix keeps its fix in a draft of its own.
 - Leaving the editor from Close, an in-app link or navigation sends no extra
   save. The confirmation says that changes still saving may not be saved.
-  When a draft the editor saved to has ended, "Start a new draft with my
-  changes" starts from that draft instead of failing again.
 
 ## 0.3.2 — 2026-11-21
 

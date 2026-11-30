@@ -355,6 +355,11 @@ def shared_context_draft_id(session, page, actor) -> UUID | None:
         page, actor, workspace_id=page.workspace_id
     ):
         return None
+    return latest_shared_draft_id(session, page)
+
+
+def latest_shared_draft_id(session, page) -> UUID | None:
+    """Select the shared draft for callers that already authorized access."""
     parents = _topology(session, page.workspace_id, [page.id])
     for version_id in session.scalars(
         _select_open_drafts(

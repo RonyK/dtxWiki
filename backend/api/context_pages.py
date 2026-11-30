@@ -1131,6 +1131,8 @@ def service_error_response(exc: PageServiceError) -> JSONResponse:
             "server_version_id": exc.server_version_id,
             "server_content_hash": exc.server_content_hash,
         }
+        if exc.error_code == "context_draft_closed":
+            extra["closed_reason"] = exc.closed_reason
         if exc.merge_preview is not None:
             body_model = ContextMergeConflictBody
             extra.update(

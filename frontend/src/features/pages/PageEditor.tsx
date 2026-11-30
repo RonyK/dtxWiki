@@ -158,7 +158,6 @@ import {
 } from "../../shared/lib/workspaceRoutes";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { isContextId } from "../../shared/lib/contextLinks";
-import { isContextCommit } from "../../shared/lib/contextHistory";
 import {
   formatUploadByteLimit,
   uploadAcceptValue,
@@ -266,8 +265,8 @@ type StalePublishState = "idle" | "blocked" | "reloading" | "error";
 type EditorConflict =
   // A save that overlapped another save of the same draft.
   | { kind: "merge" }
-  // The draft this session saved to ended (published or discarded) meanwhile.
-  | { kind: "ended"; endedVersionId: string }
+  // The draft this session saved to was discarded or rejected meanwhile.
+  | { kind: "closed"; reason: "discarded" | "rejected" | null; versionId: string }
   | { kind: "other" };
 type ExecuteEditorCommandOptions = {
   replaceRange?: { from: number; to: number } | null;
@@ -679,6 +678,8 @@ export function PageEditor({
   const pendingReferenceCommandRef = useRef<{
     scope: string; page: PagePayload; request: Parameters<typeof changePageReferences>[2];
     target: ReferenceRemoval; operation: "add" | "remove";
+    // The base later saves keep when the editor does not show the draft's text.
+    keepBase: ReturnType<typeof draftBaseSnapshotOf> | null;
   } | null>(null);
   const referenceCommandScope = JSON.stringify([actorId, mode, slug, workspaceId]);
   const referenceCommandScopeRef = useRef(referenceCommandScope);
@@ -925,13 +926,22 @@ export function PageEditor({
       snapshot.editingVersionId === baseVersionIdRef.current
     );
   }, []);
-  // One key per editor session and finished starting version: every request
-  // that may start a draft from it (saves, the close-time backstop, retries,
-  // uploads) reaches the one draft the first of them starts.
+  // A separate draft starts only from a version the person chose: History
+  // "Start from this version", or "Keep changes" on a closed draft. One key
+  // per editor session and starting version: every request that may start it
+  // (saves, the close-time backstop, retries, uploads) reaches the one draft
+  // the first of them starts. Without a key, the server continues the page's
+  // latest shared draft.
   const newDraftKeyRef = useRef<{ source: string; key: string } | null>(null);
-  const startingFromEndedRef = useRef(false);
+  const forkSourceRef = useRef(startFromVersionId);
+  useLayoutEffect(() => {
+    forkSourceRef.current = startFromVersionId;
+  }, [startFromVersionId]);
+  // Keep or Discard after a closed draft: one choice at a time.
+  const resolvingClosedRef = useRef(false);
+  const [resolvingClosed, setResolvingClosed] = useState(false);
   const newDraftKeyFor = useCallback((base: { version_id: string; version_status?: string | null }) => {
-    if (!isFinishedVersion(base)) return undefined;
+    if (!isFinishedVersion(base) || base.version_id !== forkSourceRef.current) return undefined;
     if (newDraftKeyRef.current?.source !== base.version_id) {
       newDraftKeyRef.current = { source: base.version_id, key: newIdempotencyKey() };
     }
@@ -974,7 +984,11 @@ export function PageEditor({
     if (editableDraftPromiseRef.current) return editableDraftPromiseRef.current;
     const current = editablePageRef.current?.id === selected.id ? editablePageRef.current : selected;
     if (current.version_status === "draft") return current;
-    const promise = beginPageEdit(workspace, current.id, current.version_id, newDraftKeyFor(current)).then((draft) => {
+    // Without "Start from this version", the server joins the page's latest
+    // shared draft (or starts one from the published version).
+    const forkKey = newDraftKeyFor(current);
+    const savedBase = draftBaseSnapshotRef.current;
+    const promise = beginPageEdit(workspace, current.id, forkKey ? current.version_id : undefined, forkKey).then((draft) => {
       if (!isEditorMountedRef.current || workspaceIdRef.current !== workspace ||
           editorGenerationRef.current !== generation || pageIdRef.current !== current.id) {
         throw new DOMException("Editor is no longer current.", "AbortError");
@@ -985,6 +999,9 @@ export function PageEditor({
         actorIdRef.current, mode, slug, workspace, draft.id, draft.version_id,
       ]);
       adoptEditablePage(draft);
+      // A joined draft can hold others' edits the editor never showed: later
+      // saves send only this editor's changes since what it last saved.
+      if (savedBase) draftBaseSnapshotRef.current = savedBase;
       setPublicationState(draft.current_published_version_id ? "staged" : "never-published");
       return draft;
     });
@@ -3508,13 +3525,17 @@ export function PageEditor({
       finally { if (autosavePromiseRef.current === autosave) autosavePromiseRef.current = null; }
       if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
       if (!isEditorMountedRef.current) return;
-      // A save that changed nothing returns the finished version unchanged:
-      // no draft was started, so the editor stays where it was.
+      // The server writes where Edit continues: the named open draft, else
+      // the page's latest shared draft, else one new draft. A save with
+      // nothing to add returns where the page stands without a new draft.
       const startedDraft = !isFinishedVersion(updated);
-      if (startedDraft) adoptEditablePage(updated);
-      if (startedDraft && isFinishedVersion(saveBase)) {
-        setStatus(t("editor.draftStarted"));
-      }
+      // A different version, or the same one published in place meanwhile.
+      const moved = updated.version_id !== targetVersionId || updated.version_status !== saveBase.version_status;
+      if (startedDraft || moved) adoptEditablePage(updated);
+      if (!startedDraft && moved) setPublicationState(readPagePublicationState(updated).state);
+      const placementNotice = draftPlacementNotice(updated, saveBase.version_status === "draft", moved, t);
+      if (placementNotice) setStatus(placementNotice);
+      else if (startedDraft && isFinishedVersion(saveBase)) setStatus(t("editor.draftStarted"));
       // Preserve the withdrawal notice if another operation superseded the review.
       const supersededReviewByEdit =
         fromReview &&
@@ -3589,8 +3610,9 @@ export function PageEditor({
           publish_despite_findings: options.publishDespiteFindings ?? false,
           expected_content_hash: updated.content_hash,
           expected_references_hash: updated.references_hash,
-          // The review the editor showed, unless this save withdrew it.
-          expected_review_item_id: (updated.superseded_review_count ?? 0) > 0
+          // The review the editor showed, unless this save withdrew it or
+          // landed in another draft.
+          expected_review_item_id: moved || (updated.superseded_review_count ?? 0) > 0
             ? null
             : editorOpenReviewIdRef.current,
         },
@@ -3634,8 +3656,9 @@ export function PageEditor({
         // new merge beside Publish and let the author decide again.
         setStatus(t("context:versionBar.changed"));
         setEditorMergeReload((value) => value + 1);
-        if (exc instanceof ApiError && page) {
-          void readPage(workspaceId, page.id, page.version_id).then((fresh) => {
+        const shown = editablePageRef.current ?? page;
+        if (exc instanceof ApiError && shown) {
+          void readPage(workspaceId, shown.id, shown.version_id).then((fresh) => {
             if (!isEditorMountedRef.current) return;
             setPage(fresh);
             setEditorReview(openReviewOf(fresh));
@@ -3696,15 +3719,19 @@ export function PageEditor({
         setConflict({ kind: "merge" });
         return overlap;
       }
+      if (exc instanceof ApiError && exc.status === 409 && exc.body.error_code === "context_draft_closed") {
+        // Someone decided against the draft: the editor keeps its text and
+        // asks whether to keep the unsaved changes.
+        setConflict({
+          kind: "closed",
+          reason: exc.body.closed_reason ?? null,
+          versionId: exc.body.server_version_id || targetVersionId || (page?.version_id ?? ""),
+        });
+        return;
+      }
       if (exc instanceof ApiError && exc.status === 409) {
         sessionVersionIdRef.current = null;
         setConflict({ kind: "other" });
-        // The server names the version it refused: the draft this session's
-        // key started can differ from the version the editor opened.
-        const refusedVersionId = exc.body.server_version_id || targetVersionId;
-        if (exc.body.error_code === "editing_revision_conflict" && refusedVersionId) {
-          void detectEndedDraft(refusedVersionId);
-        }
         return;
       }
       setStatus(
@@ -3912,8 +3939,12 @@ export function PageEditor({
       editablePageRef.current = {
         ...base,
         version_id: server.version_id,
-        // The merge was computed against a draft, whatever the editor opened.
-        version_status: "draft",
+        // The merge was computed against the page's latest (a shared draft,
+        // or the published version when no draft is open), or against the
+        // finished version a separate draft starts from.
+        version_status: server.version_id === server.published_version_id
+          ? "published_snapshot"
+          : server.version_id === base.version_id ? base.version_status : "draft",
         editing_revision: overlap.server_editing_revision,
         content_hash: server.content_hash,
       };
@@ -3936,38 +3967,45 @@ export function PageEditor({
     void saveAndCombine();
   }
 
-  // A draft that ended (published or discarded) is a commit; keep this
-  // session's text by starting a new draft from it and saving onto that.
-  async function detectEndedDraft(versionId: string) {
-    const pageId = pageIdRef.current ?? page?.id;
-    if (!workspaceId || !pageId) return;
+  // "Keep changes" after the draft was discarded or rejected: start a new
+  // draft from the closed one with everything the editor holds -- the closed
+  // draft's text and the changes not saved yet. What others saved to it after
+  // this editor's last save is merged in; overlaps ask as usual.
+  async function keepChangesAfterClose() {
+    const current = editablePageRef.current ?? page;
+    if (!workspaceId || !current || conflict?.kind !== "closed" || savingRef.current ||
+        resolvingClosedRef.current) return;
+    const closedId = conflict.versionId;
+    resolvingClosedRef.current = true;
+    setResolvingClosed(true);
     try {
-      const target = await readPage(workspaceId, pageId, versionId);
-      if (isContextCommit(target.version_status)) {
-        setConflict({ kind: "ended", endedVersionId: versionId });
-      }
-    } catch { /* The generic conflict banner stays. */ }
-  }
-
-  async function startFromEndedDraft() {
-    const pageId = pageIdRef.current ?? page?.id;
-    if (!workspaceId || !pageId || conflict?.kind !== "ended" || savingRef.current ||
-        startingFromEndedRef.current) return;
-    startingFromEndedRef.current = true;
-    try {
-      const sessionBase = draftBaseSnapshotRef.current;
-      // A retry after a lost response reaches the draft the first try started.
-      const draft = await beginPageEdit(workspaceId, pageId, conflict.endedVersionId,
-        newDraftKeyFor({ version_id: conflict.endedVersionId, version_status: "closed" }));
-      adoptEditablePage(draft);
-      // The editor's own base stays, so the server merges this session's
-      // changes onto the ended draft instead of overwriting it.
-      draftBaseSnapshotRef.current = sessionBase;
+      editablePageRef.current = { ...current, version_id: closedId, version_status: "closed" };
+      sessionVersionIdRef.current = closedId;
+      forkSourceRef.current = closedId;
+      setConflict(null);
       await saveAndCombine();
+      const now = editablePageRef.current;
+      if (now?.version_status === "draft" && now.version_id !== closedId) {
+        setStatus(t("editor.restartedClosedDraft"));
+      }
     } catch (error) {
       setStatus(apiErrorMessage(error, t("editor.saveFailed")));
     } finally {
-      startingFromEndedRef.current = false;
+      resolvingClosedRef.current = false;
+      setResolvingClosed(false);
+    }
+  }
+
+  // "Discard changes" after a closed draft: load what Edit opens now.
+  async function discardChangesAfterClose() {
+    if (resolvingClosedRef.current) return;
+    resolvingClosedRef.current = true;
+    setResolvingClosed(true);
+    try {
+      await reloadLatest();
+    } finally {
+      resolvingClosedRef.current = false;
+      setResolvingClosed(false);
     }
   }
 
@@ -4490,12 +4528,22 @@ export function PageEditor({
     const dispatchedRevision = editorRevisionRef.current;
     const snapshot = { ...latestDraftRef.current };
     const fingerprint = draftSaveFingerprint(snapshot, frontmatterExtraLinesRef.current);
+    let sentSnapshot: ReturnType<typeof draftBaseSnapshotOf> | null = null;
+    let mergedSave = false;
+    let openedUnseen = false;
+    // What the editor's text is based on once its save settled. Adopting a
+    // version later in this command (its result, a refresh) must not move it:
+    // that version can hold text others saved that the editor does not show,
+    // and the next save merges it in only from this base.
+    let settledBase: ReturnType<typeof draftBaseSnapshotOf> | null = null;
+    const keepBase = () => { if (settledBase) draftBaseSnapshotRef.current = settledBase; };
     savingRef.current = true;
     setIsSaving(true);
     setReferenceBusy(true);
     setStatus(null);
     try {
       const pending = pendingReferenceCommandRef.current;
+      if (pending?.scope === owner.scope) settledBase = pending.keepBase ?? draftBaseSnapshotRef.current;
       let savedPage = pending?.scope === owner.scope ? pending.page : page;
       if (!pending) {
         if (!savedPage && pageCreationPromiseRef.current) savedPage = await pageCreationPromiseRef.current;
@@ -4511,18 +4559,35 @@ export function PageEditor({
           try { savedPage = await creation; }
           finally { if (pageCreationPromiseRef.current === creation) pageCreationPromiseRef.current = null; }
         } else {
-          savedPage = await ensureEditableDraft(savedPage);
-          if (!isCurrent()) return;
-          savedPage = await autosavePage(workspaceId, savedPage.id, {
-            title: snapshot.title.trim() || savedPage.title,
-            body_md: serializeDraftBody(snapshot, frontmatterExtraLinesRef.current),
+          // Save the editor's text as an ordinary save does: the server places
+          // it in the page's latest shared draft (or one new draft) and merges
+          // what others saved there since this editor's last save.
+          const saveBase = editablePageRef.current?.id === savedPage.id ? editablePageRef.current : savedPage;
+          const sentBody = serializeDraftBody(snapshot, frontmatterExtraLinesRef.current);
+          sentSnapshot = { body_md: sentBody, page_metadata: {
+            title: snapshot.title, page_type: snapshot.pageType, tags: snapshot.tags,
+            aliases: snapshot.aliases, placement_parent_node_id: snapshot.destinationNodeId || null,
+          } };
+          savedPage = await autosavePage(workspaceId, saveBase.id, {
+            title: snapshot.title.trim() || saveBase.title,
+            body_md: sentBody,
             page_type: snapshot.pageType, tags: snapshot.tags, aliases: snapshot.aliases,
-            base_version_id: savedPage.version_id, base_content_hash: savedPage.content_hash,
-            expected_editing_revision: savedPage.editing_revision, version_id: savedPage.version_id,
-            base_snapshot: draftBaseSnapshotOf(savedPage),
+            base_version_id: saveBase.version_id, base_content_hash: saveBase.content_hash,
+            expected_editing_revision: saveBase.editing_revision,
+            version_id: sessionVersionIdRef.current ?? saveBase.version_id,
+            base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
             destination_node_id: snapshot.destinationNodeId || null,
-            idempotency_key: newIdempotencyKey(), on_stale: "conflict", retry_only: false,
+            idempotency_key: newIdempotencyKey(), new_draft_key: newDraftKeyFor(saveBase),
+            on_stale: "conflict", retry_only: false,
           });
+          if (!isCurrent()) return;
+          mergedSave = savedPage.autosave_merged;
+          // Nothing to add: open the draft the reference command writes to.
+          // It can be a shared draft whose text the editor does not show.
+          if (savedPage.version_status !== "draft") {
+            savedPage = await ensureEditableDraft(savedPage);
+            openedUnseen = true;
+          }
         }
         if (!isCurrent()) return;
         if (fromReview && (savedPage.superseded_review_count ?? 0) > 0) {
@@ -4531,8 +4596,19 @@ export function PageEditor({
         adoptEditablePage(savedPage);
         setPageSlug(savedPage.slug);
         acknowledgeEditorRevision(dispatchedRevision);
-        lastSavedRef.current = { ...snapshot, title: savedPage.title, slug: savedPage.slug };
-        lastSavedFingerprintRef.current = fingerprint;
+        // Text typed meanwhile is based on what was sent, not on the merge;
+        // so is the editor's text after opening a draft it does not show.
+        const keepSentBase = mergedSave ? hasInputSince(dispatchedRevision) : openedUnseen;
+        if (mergedSave && !keepSentBase) {
+          const merged = editorContentOf(serverDraftOf(savedPage), contextTree);
+          showEditorContent(merged);
+          markEditorContentSaved(merged.draft);
+        } else {
+          lastSavedRef.current = { ...snapshot, title: savedPage.title, slug: savedPage.slug };
+          lastSavedFingerprintRef.current = fingerprint;
+        }
+        if (keepSentBase && sentSnapshot) draftBaseSnapshotRef.current = sentSnapshot;
+        settledBase = draftBaseSnapshotRef.current;
         setPublicationState(savedPage.current_published_version_id ? "staged" : "never-published");
       }
       if (!savedPage) return;
@@ -4542,12 +4618,16 @@ export function PageEditor({
         add: operation === "add" && "target_kind" in target ? [{ target_kind: target.target_kind, target_id: target.target_id, note: target.note ?? null }] : [],
         remove: operation === "remove" ? [target] : [],
       };
-      pendingReferenceCommandRef.current = { scope: owner.scope, page: savedPage, request, target, operation };
+      pendingReferenceCommandRef.current = {
+        scope: owner.scope, page: savedPage, request, target, operation,
+        keepBase: settledBase,
+      };
       const changed = await changePageReferences(workspaceId, savedPage.id, request);
       if (!isCurrent()) return;
       pendingReferenceCommandRef.current = null;
       setReferenceRetryAvailable(false);
       adoptEditablePage({ ...savedPage, version_status: changed.publication_state, editing_revision: changed.editing_revision, references_hash: changed.references_hash });
+      keepBase();
       setReferencePickerMode(null);
       const referenceStatus = t(operation === "add" ? "references.added" : "references.removed");
       // Staging forks a reviewed draft and withdraws its pending review.
@@ -4556,7 +4636,10 @@ export function PageEditor({
         : referenceStatus);
       try {
         const refreshed = await readPage(workspaceId, savedPage.id, savedPage.version_id);
-        if (isCurrent()) adoptEditablePage(refreshed);
+        if (isCurrent()) {
+          adoptEditablePage(refreshed);
+          keepBase();
+        }
       } catch {
         if (isCurrent()) setStatus(t("references.savedReloadFailed"));
       }
@@ -4594,6 +4677,9 @@ export function PageEditor({
       // Reconcile concurrency metadata only. Writing done after the failed
       // request remains in CodeMirror and retains its unacknowledged revision.
       adoptEditablePage(refreshed);
+      // The editor's text stays based on what it saved: the refreshed
+      // version can hold others' text it does not show.
+      if (pending.keepBase) draftBaseSnapshotRef.current = pending.keepBase;
       pendingReferenceCommandRef.current = null;
       setReferenceRetryAvailable(false);
       setStatus(t("references.reconciled"));
@@ -5816,34 +5902,42 @@ export function PageEditor({
                     {t("editor.combineChanges")}
                   </button>
                 ) : null}
-                {conflict.kind === "ended" ? (
-                  <button className="inline-action" disabled={isSaving} onClick={() => void startFromEndedDraft()} type="button">
-                    {t("editor.startFromEnded")}
+                {conflict.kind === "closed" ? (
+                  <>
+                    <button className="inline-action" disabled={isSaving || resolvingClosed} onClick={() => void keepChangesAfterClose()} type="button">
+                      {t("editor.keepUnsavedChanges")}
+                    </button>
+                    <button className="inline-action" disabled={isSaving || resolvingClosed} onClick={() => void discardChangesAfterClose()} type="button">
+                      {t("editor.discardUnsavedChangesAction")}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    aria-label={t("editor.conflictBannerReloadLatest", {
+                      defaultValue: "Reload latest",
+                    })}
+                    aria-describedby={reloadDiscardWarning ? reloadDiscardWarningId : undefined}
+                    className="inline-action"
+                    type="button"
+                    onClick={() => void reloadLatest()}
+                    disabled={isSaving}
+                  >
+                    {t("shell:actions.refresh")}
                   </button>
-                ) : null}
-                <button
-                  aria-label={t("editor.conflictBannerReloadLatest", {
-                    defaultValue: "Reload latest",
-                  })}
-                  aria-describedby={reloadDiscardWarning ? reloadDiscardWarningId : undefined}
-                  className="inline-action"
-                  type="button"
-                  onClick={() => void reloadLatest()}
-                  disabled={isSaving}
-                >
-                  {t("shell:actions.refresh")}
-                </button>
+                )}
               </span>
             }
           >
             {conflict.kind === "merge"
               ? t("editor.conflictOverlap")
-              : conflict.kind === "ended"
-                ? t("editor.conflictEnded")
+              : conflict.kind === "closed"
+                ? t(`editor.draftClosed.${conflict.reason ?? "other"}`)
                 : t("editor.conflictBannerMessage", {
                     defaultValue: "Someone else updated this page. A newer version is available.",
                   })}
-            {reloadDiscardWarning ? <div id={reloadDiscardWarningId}>{reloadDiscardWarning}</div> : null}
+            {reloadDiscardWarning && conflict.kind !== "closed"
+              ? <div id={reloadDiscardWarningId}>{reloadDiscardWarning}</div>
+              : null}
           </StatusBanner>
         ) : null}
         <div className="editor-page-header">
@@ -7615,6 +7709,30 @@ function isRecentTimestamp(timestamp: string | null, now: number) {
 /** A published, earlier or ended version: saving a change onto it starts a draft. */
 function isFinishedVersion(page: { version_status?: string | null }) {
   return Boolean(page.version_status) && page.version_status !== "draft";
+}
+
+/**
+ * Where a save that named no open draft went, in one line: the page's latest
+ * shared draft, a new draft, or nowhere because nothing was left to add.
+ * `savingToDraft` says the editor was saving to a draft that has since ended.
+ */
+function draftPlacementNotice(
+  updated: PagePayload,
+  savingToDraft: boolean,
+  moved: boolean,
+  t: TFunction<"pages">,
+): string | null {
+  const placement = updated.draft_placement;
+  if (!placement) return null;
+  const version = placement.version_no ?? null;
+  const ended = savingToDraft ? placement.ended_reason ?? null : null;
+  const where = placement.outcome === "unchanged"
+    ? ended || moved ? t("editor.nothingMoreToSave") : null
+    : placement.outcome === "joined"
+      ? version != null ? t("editor.savedToLatestDraft", { version }) : t("editor.savedToLatestDraftUnnumbered")
+      : version != null ? t("editor.savedToNewDraft", { version }) : t("editor.draftStarted");
+  if (!where) return null;
+  return ended ? `${t(`editor.draftEndedBy.${ended}`)} ${where}` : where;
 }
 
 function readPagePublicationState(page: PagePayload): {

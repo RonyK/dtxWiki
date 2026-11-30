@@ -167,6 +167,7 @@ def _start_draft(
     actor_kind="human",
     reason="candidate",
     submit=True,
+    separate=False,
     **metadata,
 ):
     """Join or start a shared draft from `source_id`, save it, request review."""
@@ -177,6 +178,14 @@ def _start_draft(
         "actor_provenance": provenance,
     }
     pages = PageService(ContextTransactionFactory(session))
+    if separate:
+        source_id = pages._start_draft_from_commit(
+            session,
+            session.get(ContextPage, page_id),
+            session.get(ContextPageVersion, source_id),
+            actor_kind=actor_kind,
+            actor_id=ACTOR,
+        ).id
     draft = pages.begin_context_edit(
         page_id,
         workspace_id,
@@ -458,6 +467,7 @@ def test_reject_closes_every_open_review_of_the_retired_version_only(session_fac
             baseline.id,
             "# Independent\n\nOther candidate.",
             reason="independent candidate",
+            separate=True,
         )
         assert first.draft_version_id != independent.draft_version_id
         same_version = _seed_review(

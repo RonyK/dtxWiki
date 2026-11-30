@@ -1014,17 +1014,14 @@ def test_an_ai_save_never_lands_on_an_edit_begun_after_the_one_it_saw(
         version_id=created.version_id,
     )
     assert stale.envelope.result_status == "conflict", stale.envelope
-    assert stale.envelope.error_code == "editing_revision_conflict"
+    assert stale.envelope.error_code == "context_draft_closed"
     stored = _stored(page_service, begun.version_id)
     assert stored.body_md == typed.body_md
     assert stored.editing_revision == typed.editing_revision
-    # It names the edit that is open now, and says to re-read it -- not to
-    # resend the same body with the new revision.
-    assert _open_edit_details(stale.envelope) == (
-        str(created.version_id),
-        seen_by_ai,
-    )
-    assert "Read" in stale.envelope.result_summary
+    assert f"version_id={created.version_id}" in stale.envelope.error_message
+    assert "discarded" in stale.envelope.error_message
+    assert "begin_context_edit" in stale.envelope.error_message
+    assert "omit from" in stale.envelope.error_message
 
 
 def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
@@ -1071,9 +1068,7 @@ def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
         "u-2",
         version_id=str(created.version_id),
     )
-    assert none_open.envelope.error_code == "editing_revision_conflict", (
-        none_open.envelope
-    )
+    assert none_open.envelope.error_code == "context_draft_closed", none_open.envelope
 
     begun = dispatch(
         "begin_context_edit",
@@ -1103,10 +1098,8 @@ def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
         version_id=str(created.version_id),
     )
     assert wrong_row.envelope.result_status == "conflict", wrong_row.envelope
-    assert _open_edit_details(wrong_row.envelope) == (
-        str(created.version_id),
-        bound.data.editing_revision,
-    )
+    assert wrong_row.envelope.error_code == "context_draft_closed"
+    assert f"version_id={created.version_id}" in wrong_row.envelope.error_message
     assert _stored(page_service, second.version_id).body_md == second.body_md
 
     right_row = _save(

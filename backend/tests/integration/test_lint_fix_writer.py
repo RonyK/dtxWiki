@@ -442,6 +442,30 @@ def test_lint_fix_writer_keeps_edits_cas_retries_and_rollback_atomic(page_servic
             "auto_approve_link_fixes": False,
         }
         session.get(ContextPage, source.id).page_type = "decision"
+    # A person's unpublished shared draft survives maintenance: the fix
+    # rewrites the whole published body, so it goes into a draft of its own.
+    shared = page_service.begin_context_edit(
+        page_id=source.id,
+        workspace_id=workspace_id,
+        actor_kind="human",
+        actor_id="author",
+        actor_provenance="browser_session",
+        idempotency_key="lint-shared-draft-begin",
+    )
+    shared = page_service.autosave_page(
+        page_id=source.id,
+        workspace_id=workspace_id,
+        title=shared.title,
+        body_md=shared.body_md + "\nUnpublished shared text.\n",
+        actor_kind="human",
+        actor_id="author",
+        actor_provenance="browser_session",
+        base_version_id=shared.version_id,
+        base_content_hash=shared.content_hash,
+        version_id=shared.version_id,
+        expected_editing_revision=shared.editing_revision,
+        idempotency_key="lint-shared-draft-save",
+    )
     with page_service.session_factory.begin() as session:
         reviewed = writer.fix_page(
             session,
@@ -452,6 +476,10 @@ def test_lint_fix_writer_keeps_edits_cas_retries_and_rollback_atomic(page_servic
             base_content_hash=changed.content_hash,
         )
         assert reviewed.state == "review"
+        assert reviewed.version_id != shared.version_id
+        assert "Unpublished shared text." in (
+            session.get(ContextPageVersion, shared.version_id).body_md
+        )
         page = session.get(ContextPage, source.id)
         assert page.current_published_version_id == changed.version_id
         assert page.latest_draft_version_id is None

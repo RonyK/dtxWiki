@@ -59,8 +59,9 @@ NEW_DRAFT_KEY_FIELD = Field(
     max_length=160,
     pattern=IDEMPOTENCY_KEY_PATTERN,
     description=(
-        "One key per editor session. Saves and begin-edit calls that start a "
-        "draft from a finished version with the same key reach one draft."
+        "Starts a separate draft from version_id (History 'Start from this version'). "
+        "Requests with the same key reach that one draft. Without it, a write naming "
+        "a finished version or an ended draft continues the page's latest shared draft."
     ),
 )
 CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD = Field(
@@ -115,6 +116,12 @@ class PageSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DraftPlacement(BaseModel):
+    outcome: Literal["joined", "started", "unchanged"]
+    version_no: int | None = None
+    ended_reason: Literal["published", "merged"] | None = None
+
+
 class PagePayload(PageSummary):
     references: list[ReferenceView] = Field(default_factory=list)
     references_hash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
@@ -144,6 +151,7 @@ class PagePayload(PageSummary):
     parent_version_ids: list[UUID] = Field(default_factory=list)
     page_metadata: dict[str, Any] = Field(default_factory=dict)
     autosave_merged: bool = False
+    draft_placement: DraftPlacement | None = None
     created_at: datetime
     alternative_draft_id: UUID | None = None
     change_set_id: UUID | None = None
@@ -512,11 +520,11 @@ class UpdateContextEditRequest(InputRequest):
     # new one opened in its place, used to start from the same revisions.
     version_id: UUID = Field(
         description=(
-            "The shared draft version_id, from your last create/begin/update/"
-            "patch response (or read_structure_map with that version_id). "
-            "The save applies only to that edit: if it was "
-            "closed or the editing revision has changed, the call is "
-            "a conflict and nothing is saved."
+            "The version_id from your last create/begin/update/patch response "
+            "(or read_structure_map with that version_id). If that draft was "
+            "published or merged since, the save continues the page's latest "
+            "shared draft; if it was discarded or rejected, or the editing "
+            "revision has changed, the call is a conflict and nothing is saved."
         ),
     )
     expected_editing_revision: int = Field(

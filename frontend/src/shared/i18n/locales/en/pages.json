@@ -450,9 +450,23 @@
     "relatedLinkDismiss": "Dismiss",
     "mergeDestinationUnavailable": "Destination unavailable",
     "combineChanges": "Merge changes",
-    "startFromEnded": "Start a new draft with my changes",
     "conflictOverlap": "Someone else saved changes that overlap yours. Choose how to merge them.",
-    "conflictEnded": "This draft was published or discarded. Your changes are not saved yet."
+    "savedToLatestDraft": "Saved to the latest draft v{{version}}.",
+    "savedToLatestDraftUnnumbered": "Saved to the latest draft.",
+    "savedToNewDraft": "Your change started a new draft v{{version}}.",
+    "nothingMoreToSave": "There are no further changes to save.",
+    "draftEndedBy": {
+      "published": "The draft was published.",
+      "merged": "The draft was merged."
+    },
+    "draftClosed": {
+      "discarded": "This draft was discarded. Keep what the editor shows as a new draft?",
+      "rejected": "This draft was rejected in review. Keep what the editor shows as a new draft?",
+      "other": "This draft can no longer be edited. Keep what the editor shows as a new draft?"
+    },
+    "keepUnsavedChanges": "Keep changes",
+    "discardUnsavedChangesAction": "Discard changes",
+    "restartedClosedDraft": "Started a new draft with the earlier draft's content and your unsaved changes."
   },
   "blocks": {
     "groups": {

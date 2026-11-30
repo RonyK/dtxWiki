@@ -450,9 +450,23 @@
     "relatedLinkDismiss": "안내 닫기",
     "mergeDestinationUnavailable": "위치를 불러올 수 없습니다",
     "combineChanges": "변경 내용 병합",
-    "startFromEnded": "내 변경으로 새 초안 시작",
     "conflictOverlap": "다른 사람이 저장한 내용과 겹칩니다. 병합 방법을 고르세요.",
-    "conflictEnded": "이 초안은 게시되었거나 폐기되어 끝났습니다. 내 변경은 아직 저장되지 않았습니다."
+    "savedToLatestDraft": "최신 초안 v{{version}}에 함께 저장했습니다.",
+    "savedToLatestDraftUnnumbered": "최신 초안에 함께 저장했습니다.",
+    "savedToNewDraft": "고친 내용으로 새 초안 v{{version}}을 만들었습니다.",
+    "nothingMoreToSave": "추가로 저장할 변경이 없습니다.",
+    "draftEndedBy": {
+      "published": "초안이 게시되었습니다.",
+      "merged": "초안이 병합되었습니다."
+    },
+    "draftClosed": {
+      "discarded": "이 초안은 폐기되었습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?",
+      "rejected": "이 초안은 리뷰에서 거절되었습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?",
+      "other": "이 초안은 더 이상 편집할 수 없습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?"
+    },
+    "keepUnsavedChanges": "변경 유지",
+    "discardUnsavedChangesAction": "변경 버리기",
+    "restartedClosedDraft": "이전 초안의 내용과 저장하지 않은 변경으로 새 초안을 시작했습니다."
   },
   "blocks": {
     "groups": {

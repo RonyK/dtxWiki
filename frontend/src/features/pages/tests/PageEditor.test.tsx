@@ -446,7 +446,8 @@ describe("PageEditor", () => {
         referenceAttempts += 1;
         finishReference = () => reject(new TypeError("Connection lost after the server committed"));
       });
-      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, references_hash: "c".repeat(64), references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
+      // Another editor saved a line to v2 after this editor's save.
+      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, body_md: "# Hello\n\nPeer line.", version_id: "v2", version_status: "draft", editing_revision: 3, references_hash: "c".repeat(64), references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
       return baseFetch(input, init);
     });
     renderWithRouter("/pages/hello/edit", <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
@@ -488,7 +489,11 @@ describe("PageEditor", () => {
     const saved = JSON.parse(String(autosaveCalls(fetchMock)[1][1]?.body));
     expect(saved.expected_editing_revision).toBe(3);
     expect(saved.version_id).toBe("v2");
-    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(true);
+    // Still based on what this editor saved, so the server keeps the peer's line.
+    expect(saved.base_snapshot.body_md).not.toContain("Peer line.");
+    // The reference save named the opened version; the server placed it in a draft.
+    expect(JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body)).version_id).toBe(page.version_id);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
     expect(parsePageDocument(saved.body_md).body).toBe(newerBody);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/publish"))).toBe(false);
   });
@@ -523,7 +528,8 @@ describe("PageEditor", () => {
     expect(save).toBeGreaterThanOrEqual(0);
     expect(remove).toBeGreaterThan(save);
     expect(JSON.parse(String(calls[save][1]?.body)).version_id).toBe(page.version_id);
-    expect(calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(true);
+    // The save itself placed the text in a draft: no separate begin-edit.
+    expect(calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
     expect(JSON.parse(String(calls[remove][1]?.body))).toMatchObject({ version_id: "v2", add: [], remove: [{ reference_id: publishedReferenceId }] });
     const request = publicationActions().getByRole("button", { name: "Request review" });
     await waitFor(() => expect(request).toBeEnabled());
@@ -2700,61 +2706,57 @@ describe("PageEditor", () => {
     );
   });
 
-  it("can save a fresh draft after Reload latest abandons a lost save", async () => {
-    const published = { ...page, version_status: "published_snapshot", current_published_version_id: page.version_id };
-    const closedDraft = { ...page, version_id: "closed-draft", version_status: "closed", closed_reason: "discarded" };
-    const fetchMock = mockPublicationFlow({ initialPage: published });
-    const otherResponses = fetchMock.getMockImplementation()!;
-    let lostStartKey: string | null = null;
-    fetchMock.mockImplementation(async (input, init) => {
-      const url = new URL(String(input));
-      if (url.searchParams.get("version_id") === closedDraft.version_id) {
-        return jsonResponse({ data: closedDraft });
+  it("keeps everything the editor shows as a new draft after its draft was discarded", async () => {
+    const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1",
+      body_md: "# Hello\n\nDraft text." };
+    const published = { ...page, version_status: "published_snapshot", current_published_version_id: "v1" };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        return jsonResponse({ data: contextTreeNodes() });
       }
-      if (init?.method === "POST" && url.pathname.endsWith("/autosave")) {
-        const { new_draft_key: key, title, body_md } = JSON.parse(String(init.body));
-        if (lostStartKey === null) {
-          // The first request started a draft, but its result never reached the editor.
-          lostStartKey = key;
-          throw new TypeError("Connection lost");
-        }
-        if (key === lostStartKey) {
-          return jsonResponse({
-            error_code: "editing_revision_conflict",
-            message: "The draft has ended.",
-            request_id: "ended-after-lost-save",
-            server_version_id: closedDraft.version_id,
-            warnings: [],
-          }, 409);
-        }
-        return jsonResponse({ data: {
-          ...published, title, body_md, version_id: "new-draft", version_status: "draft",
-        } });
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
+        return jsonResponse({ data: [] });
       }
-      return otherResponses(input, init);
+      if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
+        return jsonResponse({ data: [page], next_cursor: null });
+      }
+      if (init?.method === "POST" && url.endsWith("/autosave")) {
+        const payload = JSON.parse(String(init.body));
+        if (!payload.new_draft_key) {
+          return jsonResponse({ error_code: "context_draft_closed", message: "This draft was discarded.",
+            request_id: "r-closed", warnings: [], server_version_id: "v2", closed_reason: "discarded" }, 409);
+        }
+        return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v9", parent_version_id: "v2",
+          editing_revision: 1, draft_placement: { outcome: "started", version_no: 9 } } });
+      }
+      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: draft });
+      return jsonResponse({ data: published });
     });
-    renderWithRouter("/pages/hello/edit", <></>);
+    renderWithRouter("/pages/hello/edit?version_id=v2", <></>);
 
-    await setEditorTitle(await findTitleEditor(), "Unconfirmed edit");
+    await setEditorTitle(await findTitleEditor(), "Kept change");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    await typist().click(await screen.findByRole("button", { name: /Couldn't save or publish.*Retry/ }));
-    await screen.findByRole("button", { name: "Start a new draft with my changes" });
+    expect(await screen.findByText("This draft was discarded. Keep what the editor shows as a new draft?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Discard changes" })).toBeEnabled();
+    await typist().click(screen.getByRole("button", { name: "Keep changes" }));
 
-    const reload = screen.getByRole("button", { name: "Reload latest" });
-    expect(reload).toHaveAccessibleDescription(
-      "Reloading replaces your unsaved changes with the latest saved content.",
-    );
-    await typist().click(reload);
-    await expectEditorTitle(published.title);
-    await setEditorTitle(getTitleEditor(), "Edit after reloading");
+    expect(await screen.findByText(
+      "Started a new draft with the earlier draft's content and your unsaved changes.",
+    )).toBeInTheDocument();
+    const [refused, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(refused).toMatchObject({ version_id: "v2", title: "Kept change" });
+    expect(refused.new_draft_key).toBeUndefined();
+    // A separate draft starts from the discarded one with the editor's whole
+    // text, based on what the editor last saved to it.
+    expect(kept).toMatchObject({ version_id: "v2", title: "Kept change", base_snapshot: { body_md: draft.body_md } });
+    expect(kept.new_draft_key).toEqual(expect.any(String));
+    await expectEditorTitle("Kept change");
+    await setEditorTitle(getTitleEditor(), "After keeping");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-
-    await screen.findByText("Your change started a new draft.");
-    expect(autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
-      expect.objectContaining({ new_draft_key: expect.any(String), title: "Unconfirmed edit" }),
-      expect.objectContaining({ new_draft_key: lostStartKey, title: "Unconfirmed edit" }),
-      expect.objectContaining({ new_draft_key: expect.any(String), title: "Edit after reloading" }),
-    ]);
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(3));
+    expect(JSON.parse(String(autosaveCalls(fetchMock)[2][1]?.body))).toMatchObject({ version_id: "v9" });
   });
 
   it("treats a stale publish target as a publish-eligibility failure, not a base conflict", async () => {
@@ -3751,8 +3753,8 @@ describe("PageEditor", () => {
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         return pendingAutosave;
       }
-      // Opened from the published version: the save and the backstop may each
-      // start a draft, so they carry the editor session's one draft key.
+      // Opened from the published version: the save and the backstop name it,
+      // and the server continues the page's latest draft for both.
       return jsonResponse({ data: { ...page, version_status: "published_snapshot", current_published_version_id: page.version_id } });
     });
     const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true);
@@ -3777,8 +3779,9 @@ describe("PageEditor", () => {
     expect(sendBeacon).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
     const backstop = JSON.parse(await readBlobText(sendBeacon.mock.calls[0][1] as Blob));
-    expect(saved).toMatchObject({ version_id: page.version_id, new_draft_key: expect.any(String) });
-    expect(backstop).toMatchObject({ version_id: page.version_id, new_draft_key: saved.new_draft_key });
+    expect(saved).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
+    expect(backstop).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
+    expect([saved.new_draft_key, backstop.new_draft_key]).toEqual([undefined, undefined]);
 
     await act(async () => {
       resolveAutosave(jsonResponse({
@@ -3794,12 +3797,8 @@ describe("PageEditor", () => {
     });
   });
 
-  it("recovers from the draft a lost first save started, as the server names it", async () => {
-    // The first save started draft v2 but its answer never arrived, and v2 was
-    // merged into another version before the next save. The server refuses
-    // that save naming v2; recovery starts from v2 with a new draft key
-    // instead of reaching v2 again through the opened version.
-    const published = { ...page, version_status: "published_snapshot", current_published_version_id: "v1" };
+  it("continues on the page's latest after its draft was published and says where", async () => {
+    const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1" };
     let autosaves = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -3816,35 +3815,24 @@ describe("PageEditor", () => {
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         autosaves += 1;
         const payload = JSON.parse(String(init.body));
-        if (autosaves === 1) throw new TypeError("The answer was lost after the server saved");
-        if (autosaves === 2) {
-          return jsonResponse({ error_code: "editing_revision_conflict", message: "conflict", request_id: "r2",
-            warnings: [], server_version_id: "v2", server_content_hash: "b".repeat(64) }, 409);
-        }
-        return jsonResponse({ data: { ...page, title: payload.title, version_id: "v3", version_status: "draft", editing_revision: 2 } });
+        // v2 was published meanwhile: the server saved onto the page's latest.
+        return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v3", editing_revision: autosaves,
+          current_published_version_id: "v2",
+          draft_placement: autosaves === 1 ? { outcome: "started", version_no: 3, ended_reason: "published" } : null } });
       }
-      if (url.endsWith("?version_id=v2")) {
-        return jsonResponse({ data: { ...published, version_id: "v2", version_status: "closed", closed_reason: "merged" } });
-      }
-      return jsonResponse({ data: published });
+      return jsonResponse({ data: draft });
     });
-    renderWithRouter(
-      "/pages/hello/edit",
-      <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />,
-    );
-    await setEditorTitle(await findTitleEditor(), "First change");
+    renderWithRouter("/pages/hello/edit?version_id=v2", <></>);
+    await setEditorTitle(await findTitleEditor(), "After publication");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    expect(await screen.findByText("Could not save changes. Try again.")).toBeInTheDocument();
-    await setEditorTitle(getTitleEditor(), "Second change");
+    expect(await screen.findByText("The draft was published. Your change started a new draft v3.")).toBeInTheDocument();
+    await setEditorTitle(getTitleEditor(), "Next change");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    expect(await screen.findByText("This draft was published or discarded. Your changes are not saved yet.")).toBeInTheDocument();
-    const [lost, refused] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
-    expect(refused).toMatchObject({ title: "Second change", version_id: "v1", new_draft_key: lost.new_draft_key });
-    await typist().click(screen.getByRole("button", { name: "Start a new draft with my changes" }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(true));
-    const begin = JSON.parse(String(fetchMock.mock.calls.find(([input]) => String(input).endsWith("/begin-edit"))?.[1]?.body));
-    expect(begin).toMatchObject({ from: "v2", new_draft_key: expect.any(String) });
-    expect(begin.new_draft_key).not.toBe(lost.new_draft_key);
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
+    const [first, next] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(first).toMatchObject({ version_id: "v2", title: "After publication" });
+    expect(first.new_draft_key).toBeUndefined();
+    expect(next).toMatchObject({ version_id: "v3", expected_editing_revision: 1, title: "Next change" });
   });
 
   it("does not send an unload autosave after a save error", async () => {

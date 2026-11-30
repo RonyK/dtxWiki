@@ -199,6 +199,17 @@ def _publish_created_version(client, page_service, created, **payload_overrides)
     )
 
 
+def _publish_copy(client, page_service, page):
+    opened = client.post(
+        f"{pages_url(page_service)}/{page['id']}/begin-edit",
+        json={"idempotency_key": str(uuid4())},
+    )
+    assert opened.status_code == 200, opened.text
+    published = _publish_created_version(client, page_service, opened.json()["data"])
+    assert published.status_code == 200, published.text
+    return published.json()["data"]
+
+
 def test_browser_reference_draft_stays_shared_through_save_review_and_publish(
     page_service,
 ):
@@ -841,13 +852,12 @@ def test_autosave_resumes_the_same_row_instead_of_duplicating(page_service):
     assert page_versions[0].body_md == "# Second autosave\n"
 
 
-def test_begin_context_edit_gives_each_author_an_independent_readable_row(
+def test_begin_context_edit_gives_each_author_the_same_readable_row(
     page_service,
 ):
-    """Beginning twice from a commit creates two independently shared drafts."""
+    """Beginning twice from the published version opens one shared draft."""
 
     owner_client = make_client(page_service)
-    # Independent authors each own a session based on the published page.
     created = create_published_page(
         owner_client,
         page_service,
@@ -874,7 +884,8 @@ def test_begin_context_edit_gives_each_author_an_independent_readable_row(
         json={"idempotency_key": "t-18"},
     ).json()["data"]
 
-    assert other_editing["version_id"] != owner_version_id
+    assert other_editing["version_id"] == owner_version_id
+    assert other_editing["draft_placement"]["outcome"] == "joined"
 
     with page_service.session_factory() as session:
         editing_rows = session.scalars(
@@ -883,7 +894,7 @@ def test_begin_context_edit_gives_each_author_an_independent_readable_row(
                 ContextPageVersion.version_status == "draft",
             )
         ).all()
-    assert len(editing_rows) == 2
+    assert len(editing_rows) == 1
 
     # Other editors can read the owner's editing row by its exact id.
     forbidden = other_client.get(
@@ -893,8 +904,7 @@ def test_begin_context_edit_gives_each_author_an_independent_readable_row(
     assert forbidden.status_code == 200
     assert forbidden.json()["data"]["draft"]["is_editing"] is True
 
-    # A shared row can be reviewed by either editor, independently from the
-    # second draft opened from the same immutable published snapshot.
+    # Either editor can request review of the shared draft.
     submitted = other_client.post(
         f"{pages_url(page_service)}/{page_id}/submit-for-review",
         json={
@@ -906,10 +916,8 @@ def test_begin_context_edit_gives_each_author_an_independent_readable_row(
     assert submitted.status_code == 200, submitted.text
     with page_service.session_factory() as session:
         reviewed = session.get(ContextPageVersion, UUID(owner_version_id))
-        other_draft = session.get(ContextPageVersion, UUID(other_editing["version_id"]))
         assert reviewed.version_status == "draft"
         assert reviewed.body_md == "# Shared Editing Target\n\nPublished body."
-        assert other_draft.version_status == "draft"
 
 
 def test_editing_full_flow_begin_save_submit_publish(page_service):
@@ -1303,18 +1311,19 @@ def test_page_first_creation_is_readable_by_other_editors(
 def test_second_editing_session_does_not_contaminate_an_already_submitted_draft(
     page_service,
 ):
-    """Two drafts started from the same published version keep their own
+    """An explicit fork and a submitted shared draft keep their own
     metadata: a later draft E renaming the page must not change what the
     already-submitted draft D reads, and the name index records E's title
     against E only."""
 
     client = make_client(page_service)
-    published = create_published_page(
+    older = create_published_page(
         client,
         page_service,
         title="Legit Public Title",
         body_md="# Legit Public Title\n\nPublished.",
     )
+    published = _publish_copy(client, page_service, older)
     page_id = published["id"]
     begun_d = client.post(
         f"{pages_url(page_service)}/{page_id}/begin-edit",
@@ -1334,7 +1343,7 @@ def test_second_editing_session_does_not_contaminate_an_already_submitted_draft(
 
     begun_e = client.post(
         f"{pages_url(page_service)}/{page_id}/begin-edit",
-        json={"idempotency_key": "t-39"},
+        json={"idempotency_key": "t-39", "from": older["version_id"]},
     ).json()["data"]
     e_version_id = begun_e["version_id"]
     assert e_version_id != d_version_id
@@ -3624,13 +3633,18 @@ def test_publish_binds_the_shown_review_and_diffs_the_publish_result(page_servic
     base = "# Steps\n\nalpha\n\nbeta\n"
     page = create_published_page(client, page_service, title="Steps", body_md=base)
     page_url = f"{pages_url(page_service)}/{page['id']}"
+    head = _publish_copy(client, page_service, page)
     drafts = []
     for key, body in (
         ("a", base.replace("alpha", "alpha A")),
         ("b", base.replace("beta", "beta B")),
     ):
         begun = client.post(
-            f"{page_url}/begin-edit", json={"idempotency_key": f"begin-{key}"}
+            f"{page_url}/begin-edit",
+            json={
+                "idempotency_key": f"begin-{key}",
+                "from": [head["version_id"], page["version_id"]],
+            },
         ).json()["data"]
         saved = _browser_save(client, page_url, begun, f"save-{key}", body)
         assert saved.status_code == 200, saved.text

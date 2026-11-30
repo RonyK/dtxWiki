@@ -179,8 +179,8 @@ def _stale_base_message(exc: PageConflictError) -> str:
     return message
 
 
-_REREAD_OPEN_EDIT = (
-    "Re-read the same draft with read_structure_map or read_context_outline "
+_REREAD_SERVER_VERSION = (
+    "Re-read the named version with read_structure_map or read_context_outline "
     "using its version_id, rebuild your change on the text you read, then send "
     "it with the version_id and editing_revision from that read. Do not "
     "resend the same body with only these values changed: whatever moved the "
@@ -189,7 +189,7 @@ _REREAD_OPEN_EDIT = (
 
 
 def _stale_base_details(exc: PageConflictError) -> list[MCPErrorDetail]:
-    """Name the readable shared draft and revision for a stale write."""
+    """Name the server version and revision for a stale write."""
 
     if exc.no_open_edit:
         return [
@@ -209,24 +209,29 @@ def _stale_base_details(exc: PageConflictError) -> list[MCPErrorDetail]:
         MCPErrorDetail(
             field="version_id",
             code=exc.error_code,
-            message=(
-                f"The shared draft on this page is version_id={exc.server_version_id}."
-            ),
-            fix=_REREAD_OPEN_EDIT,
+            message=(f"The server version is version_id={exc.server_version_id}."),
+            fix=_REREAD_SERVER_VERSION,
         ),
         MCPErrorDetail(
             field="expected_editing_revision",
             code=exc.error_code,
             message=(
-                "The shared draft is at "
+                "The server version is at "
                 f"editing_revision={exc.server_editing_revision}."
             ),
-            fix=_REREAD_OPEN_EDIT,
+            fix=_REREAD_SERVER_VERSION,
         ),
     ]
 
 
 def _stale_base_envelope(actor, exc: PageConflictError):
+    if exc.error_code == "context_draft_closed":
+        reason = f" ({exc.closed_reason})" if exc.closed_reason else ""
+        return error_envelope(
+            actor,
+            exc.error_code,
+            message=f"Draft version_id={exc.server_version_id} is closed{reason}.",
+        )
     return error_envelope(
         actor,
         exc.error_code,

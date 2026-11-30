@@ -160,6 +160,17 @@
             "title": "Content Hash",
             "type": "string"
           },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DraftPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "edit_receipt": {
             "anyOf": [
               {
@@ -260,6 +271,52 @@
           "slug"
         ],
         "title": "ContextEditResult",
+        "type": "object"
+      },
+      "DraftPlacement": {
+        "properties": {
+          "ended_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "published",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ended Reason"
+          },
+          "outcome": {
+            "enum": [
+              "joined",
+              "started",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DraftPlacement",
         "type": "object"
       },
       "DraftReviewReason": {
