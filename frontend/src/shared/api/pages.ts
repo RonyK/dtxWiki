@@ -162,10 +162,12 @@ export async function readPage(
   workspaceId: string,
   id: string,
   versionId?: string,
+  { forEdit = false }: { forEdit?: boolean } = {},
 ) {
-  const query = versionId
-    ? `?${new URLSearchParams({ version_id: versionId }).toString()}`
-    : "";
+  const params = new URLSearchParams(
+    versionId ? { version_id: versionId } : forEdit ? { for_edit: "true" } : {},
+  ).toString();
+  const query = params ? `?${params}` : "";
   const response = await apiRequest<PageReadResponse>(
     pagesPath(workspaceId, `/${id}${query}`),
   );
@@ -181,22 +183,59 @@ export class PageEditingUnavailableError extends Error {
   }
 }
 
-// Published versions are read-only entry points until the first save starts a
-// draft. Explicit shared drafts and never-published pages join the existing
-// draft; an ended draft named from history starts a new one when opened.
-export async function readEditablePage(workspaceId: string, id: string, versionId?: string) {
-  const selected = await readPage(workspaceId, id, versionId);
-  const joinsDraft = selected.version_status === "draft" && (versionId || !selected.current_published_version_id);
-  const endedDraft = Boolean(versionId) &&
-    (selected.version_status === "closed" || selected.version_status === "discarded");
-  return joinsDraft || endedDraft ? beginPageEdit(workspaceId, selected.id, selected.version_id) : selected;
+type PageDetail = Awaited<ReturnType<typeof readPage>>;
+
+/**
+ * What the editor opens, the ended draft an editing link named instead, and
+ * the open draft Edit continued (its number when the draft list shows it).
+ */
+export type EditableEntry = {
+  page: PageDetail;
+  ended: PageDetail | null;
+  joined: { versionNo: number | null } | null;
+};
+
+// Opening the editor writes nothing: the first saved change starts a draft.
+// A named open draft is edited as it is, and a version chosen to start from
+// (History) is the starting point. Every other entry -- none named, a finished
+// version, or an ended draft -- reads what Edit opens in one server read: the
+// most recently saved open draft that already contains the published version,
+// or else the published version. Drafts started from older versions are
+// opened only by name.
+export async function readEditablePage(
+  workspaceId: string,
+  id: string,
+  { versionId, startFrom }: { versionId?: string; startFrom?: string } = {},
+): Promise<EditableEntry> {
+  if (startFrom) return { page: await readPage(workspaceId, id, startFrom), ended: null, joined: null };
+  const named = versionId ? await readPage(workspaceId, id, versionId) : null;
+  if (named?.version_status === "draft") return { page: named, ended: null, joined: null };
+  const ended = named?.version_status === "closed" || named?.version_status === "discarded" ? named : null;
+  const page = await readPage(workspaceId, id, undefined, { forEdit: true });
+  const joined = page.version_status === "draft"
+    ? { versionNo: page.open_drafts?.items?.find((draft) => draft.version_id === page.version_id)?.version_no ?? null }
+    : null;
+  return { page, ended, joined };
 }
 
-/** Joins a named draft, or starts a new draft from a finished commit (or the published version). */
-export async function beginPageEdit(workspaceId: string, pageId: string, fromVersionId?: string) {
+/**
+ * Joins a named draft, or starts a new draft from a finished commit (or the
+ * published version). An editor session sends its `newDraftKey`, so this and
+ * its saves reach one draft.
+ */
+export async function beginPageEdit(
+  workspaceId: string,
+  pageId: string,
+  fromVersionId?: string,
+  newDraftKey?: string,
+) {
   const response = await apiRequest<PageResponse>(pagesPath(workspaceId, `/${pageId}/begin-edit`), {
     method: "POST",
-    body: JSON.stringify({ idempotency_key: newIdempotencyKey(), ...(fromVersionId ? { from: fromVersionId } : {}) }),
+    body: JSON.stringify({
+      idempotency_key: newIdempotencyKey(),
+      ...(fromVersionId ? { from: fromVersionId } : {}),
+      ...(newDraftKey ? { new_draft_key: newDraftKey } : {}),
+    }),
   });
   return response.data;
 }

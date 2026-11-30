@@ -834,12 +834,12 @@ def test_private_edit_link_rows_follow_create_begin_and_discard(page_service):
         actor_provenance="browser_session",
         idempotency_key="private-edit-b",
     )
+    assert second_edit.version_id == first_edit.version_id
 
     links = _links_for_source(page_service, published.id)
     assert {link.source_version_id for link in links} == {
         published.version_id,
         first_edit.version_id,
-        second_edit.version_id,
     }
     with page_service.session_factory() as session:
         edges = _wikilink_rows(session, workspace_id, published.id)
@@ -868,7 +868,6 @@ def test_private_edit_link_rows_follow_create_begin_and_discard(page_service):
     assert {link.source_version_id for link in links_after_autosave} == {
         published.version_id,
         first_edit.version_id,
-        second_edit.version_id,
     }
     assert (
         next(
@@ -893,8 +892,7 @@ def test_private_edit_link_rows_follow_create_begin_and_discard(page_service):
 
     remaining_links = _links_for_source(page_service, published.id)
     assert {link.source_version_id for link in remaining_links} == {
-        published.version_id,
-        second_edit.version_id,
+        published.version_id
     }
     assert (
         _workspace_edge_version(page_service, workspace_id) == edge_version_before_edits

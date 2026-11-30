@@ -29,11 +29,13 @@ def _session_factory():
 
 
 def _open_review(page_service, workspace_id, page_id, body, reason):
-    # An AI client opens its own draft from the published version, saves it
-    # and requests review: one independent draft and request per call.
-    draft = page_service.begin_context_edit(
-        page_id, workspace_id, "ai_agent", ACTOR, "mcp_client", str(uuid4())
-    )
+    # Seed a separate draft for each review in the queue.
+    with page_service.session_factory.begin() as session:
+        page = session.get(ContextPage, page_id)
+        source = session.get(ContextPageVersion, page.current_published_version_id)
+        draft = page_service._start_draft_from_commit(
+            session, page, source, actor_kind="ai_agent", actor_id=ACTOR
+        )
     saved = page_service.autosave_page(
         page_id=page_id,
         workspace_id=workspace_id,
@@ -46,7 +48,7 @@ def _open_review(page_service, workspace_id, page_id, body, reason):
         actor_provenance="mcp_client",
         idempotency_key=str(uuid4()),
         expected_editing_revision=draft.editing_revision,
-        version_id=draft.version_id,
+        version_id=draft.id,
     )
     return page_service.submit_context_edit_for_review(
         page_id=page_id,

@@ -254,11 +254,13 @@
     "close": "편집기 닫기",
     "syncLoading": "로딩 중…",
     "discardChanges": "편집기를 나갈까요? 변경 사항은 초안으로 저장되었지만 아직 독자에게 보이지 않습니다.",
+    "discardUnsavedChanges": "편집기를 나갈까요? 저장이 끝나지 않은 변경이 있습니다. 지금 나가면 이 변경은 저장되지 않을 수 있습니다.",
     "discardPendingUploads": "편집기를 나갈까요? 해결되지 않은 업로드와 저장되지 않은 편집 내용은 복구할 수 없으며 사라집니다.",
     "loadingPage": "페이지 불러오는 중",
     "location": "페이지 위치",
     "conflictBannerMessage": "다른 사용자가 이 페이지를 업데이트했습니다. 새 버전이 있습니다.",
     "conflictBannerReloadLatest": "최신 버전 다시 불러오기",
+    "reloadDiscardsUnsavedChanges": "다시 불러오면 저장되지 않은 변경이 사라지고 마지막으로 저장된 내용이 표시됩니다.",
     "syncPillConflict": "오래됨 · 해결",
     "syncPillError": "저장 또는 게시 실패 · 다시 시도",
     "syncSavingDraft": "저장 중…",
@@ -275,6 +277,20 @@
     "syncPillNeverPublished": "아직 게시되지 않음",
     "syncPillDraftNeverPublished": "초안 저장됨 · 아직 게시 안 함",
     "syncPillDraftSaved": "미게시 초안 저장됨",
+    "draftStarted": "고친 내용으로 새 초안을 만들었습니다.",
+    "endedDraftOpened": "열려던 초안은 {{reason}}. 지금 편집: {{opened}}.",
+    "openedDraft": "최신 초안 v{{version}}",
+    "openedLatestDraft": "최신 초안",
+    "openedPublished": "게시본",
+    "joinedDraft": "최신 초안 v{{version}}을 이어서 편집합니다.",
+    "joinedLatestDraft": "최신 초안을 이어서 편집합니다.",
+    "syncPillStartsFromPublished": "게시본 v{{version}} · 고치면 새 초안이 생깁니다",
+    "syncPillStartsFromVersion": "이전 버전에서 시작 · 고치면 새 초안이 생깁니다",
+    "endedDraftReason": {
+      "merged": "병합되어 끝났습니다",
+      "rejected": "리뷰에서 거절되어 끝났습니다",
+      "discarded": "폐기되어 끝났습니다"
+    },
     "neverPublishedIndicator": "아직 게시되지 않았습니다. 게시하기 전까지 이 초안은 편집자에게만 보입니다.",
     "unpublishedChangesIndicator": "게시되지 않은 변경 사항이 초안으로 저장되었으며 아직 독자에게 보이지 않습니다.",
     "publishedReviewCompleted": "게시하고 리뷰 요청을 완료했습니다.",
@@ -434,9 +450,23 @@
     "relatedLinkDismiss": "안내 닫기",
     "mergeDestinationUnavailable": "위치를 불러올 수 없습니다",
     "combineChanges": "변경 내용 병합",
-    "startFromEnded": "내 변경으로 새 초안 시작",
     "conflictOverlap": "다른 사람이 저장한 내용과 겹칩니다. 병합 방법을 고르세요.",
-    "conflictEnded": "이 초안은 게시되었거나 폐기되어 끝났습니다. 내 변경은 아직 저장되지 않았습니다."
+    "savedToLatestDraft": "최신 초안 v{{version}}에 함께 저장했습니다.",
+    "savedToLatestDraftUnnumbered": "최신 초안에 함께 저장했습니다.",
+    "savedToNewDraft": "고친 내용으로 새 초안 v{{version}}을 만들었습니다.",
+    "nothingMoreToSave": "추가로 저장할 변경이 없습니다.",
+    "draftEndedBy": {
+      "published": "초안이 게시되었습니다.",
+      "merged": "초안이 병합되었습니다."
+    },
+    "draftClosed": {
+      "discarded": "이 초안은 폐기되었습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?",
+      "rejected": "이 초안은 리뷰에서 거절되었습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?",
+      "other": "이 초안은 더 이상 편집할 수 없습니다. 지금 편집기의 내용을 새 초안으로 유지할까요?"
+    },
+    "keepUnsavedChanges": "변경 유지",
+    "discardUnsavedChangesAction": "변경 버리기",
+    "restartedClosedDraft": "이전 초안의 내용과 저장하지 않은 변경으로 새 초안을 시작했습니다."
   },
   "blocks": {
     "groups": {

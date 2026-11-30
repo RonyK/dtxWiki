@@ -256,12 +256,17 @@ REST_SCHEMA_VERSION = "llmwiki.rest.v1"
 #        read drafts, prior_version_id can name a version's v0.2 first parent
 #        that the 0.3.1 Git conversion replaced, unless that would make the
 #        page's History cyclic. Refresh cached tools and schemas.
+#   32  Default Context editing joins the latest shared draft. Whole-body saves
+#       naming a published or merged version continue the latest edit, and
+#       refuse discarded or rejected drafts with context_draft_closed; a
+#       patch naming an ended draft returns no_open_edit. Edit results
+#       describe draft placement. Refresh cached tools and schemas.
 # The revision the latest release shipped and its tool contract digest.
 # `make set-version` records the revision and digest here. Release verification
 # checks both against the catalog inside each artifact and the prior release.
 MCP_RELEASED_TOOL_CONTRACT_REVISION = 31
 MCP_RELEASED_TOOL_CONTRACT_DIGEST = "10ac5fe69e16"
-MCP_TOOL_CONTRACT_REVISION = 31
+MCP_TOOL_CONTRACT_REVISION = 32
 # Marks a field whose null means "unknown" on the MCP wire. Fields at their
 # declared default are left off the wire (backend/mcp/protocol/wire_defaults.py);
 # a field carrying this marker is always sent, so an absent value can never be
@@ -278,6 +283,7 @@ ERROR_CODES = (
     "stale_context_draft",
     # Merging two Context versions needs an explicit keep_both or latest choice.
     "context_merge_conflict",
+    "context_draft_closed",
     # patch_draft push semantics (design doc section 5): `base` names
     # neither a version id nor a content_hash of this page.
     "base_not_found",
@@ -730,6 +736,7 @@ class RESTBlockingWorkspace(BaseModel):
 class RESTConflictErrorBody(RESTErrorBody):
     server_version_id: UUID | None = None
     server_content_hash: str | None = None
+    closed_reason: Literal["discarded", "rejected"] | None = None
     limit_bytes: int | None = None
     settings_link: str | None = None
     candidates: list[PageNameDisambiguationCandidate] | None = None

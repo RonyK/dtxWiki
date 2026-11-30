@@ -44,7 +44,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
 
     initial, reference = create("merge-tools"), create("merge-reference")
 
-    def changed(text):
+    def changed(text, from_versions):
         draft = page_service.begin_context_edit(
             initial.id,
             workspace_id,
@@ -52,7 +52,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             str(actor.user_id),
             "browser_session",
             str(uuid4()),
-            from_version_id=initial.version_id,
+            from_version_id=from_versions,
         )
         return page_service.autosave_page(
             page_id=initial.id,
@@ -69,7 +69,30 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             idempotency_key=str(uuid4()),
         )
 
-    draft = changed(initial.body_md.replace("Last paragraph.", "Draft contribution."))
+    def publish(draft, key):
+        seen = page_service.preview_context_merge(
+            initial.id, draft.version_id, workspace_id
+        )
+        return page_service.publish_draft(
+            page_id=initial.id,
+            version_id=draft.version_id,
+            workspace_id=workspace_id,
+            reason="Prepare the newer head",
+            publish_despite_findings=False,
+            actor_kind="human",
+            actor_id=str(actor.user_id),
+            actor_provenance="browser_session",
+            expected_editing_revision=seen["editing_revision"],
+            expected_published_version_id=seen["published_version_id"],
+            result_hash=seen["result"]["result_hash"],
+            idempotency_key=key,
+        ).page
+
+    seed = publish(changed(initial.body_md, initial.version_id), "merge-seed")
+    sources = [seed.version_id, initial.version_id]
+    draft = changed(
+        initial.body_md.replace("Last paragraph.", "Draft contribution."), sources
+    )
     cited = dispatch(
         "cite",
         {
@@ -85,23 +108,9 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     )
     assert cited.envelope.result_status == "succeeded", cited.envelope
     head = changed(
-        initial.body_md.replace("First paragraph.", "Published contribution.")
+        initial.body_md.replace("First paragraph.", "Published contribution."), sources
     )
-    seen = page_service.preview_context_merge(initial.id, head.version_id, workspace_id)
-    page_service.publish_draft(
-        page_id=initial.id,
-        version_id=head.version_id,
-        workspace_id=workspace_id,
-        reason="Prepare the newer head",
-        publish_despite_findings=False,
-        actor_kind="human",
-        actor_id=str(actor.user_id),
-        actor_provenance="browser_session",
-        expected_editing_revision=seen["editing_revision"],
-        expected_published_version_id=seen["published_version_id"],
-        result_hash=seen["result"]["result_hash"],
-        idempotency_key="merge-head",
-    )
+    publish(head, "merge-head")
     token = "new"
     common = {
         "workspace_id": str(workspace_id),
@@ -225,7 +234,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         assert stored.version_status == "published_snapshot"
         assert "Prepared final result." in stored.body_md
         assert stored.page_metadata["tags"] == ["merge-result"]
-        assert stored.parent_version_id == initial.version_id
+        assert stored.parent_version_id == seed.version_id
         from backend.services.document_references import read_document_references
 
         references = read_document_references(session, version=stored)
@@ -236,7 +245,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
                 .select_from(ContextPageVersion)
                 .where(ContextPageVersion.page_id == initial.id)
             )
-            == 3
+            == 4
         )
         previews = session.scalars(
             select(MCPToolCall).where(MCPToolCall.tool_name == "preview_context_merge")

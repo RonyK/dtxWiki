@@ -335,6 +335,16 @@ def get_context_page(
     page_id: UUID,
     actor: RestActorDep,
     version_id: UUID | None = None,
+    for_edit: Annotated[
+        bool,
+        Query(
+            description=(
+                "Without version_id, read the version Edit opens: the most "
+                "recently saved open draft that contains the published "
+                "version, else the published version."
+            )
+        ),
+    ] = False,
 ):
     services = get_container_from_app(request).get_services()
     try:
@@ -347,6 +357,7 @@ def get_context_page(
                 page_id=page_id,
                 version_id=version_id,
                 actor=actor,
+                for_edit=for_edit,
             )
             enrichment = services.domain_read.context_page_read_enrichment(
                 session,
@@ -672,6 +683,7 @@ def begin_context_edit(
             base_version_id=request_body.base_version_id,
             base_content_hash=request_body.base_content_hash,
             retry_only=request_body.retry_only,
+            new_draft_key=request_body.new_draft_key,
         )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -914,6 +926,7 @@ def autosave_page(
             on_stale=request_body.on_stale,
             destination_node_id=request_body.destination_node_id,
             retry_only=request_body.retry_only,
+            new_draft_key=request_body.new_draft_key,
         )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -1118,6 +1131,8 @@ def service_error_response(exc: PageServiceError) -> JSONResponse:
             "server_version_id": exc.server_version_id,
             "server_content_hash": exc.server_content_hash,
         }
+        if exc.error_code == "context_draft_closed":
+            extra["closed_reason"] = exc.closed_reason
         if exc.merge_preview is not None:
             body_model = ContextMergeConflictBody
             extra.update(

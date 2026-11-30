@@ -9,6 +9,7 @@
     "stale_base_version",
     "stale_context_draft",
     "context_merge_conflict",
+    "context_draft_closed",
     "base_not_found",
     "base_required",
     "base_ambiguous",

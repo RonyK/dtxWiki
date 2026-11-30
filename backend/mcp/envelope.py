@@ -36,8 +36,8 @@ ERROR_CODE_GUIDANCE = {
         "begin_context_edit with a new idempotency_key."
     ),
     "editing_revision_conflict": (
-        "Your edit changed or was replaced. Read the required range of your "
-        "open edit, rebuild the change and send a new key with its version_id "
+        "Read the affected range of the named version, rebuild the change "
+        "and send a new key with its version_id "
         "and editing_revision. Do not overwrite unseen changes."
     ),
     "content_hash_mismatch": (
@@ -74,6 +74,11 @@ ERROR_CODE_GUIDANCE = {
         "The changes conflict, so nothing was saved. Choose on_conflict "
         "keep_both or latest (preview_context_merge with the same "
         "commit_version_id shows both) and send a new request with that choice."
+    ),
+    "context_draft_closed": (
+        "Call begin_context_edit again with a new idempotency_key: omit from to "
+        "continue the page's latest shared draft, or pass this version_id as "
+        "from to start a new draft with the closed draft's content."
     ),
     "human_approval_required": (
         "A person must approve this publication under workspace policy. Leave "
@@ -332,6 +337,7 @@ RETRYABLE_BY_CODE = {
     # carries the recovery, which is a different request, not a retry.
     "stale_base_version": False,
     "context_merge_conflict": False,
+    "context_draft_closed": False,
     "human_approval_required": False,
     "text_occurrence_mismatch": False,
     "text_match_not_found": False,
@@ -365,6 +371,7 @@ CONFLICT_ERROR_CODES = {
     "media_state_changed",
     "stale_context_draft",
     "context_merge_conflict",
+    "context_draft_closed",
 }
 
 POLICY_ERROR_CODES = {
