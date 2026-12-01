@@ -1862,6 +1862,40 @@ describe("MarkdownView", () => {
     expect(headings[2]).toHaveStyle({ textAlign: "right" });
   });
 
+  it("wraps a table too wide for its column and offers its natural shape in place or in a window", () => {
+    // jsdom has no layout: the natural shape is 900px, wrapped it fits the 600px column.
+    const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function offsetWidth(this: HTMLElement) {
+        return this.dataset.layout === "fit" ? 600 : 900;
+      });
+    const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get")
+      .mockImplementation(function clientWidth(this: Element) {
+        return this.classList.contains("markdown-table") ? 600 : 1200;
+      });
+    try {
+      render(
+        <MemoryRouter>
+          <MarkdownView body={"| Item | Decision |\n|---|---|\n| Sort | Newest first |"} />
+        </MemoryRouter>,
+      );
+      const table = screen.getByRole("table");
+      expect(table).toHaveAttribute("data-layout", "fit");
+
+      const widen = screen.getByRole("button", { name: "Widen table" });
+      fireEvent.click(widen);
+      expect(widen).toHaveAttribute("aria-pressed", "true");
+      expect(table).toHaveAttribute("data-layout", "natural");
+      expect(screen.getByRole("region", { name: "Table" })).toHaveAttribute("data-wide", "true");
+
+      fireEvent.click(screen.getByRole("button", { name: "Open table in a window" }));
+      const viewer = screen.getByRole("dialog", { name: "Table" });
+      expect(within(viewer).getByRole("cell", { name: "Newest first" })).toBeInTheDocument();
+    } finally {
+      offsetWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
+
   it("keeps allowed MathML while stripping unsafe raw math attributes", () => {
     render(
       <MemoryRouter>

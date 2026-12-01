@@ -2,6 +2,7 @@ import {
   Children,
   createContext,
   isValidElement,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -13,7 +14,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
-import { Maximize2 } from "lucide-react";
+import { ChevronsLeftRight, ChevronsRightLeft, Maximize2 } from "lucide-react";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
 import diff from "highlight.js/lib/languages/diff";
@@ -1609,23 +1610,248 @@ function containsMarkdownImage(children: ReactNode): boolean {
   });
 }
 
-type MarkdownTableProps = ComponentPropsWithoutRef<"table"> & {
+type MarkdownTableProps = ComponentPropsWithoutRef<"table"> & SourceAnchorAttributes & {
   node?: unknown;
 };
 
+/* "natural": the table's own shape, wrapping only text longer than a cell's
+   reading width. "fit": wrapped to the text column. */
+type MarkdownTableLayout = "natural" | "fit";
+
+type MarkdownTableMeasure = {
+  /** The natural shape is wider than the text column. */
+  overflows: boolean;
+  layout: MarkdownTableLayout;
+  /** The widened box against the text column's start edge, in px. */
+  widened: { start: number; width: number } | null;
+};
+
+const UNMEASURED_MARKDOWN_TABLE: MarkdownTableMeasure = {
+  overflows: false,
+  layout: "natural",
+  widened: null,
+};
+
+/* A table that fits the text column in its natural shape stays that way.
+   Otherwise it wraps to the column, but no column narrower than its floor;
+   when even that does not fit, wrapping would only squeeze it, so it keeps
+   the natural shape and scrolls. Widened, it keeps the natural shape in a box
+   as wide as the content box of the nearest scroll container. */
+function measureMarkdownTable(
+  block: HTMLElement,
+  table: HTMLTableElement,
+  wide: boolean,
+): MarkdownTableMeasure {
+  const column = block.clientWidth;
+  table.dataset.layout = "measure";
+  const natural = table.offsetWidth;
+  let layout: MarkdownTableLayout = "natural";
+  if (!wide && natural > column) {
+    table.dataset.layout = "fit";
+    if (table.offsetWidth <= column) {
+      layout = "fit";
+    }
+  }
+  table.dataset.layout = layout;
+  return {
+    overflows: natural > column,
+    layout,
+    widened: wide ? widenedMarkdownTableBox(block) : null,
+  };
+}
+
+function widenedMarkdownTableBox(block: HTMLElement) {
+  const container = nearestScrollContainer(block);
+  const style = getComputedStyle(container);
+  const paddingStart = Number.parseFloat(style.paddingLeft) || 0;
+  const paddingEnd = Number.parseFloat(style.paddingRight) || 0;
+  const width = container.clientWidth - paddingStart - paddingEnd;
+  if (width <= block.clientWidth) {
+    return null;
+  }
+  const start = container.getBoundingClientRect().left + container.clientLeft + paddingStart;
+  return {
+    start: Math.round(start - block.getBoundingClientRect().left),
+    width: Math.floor(width),
+  };
+}
+
+/* The first ancestor that clips horizontally is as far as a widened table
+   can reach: the reader pane, an editor preview, a dialog's scroll region. */
+function nearestScrollContainer(element: HTMLElement): HTMLElement {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== "visible") {
+      return node;
+    }
+  }
+  return document.documentElement;
+}
+
+function sameMarkdownTableMeasure(a: MarkdownTableMeasure, b: MarkdownTableMeasure) {
+  return a.overflows === b.overflows
+    && a.layout === b.layout
+    && a.widened?.start === b.widened?.start
+    && a.widened?.width === b.widened?.width;
+}
+
 /* Wide tables own their horizontal scroll instead of widening the document.
-   The named region makes that overflow reachable to keyboard users. */
+   The named region makes that overflow reachable to keyboard users. A table
+   whose natural shape does not fit the text column offers that shape twice:
+   widened in place, or in a dialog. */
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex */
 function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
   const { t } = useTranslation("pages");
+  const blockRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const [wide, setWide] = useState(false);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [measure, setMeasure] = useState(UNMEASURED_MARKDOWN_TABLE);
+  const viewerTitleId = useId();
+  const wideRef = useRef(wide);
+
+  const remeasure = useCallback(() => {
+    const block = blockRef.current;
+    const table = tableRef.current;
+    if (!block || !table) {
+      return;
+    }
+    const next = measureMarkdownTable(block, table, wideRef.current);
+    setMeasure((current) => (sameMarkdownTableMeasure(current, next) ? current : next));
+  }, []);
+
+  // The editor preview re-renders every table on each keystroke; measure only
+  // a table whose text or widening changed.
+  const measuredRef = useRef<{ text: string; wide: boolean } | null>(null);
+  useLayoutEffect(() => {
+    wideRef.current = wide;
+    const text = tableRef.current?.textContent ?? "";
+    const measured = measuredRef.current;
+    if (measured?.text === text && measured.wide === wide) {
+      return;
+    }
+    measuredRef.current = { text, wide };
+    remeasure();
+  }, [props.children, remeasure, wide]);
+
+  // Width changes of the column, or of the scroll container a widened table
+  // spans. Measuring a frame later keeps a layout change out of the observer
+  // callback that reported the resize.
+  useEffect(() => {
+    const block = blockRef.current;
+    if (!block) {
+      return undefined;
+    }
+    let canceled = false;
+    let frame = 0;
+    const schedule = () => {
+      if (!frame) {
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          remeasure();
+        });
+      }
+    };
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      const widths = new Map<Element, number>();
+      observer = new ResizeObserver((entries) => {
+        let resized = false;
+        for (const entry of entries) {
+          if (widths.get(entry.target) !== entry.contentRect.width) {
+            widths.set(entry.target, entry.contentRect.width);
+            resized = true;
+          }
+        }
+        if (resized) {
+          schedule();
+        }
+      });
+      observer.observe(block);
+      observer.observe(nearestScrollContainer(block));
+    }
+    // Text measured in a fallback face changes width once the web font loads.
+    if ("fonts" in document) {
+      void document.fonts.ready.then(() => {
+        if (!canceled) {
+          schedule();
+        }
+      });
+    }
+    return () => {
+      canceled = true;
+      observer?.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [remeasure]);
+
+  useLayoutEffect(() => {
+    notifyMarkdownGeometryChange(blockRef.current);
+  }, [measure, wide]);
+
+  const showTools = measure.overflows || wide;
+  const widened = wide ? measure.widened : null;
+  const {
+    "data-source-line": _sourceLine,
+    "data-source-end-line": _sourceEndLine,
+    "data-scroll-sync-anchor": _scrollSyncAnchor,
+    ...viewerProps
+  } = props;
+  const widenLabel = t("table.widen", { defaultValue: "Widen table" });
+  const openViewerLabel = t("table.openViewer", { defaultValue: "Open table in a window" });
   return (
-    <div
-      aria-label={t("blocks.entries.table")}
-      className="markdown-table-scroll"
-      role="region"
-      tabIndex={0}
-    >
-      <table {...props} />
+    <div className="markdown-table" ref={blockRef}>
+      {showTools ? (
+        <div className="markdown-table-toolbar">
+          <button
+            aria-label={widenLabel}
+            aria-pressed={wide}
+            className="markdown-table-tool icon-button"
+            title={widenLabel}
+            type="button"
+            onClick={() => setWide((current) => !current)}
+          >
+            {wide ? (
+              <ChevronsRightLeft size={14} aria-hidden="true" />
+            ) : (
+              <ChevronsLeftRight size={14} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            aria-expanded={viewerOpen}
+            aria-haspopup="dialog"
+            aria-label={openViewerLabel}
+            className="markdown-table-tool icon-button"
+            title={openViewerLabel}
+            type="button"
+            onClick={() => setViewerOpen(true)}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+      <div
+        aria-label={t("blocks.entries.table")}
+        className="markdown-table-scroll"
+        data-wide={wide ? "true" : undefined}
+        role="region"
+        style={widened ? { marginLeft: widened.start, width: widened.width } : undefined}
+        tabIndex={0}
+      >
+        <table {...props} data-layout={measure.layout} ref={tableRef} />
+      </div>
+      {viewerOpen ? (
+        <Dialog
+          className="markdown-table-viewer-panel"
+          closeLabel={t("table.closeViewer", { defaultValue: "Close table window" })}
+          labelledBy={viewerTitleId}
+          onClose={() => setViewerOpen(false)}
+          title={t("table.viewerTitle", { defaultValue: "Table" })}
+        >
+          <div className="markdown-body markdown-table-viewer">
+            <table {...viewerProps} data-layout="natural" />
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

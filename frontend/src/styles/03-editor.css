@@ -6205,7 +6205,7 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
 .markdown-body ul,
 .markdown-body ol,
 .markdown-body pre,
-.markdown-body .markdown-table-scroll {
+.markdown-body .markdown-table {
   margin: 12px 0;
 }
 
@@ -6242,6 +6242,10 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   margin: 4px 0;
 }
 
+/* A table's natural shape: as wide as its content, except that text longer
+   than a reading width wraps inside its cell. Korean wraps between words;
+   URLs and code wrap anywhere, so one long token does not set a column's
+   minimum. MarkdownTable picks the layout (see measureMarkdownTable). */
 .markdown-body table {
   width: max-content;
   min-width: 100%;
@@ -6256,8 +6260,75 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
 
 .markdown-body th,
 .markdown-body td {
+  max-width: 32em;
   border: 1px solid var(--border);
   padding: 6px 8px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.markdown-body :is(th, td) :is(a, code) {
+  overflow-wrap: anywhere;
+}
+
+/* Wrapped to the text column, no column narrower than 6em. */
+.markdown-body table[data-layout="fit"] {
+  width: 100%;
+}
+
+.markdown-body table[data-layout="fit"] :is(th, td) {
+  min-width: 6em;
+  max-width: none;
+}
+
+/* The natural shape's own width, without the column-wide minimum. */
+.markdown-body table[data-layout="measure"] {
+  min-width: 0;
+}
+
+.markdown-table-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.markdown-table-tool[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Widened in place: the box spans the scroll container's content box (inline
+   margin and width come from MarkdownTable) and reads as lifted off the text
+   column. The toolbar stays in the column so the toggle does not move. */
+.markdown-body .markdown-table-scroll[data-wide="true"] {
+  max-width: none;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.dialog-panel.markdown-table-viewer-panel {
+  width: fit-content;
+  min-width: min(440px, 100%);
+  max-width: min(1440px, 100%);
+  max-height: min(88vh, 900px);
+}
+
+.dialog-panel.markdown-table-viewer-panel > .dialog-scroll-region {
+  display: block;
+  padding: 0 14px 14px;
+}
+
+.markdown-body.markdown-table-viewer {
+  max-width: none;
+}
+
+/* The header row stays in view while the rows scroll under it. */
+.markdown-table-viewer thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .markdown-body th {
@@ -6366,16 +6437,23 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   background: var(--surface-subtle);
 }
 
+/* Icon-only 30px squares: without the .icon-button padding and min-height,
+   which left the 14px glyph 8px wide in a 30x34 box. */
+.markdown-table-tool,
 .mermaid-diagram-zoom-trigger {
   position: static;
   width: 30px;
   height: 30px;
+  min-height: 30px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   box-shadow: var(--shadow-1);
 }
 
+.markdown-table-tool:hover,
+.markdown-table-tool:focus-visible,
 .mermaid-diagram-zoom-trigger:hover,
 .mermaid-diagram-zoom-trigger:focus-visible {
   background: var(--surface);
