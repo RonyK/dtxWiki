@@ -1645,27 +1645,29 @@ function measureMarkdownTable(
   block: HTMLElement,
   table: HTMLTableElement,
   wide: boolean,
+  holder: object,
 ): MarkdownTableMeasure {
+  const scrollers = verticalScrollers(block);
+  // Wrapping makes a table taller, which can bring on a scrollbar that
+  // narrows the column, and without it the fit would come back: a scroll
+  // area that shows a scrollbar keeps its room while it holds tables, so
+  // the column no longer depends on any table's layout.
+  holdScrollbarRoom(holder, scrollers);
   // Trying the layouts narrows the table and shortens the content for a
   // moment, which pulls a region scrolled to its end back toward its start.
   const region = table.parentElement;
   const scrollLeft = region?.scrollLeft ?? 0;
-  const scrollers = verticalScrollers(block);
   const scrollTops = scrollers.map((scroller) => scroller.scrollTop);
   const previous = table.dataset.layout;
   table.dataset.layout = "measure";
   const natural = table.offsetWidth;
-  const visible = block.clientWidth;
-  // Wrapping makes a table taller, which can bring on a scrollbar that
-  // narrows the column for every table in the scroll area. The fit is
-  // judged against the column with the vertical scrollbars' width given
-  // back, which no table's layout changes, so no layout calls for another
-  // one; a fitted table overflows by no more than those scrollbars.
-  const column = visible + verticalScrollbarsWidth(scrollers);
+  const column = block.clientWidth;
   let layout: MarkdownTableLayout = "natural";
-  if (!wide && natural > visible) {
+  if (!wide && natural > column) {
     table.dataset.layout = "fit";
-    if (table.offsetWidth <= column) {
+    // Read wrapped, the column is the one the fit leaves, with any scrollbar
+    // the fit brings on.
+    if (table.offsetWidth <= block.clientWidth) {
       layout = "fit";
     }
   }
@@ -1681,7 +1683,7 @@ function measureMarkdownTable(
       }
     });
   }
-  const overflows = natural > visible;
+  const overflows = natural > column;
   return {
     overflows,
     layout,
@@ -1807,21 +1809,42 @@ function verticalScrollers(element: HTMLElement): HTMLElement[] {
   return scrollers;
 }
 
-/* The width their vertical scrollbars take now. */
-function verticalScrollbarsWidth(scrollers: HTMLElement[]) {
-  const root = document.documentElement;
-  let width = 0;
+/* The width a scroll area's vertical scrollbar, or the room kept for it,
+   takes now. */
+function verticalScrollbarWidth(scroller: HTMLElement) {
+  if (scroller === document.documentElement) {
+    return Math.max(0, window.innerWidth - scroller.clientWidth);
+  }
+  const style = getComputedStyle(scroller);
+  const borders = (Number.parseFloat(style.borderLeftWidth) || 0)
+    + (Number.parseFloat(style.borderRightWidth) || 0);
+  return Math.max(0, scroller.offsetWidth - scroller.clientWidth - borders);
+}
+
+/* Scroll areas keeping room for their vertical scrollbar (see the
+   data-scrollbar-room rule), each with the tables that hold it. */
+const scrollbarRoomHolders = new Map<HTMLElement, Set<object>>();
+
+function holdScrollbarRoom(holder: object, scrollers: HTMLElement[]) {
   for (const scroller of scrollers) {
-    if (scroller === root) {
-      width += Math.max(0, window.innerWidth - root.clientWidth);
+    if (verticalScrollbarWidth(scroller) === 0) {
       continue;
     }
-    const style = getComputedStyle(scroller);
-    const borders = (Number.parseFloat(style.borderLeftWidth) || 0)
-      + (Number.parseFloat(style.borderRightWidth) || 0);
-    width += Math.max(0, scroller.offsetWidth - scroller.clientWidth - borders);
+    const holders = scrollbarRoomHolders.get(scroller) ?? new Set<object>();
+    holders.add(holder);
+    scrollbarRoomHolders.set(scroller, holders);
+    scroller.dataset.scrollbarRoom = "";
   }
-  return width;
+}
+
+function releaseScrollbarRoom(holder: object) {
+  scrollbarRoomHolders.forEach((holders, scroller) => {
+    holders.delete(holder);
+    if (holders.size === 0) {
+      scrollbarRoomHolders.delete(scroller);
+      delete scroller.dataset.scrollbarRoom;
+    }
+  });
 }
 
 /* The first ancestor that clips horizontally is as far as a widened table
@@ -1857,6 +1880,7 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
   const viewerTitleId = useId();
   const viewerIdPrefix = `${useId()}-`;
   const wideRef = useRef(wide);
+  const [scrollbarRoomHolder] = useState(() => ({}));
 
   const remeasure = useCallback(() => {
     const block = blockRef.current;
@@ -1864,9 +1888,11 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
     if (!block || !table) {
       return;
     }
-    const next = measureMarkdownTable(block, table, wideRef.current);
+    const next = measureMarkdownTable(block, table, wideRef.current, scrollbarRoomHolder);
     setMeasure((current) => (sameMarkdownTableMeasure(current, next) ? current : next));
-  }, []);
+  }, [scrollbarRoomHolder]);
+
+  useEffect(() => () => releaseScrollbarRoom(scrollbarRoomHolder), [scrollbarRoomHolder]);
 
   // The editor preview re-renders every table on each keystroke; after a
   // render, measure only a table whose markup, attributes or widening changed.

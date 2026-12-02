@@ -6286,6 +6286,13 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   min-width: 0;
 }
 
+/* A scroll area holding tables keeps the room of a vertical scrollbar it
+   has shown, so the scrollbar coming and going cannot change the column a
+   table's layout is chosen against (MarkdownView sets the attribute). */
+[data-scrollbar-room] {
+  scrollbar-gutter: stable;
+}
+
 .markdown-table-toolbar {
   display: flex;
   justify-content: flex-end;
