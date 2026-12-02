@@ -1870,9 +1870,10 @@ describe("MarkdownView", () => {
   });
 
   it("wraps a table too wide for its column and offers its natural shape in place or in a window", () => {
-    // jsdom has no layout: the natural shape is 900px, wrapped it fits the
-    // 600px column, and the reading pane is 1200px wide.
-    let fitWidth = 600;
+    // jsdom has no layout: the natural shape is 900px, wrapped it is 596px
+    // and brings on a scrollbar that narrows the 600px column to 585px, and
+    // the reading pane is 1200px wide.
+    let fitWidth = 596;
     let paneWidth = 1200;
     const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
       .mockImplementation(function offsetWidth(this: HTMLElement) {
@@ -1880,12 +1881,20 @@ describe("MarkdownView", () => {
       });
     const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get")
       .mockImplementation(function clientWidth(this: Element) {
-        return this.classList.contains("markdown-table") ? 600 : paneWidth;
+        if (!this.classList.contains("markdown-table")) {
+          return paneWidth;
+        }
+        return this.querySelector("table")?.dataset.layout === "fit" ? 585 : 600;
       });
     const body = "| Item | Decision |\n|---|---|\n| Sort[^1] | Newest first |\n\n[^1]: Ties keep their order.";
     try {
-      const { unmount } = render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
+      const { rerender, unmount } = render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
+      expect(screen.getByRole("table")).toHaveAttribute("data-layout", "fit");
+      // Measured again while wrapped, the table keeps the fit: the natural
+      // shape would give the column back and call for the fit again.
+      rerender(<MemoryRouter><MarkdownView body={body.replace("Item", "Items")} /></MemoryRouter>);
       const table = screen.getByRole("table");
+      expect(screen.getByRole("columnheader", { name: "Items" })).toBeInTheDocument();
       expect(table).toHaveAttribute("data-layout", "fit");
 
       const widen = screen.getByRole("button", { name: "Widen table" });
