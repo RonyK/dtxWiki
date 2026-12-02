@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
-import { focusableElements, trapTabFocus } from "../lib/trapTabFocus";
+import { focusableElements, focusWithin, trapTabFocus } from "../lib/trapTabFocus";
 
 type DialogProps = {
   children: ReactNode;
@@ -144,6 +144,9 @@ export function Dialog({
     typeof document === "undefined" ? null : document.activeElement,
   );
   const initialFocusedDescendantRef = useRef<HTMLElement | null>(null);
+  const startGuardRef = useRef<HTMLSpanElement | null>(null);
+  const endGuardRef = useRef<HTMLSpanElement | null>(null);
+  const steppingRef = useRef(false);
   // Call sites usually pass inline arrows, so onClose changes identity on
   // every parent re-render. Read it through a ref so the focus side effects
   // below stay mount/unmount-only and an open dialog never has the user's
@@ -217,6 +220,14 @@ export function Dialog({
   useEffect(() => {
     const token = {};
     openDialogs.push(token);
+    // Tab wraps from one end of the panel by focusing the guard beyond the
+    // other end and leaving the step to the browser, so focus lands where it
+    // would coming from outside: in a frame or on media's own controls too.
+    function stepAround(edge: "first" | "last") {
+      steppingRef.current = true;
+      (edge === "first" ? startGuardRef : endGuardRef).current?.focus();
+      steppingRef.current = false;
+    }
     function handleKeyDown(event: KeyboardEvent) {
       // Only the dialog on top answers the keyboard: a dialog opened from
       // another one closes first, and Tab stays inside it.
@@ -233,7 +244,7 @@ export function Dialog({
         onCloseRef.current();
       }
       if (event.key === "Tab") {
-        trapTabFocus(event, panelRef.current);
+        trapTabFocus(event, panelRef.current, stepAround);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -252,8 +263,7 @@ export function Dialog({
       return;
     }
     const focusable = focusableElements(panel);
-    const target = edge === "first" ? focusable[0] : focusable[focusable.length - 1];
-    (target ?? panel).focus();
+    focusWithin(panel, edge === "first" ? focusable[0] : focusable[focusable.length - 1]);
   };
 
   const dialog = (
@@ -266,8 +276,15 @@ export function Dialog({
       }}
       role="presentation"
     >
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on */}
-      <span className="visually-hidden" tabIndex={0} onFocus={() => focusPanelEdge("last")} />
+      <span
+        className="visually-hidden"
+        ref={startGuardRef}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on
+        tabIndex={0}
+        onFocus={() => {
+          if (!steppingRef.current) focusPanelEdge("last");
+        }}
+      />
       <div
         aria-labelledby={labelledBy}
         aria-modal="true"
@@ -301,8 +318,15 @@ export function Dialog({
           />
         </DialogOverlayContext.Provider>
       </div>
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on */}
-      <span className="visually-hidden" tabIndex={0} onFocus={() => focusPanelEdge("first")} />
+      <span
+        className="visually-hidden"
+        ref={endGuardRef}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on
+        tabIndex={0}
+        onFocus={() => {
+          if (!steppingRef.current) focusPanelEdge("first");
+        }}
+      />
     </div>
   );
 
