@@ -110,7 +110,7 @@ describe("mobile layout regression styles", () => {
     );
   });
 
-  it("docks Context mobile actions in a header row instead of over content", () => {
+  it("docks Context and Ask mobile actions in a header row instead of over content", () => {
     expect(ruleBody(".workspace-screen", workspaceStyles)).toContain(
       "grid-template-rows: auto minmax(0, 1fr)",
     );
@@ -123,19 +123,25 @@ describe("mobile layout regression styles", () => {
     expect(ruleBody(".workspace-screen > .feature-main", workspaceStyles))
       .toContain("grid-row: 2");
 
-    expect(ruleBody(".context-screen", workspaceStyles)).toContain(
+    // One rule serves both screens: Ask's History/Details must not float
+    // over its sticky composer.
+    expect(workspaceStyles).toMatch(/\.context-screen,\s*\.ask-screen \{/);
+    expect(ruleBody(".ask-screen", workspaceStyles)).toContain(
       "grid-template-rows: auto minmax(0, 1fr)",
     );
 
+    expect(workspaceStyles).toMatch(
+      /\.context-screen \.workspace-mobile-actions,\s*\.ask-screen \.workspace-mobile-actions \{/,
+    );
     const actions = ruleBody(
-      ".context-screen .workspace-mobile-actions",
+      ".ask-screen .workspace-mobile-actions",
       workspaceStyles,
     );
     expect(actions).toContain("position: static");
     expect(actions).toContain("grid-row: 1");
     expect(actions).toContain("flex-direction: row");
 
-    const main = ruleBody(".context-screen > .feature-main", workspaceStyles);
+    const main = ruleBody(".ask-screen > .feature-main", workspaceStyles);
     expect(main).toContain("grid-row: 2");
   });
 
@@ -170,9 +176,9 @@ describe("mobile layout regression styles", () => {
       '.settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"])',
     );
     expect(workspaceStyles).toContain(".settings-content select");
-    expect(workspaceStyles).toContain(".ask-composer input");
+    expect(workspaceStyles).toContain(".ask-composer textarea");
     expect(workspaceStyles).toMatch(
-      /@media \(max-width: 1024px\), \(any-pointer: coarse\) \{[\s\S]*?\.settings-content select,[\s\S]*?\.ask-composer input,[\s\S]*?\.empty-suggestions button,[\s\S]*?\.search-panel select,[\s\S]*?\.inline-action,[\s\S]*?\.ask-search-path summary[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;/,
+      /@media \(max-width: 1024px\), \(any-pointer: coarse\) \{[\s\S]*?\.settings-content select,[\s\S]*?\.ask-composer textarea,[\s\S]*?\.ask-composer \.field-stack select,[\s\S]*?\.empty-suggestions button,[\s\S]*?\.search-panel select,[\s\S]*?\.inline-action,[\s\S]*?\.ask-search-path summary[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;/,
     );
     expect(workspaceStyles).toMatch(
       /\.ask-search-path summary \{\s*padding-block: 13px;/,
@@ -407,21 +413,31 @@ describe("mobile layout regression styles", () => {
     // stuck position moves up by exactly its container's padding-bottom (it
     // sticks to the padding edge, not the border edge), so "reserving space"
     // pushed the composer up just as much and never closed the gap against
-    // the last turn card. Measured directly: 0px gave the composer a clean
-    // 18px clearance; every value from 48px to 180px converged on the same
-    // 13.75px overlap instead.
+    // the last turn. Measured directly: 0px gave the composer a clean 18px
+    // clearance; every value from 48px to 180px converged on the same 13.75px
+    // overlap instead. The rule covers tablets too (641-1024px), where the
+    // reserve used to float the composer 180px above the bottom edge.
     const reservation = ruleBody(
       '.workspace-screen[data-mobile-action-reserve="true"] .feature-main',
       workspaceStyles,
     );
     expect(reservation).toContain("padding-bottom");
-    const askOverride = ruleBody(".workspace-screen.ask-screen .feature-main");
+    const askOverride = ruleBody(
+      ".workspace-screen.ask-screen .feature-main",
+      workspaceStyles,
+    );
     expect(askOverride).toContain("padding-bottom: env(safe-area-inset-bottom)");
     // Specificity: two classes on the ancestor + one on .feature-main = three
-    // class-level selectors, matching the shared rule's class+attribute+class.
-    // A plain `.ask-screen .feature-main` (two) would lose the tie-break to
-    // source order the other way and regress silently again.
-    expect(askOverride).not.toBe("");
+    // class-level selectors, matching the shared rule's class+attribute+class,
+    // so the Ask rule wins only by coming later in the file. A plain
+    // `.ask-screen .feature-main` (two) would lose and regress silently again.
+    expect(
+      workspaceStyles.indexOf(".workspace-screen.ask-screen .feature-main {"),
+    ).toBeGreaterThan(
+      workspaceStyles.indexOf(
+        '.workspace-screen[data-mobile-action-reserve="true"] .feature-main {',
+      ),
+    );
   });
 
 });

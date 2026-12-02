@@ -153,38 +153,6 @@
     flex-basis: 100%;
   }
 
-  /* H-3 (260908 UI audit): WorkspaceLayout.tsx stamps every screen with
-     data-mobile-action-reserve, and .workspace-screen[data-mobile-action-
-     reserve="true"] .feature-main (07-settings-policy.css) reserves 180px at
-     (0,3,0) specificity -- it was silently winning over a plain
-     `.ask-screen .feature-main` rule here (0,2,0) no matter what padding this
-     block set, which is why raising the padding-bottom above did nothing.
-     Matching that selector's specificity (two classes here + the descendant
-     .feature-main = three) lets this rule win on source order instead, scoped
-     to Ask only -- every other screen using that shared reservation is
-     untouched. The sticky composer's stuck position moves UP by exactly
-     whatever padding-bottom is set here (it sticks to the padding edge, not
-     the border edge), so the 180px "reservation" was pushing the composer up
-     just as much and never closing the gap: measured overlap between
-     .ask-composer and the last .turn-card plateaus at a constant 13.75px for
-     any value from 48px to 180px, while 0px measured an 18px clearance
-     instead. Only the safe-area inset is genuinely needed (notch clearance),
-     matching every other bare env() use in this file. */
-  .workspace-screen.ask-screen .feature-main {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  /* The only remaining mobile action is the Details control; keep it above the
-     in-flow sticky composer when a session exposes an inspector. */
-  .ask-screen .workspace-mobile-actions {
-    bottom: calc(76px + env(safe-area-inset-bottom));
-    padding: 6px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    box-shadow: var(--shadow-2);
-  }
-
   /* A-3: let segmented-control labels (e.g. "Yesterday") wrap instead of
      overflowing their button on narrow screens, keeping a 44px touch target. */
   .segmented-control button {
@@ -204,16 +172,12 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .ask-screen .ask-composer {
-    position: sticky;
-    bottom: 0;
-    z-index: 60;
+  /* The composer spans the phone's width. `width: auto` replaces the reading
+     column's width so the negative margins can widen it. */
+  .ask-screen .feature-main > .ask-composer {
+    width: auto;
     margin: 0 -24px -32px;
-    border-top: 1px solid var(--border);
-    background: var(--surface);
-    isolation: isolate;
-    box-shadow: 0 -8px 20px rgb(15 23 42 / 8%);
-    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    padding: 12px 12px calc(10px + env(safe-area-inset-bottom));
   }
 
   /* Empty-state composer remains in flow after the first-use checklist. */
@@ -224,12 +188,10 @@
   .ask-screen .feature-main.ask-empty .ask-composer {
     position: static;
     margin-top: 14px;
-    box-shadow: none;
   }
 }
 
-/* Keep the empty Ask composer in normal tablet flow; the generic responsive
-   form cascade otherwise moves Send onto an unnecessary second row. */
+/* Keep the empty Ask composer in normal tablet flow. */
 @media (min-width: 641px) and (max-width: 1024px) {
   .ask-screen .feature-main.ask-empty {
     padding-bottom: calc(24px + env(safe-area-inset-bottom));
@@ -237,13 +199,7 @@
 
   .ask-screen .feature-main.ask-empty .ask-composer {
     position: static;
-    grid-template-columns: minmax(0, 1fr) auto;
     margin-top: 14px;
-    box-shadow: none;
-  }
-
-  .ask-screen .feature-main.ask-empty .ask-composer > :is(input, button) {
-    min-height: 44px;
   }
 }
 
