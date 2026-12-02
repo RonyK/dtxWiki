@@ -1827,7 +1827,9 @@ const scrollbarRoomHolders = new Map<HTMLElement, Set<object>>();
 
 function holdScrollbarRoom(holder: object, scrollers: HTMLElement[]) {
   for (const scroller of scrollers) {
-    if (verticalScrollbarWidth(scroller) === 0) {
+    // Only an area that scrolls now: rounded widths at a fractional zoom
+    // can leave a fraction of a pixel between its boxes.
+    if (scroller.scrollHeight <= scroller.clientHeight || verticalScrollbarWidth(scroller) < 1) {
       continue;
     }
     const holders = scrollbarRoomHolders.get(scroller) ?? new Set<object>();

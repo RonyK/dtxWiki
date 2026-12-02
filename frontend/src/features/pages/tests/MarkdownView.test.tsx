@@ -1889,7 +1889,11 @@ describe("MarkdownView", () => {
         }
         return this.classList.contains("markdown-table") ? 585 : paneWidth;
       });
-    // The document itself shows no scrollbar.
+    // The scroll area overflows; the document itself shows no scrollbar.
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function scrollHeight(this: Element) {
+        return this.classList.contains("test-scroll-area") ? 1000 : 0;
+      });
     const innerWidth = vi.spyOn(window, "innerWidth", "get").mockImplementation(() => paneWidth);
     const body = "| Item | Decision |\n|---|---|\n| Sort[^1] | Newest first |\n\n[^1]: Ties keep their order.";
     const inScrollArea = (markdown: string) => (
@@ -1941,6 +1945,7 @@ describe("MarkdownView", () => {
     } finally {
       offsetWidth.mockRestore();
       clientWidth.mockRestore();
+      scrollHeight.mockRestore();
       innerWidth.mockRestore();
     }
   });

@@ -101,11 +101,13 @@ function lockDocumentScroll() {
   if (bodyScrollLockCount === 0) {
     savedBodyOverflow = body.style.overflow;
     savedBodyPaddingInlineEnd = body.style.paddingInlineEnd;
-    const rootWidth = document.documentElement.clientWidth;
-    const scrollbarWidth = rootWidth > 0
-      ? Math.max(0, window.innerWidth - rootWidth)
-      : 0;
+    const bodyWidth = body.offsetWidth;
     body.style.overflow = "hidden";
+    // Make up for the width the page gains as the lock takes its scrollbar
+    // away: none when the page keeps room for it (scrollbar-gutter). The
+    // body's own width shows it; the root's clientWidth counts kept room as
+    // free once the scrollbar is gone.
+    const scrollbarWidth = bodyWidth > 0 ? Math.max(0, body.offsetWidth - bodyWidth) : 0;
     if (scrollbarWidth > 0) {
       body.style.paddingInlineEnd = `${scrollbarWidth}px`;
     }
