@@ -2701,10 +2701,15 @@ button.history-card {
   color: var(--surface);
 }
 
+/* Queued questions scroll inside their own band, so a long queue cannot grow
+   the sticky composer over the answer in progress. */
 .ask-queue {
   display: grid;
   gap: 4px;
+  max-height: min(30vh, 180px);
   margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0;
   list-style: none;
 }

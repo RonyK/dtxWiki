@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import type { FormEvent } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -861,24 +861,32 @@ export function AskScreen() {
   // control that silently does nothing.
   const canCompose = canEdit && Boolean(state?.workspaceId);
   const [message, setMessage] = useState("");
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   // The message field grows with its lines up to its CSS max-height, then
-  // scrolls; it refits when the text or the field's width changes.
+  // scrolls. It refits whenever a field mounts (loading another session
+  // replaces the screen while the draft stays), when the text changes and
+  // when the field's width changes.
+  const attachComposer = useCallback((field: HTMLTextAreaElement | null) => {
+    if (!field) return;
+    composerRef.current = field;
+    fitComposerHeight(field);
+    let width = field.clientWidth;
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+        if (field.clientWidth === width) return;
+        width = field.clientWidth;
+        fitComposerHeight(field);
+      });
+    observer?.observe(field);
+    return () => {
+      observer?.disconnect();
+      if (composerRef.current === field) composerRef.current = null;
+    };
+  }, []);
   useLayoutEffect(() => {
     if (composerRef.current) fitComposerHeight(composerRef.current);
   }, [message]);
-  useEffect(() => {
-    const field = composerRef.current;
-    if (!field || typeof ResizeObserver === "undefined") return;
-    let width = field.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (field.clientWidth === width) return;
-      width = field.clientWidth;
-      fitComposerHeight(field);
-    });
-    observer.observe(field);
-    return () => observer.disconnect();
-  }, [canCompose]);
   const [error, setError] = useState<string | null>(null);
   const [savingTurn, setSavingTurn] = useState<AskTurnDetail | null>(null);
   const [savedLabel, setSavedLabel] = useState<string | null>(null);
@@ -1822,7 +1830,7 @@ export function AskScreen() {
                   aria-label={copy.composerLabel}
                   disabled={composerBusy}
                   placeholder={copy.composerPlaceholder}
-                  ref={composerRef}
+                  ref={attachComposer}
                   rows={1}
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
