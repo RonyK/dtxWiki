@@ -6315,20 +6315,40 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   max-height: min(88vh, 900px);
 }
 
+/* The copy is its own focusable scroller (MarkdownTable), so the dialog's
+   region only lays it out. */
 .dialog-panel.markdown-table-viewer-panel > .dialog-scroll-region {
-  display: block;
-  padding: 0 14px 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
 }
 
 .markdown-body.markdown-table-viewer {
+  flex: 1 1 auto;
+  min-height: 0;
   max-width: none;
+  overflow: auto;
+  padding: 0 14px 14px;
 }
 
-/* The header row stays in view while the rows scroll under it. */
-.markdown-table-viewer thead th {
+.markdown-body.markdown-table-viewer:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--info));
+  outline-offset: -2px;
+}
+
+/* The header rows stay in view, together, while the body rows scroll under
+   them. */
+.markdown-table-viewer thead {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+
+/* Raw HTML may put data cells in the header; rows must not show through. */
+.markdown-table-viewer thead td {
+  background: var(--surface);
 }
 
 .markdown-body th {

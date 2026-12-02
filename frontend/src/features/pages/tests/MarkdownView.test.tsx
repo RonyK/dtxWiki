@@ -1863,21 +1863,21 @@ describe("MarkdownView", () => {
   });
 
   it("wraps a table too wide for its column and offers its natural shape in place or in a window", () => {
-    // jsdom has no layout: the natural shape is 900px, wrapped it fits the 600px column.
+    // jsdom has no layout: the natural shape is 900px, wrapped it fits the
+    // 600px column, and the reading pane is 1200px wide.
+    let fitWidth = 600;
+    let paneWidth = 1200;
     const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
       .mockImplementation(function offsetWidth(this: HTMLElement) {
-        return this.dataset.layout === "fit" ? 600 : 900;
+        return this.dataset.layout === "fit" ? fitWidth : 900;
       });
     const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get")
       .mockImplementation(function clientWidth(this: Element) {
-        return this.classList.contains("markdown-table") ? 600 : 1200;
+        return this.classList.contains("markdown-table") ? 600 : paneWidth;
       });
+    const body = "| Item | Decision |\n|---|---|\n| Sort[^1] | Newest first |\n\n[^1]: Ties keep their order.";
     try {
-      render(
-        <MemoryRouter>
-          <MarkdownView body={"| Item | Decision |\n|---|---|\n| Sort | Newest first |"} />
-        </MemoryRouter>,
-      );
+      const { unmount } = render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
       const table = screen.getByRole("table");
       expect(table).toHaveAttribute("data-layout", "fit");
 
@@ -1890,6 +1890,26 @@ describe("MarkdownView", () => {
       fireEvent.click(screen.getByRole("button", { name: "Open table in a window" }));
       const viewer = screen.getByRole("dialog", { name: "Table" });
       expect(within(viewer).getByRole("cell", { name: "Newest first" })).toBeInTheDocument();
+      expect(within(viewer).getByRole("region", { name: "Table" })).toHaveAttribute("tabindex", "0");
+      // The copy repeats no id, and its footnote link is followed from the
+      // original once the window has closed.
+      const ids = Array.from(document.querySelectorAll("[id]"), (element) => element.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      const followed = vi.fn((event: Event) => event.preventDefault());
+      within(table).getByRole("link", { name: "1" }).addEventListener("click", followed);
+      fireEvent.click(within(viewer).getByRole("link", { name: "1" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(followed).toHaveBeenCalledTimes(1);
+      unmount();
+
+      // A table that scrolls even wrapped, in a pane no wider than the column:
+      // widening would change nothing, so only the window is offered.
+      fitWidth = 900;
+      paneWidth = 600;
+      render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
+      expect(screen.getByRole("table")).toHaveAttribute("data-layout", "natural");
+      expect(screen.queryByRole("button", { name: "Widen table" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Open table in a window" })).toBeInTheDocument();
     } finally {
       offsetWidth.mockRestore();
       clientWidth.mockRestore();

@@ -31,7 +31,8 @@ export function focusableElements(container: HTMLElement): HTMLElement[] {
  * - If the current focus is outside the container, focus jumps to the
  *   first focusable element inside.
  * - Tab from the last focusable wraps to the first; Shift+Tab from the
- *   first wraps to the last.
+ *   first, or from the container itself (where a dialog starts), wraps to
+ *   the last.
  */
 export function trapTabFocus(
   event: KeyboardEvent,
@@ -56,7 +57,10 @@ export function trapTabFocus(
   }
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
+  if (
+    event.shiftKey &&
+    (document.activeElement === first || document.activeElement === container)
+  ) {
     event.preventDefault();
     last.focus();
     return;
