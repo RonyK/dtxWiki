@@ -1646,33 +1646,24 @@ function measureMarkdownTable(
   table: HTMLTableElement,
   wide: boolean,
 ): MarkdownTableMeasure {
-  // Wrapping makes a table taller, which can bring on a scrollbar that
-  // narrows the column for every table in the same scroll area. The column
-  // is therefore read with all of them in their natural shape: a table that
-  // fits it takes the fit, overflowing by no more than a scrollbar the fits
-  // bring on. Read with the fits in place, the layouts would keep calling
-  // for one another, endlessly.
-  const scroller = nearestVerticalScroller(block);
-  const fitted = Array.from(
-    scroller.querySelectorAll<HTMLTableElement>(".markdown-table-scroll > table[data-layout='fit']"),
-  ).filter((other) => other !== table);
   // Trying the layouts narrows the table and shortens the content for a
   // moment, which pulls a region scrolled to its end back toward its start.
   const region = table.parentElement;
   const scrollLeft = region?.scrollLeft ?? 0;
-  const scrollTop = scroller.scrollTop;
+  const scrollers = verticalScrollers(block);
+  const scrollTops = scrollers.map((scroller) => scroller.scrollTop);
   const previous = table.dataset.layout;
-  for (const other of fitted) {
-    other.dataset.layout = "measure";
-  }
   table.dataset.layout = "measure";
   const natural = table.offsetWidth;
-  const column = block.clientWidth;
-  for (const other of fitted) {
-    other.dataset.layout = "fit";
-  }
+  const visible = block.clientWidth;
+  // Wrapping makes a table taller, which can bring on a scrollbar that
+  // narrows the column for every table in the scroll area. The fit is
+  // judged against the column with the vertical scrollbars' width given
+  // back, which no table's layout changes, so no layout calls for another
+  // one; a fitted table overflows by no more than those scrollbars.
+  const column = visible + verticalScrollbarsWidth(scrollers);
   let layout: MarkdownTableLayout = "natural";
-  if (!wide && natural > column) {
+  if (!wide && natural > visible) {
     table.dataset.layout = "fit";
     if (table.offsetWidth <= column) {
       layout = "fit";
@@ -1683,10 +1674,14 @@ function measureMarkdownTable(
     region.scrollLeft = scrollLeft;
   }
   // A new layout moves the content for real; scroll anchoring handles that.
-  if (layout === previous && scroller.scrollTop !== scrollTop) {
-    scroller.scrollTop = scrollTop;
+  if (layout === previous) {
+    scrollers.forEach((scroller, index) => {
+      if (scroller.scrollTop !== scrollTops[index]) {
+        scroller.scrollTop = scrollTops[index];
+      }
+    });
   }
-  const overflows = natural > column;
+  const overflows = natural > visible;
   return {
     overflows,
     layout,
@@ -1797,15 +1792,36 @@ function sameTabFragmentLinks(root: Element | null | undefined, href: string) {
     });
 }
 
-/* The scroll area whose vertical scrollbar can narrow an element. */
-function nearestVerticalScroller(element: HTMLElement): HTMLElement {
-  for (let node = element.parentElement; node; node = node.parentElement) {
+/* The scroll areas whose vertical scrollbars can narrow an element, the
+   document's own last. */
+function verticalScrollers(element: HTMLElement): HTMLElement[] {
+  const root = document.documentElement;
+  const scrollers: HTMLElement[] = [];
+  for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
     const { overflowY } = getComputedStyle(node);
     if (overflowY === "auto" || overflowY === "scroll") {
-      return node;
+      scrollers.push(node);
     }
   }
-  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+  scrollers.push(root);
+  return scrollers;
+}
+
+/* The width their vertical scrollbars take now. */
+function verticalScrollbarsWidth(scrollers: HTMLElement[]) {
+  const root = document.documentElement;
+  let width = 0;
+  for (const scroller of scrollers) {
+    if (scroller === root) {
+      width += Math.max(0, window.innerWidth - root.clientWidth);
+      continue;
+    }
+    const style = getComputedStyle(scroller);
+    const borders = (Number.parseFloat(style.borderLeftWidth) || 0)
+      + (Number.parseFloat(style.borderRightWidth) || 0);
+    width += Math.max(0, scroller.offsetWidth - scroller.clientWidth - borders);
+  }
+  return width;
 }
 
 /* The first ancestor that clips horizontally is as far as a widened table

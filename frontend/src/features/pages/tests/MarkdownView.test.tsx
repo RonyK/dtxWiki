@@ -1870,29 +1870,43 @@ describe("MarkdownView", () => {
   });
 
   it("wraps a table too wide for its column and offers its natural shape in place or in a window", () => {
-    // jsdom has no layout: the natural shape is 900px, wrapped it is 596px
-    // and brings on a scrollbar that narrows the 600px column to 585px, and
-    // the reading pane is 1200px wide.
+    // jsdom has no layout: the natural shape is 900px, wrapped it is 596px,
+    // a 15px scrollbar of the scroll area narrows the 600px column to 585px,
+    // and the reading pane is 1200px wide.
     let fitWidth = 596;
     let paneWidth = 1200;
     const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
       .mockImplementation(function offsetWidth(this: HTMLElement) {
+        if (this.classList.contains("test-scroll-area")) {
+          return 615;
+        }
         return this.dataset.layout === "fit" ? fitWidth : 900;
       });
     const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get")
       .mockImplementation(function clientWidth(this: Element) {
-        if (!this.classList.contains("markdown-table")) {
-          return paneWidth;
+        if (this.classList.contains("test-scroll-area")) {
+          return 600;
         }
-        return this.querySelector("table")?.dataset.layout === "fit" ? 585 : 600;
+        return this.classList.contains("markdown-table") ? 585 : paneWidth;
       });
+    // The document itself shows no scrollbar.
+    const innerWidth = vi.spyOn(window, "innerWidth", "get").mockImplementation(() => paneWidth);
     const body = "| Item | Decision |\n|---|---|\n| Sort[^1] | Newest first |\n\n[^1]: Ties keep their order.";
+    const inScrollArea = (markdown: string) => (
+      <MemoryRouter>
+        <div className="test-scroll-area" style={{ overflowY: "auto" }}>
+          <MarkdownView body={markdown} />
+        </div>
+      </MemoryRouter>
+    );
     try {
-      const { rerender, unmount } = render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
+      // The table fits the column the scrollbar leaves only as wide as the
+      // scrollbar; judged without it, it takes the fit, as it would if the
+      // natural shape removed the scrollbar and so asked for the fit again.
+      const { rerender, unmount } = render(inScrollArea(body));
       expect(screen.getByRole("table")).toHaveAttribute("data-layout", "fit");
-      // Measured again while wrapped, the table keeps the fit: the natural
-      // shape would give the column back and call for the fit again.
-      rerender(<MemoryRouter><MarkdownView body={body.replace("Item", "Items")} /></MemoryRouter>);
+      // Measured again while wrapped, the table keeps the fit.
+      rerender(inScrollArea(body.replace("Item", "Items")));
       const table = screen.getByRole("table");
       expect(screen.getByRole("columnheader", { name: "Items" })).toBeInTheDocument();
       expect(table).toHaveAttribute("data-layout", "fit");
@@ -1921,7 +1935,7 @@ describe("MarkdownView", () => {
       // A table that scrolls even wrapped, in a pane no wider than the column:
       // widening would change nothing, so only the window is offered.
       fitWidth = 900;
-      paneWidth = 600;
+      paneWidth = 585;
       render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
       expect(screen.getByRole("table")).toHaveAttribute("data-layout", "natural");
       expect(screen.queryByRole("button", { name: "Widen table" })).not.toBeInTheDocument();
@@ -1929,6 +1943,7 @@ describe("MarkdownView", () => {
     } finally {
       offsetWidth.mockRestore();
       clientWidth.mockRestore();
+      innerWidth.mockRestore();
     }
   });
 
