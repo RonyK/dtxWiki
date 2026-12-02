@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
-import { trapTabFocus } from "../lib/trapTabFocus";
+import { focusableElements, trapTabFocus } from "../lib/trapTabFocus";
 
 type DialogProps = {
   children: ReactNode;
@@ -243,6 +243,19 @@ export function Dialog({
     };
   }, []);
 
+  // Media controls and frames hand Tab to the browser, which can move focus
+  // past the panel's last or first element. The guards on either side of the
+  // panel take that focus and send it round to the other end.
+  const focusPanelEdge = (edge: "first" | "last") => {
+    const panel = panelRef.current;
+    if (!panel) {
+      return;
+    }
+    const focusable = focusableElements(panel);
+    const target = edge === "first" ? focusable[0] : focusable[focusable.length - 1];
+    (target ?? panel).focus();
+  };
+
   const dialog = (
     <div
       className="dialog-backdrop"
@@ -253,6 +266,8 @@ export function Dialog({
       }}
       role="presentation"
     >
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on */}
+      <span className="visually-hidden" tabIndex={0} onFocus={() => focusPanelEdge("last")} />
       <div
         aria-labelledby={labelledBy}
         aria-modal="true"
@@ -286,6 +301,8 @@ export function Dialog({
           />
         </DialogOverlayContext.Provider>
       </div>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on */}
+      <span className="visually-hidden" tabIndex={0} onFocus={() => focusPanelEdge("first")} />
     </div>
   );
 

@@ -2,8 +2,24 @@
 // modal-like surface (Dialog, MobileDrawer, BottomSheet, etc.) that
 // needs to keep keyboard focus inside a container while open.
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "textarea:not([disabled])",
+  "select:not([disabled])",
+  'details > summary:first-of-type:not([tabindex="-1"])',
+  'audio[controls]:not([tabindex="-1"])',
+  'video[controls]:not([tabindex="-1"])',
+  'iframe:not([tabindex="-1"])',
+  '[contenteditable]:not([contenteditable="false"]):not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+// Media controls and frames move focus among their own controls while the
+// element itself stays the active element, so Tab is left to the browser
+// there instead of wrapping at the element.
+const INNER_FOCUS_SELECTOR = "audio, video, iframe";
 
 /**
  * Collect the visible, tab-reachable elements inside `container`.
@@ -32,7 +48,9 @@ export function focusableElements(container: HTMLElement): HTMLElement[] {
  *   first focusable element inside.
  * - Tab from the last focusable wraps to the first; Shift+Tab from the
  *   first, or from the container itself (where a dialog starts), wraps to
- *   the last.
+ *   the last. At media or a frame the browser moves on through its own
+ *   controls; the surface catches focus that leaves past either end (Dialog
+ *   does so with focus guards).
  */
 export function trapTabFocus(
   event: KeyboardEvent,
@@ -57,15 +75,16 @@ export function trapTabFocus(
   }
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
   if (
     event.shiftKey &&
-    (document.activeElement === first || document.activeElement === container)
+    (active === container || (active === first && !first.matches(INNER_FOCUS_SELECTOR)))
   ) {
     event.preventDefault();
     last.focus();
     return;
   }
-  if (!event.shiftKey && document.activeElement === last) {
+  if (!event.shiftKey && active === last && !last.matches(INNER_FOCUS_SELECTOR)) {
     event.preventDefault();
     first.focus();
   }
