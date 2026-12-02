@@ -1647,16 +1647,28 @@ function measureMarkdownTable(
   wide: boolean,
 ): MarkdownTableMeasure {
   const column = block.clientWidth;
+  const fitted = table.dataset.layout === "fit";
+  // Trying the other layouts narrows the table for a moment, which would
+  // pull a horizontally scrolled region back toward its start.
+  const region = table.parentElement;
+  const scrollLeft = region?.scrollLeft ?? 0;
   table.dataset.layout = "measure";
   const natural = table.offsetWidth;
   let layout: MarkdownTableLayout = "natural";
   if (!wide && natural > column) {
     table.dataset.layout = "fit";
-    if (table.offsetWidth <= column) {
+    // Wrapping makes a table taller, which can bring on a scrollbar that
+    // narrows the column. A fitted table keeps its fit while only scrollbars
+    // are in the way: letting go would remove them and fit again, endlessly.
+    const allowance = fitted ? verticalScrollbarsWidth(block) : 0;
+    if (table.offsetWidth <= column + allowance) {
       layout = "fit";
     }
   }
   table.dataset.layout = layout;
+  if (region && region.scrollLeft !== scrollLeft) {
+    region.scrollLeft = scrollLeft;
+  }
   const overflows = natural > column;
   return {
     overflows,
@@ -1768,6 +1780,22 @@ function sameTabFragmentLinks(root: Element | null | undefined, href: string) {
     });
 }
 
+/* The width that vertical scrollbars around an element take from it now,
+   the document's own included. */
+function verticalScrollbarsWidth(element: HTMLElement) {
+  const root = document.documentElement;
+  let width = Math.max(0, window.innerWidth - root.clientWidth);
+  for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.overflowY === "auto" || style.overflowY === "scroll") {
+      const borders = (Number.parseFloat(style.borderLeftWidth) || 0)
+        + (Number.parseFloat(style.borderRightWidth) || 0);
+      width += Math.max(0, node.offsetWidth - node.clientWidth - borders);
+    }
+  }
+  return width;
+}
+
 /* The first ancestor that clips horizontally is as far as a widened table
    can reach: the reader pane, an editor preview, a dialog's scroll region. */
 function nearestScrollContainer(element: HTMLElement): HTMLElement {
@@ -1873,6 +1901,24 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
     notifyMarkdownGeometryChange(blockRef.current);
   }, [measure, wide]);
 
+  // Pinned header rows stay in view only while they leave at least half of
+  // the window's scroll area to the body rows.
+  const [viewerScroller, setViewerScroller] = useState<HTMLDivElement | null>(null);
+  const [pinHeader, setPinHeader] = useState(false);
+  useEffect(() => {
+    const table = viewerScroller?.querySelector("table");
+    if (!viewerScroller || !table || typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      const head = table.querySelector("thead");
+      setPinHeader(Boolean(head) && (head?.offsetHeight ?? 0) * 2 <= viewerScroller.clientHeight);
+    });
+    observer.observe(viewerScroller);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, [viewerScroller]);
+
   // Whatever moves this tab to another address (a link followed from the
   // window, Back) closes the window; a navigation that was blocked does not.
   const routeHref = useContext(MarkdownRouteStateContext)?.sourceHref;
@@ -1971,6 +2017,8 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
           <div
             aria-label={tableLabel}
             className="markdown-body markdown-table-viewer"
+            data-pinned-header={pinHeader ? "true" : undefined}
+            ref={setViewerScroller}
             role="region"
             tabIndex={0}
             onClick={followFragmentFromViewer}

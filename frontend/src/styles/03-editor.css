@@ -6339,8 +6339,8 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
 }
 
 /* The header rows stay in view, together, while the body rows scroll under
-   them. */
-.markdown-table-viewer thead {
+   them, when they leave the rows room (MarkdownTable sets the attribute). */
+.markdown-table-viewer[data-pinned-header="true"] thead {
   position: sticky;
   top: 0;
   z-index: 1;
