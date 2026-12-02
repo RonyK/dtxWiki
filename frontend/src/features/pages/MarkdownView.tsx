@@ -1885,7 +1885,10 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
   }, [measure, wide]);
 
   // Pinned header rows stay in view only while they leave at least half of
-  // the window's scroll area to the body rows.
+  // the window's scroll area to the body rows. The header rows can grow on
+  // their own, as when a disclosure in them opens inside a table of fixed
+  // height, and an update can replace them, so they are found again after
+  // every render.
   const [viewerScroller, setViewerScroller] = useState<HTMLDivElement | null>(null);
   const [pinHeader, setPinHeader] = useState(false);
   useEffect(() => {
@@ -1893,15 +1896,13 @@ function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
     if (!viewerScroller || !head || typeof ResizeObserver === "undefined") {
       return undefined;
     }
-    // The header rows can grow on their own, as when a disclosure in them
-    // opens inside a table of fixed height.
     const observer = new ResizeObserver(() => {
       setPinHeader(head.offsetHeight * 2 <= viewerScroller.clientHeight);
     });
     observer.observe(viewerScroller);
     observer.observe(head);
     return () => observer.disconnect();
-  }, [viewerScroller]);
+  });
 
   // Whatever moves this tab to another address (a link followed from the
   // window, Back) closes the window; a navigation that was blocked does not.
