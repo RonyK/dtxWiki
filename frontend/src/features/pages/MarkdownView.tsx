@@ -1758,10 +1758,14 @@ function withViewerIds(node: ReactNode, prefix: string): ReactNode {
   return rebuild(node);
 }
 
-/* Same-tab fragment links, in document order. */
+/* Same-tab fragment links, in document order. Browsing context names are
+   matched without regard to case. */
 function sameTabFragmentLinks(root: Element | null | undefined, href: string) {
   return Array.from(root?.querySelectorAll<HTMLAnchorElement>("a[href^='#']") ?? [])
-    .filter((link) => link.getAttribute("href") === href && (link.target === "" || link.target === "_self"));
+    .filter((link) => {
+      const target = link.target.toLowerCase();
+      return link.getAttribute("href") === href && (target === "" || target === "_self");
+    });
 }
 
 /* The first ancestor that clips horizontally is as far as a widened table
