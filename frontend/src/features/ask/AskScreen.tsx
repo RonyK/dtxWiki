@@ -887,6 +887,7 @@ export function AskScreen() {
   useLayoutEffect(() => {
     if (composerRef.current) fitComposerHeight(composerRef.current);
   }, [message]);
+  const [refocusComposer, setRefocusComposer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savingTurn, setSavingTurn] = useState<AskTurnDetail | null>(null);
   const [savedLabel, setSavedLabel] = useState<string | null>(null);
@@ -1651,6 +1652,14 @@ export function AskScreen() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [requestedSessionId, routeIdentity, routeWorkspaceId, streamAttempt, watchedTurnId]);
+  // A cancelled queue row disappears; focus returns to the message field once
+  // it is enabled again.
+  const composerBusy = startingSession || sendingTurn || Boolean(selectingSessionId) || Boolean(turnActionId);
+  useEffect(() => {
+    if (!refocusComposer || composerBusy) return;
+    composerRef.current?.focus();
+    setRefocusComposer(false);
+  }, [composerBusy, refocusComposer]);
   if (notFound) return <NotFoundScreen />;
   if (requestedSessionId && !detailMatchesRoute) {
     if (error) {
@@ -1698,10 +1707,10 @@ export function AskScreen() {
   const latestAnsweredTurn = displayedTurns.filter((turn) => turn.status === "completed").at(-1);
   const uiLanguage = normalizeAskLocale(resolveInitialLocale(state.workspaceLanguage));
   const copy = ASK_COPY[uiLanguage];
-  const composerBusy =
-    startingSession || sendingTurn || Boolean(selectingSessionId) || Boolean(turnActionId);
   const composerEmpty = !message.trim();
-  const queuedTurns = displayedTurns.filter((turn) => turn.status === "queued");
+  // Questions waiting behind the watched turn sit above the composer; the
+  // watched turn itself, running or next to start, is in the thread.
+  const queuedTurns = displayedTurns.filter((turn) => turn.status === "queued" && turn.id !== watchedTurnId);
   // A7: on the empty state the composer is rendered non-sticky (it would
   // otherwise overlap the first-use checklist on mobile) and the redundant
   // create FAB is dropped — the header "+ New" and "Start first Ask session"
@@ -1795,7 +1804,7 @@ export function AskScreen() {
               mutationsBusy={sendingTurn || Boolean(turnActionId)}
               preview={preview}
               reconnectingTurnId={reconnectingTurnId}
-              turns={displayedTurns.filter((turn) => turn.status !== "queued")}
+              turns={displayedTurns.filter((turn) => turn.status !== "queued" || turn.id === watchedTurnId)}
             />
           )}
         </div>
@@ -1810,14 +1819,19 @@ export function AskScreen() {
                     <li key={turn.id}>
                       <Clock size={14} aria-hidden="true" />
                       <span className="ask-queue-label">{copy.generation.queued}</span>
-                      <span className="ask-queue-text" title={turn.user_message ?? undefined}>{turn.user_message}</span>
+                      <span className="ask-queue-text" id={`ask-queue-text-${turn.id}`}>{turn.user_message}</span>
                       <button
                         type="button"
                         className="ask-ghost-icon"
                         aria-label={copy.generation.cancelQueued}
+                        aria-describedby={`ask-queue-text-${turn.id}`}
                         title={copy.generation.cancelQueued}
                         disabled={sendingTurn || Boolean(turnActionId)}
-                        onClick={() => void stopTurn(turn)}
+                        onClick={() => {
+                          // The row goes away; the message field takes focus.
+                          setRefocusComposer(true);
+                          void stopTurn(turn);
+                        }}
                       >
                         <X size={14} aria-hidden="true" />
                       </button>
@@ -1838,13 +1852,13 @@ export function AskScreen() {
                     // Enter does what Enter did in the one-line field (the
                     // form's submit button, only when it is enabled);
                     // Shift+Enter, IME composition and touch keyboards
-                    // insert a line break.
+                    // insert a line break. Ctrl/Cmd+Enter sends everywhere,
+                    // also from a hardware keyboard on a touch device.
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    const shortcut = event.ctrlKey || event.metaKey;
                     if (
-                      event.key !== "Enter"
-                      || event.shiftKey
-                      || event.nativeEvent.isComposing
-                      || event.keyCode === 229
-                      || window.matchMedia?.("(pointer: coarse)").matches
+                      !shortcut
+                      && (event.shiftKey || window.matchMedia?.("(pointer: coarse)").matches)
                     ) return;
                     event.preventDefault();
                     const form = event.currentTarget.form;
@@ -1895,18 +1909,18 @@ export function AskScreen() {
                         <span>{copy.generation.queueShort}</span>
                       </button>
                     ) : null}
-                    {activeTurn ? (
+                    {watchedTurn ? (
                       <button
                         type="button"
                         className="icon-button ask-round-button stop"
-                        aria-label={copy.generation.stop}
-                        title={copy.generation.stop}
+                        aria-label={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
+                        title={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
                         disabled={sendingTurn || Boolean(turnActionId)}
-                        onClick={() => void stopTurn(activeTurn)}
+                        onClick={() => void stopTurn(watchedTurn)}
                       >
                         <Square size={12} fill="currentColor" aria-hidden="true" />
                       </button>
-                    ) : !watchedTurn ? (
+                    ) : (
                       <button
                         aria-busy={sendingTurn}
                         aria-label={sendingTurn ? copy.sending : copy.send}
@@ -1917,7 +1931,7 @@ export function AskScreen() {
                       >
                         <ArrowUp size={17} aria-hidden="true" />
                       </button>
-                    ) : null}
+                    )}
                   </div>
                 </div>
               </div>
@@ -1977,6 +1991,11 @@ function AskModelPicker({
         <span className="visually-hidden">{labels.connection}</span>
         <select
           disabled={disabled}
+          title={connectionKey === ""
+            ? labels.defaultModel
+            : connectionKey === SEARCH_ONLY
+              ? labels.searchOnly
+              : connections.get(connectionKey)?.connection_label ?? labels.unresolvedConnection}
           value={connectionKey}
           onChange={(event) => onChange({ connectionKey: event.target.value })}
         >
@@ -2004,6 +2023,7 @@ function AskModelPicker({
           <span className="visually-hidden">{labels.model}</span>
           <select
             disabled={disabled || profiles.length === 0}
+            title={profiles.find((model) => model.model_profile_id === profileId)?.model_label ?? labels.chooseModel}
             value={profileId}
             onChange={(event) => onChange({ connectionKey, profileId: event.target.value })}
           >
@@ -2292,6 +2312,9 @@ function TurnCard({
   const workspaceId = useRouteWorkspaceId();
   const recoveryDescriptionId = `no-evidence-recovery-${turn.id}`;
   const failed = turn.status === "failed";
+  const canSave = Boolean(onSave) && turn.id === latestTurnId;
+  const hasTrace = turn.retrieval_trace.length > 0 || (turn.tried_lanes ?? []).length > 0;
+  const promoted = turn.promotion_state !== "not_promoted";
   return (
     <article className="ask-exchange" aria-label={`${copy.turns.turnPrefix} ${turn.turn_no}`}>
       <div className="ask-user-row">
@@ -2331,10 +2354,10 @@ function TurnCard({
             <MarkdownView body={preview} renderPolicy="confirmed-links" workspaceId={workspaceId} wikilinkMode="plain" />
           </div>
         ) : null}
-        {turn.status === "pending" && (!preview || reconnecting) ? (
+        {isUnfinishedTurn(turn) && (!preview || reconnecting) ? (
           <p className={`ask-progress${reconnecting ? " reconnecting" : ""}`} role="status">
             <span className="ask-progress-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span className="ask-shimmer">{reconnecting ? copy.generation.reconnecting : copy.turns.pending}</span>
+            <span>{reconnecting ? copy.generation.reconnecting : unansweredTurnLabel(turn, copy)}</span>
           </p>
         ) : null}
         {turn.status === "stopped" || failed ? (
@@ -2376,23 +2399,22 @@ function TurnCard({
             {turn.fallback_disclosure && !noEvidence ? (
               <p className="ask-turn-note">{copy.evidence.fallbackNotice}</p>
             ) : null}
+            {canSave || hasTrace || promoted ? (
             <div className="ask-answer-actions">
-              {onSave && turn.id === latestTurnId ? (
+              {canSave ? (
                 <button
                   aria-describedby={noEvidence ? recoveryDescriptionId : undefined}
                   className="icon-button"
                   disabled={noEvidence}
                   type="button"
-                  onClick={() => onSave(turn)}
+                  onClick={() => onSave?.(turn)}
                 >
                   <Save size={15} aria-hidden="true" />
                   <span>{copy.turns.saveAnswer}</span>
                 </button>
               ) : null}
-              {turn.retrieval_trace.length > 0 || (turn.tried_lanes ?? []).length > 0 ? (
-                <SearchTrace copy={copy} turn={turn} />
-              ) : null}
-              {turn.promotion_state !== "not_promoted" ? (
+              {hasTrace ? <SearchTrace copy={copy} turn={turn} /> : null}
+              {promoted ? (
                 <StatusPill
                   status={turn.promotion_state}
                   label={domainLabel("review", "promotionState", turn.promotion_state)}
@@ -2400,6 +2422,7 @@ function TurnCard({
                 />
               ) : null}
             </div>
+            ) : null}
             {noEvidence ? (
               <NoEvidenceRecoveryPanel
                 copy={copy}
@@ -3086,6 +3109,8 @@ function fitComposerHeight(field: HTMLTextAreaElement) {
 }
 
 function unansweredTurnLabel(turn: AskTurnDetail, copy: AskCopy) {
+  if (turn.status === "queued") return copy.generation.queued;
+  if (turn.status === "pending") return copy.turns.pending;
   if (turn.status === "stopped") return copy.turns.stopped;
   if (turn.error_code === "server_restarted") return copy.generation.restarted;
   return !turn.error_code || turn.error_code === "internal_error"

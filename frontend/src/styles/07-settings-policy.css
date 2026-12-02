@@ -2181,6 +2181,7 @@ button.history-card {
 .ask-screen .feature-main > .feature-header h1 {
   font-size: 20px;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .ask-thread {
@@ -2341,6 +2342,7 @@ button.history-card {
   align-items: center;
   gap: 10px;
   margin: 0;
+  color: var(--ink-soft);
   font-size: 14px;
 }
 
@@ -2380,29 +2382,6 @@ button.history-card {
   40% {
     opacity: 1;
     transform: translateY(-3px);
-  }
-}
-
-.ask-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--ink-soft) 35%,
-    color-mix(in srgb, var(--ink-soft) 35%, var(--surface)) 50%,
-    var(--ink-soft) 65%
-  );
-  background-size: 200% 100%;
-  background-clip: text;
-  color: transparent;
-  animation: ask-shimmer 2.2s linear infinite;
-}
-
-@keyframes ask-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -100% 0;
   }
 }
 
@@ -2491,7 +2470,7 @@ button.history-card {
 .ask-evidence-item {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 14px;
   background: var(--surface);
   padding: 3px 4px 3px 12px;
   font-size: 13px;
@@ -2566,12 +2545,17 @@ button.history-card {
 
 /* The composer: one rounded box holding the message field and a toolbar with
    the model choice and the actions. Queued questions wait above it. */
+/* Never taller than 60% of the Ask column: the queue gives way first, then
+   the message field, so the toolbar always stays on screen. */
 .ask-composer {
   position: sticky;
   z-index: 20;
   bottom: 0;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  max-height: 60%;
+  min-width: 0;
   margin-top: auto;
   /* The transcript fades out above the box instead of ending at a rule. */
   background: linear-gradient(to bottom, transparent, var(--surface) 18px);
@@ -2590,8 +2574,12 @@ button.history-card {
 }
 
 .ask-composer-box {
-  display: grid;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  min-height: 0;
   border: 1px solid var(--border-strong);
   border-radius: 18px;
   background: var(--surface);
@@ -2599,16 +2587,16 @@ button.history-card {
   padding: 10px 10px 8px 14px;
 }
 
-.ask-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--ask) 50%, var(--border-strong));
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--ask) 16%, transparent),
-    0 4px 18px rgb(15 23 42 / 7%);
+/* The box shows the app's focus ring for the message field inside it. */
+.ask-composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
 }
 
 /* The field grows with its lines (AskScreen sets its height) up to here. */
 .ask-composer textarea {
   display: block;
+  flex: 0 1 auto;
   width: 100%;
   min-height: 34px;
   max-height: min(40vh, 320px);
@@ -2631,6 +2619,7 @@ button.history-card {
    the model list (load failure, no connection) takes the row below. */
 .ask-composer-toolbar {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 2px;
@@ -2650,7 +2639,7 @@ button.history-card {
 
 .ask-model-controls .field-stack select {
   min-height: 30px;
-  max-width: 190px;
+  max-width: 100%;
   border-color: transparent;
   border-radius: 8px;
   background-color: transparent;
@@ -2677,8 +2666,11 @@ button.history-card {
 
 .ask-composer-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   margin-inline-start: auto;
 }
 
@@ -2708,8 +2700,10 @@ button.history-card {
    the sticky composer over the answer in progress. */
 .ask-queue {
   display: grid;
+  flex: 0 1000 auto;
   gap: 4px;
   max-height: min(30vh, 180px);
+  min-height: 40px;
   margin: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2743,19 +2737,14 @@ button.history-card {
 /* A queued question keeps its line breaks; two lines show, the rest is in
    its tooltip. */
 .ask-queue-text {
-  display: -webkit-box;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   color: var(--ink);
   white-space: pre-line;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .ask-ghost-icon {
-  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -4672,20 +4661,18 @@ input[type="checkbox"].switch-control:checked::before {
     padding-block: 13px;
   }
 
-  /* Small Ask controls keep their size; a transparent overlay makes the
-     44px target. */
-  .ask-ghost-icon::after,
+  /* The queue's cancel button is a real 44px box (an overlay would be
+     clipped by the scrolling queue); the text action keeps its size and a
+     transparent overlay makes the 44px target. */
+  .ask-ghost-icon {
+    width: 44px;
+    height: 44px;
+  }
+
   .ask-text-action::after {
     position: absolute;
-    content: "";
-  }
-
-  .ask-ghost-icon::after {
-    inset: -8px;
-  }
-
-  .ask-text-action::after {
     inset: -13px -4px;
+    content: "";
   }
 }
 

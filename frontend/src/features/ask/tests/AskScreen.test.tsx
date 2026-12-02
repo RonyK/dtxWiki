@@ -141,7 +141,10 @@ describe("AskScreen", () => {
         };
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/ask/sessions/${SESSION_ID}`) {
-        return { data: sessionDetail([askTurn({ user_message: question })]) };
+        return { data: sessionDetail([askTurn({
+          user_message: question,
+          promotion_state: acceptedBody ? "accepted" : "not_promoted",
+        })]) };
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/ask/turns/${TURN_ID}/promote`) {
         promotedBody = JSON.parse(String(init?.body));
@@ -215,6 +218,9 @@ describe("AskScreen", () => {
       review_required: false,
     });
     expect(await screen.findByText("Saved to Context")).toBeInTheDocument();
+    // Once saved, the answer shows its translated promotion state.
+    expect(await within(screen.getByRole("article", { name: "Turn 1" })).findByText("Accepted"))
+      .toBeInTheDocument();
   });
 
   it("hides the Details rail when no Ask session is selected", async () => {
@@ -855,6 +861,11 @@ describe("AskScreen", () => {
     holdRefresh = true;
     streams.get(replacement.id)!.enqueue(encoder.encode(`event: state\ndata: ${JSON.stringify(regenerated)}\n\n`));
     await waitFor(() => expect(streams.has(queued.id)).toBe(true));
+    // With nothing running, the next question moves from the tray into the
+    // thread and shows that it is waiting to start.
+    expect(within(screen.getByRole("article", { name: "Turn 2" })).getByRole("status"))
+      .toHaveTextContent("Queued");
+    expect(screen.queryByRole("list", { name: "Queued" })).not.toBeInTheDocument();
     await waitFor(() => expect(resolveRefresh).toBeDefined());
     const pending = {
       ...queued, status: "pending", started_at: "2026-05-09T00:00:04Z",
@@ -876,6 +887,9 @@ describe("AskScreen", () => {
     });
     expect(screen.getByRole("heading", { name: "Refreshed Ask" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop generation" })).toBeInTheDocument();
+    // The handed-over turn takes instructions again.
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Shorter please");
+    expect(screen.getByRole("button", { name: "Add instruction" })).toBeEnabled();
     const followUp = {
       ...pending, status: "completed", assistant_message: "Queued answer",
     } as const;
