@@ -2278,8 +2278,11 @@ button.history-card {
   cursor: pointer;
 }
 
+/* The answer column never grows past the thread: wide code blocks and
+   tables scroll inside it instead of being clipped by the main column. */
 .ask-answer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -2746,6 +2749,7 @@ button.history-card {
   overflow: hidden;
   color: var(--ink);
   white-space: pre-line;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -2771,6 +2775,7 @@ button.history-card {
 
 .ask-search-preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   justify-items: start;
 }
