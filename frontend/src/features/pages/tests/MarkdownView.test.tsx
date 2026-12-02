@@ -800,10 +800,17 @@ describe("MarkdownView", () => {
             '<h2 id="raw-anchor">Raw heading</h2>',
             "",
             "[Jump](#raw-anchor)",
+            "",
+            '<table><tr><th id="price">Price</th><th id="user-content-price">Discount</th></tr>' +
+              '<tr><td headers="price">10</td><td headers="user-content-price">2</td></tr></table>',
           ].join("\n")}
         />
       </MemoryRouter>,
     );
+    // Cells keep naming the header cells their source named once ids are prefixed.
+    const headersOf = (cell: string) => screen.getByRole("cell", { name: cell }).getAttribute("headers")
+      ?.split(" ").map((id) => document.getElementById(id)?.textContent);
+    expect([headersOf("10"), headersOf("2")]).toEqual([["Price"], ["Discount"]]);
 
     expect(screen.getByRole("heading", { name: "Raw heading" }))
       .toHaveAttribute("id", "user-content-raw-anchor");
@@ -1860,6 +1867,87 @@ describe("MarkdownView", () => {
     expect(headings[0]).toHaveStyle({ textAlign: "left" });
     expect(headings[1]).toHaveStyle({ textAlign: "center" });
     expect(headings[2]).toHaveStyle({ textAlign: "right" });
+  });
+
+  it("wraps a table too wide for its column and offers its natural shape in place or in a window", () => {
+    // jsdom has no layout: the natural shape is 900px, wrapped it is 580px
+    // and fits the 585px column a scroll area with a 15px scrollbar leaves,
+    // and the reading pane is 1200px wide.
+    let fitWidth = 580;
+    let paneWidth = 1200;
+    const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function offsetWidth(this: HTMLElement) {
+        if (this.classList.contains("test-scroll-area")) {
+          return 615;
+        }
+        return this.dataset.layout === "fit" ? fitWidth : 900;
+      });
+    const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get")
+      .mockImplementation(function clientWidth(this: Element) {
+        if (this.classList.contains("test-scroll-area")) {
+          return 600;
+        }
+        return this.classList.contains("markdown-table") ? 585 : paneWidth;
+      });
+    // The scroll area overflows; the document itself shows no scrollbar.
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(function scrollHeight(this: Element) {
+        return this.classList.contains("test-scroll-area") ? 1000 : 0;
+      });
+    const innerWidth = vi.spyOn(window, "innerWidth", "get").mockImplementation(() => paneWidth);
+    const body = "| Item | Decision |\n|---|---|\n| Sort[^1] | Newest first |\n\n[^1]: Ties keep their order.";
+    const inScrollArea = (markdown: string) => (
+      <MemoryRouter>
+        <div className="test-scroll-area" style={{ overflowY: "auto" }}>
+          <MarkdownView body={markdown} />
+        </div>
+      </MemoryRouter>
+    );
+    try {
+      const { rerender, unmount } = render(inScrollArea(body));
+      const table = screen.getByRole("table");
+      expect(table).toHaveAttribute("data-layout", "fit");
+      // The scroll area keeps its scrollbar's room while it holds the table.
+      const scrollArea = document.querySelector(".test-scroll-area");
+      expect(scrollArea).toHaveAttribute("data-scrollbar-room");
+
+      const widen = screen.getByRole("button", { name: "Widen table" });
+      fireEvent.click(widen);
+      expect(widen).toHaveAttribute("aria-pressed", "true");
+      expect(table).toHaveAttribute("data-layout", "natural");
+      expect(screen.getByRole("region", { name: "Table" })).toHaveAttribute("data-wide", "true");
+
+      fireEvent.click(screen.getByRole("button", { name: "Open table in a window" }));
+      const viewer = screen.getByRole("dialog", { name: "Table" });
+      expect(within(viewer).getByRole("cell", { name: "Newest first" })).toBeInTheDocument();
+      expect(within(viewer).getByRole("region", { name: "Table" })).toHaveAttribute("tabindex", "0");
+      // The copy repeats no id, and its footnote link is followed from the
+      // original once the window has closed.
+      const ids = Array.from(document.querySelectorAll("[id]"), (element) => element.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      const followed = vi.fn((event: Event) => event.preventDefault());
+      within(table).getByRole("link", { name: "1" }).addEventListener("click", followed);
+      fireEvent.click(within(viewer).getByRole("link", { name: "1" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(followed).toHaveBeenCalledTimes(1);
+      rerender(inScrollArea("No table here."));
+      expect(scrollArea).not.toHaveAttribute("data-scrollbar-room");
+      unmount();
+
+      // A table that scrolls even wrapped, in a pane no wider than the column:
+      // widening would change nothing, so only the window is offered.
+      fitWidth = 900;
+      paneWidth = 585;
+      render(<MemoryRouter><MarkdownView body={body} /></MemoryRouter>);
+      expect(screen.getByRole("table")).toHaveAttribute("data-layout", "natural");
+      expect(screen.queryByRole("button", { name: "Widen table" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Open table in a window" })).toBeInTheDocument();
+    } finally {
+      offsetWidth.mockRestore();
+      clientWidth.mockRestore();
+      scrollHeight.mockRestore();
+      innerWidth.mockRestore();
+    }
   });
 
   it("keeps allowed MathML while stripping unsafe raw math attributes", () => {

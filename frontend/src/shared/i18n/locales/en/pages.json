@@ -626,6 +626,12 @@
       "close": "Close Mermaid zoom"
     }
   },
+  "table": {
+    "widen": "Widen table",
+    "openViewer": "Open table in a window",
+    "viewerTitle": "Table",
+    "closeViewer": "Close table window"
+  },
   "workspaceLinkBadge": {
     "other": "Other workspace",
     "opensNamed": "Opens workspace {{title}}; access is checked after navigation.",

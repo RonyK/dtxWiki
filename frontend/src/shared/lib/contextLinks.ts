@@ -53,8 +53,8 @@ export function normalizeContextHeading(value: string): string {
 
 // The shared anchor namespace. rehype-sanitize clobber-prefixes every id/name
 // with this so user-authored markup can never claim (clobber) the app's own
-// anchor/DOM namespace; rehypePrefixFragmentHrefs keeps same-page fragment
-// links pointing at the prefixed ids.
+// anchor/DOM namespace; rehypePrefixIdReferences keeps same-page fragment
+// links and table cell headers pointing at the prefixed ids.
 export const CONTEXT_HEADING_ID_PREFIX = "user-content-";
 
 /** Match heading IDs produced by the page renderer's sanitizer. */

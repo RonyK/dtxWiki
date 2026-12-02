@@ -704,21 +704,19 @@ export function WorkspaceGraphScreen() {
     const previousScrollTop = region.scrollTop;
     const previousScrollLock = region.getAttribute("data-modal-scroll-lock");
     const regionStyle = region.ownerDocument.defaultView?.getComputedStyle(region);
-    const borderWidth = (Number.parseFloat(regionStyle?.borderLeftWidth ?? "0") || 0)
-      + (Number.parseFloat(regionStyle?.borderRightWidth ?? "0") || 0);
-    const scrollbarWidth = Math.max(
-      0,
-      region.offsetWidth - region.clientWidth - borderWidth,
-    );
+    const regionWidth = region.clientWidth;
     const computedPaddingRight = Number.parseFloat(regionStyle?.paddingRight ?? "0") || 0;
 
     underlay.setAttribute("aria-hidden", "true");
     underlay.setAttribute("inert", "");
     if (supportsInert) inertUnderlay.inert = true;
+    region.style.overflow = "hidden";
+    // Make up for the width the lock takes with the scrollbar: none when the
+    // region keeps room for its scrollbar (scrollbar-gutter).
+    const scrollbarWidth = Math.max(0, region.clientWidth - regionWidth);
     if (scrollbarWidth > 0) {
       region.style.paddingRight = `${computedPaddingRight + scrollbarWidth}px`;
     }
-    region.style.overflow = "hidden";
     region.setAttribute("data-modal-scroll-lock", "true");
     const preserveRegionScroll = () => {
       if (region.scrollTop !== previousScrollTop) region.scrollTop = previousScrollTop;

@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
-import { trapTabFocus } from "../lib/trapTabFocus";
+import { focusableElements, focusWithin, trapTabFocus } from "../lib/trapTabFocus";
 
 type DialogProps = {
   children: ReactNode;
@@ -101,11 +101,13 @@ function lockDocumentScroll() {
   if (bodyScrollLockCount === 0) {
     savedBodyOverflow = body.style.overflow;
     savedBodyPaddingInlineEnd = body.style.paddingInlineEnd;
-    const rootWidth = document.documentElement.clientWidth;
-    const scrollbarWidth = rootWidth > 0
-      ? Math.max(0, window.innerWidth - rootWidth)
-      : 0;
+    const bodyWidth = body.offsetWidth;
     body.style.overflow = "hidden";
+    // Make up for the width the page gains as the lock takes its scrollbar
+    // away: none when the page keeps room for it (scrollbar-gutter). The
+    // body's own width shows it; the root's clientWidth counts kept room as
+    // free once the scrollbar is gone.
+    const scrollbarWidth = bodyWidth > 0 ? Math.max(0, body.offsetWidth - bodyWidth) : 0;
     if (scrollbarWidth > 0) {
       body.style.paddingInlineEnd = `${scrollbarWidth}px`;
     }
@@ -144,6 +146,9 @@ export function Dialog({
     typeof document === "undefined" ? null : document.activeElement,
   );
   const initialFocusedDescendantRef = useRef<HTMLElement | null>(null);
+  const startGuardRef = useRef<HTMLSpanElement | null>(null);
+  const endGuardRef = useRef<HTMLSpanElement | null>(null);
+  const steppingRef = useRef(false);
   // Call sites usually pass inline arrows, so onClose changes identity on
   // every parent re-render. Read it through a ref so the focus side effects
   // below stay mount/unmount-only and an open dialog never has the user's
@@ -217,6 +222,14 @@ export function Dialog({
   useEffect(() => {
     const token = {};
     openDialogs.push(token);
+    // Tab wraps from one end of the panel by focusing the guard beyond the
+    // other end and leaving the step to the browser, so focus lands where it
+    // would coming from outside: in a frame or on media's own controls too.
+    function stepAround(edge: "first" | "last") {
+      steppingRef.current = true;
+      (edge === "first" ? startGuardRef : endGuardRef).current?.focus();
+      steppingRef.current = false;
+    }
     function handleKeyDown(event: KeyboardEvent) {
       // Only the dialog on top answers the keyboard: a dialog opened from
       // another one closes first, and Tab stays inside it.
@@ -233,7 +246,7 @@ export function Dialog({
         onCloseRef.current();
       }
       if (event.key === "Tab") {
-        trapTabFocus(event, panelRef.current);
+        trapTabFocus(event, panelRef.current, stepAround);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -242,6 +255,18 @@ export function Dialog({
       openDialogs.splice(openDialogs.indexOf(token), 1);
     };
   }, []);
+
+  // Media controls and frames hand Tab to the browser, which can move focus
+  // past the panel's last or first element. The guards on either side of the
+  // panel take that focus and send it round to the other end.
+  const focusPanelEdge = (edge: "first" | "last") => {
+    const panel = panelRef.current;
+    if (!panel) {
+      return;
+    }
+    const focusable = focusableElements(panel);
+    focusWithin(panel, edge === "first" ? focusable[0] : focusable[focusable.length - 1]);
+  };
 
   const dialog = (
     <div
@@ -253,6 +278,15 @@ export function Dialog({
       }}
       role="presentation"
     >
+      <span
+        className="visually-hidden"
+        ref={startGuardRef}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on
+        tabIndex={0}
+        onFocus={() => {
+          if (!steppingRef.current) focusPanelEdge("last");
+        }}
+      />
       <div
         aria-labelledby={labelledBy}
         aria-modal="true"
@@ -286,6 +320,15 @@ export function Dialog({
           />
         </DialogOverlayContext.Provider>
       </div>
+      <span
+        className="visually-hidden"
+        ref={endGuardRef}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focus guard only passes focus on
+        tabIndex={0}
+        onFocus={() => {
+          if (!steppingRef.current) focusPanelEdge("first");
+        }}
+      />
     </div>
   );
 

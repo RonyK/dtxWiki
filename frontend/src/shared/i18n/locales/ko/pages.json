@@ -626,6 +626,12 @@
       "close": "Mermaid 확대 보기 닫기"
     }
   },
+  "table": {
+    "widen": "표 넓게 보기",
+    "openViewer": "표 창으로 보기",
+    "viewerTitle": "표",
+    "closeViewer": "표 창 닫기"
+  },
   "workspaceLinkBadge": {
     "other": "다른 workspace",
     "opensNamed": "{{title}} workspace로 이동합니다. 접근 권한은 이동 후 확인합니다.",
