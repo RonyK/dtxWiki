@@ -1,7 +1,9 @@
 import {
   Children,
   createContext,
+  createElement,
   isValidElement,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,9 +13,11 @@ import {
   useContext,
   type CSSProperties,
   type ComponentPropsWithoutRef,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { Maximize2 } from "lucide-react";
+import { flushSync } from "react-dom";
+import { ChevronsLeftRight, ChevronsRightLeft, Maximize2 } from "lucide-react";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
 import diff from "highlight.js/lib/languages/diff";
@@ -382,7 +386,7 @@ export function MarkdownView({
               rehypeSlug,
               [rehypeInlineCommentAnchors, anchorPluginOptions],
               [rehypeAutolinkHeadings, { behavior: "wrap" }],
-              rehypePrefixFragmentHrefs,
+              rehypePrefixIdReferences,
               rehypeTableAlignment,
               rehypePreservePageAnchorHrefs,
               [rehypeSanitize, markdownSanitizeSchema],
@@ -1609,23 +1613,478 @@ function containsMarkdownImage(children: ReactNode): boolean {
   });
 }
 
-type MarkdownTableProps = ComponentPropsWithoutRef<"table"> & {
+type MarkdownTableProps = ComponentPropsWithoutRef<"table"> & SourceAnchorAttributes & {
   node?: unknown;
 };
 
+/* "natural": the table's own shape, wrapping only text longer than a cell's
+   reading width. "fit": wrapped to the text column. */
+type MarkdownTableLayout = "natural" | "fit";
+
+type MarkdownTableMeasure = {
+  /** The natural shape is wider than the text column. */
+  overflows: boolean;
+  layout: MarkdownTableLayout;
+  /** The widened box against the text column's start edge, in px; null when
+      the scroll container is no wider than the column. */
+  widened: { start: number; width: number } | null;
+};
+
+const UNMEASURED_MARKDOWN_TABLE: MarkdownTableMeasure = {
+  overflows: false,
+  layout: "natural",
+  widened: null,
+};
+
+/* A table that fits the text column in its natural shape stays that way.
+   Otherwise it wraps to the column, but no column narrower than its floor;
+   when even that does not fit, wrapping would only squeeze it, so it keeps
+   the natural shape and scrolls. Widened, it keeps the natural shape in a box
+   as wide as the content box of the nearest scroll container. */
+function measureMarkdownTable(
+  block: HTMLElement,
+  table: HTMLTableElement,
+  wide: boolean,
+  holder: object,
+): MarkdownTableMeasure {
+  const scrollers = verticalScrollers(block);
+  // Wrapping makes a table taller, which can bring on a scrollbar that
+  // narrows the column, and without it the fit would come back: a scroll
+  // area that shows a scrollbar keeps its room while it holds tables, so
+  // the column no longer depends on any table's layout.
+  holdScrollbarRoom(holder, scrollers);
+  // Trying the layouts narrows the table and shortens the content for a
+  // moment, which pulls a region scrolled to its end back toward its start.
+  const region = table.parentElement;
+  const scrollLeft = region?.scrollLeft ?? 0;
+  const scrollTops = scrollers.map((scroller) => scroller.scrollTop);
+  const previous = table.dataset.layout;
+  table.dataset.layout = "measure";
+  const natural = table.offsetWidth;
+  const column = block.clientWidth;
+  let layout: MarkdownTableLayout = "natural";
+  if (!wide && natural > column) {
+    table.dataset.layout = "fit";
+    // Read wrapped, the column is the one the fit leaves, with any scrollbar
+    // the fit brings on.
+    if (table.offsetWidth <= block.clientWidth) {
+      layout = "fit";
+    }
+  }
+  table.dataset.layout = layout;
+  if (region && region.scrollLeft !== scrollLeft) {
+    region.scrollLeft = scrollLeft;
+  }
+  // A new layout moves the content for real; scroll anchoring handles that.
+  if (layout === previous) {
+    scrollers.forEach((scroller, index) => {
+      if (scroller.scrollTop !== scrollTops[index]) {
+        scroller.scrollTop = scrollTops[index];
+      }
+    });
+  }
+  const overflows = natural > column;
+  return {
+    overflows,
+    layout,
+    widened: overflows || wide ? widenedMarkdownTableBox(block) : null,
+  };
+}
+
+function widenedMarkdownTableBox(block: HTMLElement) {
+  const container = nearestScrollContainer(block);
+  const style = getComputedStyle(container);
+  const paddingStart = Number.parseFloat(style.paddingLeft) || 0;
+  const paddingEnd = Number.parseFloat(style.paddingRight) || 0;
+  const width = Math.floor(container.clientWidth - paddingStart - paddingEnd);
+  if (width <= block.clientWidth) {
+    return null;
+  }
+  const start = container.getBoundingClientRect().left + container.clientLeft + paddingStart;
+  return {
+    start: Math.round(start - block.getBoundingClientRect().left),
+    width,
+  };
+}
+
+/* Widening helps only when it shows the natural shape of a wrapped table or
+   gives a scrolling one more room; once on, it stays so it can be undone. */
+function canWidenMarkdownTable(measure: MarkdownTableMeasure, wide: boolean) {
+  return wide || (measure.overflows && (measure.layout === "fit" || measure.widened !== null));
+}
+
+/* Media that learns its own size: images that load or fail, videos once their
+   metadata arrives. None of them bubble, so the table listens while they are
+   captured. */
+const MARKDOWN_TABLE_MEDIA_EVENTS = ["load", "error", "loadedmetadata"];
+
+/* Whatever changes a rendered table's width: its attributes and its markup.
+   Editor source anchors and the measured layout are left out. */
+function markdownTableContentKey(table: HTMLTableElement) {
+  const attributes = Array.from(table.attributes)
+    .filter(({ name }) => !MARKDOWN_TABLE_UNKEYED_ATTRIBUTES.has(name))
+    .map(({ name, value }) => `${name}=${value}`);
+  return `${attributes.join("\u0000")}\u0000${table.innerHTML}`;
+}
+
+const MARKDOWN_TABLE_UNKEYED_ATTRIBUTES = new Set([
+  "data-layout",
+  "data-source-line",
+  "data-source-end-line",
+  "data-scroll-sync-anchor",
+]);
+
+type MarkdownElementProps = Record<string, unknown> & { children?: ReactNode };
+
+const MARKDOWN_ID_REFERENCE_PROPS = ["headers", "aria-describedby", "aria-labelledby"];
+
+/* The window shows a second copy of the table. The copy's ids and names take
+   the window's prefix so they stay unique, and references between its own
+   elements follow them; links into the document keep their targets. */
+function withViewerIds(node: ReactNode, prefix: string): ReactNode {
+  const ids = new Set<string>();
+  const collect = (child: ReactNode) => {
+    if (Array.isArray(child)) {
+      child.forEach(collect);
+    } else if (isValidElement<MarkdownElementProps>(child)) {
+      if (typeof child.props.id === "string") {
+        ids.add(child.props.id);
+      }
+      collect(child.props.children);
+    }
+  };
+  const rebuild = (child: ReactNode): ReactNode => {
+    if (Array.isArray(child)) {
+      return child.map(rebuild);
+    }
+    if (!isValidElement<MarkdownElementProps>(child)) {
+      return child;
+    }
+    const props: MarkdownElementProps = {
+      ...child.props,
+      key: child.key,
+      children: rebuild(child.props.children),
+    };
+    for (const name of ["id", "name"]) {
+      if (typeof props[name] === "string") {
+        props[name] = `${prefix}${props[name]}`;
+      }
+    }
+    for (const name of MARKDOWN_ID_REFERENCE_PROPS) {
+      const value = props[name];
+      if (typeof value === "string") {
+        props[name] = value.split(/\s+/)
+          .map((token) => (ids.has(token) ? `${prefix}${token}` : token))
+          .join(" ");
+      }
+    }
+    return createElement(child.type, props);
+  };
+  collect(node);
+  return rebuild(node);
+}
+
+/* Same-tab fragment links, in document order. Browsing context names are
+   matched without regard to case. */
+function sameTabFragmentLinks(root: Element | null | undefined, href: string) {
+  return Array.from(root?.querySelectorAll<HTMLAnchorElement>("a[href^='#']") ?? [])
+    .filter((link) => {
+      const target = link.target.toLowerCase();
+      return link.getAttribute("href") === href && (target === "" || target === "_self");
+    });
+}
+
+/* The scroll areas whose vertical scrollbars can narrow an element, the
+   document's own last. */
+function verticalScrollers(element: HTMLElement): HTMLElement[] {
+  const root = document.documentElement;
+  const scrollers: HTMLElement[] = [];
+  for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") {
+      scrollers.push(node);
+    }
+  }
+  scrollers.push(root);
+  return scrollers;
+}
+
+/* The width a scroll area's vertical scrollbar, or the room kept for it,
+   takes now. */
+function verticalScrollbarWidth(scroller: HTMLElement) {
+  if (scroller === document.documentElement) {
+    return Math.max(0, window.innerWidth - scroller.clientWidth);
+  }
+  const style = getComputedStyle(scroller);
+  const borders = (Number.parseFloat(style.borderLeftWidth) || 0)
+    + (Number.parseFloat(style.borderRightWidth) || 0);
+  return Math.max(0, scroller.offsetWidth - scroller.clientWidth - borders);
+}
+
+/* Scroll areas keeping room for their vertical scrollbar (see the
+   data-scrollbar-room rule), each with the tables that hold it. */
+const scrollbarRoomHolders = new Map<HTMLElement, Set<object>>();
+
+function holdScrollbarRoom(holder: object, scrollers: HTMLElement[]) {
+  for (const scroller of scrollers) {
+    // Only an area that scrolls now: rounded widths at a fractional zoom
+    // can leave a fraction of a pixel between its boxes.
+    if (scroller.scrollHeight <= scroller.clientHeight || verticalScrollbarWidth(scroller) < 1) {
+      continue;
+    }
+    const holders = scrollbarRoomHolders.get(scroller) ?? new Set<object>();
+    holders.add(holder);
+    scrollbarRoomHolders.set(scroller, holders);
+    scroller.dataset.scrollbarRoom = "";
+  }
+}
+
+function releaseScrollbarRoom(holder: object) {
+  scrollbarRoomHolders.forEach((holders, scroller) => {
+    holders.delete(holder);
+    if (holders.size === 0) {
+      scrollbarRoomHolders.delete(scroller);
+      delete scroller.dataset.scrollbarRoom;
+    }
+  });
+}
+
+/* The first ancestor that clips horizontally is as far as a widened table
+   can reach: the reader pane, an editor preview, a dialog's scroll region. */
+function nearestScrollContainer(element: HTMLElement): HTMLElement {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== "visible") {
+      return node;
+    }
+  }
+  return document.documentElement;
+}
+
+function sameMarkdownTableMeasure(a: MarkdownTableMeasure, b: MarkdownTableMeasure) {
+  return a.overflows === b.overflows
+    && a.layout === b.layout
+    && a.widened?.start === b.widened?.start
+    && a.widened?.width === b.widened?.width;
+}
+
 /* Wide tables own their horizontal scroll instead of widening the document.
-   The named region makes that overflow reachable to keyboard users. */
+   The named region makes that overflow reachable to keyboard users. A table
+   whose natural shape does not fit the text column offers that shape twice:
+   widened in place, or in a dialog. */
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex */
 function MarkdownTable({ node: _node, ...props }: MarkdownTableProps) {
   const { t } = useTranslation("pages");
+  const blockRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const [wide, setWide] = useState(false);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [measure, setMeasure] = useState(UNMEASURED_MARKDOWN_TABLE);
+  const viewerTitleId = useId();
+  const viewerIdPrefix = `${useId()}-`;
+  const wideRef = useRef(wide);
+  const [scrollbarRoomHolder] = useState(() => ({}));
+
+  const remeasure = useCallback(() => {
+    const block = blockRef.current;
+    const table = tableRef.current;
+    if (!block || !table) {
+      return;
+    }
+    const next = measureMarkdownTable(block, table, wideRef.current, scrollbarRoomHolder);
+    setMeasure((current) => (sameMarkdownTableMeasure(current, next) ? current : next));
+  }, [scrollbarRoomHolder]);
+
+  useEffect(() => () => releaseScrollbarRoom(scrollbarRoomHolder), [scrollbarRoomHolder]);
+
+  // The editor preview re-renders every table on each keystroke; after a
+  // render, measure only a table whose markup, attributes or widening changed.
+  const measuredRef = useRef<{ key: string; wide: boolean } | null>(null);
+  useLayoutEffect(() => {
+    wideRef.current = wide;
+    const table = tableRef.current;
+    const key = table ? markdownTableContentKey(table) : "";
+    const measured = measuredRef.current;
+    if (measured?.key === key && measured.wide === wide) {
+      return;
+    }
+    measuredRef.current = { key, wide };
+    remeasure();
+  });
+
+  // Size changes of the column, of the scroll container a widened table
+  // spans, and of the table itself (content rendered later, such as an image
+  // failure notice); media and web fonts that finish loading can change the
+  // natural shape without resizing any of them. Measuring a frame later keeps
+  // a layout change out of the observer callback that reported the resize.
+  useEffect(() => {
+    const block = blockRef.current;
+    const table = tableRef.current;
+    if (!block || !table) {
+      return undefined;
+    }
+    let frame = 0;
+    const schedule = () => {
+      if (!frame) {
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          remeasure();
+        });
+      }
+    };
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(schedule);
+      observer.observe(block);
+      observer.observe(nearestScrollContainer(block));
+      observer.observe(table);
+    }
+    for (const type of MARKDOWN_TABLE_MEDIA_EVENTS) {
+      block.addEventListener(type, schedule, true);
+    }
+    const fonts = document.fonts;
+    fonts?.addEventListener?.("loadingdone", schedule);
+    return () => {
+      observer?.disconnect();
+      for (const type of MARKDOWN_TABLE_MEDIA_EVENTS) {
+        block.removeEventListener(type, schedule, true);
+      }
+      fonts?.removeEventListener?.("loadingdone", schedule);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [remeasure]);
+
+  useLayoutEffect(() => {
+    notifyMarkdownGeometryChange(blockRef.current);
+  }, [measure, wide]);
+
+  // Pinned header rows stay in view only while they leave at least half of
+  // the window's scroll area to the body rows. The header rows can grow on
+  // their own, as when a disclosure in them opens inside a table of fixed
+  // height, and an update can replace them, so they are found again after
+  // every render.
+  const [viewerScroller, setViewerScroller] = useState<HTMLDivElement | null>(null);
+  const [pinHeader, setPinHeader] = useState(false);
+  useEffect(() => {
+    const head = viewerScroller?.querySelector("table")?.tHead;
+    if (!viewerScroller || !head || typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      setPinHeader(head.offsetHeight * 2 <= viewerScroller.clientHeight);
+    });
+    observer.observe(viewerScroller);
+    observer.observe(head);
+    return () => observer.disconnect();
+  });
+
+  // Whatever moves this tab to another address (a link followed from the
+  // window, Back) closes the window; a navigation that was blocked does not.
+  const routeHref = useContext(MarkdownRouteStateContext)?.sourceHref;
+  useEffect(() => {
+    setViewerOpen(false);
+  }, [routeHref]);
+
+  // A fragment link in the window points into the document behind it, so the
+  // same link in the original table is followed once the window has closed,
+  // exactly as if it had been clicked there.
+  const followFragmentFromViewer = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const link = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>("a[href^='#']")
+      : null;
+    const href = link?.getAttribute("href");
+    if (
+      !link || !href || event.defaultPrevented || event.button !== 0 || event.altKey ||
+      event.ctrlKey || event.metaKey || event.shiftKey
+    ) {
+      return;
+    }
+    const copies = sameTabFragmentLinks(event.currentTarget, href);
+    const original = sameTabFragmentLinks(tableRef.current, href)[copies.indexOf(link)];
+    if (!original) {
+      return;
+    }
+    event.preventDefault();
+    flushSync(() => setViewerOpen(false));
+    original.click();
+  };
+
+  const showTools = measure.overflows || wide;
+  const widened = wide ? measure.widened : null;
+  const {
+    "data-source-line": _sourceLine,
+    "data-source-end-line": _sourceEndLine,
+    "data-scroll-sync-anchor": _scrollSyncAnchor,
+    ...viewerProps
+  } = props;
+  const tableLabel = t("blocks.entries.table");
+  const widenLabel = t("table.widen", { defaultValue: "Widen table" });
+  const openViewerLabel = t("table.openViewer", { defaultValue: "Open table in a window" });
   return (
-    <div
-      aria-label={t("blocks.entries.table")}
-      className="markdown-table-scroll"
-      role="region"
-      tabIndex={0}
-    >
-      <table {...props} />
+    <div className="markdown-table" ref={blockRef}>
+      {showTools ? (
+        <div className="markdown-table-toolbar">
+          {canWidenMarkdownTable(measure, wide) ? (
+            <button
+              aria-label={widenLabel}
+              aria-pressed={wide}
+              className="markdown-table-tool icon-button"
+              title={widenLabel}
+              type="button"
+              onClick={() => setWide((current) => !current)}
+            >
+              {wide ? (
+                <ChevronsRightLeft size={14} aria-hidden="true" />
+              ) : (
+                <ChevronsLeftRight size={14} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
+          <button
+            aria-expanded={viewerOpen}
+            aria-haspopup="dialog"
+            aria-label={openViewerLabel}
+            className="markdown-table-tool icon-button"
+            title={openViewerLabel}
+            type="button"
+            onClick={() => setViewerOpen(true)}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+      <div
+        aria-label={tableLabel}
+        className="markdown-table-scroll"
+        data-wide={wide ? "true" : undefined}
+        role="region"
+        style={widened ? { marginLeft: widened.start, width: widened.width } : undefined}
+        tabIndex={0}
+      >
+        <table {...props} data-layout={measure.layout} ref={tableRef} />
+      </div>
+      {viewerOpen ? (
+        <Dialog
+          className="markdown-table-viewer-panel"
+          closeLabel={t("table.closeViewer", { defaultValue: "Close table window" })}
+          labelledBy={viewerTitleId}
+          onClose={() => setViewerOpen(false)}
+          title={t("table.viewerTitle", { defaultValue: "Table" })}
+        >
+          {/* The copy scrolls on its own so keyboard users can reach it. */}
+          {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- delegates clicks of links, which handle their own keys */}
+          <div
+            aria-label={tableLabel}
+            className="markdown-body markdown-table-viewer"
+            data-pinned-header={pinHeader ? "true" : undefined}
+            ref={setViewerScroller}
+            role="region"
+            tabIndex={0}
+            onClick={followFragmentFromViewer}
+          >
+            {withViewerIds(<table {...viewerProps} data-layout="natural" />, viewerIdPrefix)}
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   );
 }
@@ -2706,18 +3165,19 @@ function isTableAlignment(value: string | undefined): value is "left" | "center"
 }
 
 // rehype-sanitize clobber-prefixes every id/name with CLOBBER_PREFIX but
-// leaves hrefs alone, so same-page fragment links produced before it (heading
-// autolinks, GFM footnotes, hand-written "#section" links) must gain the same
-// prefix or they would point at ids that no longer exist after sanitizing.
-// Fragments already inside the namespace (wikilink heading anchors) pass
-// through untouched.
-function rehypePrefixFragmentHrefs() {
+// leaves references to them alone. Same-page fragment links produced before
+// it (heading autolinks, GFM footnotes, hand-written "#section" links) must
+// gain the same prefix or they would point at ids that no longer exist after
+// sanitizing; fragments already inside the namespace (wikilink heading
+// anchors are generated there) pass through untouched. A cell's `headers`
+// are always authored, so each gains the prefix exactly as the id it names.
+function rehypePrefixIdReferences() {
   return (tree: HastParent) => {
-    prefixFragmentHrefs(tree);
+    prefixIdReferences(tree);
   };
 }
 
-function prefixFragmentHrefs(parent: HastParent) {
+function prefixIdReferences(parent: HastParent) {
   for (const child of parent.children) {
     if (!isHastElement(child)) {
       continue;
@@ -2731,7 +3191,15 @@ function prefixFragmentHrefs(parent: HastParent) {
     ) {
       child.properties = { ...child.properties, href: `#${CLOBBER_PREFIX}${href.slice(1)}` };
     }
-    prefixFragmentHrefs(child);
+    const headers = child.properties?.headers;
+    if (typeof headers === "string" || Array.isArray(headers)) {
+      const ids = typeof headers === "string" ? headers.split(/\s+/).filter(Boolean) : headers;
+      child.properties = {
+        ...child.properties,
+        headers: ids.map((id) => `${CLOBBER_PREFIX}${id}`),
+      };
+    }
+    prefixIdReferences(child);
   }
 }
 
