@@ -3059,11 +3059,12 @@ function isTableAlignment(value: string | undefined): value is "left" | "center"
 }
 
 // rehype-sanitize clobber-prefixes every id/name with CLOBBER_PREFIX but
-// leaves references to them alone, so same-page fragment links produced before
-// it (heading autolinks, GFM footnotes, hand-written "#section" links) and the
-// ids a table cell names in `headers` must gain the same prefix or they would
-// point at ids that no longer exist after sanitizing. References already
-// inside the namespace (wikilink heading anchors) pass through untouched.
+// leaves references to them alone. Same-page fragment links produced before
+// it (heading autolinks, GFM footnotes, hand-written "#section" links) must
+// gain the same prefix or they would point at ids that no longer exist after
+// sanitizing; fragments already inside the namespace (wikilink heading
+// anchors are generated there) pass through untouched. A cell's `headers`
+// are always authored, so each gains the prefix exactly as the id it names.
 function rehypePrefixIdReferences() {
   return (tree: HastParent) => {
     prefixIdReferences(tree);
@@ -3076,20 +3077,24 @@ function prefixIdReferences(parent: HastParent) {
       continue;
     }
     const href = child.tagName === "a" ? child.properties?.href : undefined;
-    if (typeof href === "string" && href.length > 1 && href.startsWith("#")) {
-      child.properties = { ...child.properties, href: `#${prefixIdReference(href.slice(1))}` };
+    if (
+      typeof href === "string" &&
+      href.length > 1 &&
+      href.startsWith("#") &&
+      !href.startsWith(`#${CLOBBER_PREFIX}`)
+    ) {
+      child.properties = { ...child.properties, href: `#${CLOBBER_PREFIX}${href.slice(1)}` };
     }
     const headers = child.properties?.headers;
     if (typeof headers === "string" || Array.isArray(headers)) {
-      const ids = typeof headers === "string" ? headers.split(/\s+/).filter(Boolean) : headers.map(String);
-      child.properties = { ...child.properties, headers: ids.map(prefixIdReference) };
+      const ids = typeof headers === "string" ? headers.split(/\s+/).filter(Boolean) : headers;
+      child.properties = {
+        ...child.properties,
+        headers: ids.map((id) => `${CLOBBER_PREFIX}${id}`),
+      };
     }
     prefixIdReferences(child);
   }
-}
-
-function prefixIdReference(id: string) {
-  return id.startsWith(CLOBBER_PREFIX) ? id : `${CLOBBER_PREFIX}${id}`;
 }
 
 // rehype-sanitize accepts attribute entries as either a string (any value) or

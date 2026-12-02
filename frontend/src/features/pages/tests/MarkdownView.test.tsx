@@ -801,15 +801,16 @@ describe("MarkdownView", () => {
             "",
             "[Jump](#raw-anchor)",
             "",
-            '<table><tr><th id="price">Price</th><th id="unit">Unit</th></tr>' +
-              '<tr><td headers="price user-content-unit">10</td></tr></table>',
+            '<table><tr><th id="price">Price</th><th id="user-content-price">Discount</th></tr>' +
+              '<tr><td headers="price">10</td><td headers="user-content-price">2</td></tr></table>',
           ].join("\n")}
         />
       </MemoryRouter>,
     );
-    // A cell's headers still name its header cells once their ids are prefixed.
-    const headers = screen.getByRole("cell", { name: "10" }).getAttribute("headers")?.split(" ") ?? [];
-    expect(headers.map((id) => document.getElementById(id)?.textContent)).toEqual(["Price", "Unit"]);
+    // Cells keep naming the header cells their source named once ids are prefixed.
+    const headersOf = (cell: string) => screen.getByRole("cell", { name: cell }).getAttribute("headers")
+      ?.split(" ").map((id) => document.getElementById(id)?.textContent);
+    expect([headersOf("10"), headersOf("2")]).toEqual([["Price"], ["Discount"]]);
 
     expect(screen.getByRole("heading", { name: "Raw heading" }))
       .toHaveAttribute("id", "user-content-raw-anchor");
