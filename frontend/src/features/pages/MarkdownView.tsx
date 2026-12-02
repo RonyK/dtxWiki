@@ -1646,27 +1646,45 @@ function measureMarkdownTable(
   table: HTMLTableElement,
   wide: boolean,
 ): MarkdownTableMeasure {
-  // Trying the other layouts narrows the table for a moment, which would
-  // pull a horizontally scrolled region back toward its start.
+  // Wrapping makes a table taller, which can bring on a scrollbar that
+  // narrows the column for every table in the same scroll area. The column
+  // is therefore read with all of them in their natural shape: a table that
+  // fits it takes the fit, overflowing by no more than a scrollbar the fits
+  // bring on. Read with the fits in place, the layouts would keep calling
+  // for one another, endlessly.
+  const scroller = nearestVerticalScroller(block);
+  const fitted = Array.from(
+    scroller.querySelectorAll<HTMLTableElement>(".markdown-table-scroll > table[data-layout='fit']"),
+  ).filter((other) => other !== table);
+  // Trying the layouts narrows the table and shortens the content for a
+  // moment, which pulls a region scrolled to its end back toward its start.
   const region = table.parentElement;
   const scrollLeft = region?.scrollLeft ?? 0;
+  const scrollTop = scroller.scrollTop;
+  const previous = table.dataset.layout;
+  for (const other of fitted) {
+    other.dataset.layout = "measure";
+  }
   table.dataset.layout = "measure";
   const natural = table.offsetWidth;
   const column = block.clientWidth;
+  for (const other of fitted) {
+    other.dataset.layout = "fit";
+  }
   let layout: MarkdownTableLayout = "natural";
   if (!wide && natural > column) {
     table.dataset.layout = "fit";
-    // Wrapping makes a table taller, which can bring on a scrollbar that
-    // narrows the column. A table that fits the column only as the natural
-    // shape leaves it still takes the fit, overflowing by no more than that
-    // scrollbar; otherwise each layout would call for the other, endlessly.
-    if (table.offsetWidth <= Math.max(column, block.clientWidth)) {
+    if (table.offsetWidth <= column) {
       layout = "fit";
     }
   }
   table.dataset.layout = layout;
   if (region && region.scrollLeft !== scrollLeft) {
     region.scrollLeft = scrollLeft;
+  }
+  // A new layout moves the content for real; scroll anchoring handles that.
+  if (layout === previous && scroller.scrollTop !== scrollTop) {
+    scroller.scrollTop = scrollTop;
   }
   const overflows = natural > column;
   return {
@@ -1777,6 +1795,17 @@ function sameTabFragmentLinks(root: Element | null | undefined, href: string) {
       const target = link.target.toLowerCase();
       return link.getAttribute("href") === href && (target === "" || target === "_self");
     });
+}
+
+/* The scroll area whose vertical scrollbar can narrow an element. */
+function nearestVerticalScroller(element: HTMLElement): HTMLElement {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") {
+      return node;
+    }
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
 
 /* The first ancestor that clips horizontally is as far as a widened table
