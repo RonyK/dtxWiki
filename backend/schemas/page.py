@@ -53,17 +53,6 @@ PAGE_LIST_CURSOR_PATTERN = r"^[A-Za-z0-9_-]+={0,2}$"
 # `backend.mcp.protocol.tool_descriptors.IDEMPOTENCY_KEY_FIELD` so a client
 # can mint one key shape across Browser and MCP.
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9._:-]+$"
-NEW_DRAFT_KEY_FIELD = Field(
-    default=None,
-    min_length=1,
-    max_length=160,
-    pattern=IDEMPOTENCY_KEY_PATTERN,
-    description=(
-        "Starts a separate draft from version_id (History 'Start from this version'). "
-        "Requests with the same key reach that one draft. Without it, a write naming "
-        "a finished version or an ended draft continues the page's latest shared draft."
-    ),
-)
 CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD = Field(
     min_length=1,
     max_length=160,
@@ -163,7 +152,6 @@ class PagePayload(PageSummary):
     created_at: datetime
     change_set_id: UUID | None = None
     review_item_id: UUID | None = None
-    preserved_as_alternative: bool = False
     superseded_review_count: int = 0
     # When this session last staged draft bytes, for the editor's "saved"
     # affordance only. `updated_at` keeps meaning the published/visible
@@ -507,13 +495,9 @@ class PageAutosaveRequest(PageUpdateRequest):
     base_snapshot: DraftBaseSnapshot | None = None
     on_conflict: Literal["keep_both", "latest"] | None = None
     expected_editing_revision: int = Field(ge=1)
-    new_draft_key: str | None = NEW_DRAFT_KEY_FIELD
     start_from_version_id: UUID | None = Field(
         default=None,
-        description=(
-            "Continue the slot of this commit. Must match version_id and "
-            "cannot be combined with new_draft_key."
-        ),
+        description="Continue the slot of this commit. Must match version_id.",
     )
 
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
@@ -630,7 +614,6 @@ class BeginContextEditCommand(BaseModel):
 class BeginContextEditRequest(BeginContextEditCommand):
     __doc__ = BeginContextEditCommand.__doc__
 
-    new_draft_key: str | None = NEW_DRAFT_KEY_FIELD
     retry_only: bool = False
 
 

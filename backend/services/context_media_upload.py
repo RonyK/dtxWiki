@@ -17,6 +17,7 @@ from backend.context_media.domain import (
     CONTEXT_MEDIA_POLICY_REVISION,
     ActorIdentity,
     ContextMediaAssetRecord,
+    ContextMediaNotFoundError,
     RegisterContextMediaAsset,
     context_image_format_for_media_type,
     context_image_inspection_schema_revision,
@@ -31,6 +32,7 @@ from backend.media.ports.install import (
     BlobAssociationHold,
     BlobAssociationHoldProducerKind,
 )
+from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.context_media import ContextMediaUploadRequest
 from backend.models.media import (
     MediaInstallRequest,
@@ -39,16 +41,29 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.models.workspace import Workspace
+from backend.repositories.workspace_scoped import select_in_workspace
+from backend.services.actor_visible_read import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.services.context_image_validation import (
     ValidatedContextImage,
 )
 from backend.services.db_write_intent import acquire_write_intent
+from backend.services.page_service import (
+    PageService,
+    PageValidationError,
+    _closed_context_draft_conflict,
+    _context_draft_closed_reason,
+    _is_closed_publication,
+)
+
+_MARKER_CONFLICT = "upload marker already identifies a different Context asset"
 
 
 @dataclass(frozen=True, slots=True)
 class ContextMediaUploadResult:
     asset: ContextMediaAssetRecord
     reused: bool
+    editing_revision: int
+    content_hash: str
 
     @property
     def logical_ref(self) -> str:
@@ -104,6 +119,7 @@ class ContextMediaUploadService:
         validated_image: ValidatedContextImage,
         policy_revision: str = CONTEXT_MEDIA_POLICY_REVISION,
         legacy_upload_asset_id: UUID | None = None,
+        start_from_version_id: UUID | None = None,
     ) -> ContextMediaUploadResult:
         image_format = context_image_format_for_media_type(canonical_media_type)
         if image_format is None:
@@ -115,18 +131,74 @@ class ContextMediaUploadService:
             legacy_upload_asset_id, UUID
         ):
             raise ValueError("legacy_upload_asset_id must be a UUID")
+        if (
+            start_from_version_id is not None
+            and start_from_version_id != editing_version_id
+        ):
+            raise PageValidationError(
+                "start_from_version_id must match editing_version_id"
+            )
         staging_actor_id = _stable_actor_uuid(actor_kind, actor_id)
         actor = ActorIdentity(actor_kind, actor_id)
         now = self._clock()
+        metadata = _context_inspection_metadata(
+            asset_id=asset_id,
+            actor=actor,
+            page_id=page_id,
+            editing_version_id=editing_version_id,
+            normalized_filename=normalized_filename,
+            validated_image=validated_image,
+            policy_revision=policy_revision,
+            legacy_upload_asset_id=legacy_upload_asset_id,
+            start_from_version_id=start_from_version_id,
+        )
+
+        def replay(transaction, request, existing):
+            _assert_upload_replay(
+                request=request,
+                existing=existing,
+                page_id=page_id,
+                editing_version_id=editing_version_id,
+                sha256=sha256,
+                byte_size=len(content),
+                canonical_media_type=canonical_media_type,
+                normalized_filename=normalized_filename,
+                policy_revision=policy_revision,
+                actor=actor,
+                legacy_upload_asset_id=legacy_upload_asset_id,
+            )
+            assert existing is not None
+            inspection = _read_inspection(
+                transaction, workspace_id, existing.inspection_id
+            )
+            if inspection is None or inspection.metadata_json.get(
+                "context_start_from_version_id"
+            ) != metadata.get("context_start_from_version_id"):
+                raise ValueError(_MARKER_CONFLICT)
+            return _upload_result(transaction, existing, reused=True)
+
+        def assert_recoverable_asset(transaction, existing):
+            _assert_asset_install_binding(
+                transaction,
+                asset=existing,
+                page_id=page_id,
+                editing_version_id=editing_version_id,
+                staging_actor_id=staging_actor_id,
+                sha256=sha256,
+                byte_size=len(content),
+                canonical_media_type=canonical_media_type,
+                image_format_id=image_format.format_id,
+                metadata=metadata,
+                actor=actor,
+            )
+
         # Preflight replay/legacy-anchor check in a short domain transaction,
         # then close it before Shared Media performs its durable DB/filesystem
         # install.  Publishing through a journal bound to this domain UoW would
         # let a later association rollback erase every charge/request row while
         # leaving the already-published file behind. The actual editing-version
-        # ownership/status check (P3.2) happens inside RegisterMediaAsset ->
-        # repository.add_asset, in the SECOND transaction below, where the
-        # asset row is actually created -- a preflight check here would just
-        # be a second, driftable copy of that same authorization decision.
+        # ownership/status check happens in the second transaction below,
+        # where the asset is attached.
         with session_factory.begin() as transaction:
             _lock_workspace_media_uploads(transaction, workspace_id)
             context_repository = self._context_media_repository_factory(transaction)
@@ -144,36 +216,9 @@ class ContextMediaUploadService:
             )
             existing = context_repository.get_asset(workspace_id, asset_id)
             if request is not None:
-                _assert_upload_replay(
-                    request=request,
-                    existing=existing,
-                    page_id=page_id,
-                    editing_version_id=editing_version_id,
-                    sha256=sha256,
-                    byte_size=len(content),
-                    canonical_media_type=canonical_media_type,
-                    normalized_filename=normalized_filename,
-                    policy_revision=policy_revision,
-                    actor=actor,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
-                )
-                assert existing is not None
-                return ContextMediaUploadResult(asset=existing, reused=True)
+                return replay(transaction, request, existing)
             if existing is not None:
-                expected_owner = (page_id, editing_version_id)
-                actual_owner = (existing.page_id, existing.created_for_version_id)
-                if (
-                    actual_owner != expected_owner
-                    or existing.created_by != actor
-                    or existing.original_filename != normalized_filename
-                    or existing.canonical_media_type != canonical_media_type
-                    or existing.logical_bytes != len(content)
-                    or existing.policy_revision != policy_revision
-                    or existing.legacy_upload_asset_id != legacy_upload_asset_id
-                ):
-                    raise ValueError(
-                        "upload marker already identifies a different Context asset"
-                    )
+                assert_recoverable_asset(transaction, existing)
 
         if validated_image.canonical_media_type != canonical_media_type:
             raise ValueError("validated Context image media type mismatch")
@@ -185,17 +230,13 @@ class ContextMediaUploadService:
                     workspace_id=workspace_id,
                     asset_id=asset_id,
                     staging_actor_id=staging_actor_id,
-                    page_id=page_id,
                     editing_version_id=editing_version_id,
-                    actor=actor,
-                    normalized_filename=normalized_filename,
                     canonical_media_type=canonical_media_type,
                     content=content,
                     sha256=sha256,
                     policy_revision=policy_revision,
-                    validated_image=validated_image,
                     image_format_id=image_format.format_id,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
+                    metadata=metadata,
                 )
 
         assert_not_historical_policy_replay()
@@ -218,16 +259,7 @@ class ContextMediaUploadService:
                 detector_version="1",
                 registry_version=inspection_schema_revision,
                 validation_schema_version=inspection_schema_revision,
-                metadata=_context_inspection_metadata(
-                    asset_id=asset_id,
-                    actor=actor,
-                    page_id=page_id,
-                    editing_version_id=editing_version_id,
-                    normalized_filename=normalized_filename,
-                    validated_image=validated_image,
-                    policy_revision=policy_revision,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
-                ),
+                metadata=metadata,
                 admit_new_operation=(policy_revision == CONTEXT_MEDIA_POLICY_REVISION),
                 association_hold=BlobAssociationHold(
                     producer_kind=(
@@ -280,57 +312,41 @@ class ContextMediaUploadService:
             )
             existing = context_repository.get_asset(workspace_id, asset_id)
             if request is not None:
-                _assert_upload_replay(
-                    request=request,
-                    existing=existing,
-                    page_id=page_id,
-                    editing_version_id=editing_version_id,
-                    sha256=sha256,
-                    byte_size=len(content),
-                    canonical_media_type=canonical_media_type,
-                    normalized_filename=normalized_filename,
-                    policy_revision=policy_revision,
-                    actor=actor,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
-                )
-                assert existing is not None
-                return ContextMediaUploadResult(asset=existing, reused=True)
+                return replay(transaction, request, existing)
             if existing is not None:
+                assert_recoverable_asset(transaction, existing)
                 if (
-                    (existing.page_id, existing.created_for_version_id)
-                    != (page_id, editing_version_id)
-                    or existing.created_by != actor
-                    or existing.blob != available.reference
+                    existing.blob != available.reference
                     or existing.inspection_id != available.inspection_id
-                    or existing.canonical_media_type != canonical_media_type
-                    or existing.logical_bytes != len(content)
-                    or existing.original_filename != normalized_filename
-                    or existing.policy_revision != policy_revision
-                    or existing.legacy_upload_asset_id != legacy_upload_asset_id
                 ):
-                    raise ValueError(
-                        "upload marker already identifies a different Context asset"
-                    )
+                    raise ValueError(_MARKER_CONFLICT)
                 asset = existing
             else:
+                page_service = PageService(
+                    session_factory,
+                    context_media_repository_factory=self._context_media_repository_factory,
+                )
+                destination = _select_upload_draft(
+                    transaction,
+                    page_service,
+                    workspace_id=workspace_id,
+                    page_id=page_id,
+                    editing_version_id=editing_version_id,
+                    explicit_start=start_from_version_id is not None,
+                    actor=actor,
+                )
                 logical_quota.reserve(
                     workspace_id,
                     asset_id=asset_id,
                     byte_size=len(content),
                 )
-                # P3.2: repository.add_asset (adapter) is where the
-                # editing-version ownership/status check actually happens --
-                # it locks and validates ContextPageVersion directly, a
-                # foreign table this bounded context's own Protocol has no
-                # notion of, the same way it already locks/validates
-                # ContextPage. See SqlAlchemyContextMediaRepository.add_asset.
                 asset = RegisterMediaAsset().execute(
                     context_repository,
                     RegisterContextMediaAsset(
                         workspace_id=workspace_id,
                         asset_id=asset_id,
                         page_id=page_id,
-                        created_for_version_id=editing_version_id,
+                        created_for_version_id=destination.id,
                         blob=available.reference,
                         inspection_id=available.inspection_id,
                         original_filename=normalized_filename,
@@ -347,7 +363,7 @@ class ContextMediaUploadService:
                     workspace_id=workspace_id,
                     marker_uuid=asset_id,
                     page_id=asset.page_id,
-                    editing_version_id=asset.created_for_version_id,
+                    editing_version_id=editing_version_id,
                     asset_id=asset.asset_id,
                     sha256=sha256,
                     actor_kind=actor.kind,
@@ -355,7 +371,90 @@ class ContextMediaUploadService:
                 )
             )
             transaction.flush()
-        return ContextMediaUploadResult(asset=asset, reused=False)
+            if existing is not None:
+                return _upload_result(transaction, asset, reused=True)
+            return ContextMediaUploadResult(
+                asset=asset,
+                reused=False,
+                editing_revision=destination.editing_revision,
+                content_hash=destination.content_hash,
+            )
+
+
+def _select_upload_draft(
+    session: Session,
+    page_service: PageService,
+    *,
+    workspace_id: UUID,
+    page_id: UUID,
+    editing_version_id: UUID,
+    explicit_start: bool,
+    actor: ActorIdentity,
+) -> ContextPageVersion:
+    page = session.scalar(
+        select_in_workspace(
+            ContextPage,
+            workspace_id=workspace_id,
+            conditions=(ContextPage.id == page_id,),
+        ).with_for_update()
+    )
+    if page is None or page.lifecycle_status == "archived":
+        raise ContextMediaNotFoundError("Context Page was not found")
+    base = session.scalar(
+        _page_version_query(workspace_id, page_id, editing_version_id).with_for_update()
+    )
+    if base is None:
+        raise ContextMediaNotFoundError("editing version not found")
+    if explicit_start and (base.version_status == "draft" or not base.commit_oid):
+        raise PageValidationError("Draft starting points must be commits")
+    if base.version_status == "draft":
+        return base
+    if not explicit_start:
+        closed_reason = _context_draft_closed_reason(session, base)
+        if not (
+            base.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
+            or closed_reason == "merged"
+            or _is_closed_publication(session, page, base, closed_reason)
+        ):
+            raise _closed_context_draft_conflict(base, closed_reason)
+
+    destination = page_service._select_slot_destination(
+        session, page, base, explicit_start=explicit_start
+    )
+    if destination.version_status == "draft":
+        return destination
+    return page_service._start_draft_from_commit(
+        session, page, destination, actor_kind=actor.kind, actor_id=actor.id
+    )
+
+
+def _page_version_query(workspace_id: UUID, page_id: UUID, version_id: UUID):
+    return select_in_workspace(
+        ContextPageVersion,
+        workspace_id=workspace_id,
+        conditions=(
+            ContextPageVersion.page_id == page_id,
+            ContextPageVersion.id == version_id,
+        ),
+    )
+
+
+def _upload_result(
+    session: Session, asset: ContextMediaAssetRecord, *, reused: bool
+) -> ContextMediaUploadResult:
+    version = session.scalar(
+        _page_version_query(
+            asset.workspace_id, asset.page_id, asset.created_for_version_id
+        )
+    )
+    if version is None:
+        raise ContextMediaNotFoundError("editing version not found")
+    return ContextMediaUploadResult(
+        asset=asset,
+        reused=reused,
+        editing_revision=version.editing_revision,
+        content_hash=version.content_hash,
+    )
 
 
 def _stable_actor_uuid(actor_kind: str, actor_id: str) -> UUID:
@@ -419,6 +518,7 @@ def _assert_upload_replay(
         existing is None
         or request.asset_id != existing.asset_id
         or not owner_matches
+        or existing.page_id != page_id
         or request.sha256 != sha256
         or request.actor_kind != actor.kind
         or request.actor_id != actor.id
@@ -429,12 +529,122 @@ def _assert_upload_replay(
         or existing.legacy_upload_asset_id != legacy_upload_asset_id
     )
     if non_policy_facts_changed:
-        raise ValueError("upload marker already identifies a different Context asset")
+        raise ValueError(_MARKER_CONFLICT)
     assert existing is not None
     if existing.policy_revision != policy_revision:
         if policy_revision == CONTEXT_MEDIA_POLICY_REVISION:
             raise ValueError("media_policy_changed")
-        raise ValueError("upload marker already identifies a different Context asset")
+        raise ValueError(_MARKER_CONFLICT)
+
+
+def _read_inspection(session: Session, workspace_id: UUID, inspection_id: UUID):
+    return session.scalar(
+        select_in_workspace(
+            StoredBlobInspectionRow,
+            workspace_id=workspace_id,
+            conditions=(StoredBlobInspectionRow.id == inspection_id,),
+        )
+    )
+
+
+def _read_install_binding(session: Session, workspace_id: UUID, asset_id: UUID):
+    idempotency_key = f"context:{asset_id}"
+    lease = session.scalar(
+        select_in_workspace(
+            MediaStagingLease,
+            workspace_id=workspace_id,
+            conditions=(MediaStagingLease.idempotency_key == idempotency_key,),
+        )
+    )
+    if lease is None:
+        return None
+    request = session.scalar(
+        select_in_workspace(
+            MediaInstallRequest,
+            workspace_id=workspace_id,
+            conditions=(MediaInstallRequest.idempotency_key == idempotency_key,),
+        )
+    )
+    if request is None:
+        return None
+    inspection = _read_inspection(session, workspace_id, request.inspection_id)
+    if inspection is None:
+        return None
+    return lease, request, inspection
+
+
+def _install_matches(
+    binding,
+    *,
+    staging_actor_id: UUID,
+    editing_version_id: UUID,
+    sha256: str,
+    byte_size: int,
+    image_format_id: str,
+    canonical_media_type: str,
+) -> bool:
+    lease, request, inspection = binding
+    return (
+        lease.actor_id == staging_actor_id
+        and lease.session_key == f"context:{editing_version_id}"
+        and lease.byte_size == byte_size
+        and lease.sha256 == sha256
+        and request.staging_id == lease.id
+        and request.staging_generation == lease.generation
+        and inspection.detector_id == "context-image-signature"
+        and inspection.detector_version == "1"
+        and inspection.format_id == image_format_id
+        and inspection.canonical_media_type == canonical_media_type
+    )
+
+
+def _assert_asset_install_binding(
+    session: Session,
+    *,
+    asset: ContextMediaAssetRecord,
+    page_id: UUID,
+    editing_version_id: UUID,
+    staging_actor_id: UUID,
+    sha256: str,
+    byte_size: int,
+    canonical_media_type: str,
+    image_format_id: str,
+    metadata: dict[str, object],
+    actor: ActorIdentity,
+) -> None:
+    if (
+        asset.page_id != page_id
+        or asset.created_by != actor
+        or asset.logical_bytes != byte_size
+        or asset.canonical_media_type != canonical_media_type
+        or asset.original_filename != metadata["context_original_filename"]
+        or asset.policy_revision != metadata["context_policy_revision"]
+        or (str(asset.legacy_upload_asset_id) if asset.legacy_upload_asset_id else None)
+        != metadata.get("context_legacy_upload_asset_id")
+    ):
+        raise ValueError(_MARKER_CONFLICT)
+    binding = _read_install_binding(session, asset.workspace_id, asset.asset_id)
+    if not binding or not _install_matches(
+        binding,
+        staging_actor_id=staging_actor_id,
+        editing_version_id=editing_version_id,
+        sha256=sha256,
+        byte_size=byte_size,
+        image_format_id=image_format_id,
+        canonical_media_type=canonical_media_type,
+    ):
+        raise ValueError(_MARKER_CONFLICT)
+    _, request, inspection = binding
+    # The asset pins the result. These immutable rows independently bind
+    # the marker to the caller's baseline even when the result used another draft.
+    if (
+        request.state != "available"
+        or request.inspection_id != asset.inspection_id
+        or request.blob_id != asset.blob.blob_id
+        or request.blob_epoch != asset.blob.epoch.value
+        or inspection.metadata_json != metadata
+    ):
+        raise ValueError(_MARKER_CONFLICT)
 
 
 def _assert_current_policy_does_not_replay_historical_install(
@@ -443,17 +653,13 @@ def _assert_current_policy_does_not_replay_historical_install(
     workspace_id: UUID,
     asset_id: UUID,
     staging_actor_id: UUID,
-    page_id: UUID,
     editing_version_id: UUID,
-    actor: ActorIdentity,
-    normalized_filename: str,
     canonical_media_type: str,
     content: bytes,
     sha256: str,
     policy_revision: str,
-    validated_image: ValidatedContextImage,
     image_format_id: str,
-    legacy_upload_asset_id: UUID | None,
+    metadata: dict[str, object],
 ) -> None:
     """Reject an exact current-style replay of a historical partial install.
 
@@ -466,61 +672,31 @@ def _assert_current_policy_does_not_replay_historical_install(
 
     if policy_revision != CONTEXT_MEDIA_POLICY_REVISION:
         return
-    idempotency_key = f"context:{asset_id}"
-    lease = session.scalar(
-        select(MediaStagingLease).where(
-            MediaStagingLease.workspace_id == workspace_id,
-            MediaStagingLease.idempotency_key == idempotency_key,
-        )
-    )
-    if lease is None:
+    binding = _read_install_binding(session, workspace_id, asset_id)
+    if not binding:
         return
-    request = session.scalar(
-        select(MediaInstallRequest).where(
-            MediaInstallRequest.workspace_id == workspace_id,
-            MediaInstallRequest.idempotency_key == idempotency_key,
-        )
-    )
-    if request is None:
-        return
-    inspection = session.get(
-        StoredBlobInspectionRow,
-        {"workspace_id": workspace_id, "id": request.inspection_id},
-    )
-    if inspection is None:
-        return
-    metadata = dict(inspection.metadata_json)
-    stored_policy_revision = metadata.pop("context_policy_revision", None)
-    if not isinstance(stored_policy_revision, str) or (
-        stored_policy_revision == policy_revision
+    _, _, inspection = binding
+    stored_metadata = dict(inspection.metadata_json)
+    stored_policy_revision = stored_metadata.pop("context_policy_revision", None)
+    if (
+        not isinstance(stored_policy_revision, str)
+        or stored_policy_revision == policy_revision
     ):
         return
-
-    expected_metadata = _context_inspection_metadata(
-        asset_id=asset_id,
-        actor=actor,
-        page_id=page_id,
-        editing_version_id=editing_version_id,
-        normalized_filename=normalized_filename,
-        validated_image=validated_image,
-        policy_revision=stored_policy_revision,
-        legacy_upload_asset_id=legacy_upload_asset_id,
-    )
+    expected_metadata = dict(metadata)
     expected_metadata.pop("context_policy_revision")
-    exact_non_policy_fingerprint = (
-        lease.actor_id == staging_actor_id
-        and lease.session_key == f"context:{editing_version_id}"
-        and lease.byte_size == len(content)
-        and lease.sha256 == sha256
-        and request.staging_id == lease.id
-        and request.staging_generation == lease.generation
-        and inspection.detector_id == "context-image-signature"
-        and inspection.detector_version == "1"
-        and inspection.format_id == image_format_id
-        and inspection.canonical_media_type == canonical_media_type
-        and metadata == expected_metadata
-    )
-    if exact_non_policy_fingerprint:
+    if stored_policy_revision == "context-mvp-v1":
+        expected_metadata.pop("context_image_frame_count", None)
+        expected_metadata.pop("context_image_total_pixels", None)
+    if stored_metadata == expected_metadata and _install_matches(
+        binding,
+        staging_actor_id=staging_actor_id,
+        editing_version_id=editing_version_id,
+        sha256=sha256,
+        byte_size=len(content),
+        image_format_id=image_format_id,
+        canonical_media_type=canonical_media_type,
+    ):
         raise ValueError("media_policy_changed")
 
 
@@ -550,6 +726,7 @@ def _context_inspection_metadata(
     validated_image: ValidatedContextImage,
     policy_revision: str,
     legacy_upload_asset_id: UUID | None,
+    start_from_version_id: UUID | None,
 ) -> dict[str, object]:
     metadata: dict[str, object] = {
         "context_actor_id": actor.id,
@@ -570,6 +747,8 @@ def _context_inspection_metadata(
         metadata["context_image_total_pixels"] = validated_image.total_pixels
     if legacy_upload_asset_id is not None:
         metadata["context_legacy_upload_asset_id"] = str(legacy_upload_asset_id)
+    if start_from_version_id is not None:
+        metadata["context_start_from_version_id"] = str(start_from_version_id)
     metadata["context_policy_revision"] = policy_revision
     return metadata
 

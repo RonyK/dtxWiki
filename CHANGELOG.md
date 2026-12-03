@@ -12,6 +12,10 @@
   slot. History starts can send `start_from_version_id` on autosave, and
   edit reads may return `start_offer` when the starting commit can be merged
   into the slot's shared draft.
+- Context reference commands and image uploads take the version you read and
+  return the version they changed. REST autosave and begin-edit no longer
+  accept `new_draft_key`, and Context page responses omit
+  `preserved_as_alternative`.
 - The MCP tool contract adds the Ask warnings `llm_composer_retryable`,
   `llm_answer_incomplete` and `llm_answer_refused`, and each `open_drafts` item
   and `list_context_drafts` item adds the draft's `version_no`. Refresh cached

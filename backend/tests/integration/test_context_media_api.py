@@ -442,6 +442,10 @@ def test_canonical_context_media_editing_upload_is_idempotent_and_format_complet
     payload = first.json()["data"]
     assert payload == {
         "asset_id": str(marker),
+        "page_id": editing_page["id"],
+        "version_id": editing_page["version_id"],
+        "editing_revision": editing_page["editing_revision"],
+        "content_hash": editing_page["content_hash"],
         "logical_ref": f"dtx-media://asset/{marker}",
         "content_url": (
             f"/api/v1/workspaces/{workspace_id}/context/pages/{editing_page['id']}"
@@ -1293,7 +1297,7 @@ def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
     assert withdrawn.content == b""
     closed = _upload_editing_png(client, page=page, marker_uuid=uuid4())
     assert closed.status_code == 409, closed.text
-    assert closed.json()["error_code"] == "media_editing_not_open"
+    assert closed.json()["error_code"] == "context_draft_closed"
     with session_factory() as session:
         assert session.scalar(select(func.count()).select_from(ContextMediaAsset)) == 1
         untouched = session.get(ContextPageVersion, UUID(other_page["version_id"]))

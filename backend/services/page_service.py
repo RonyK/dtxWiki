@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
@@ -192,20 +191,6 @@ if TYPE_CHECKING:
 SUBMIT_CONTEXT_EDIT_ACTION = "page.submit_context_edit_for_review"
 
 _UNSET = object()
-
-
-class _StartedDraft(BaseModel):
-    """The draft an editor session started, as its idempotency ledger keeps it."""
-
-    version_id: UUID
-
-
-class _NothingToSave(Exception):
-    """A save onto a finished version that changes nothing starts no draft."""
-
-    def __init__(self, prepared: PreparedBody):
-        super().__init__("nothing to save")
-        self.prepared = prepared
 
 
 class PageServiceError(Exception):
@@ -2597,13 +2582,8 @@ class PageService:
         chat_session_id: UUID | None = None,
         from_version_id: UUID | list[UUID] | None = None,
         on_conflict: str | None = None,
-        new_draft_key: str | None = None,
     ) -> PagePayload:
-        """Open the latest shared draft or edit from explicitly named versions.
-
-        ``new_draft_key`` with a named commit starts a separate draft from it,
-        even the published version (History "Start from this version").
-        """
+        """Open the latest shared draft or edit from explicitly named versions."""
         from backend.services.context_draft_workflow import (
             merge_draft_references,
             metadata_dict,
@@ -2626,9 +2606,7 @@ class PageService:
                     else ([from_version_id] if from_version_id else [])
                 )
                 placement = None
-                continue_shared = not ids or (
-                    ids == [page.current_published_version_id] and new_draft_key is None
-                )
+                continue_shared = not ids or ids == [page.current_published_version_id]
                 if continue_shared:
                     published = (
                         self._require_page_version(
@@ -2687,32 +2665,6 @@ class PageService:
                         raise PageConflictError(
                             server_version_id=source.id,
                             server_content_hash=source.content_hash,
-                        )
-                    elif new_draft_key is not None and len(sources) == 1:
-                        # An explicit fork shares its binding with autosave.
-                        bound = execute_idempotent_write(
-                            session,
-                            workspace_id=workspace_id,
-                            actor_kind=actor_kind,
-                            actor_id=actor_id,
-                            tool_name="start_context_draft",
-                            idempotency_key=new_draft_key,
-                            fingerprint=request_fingerprint(
-                                {"page_id": page.id, "source_version_id": source.id}
-                            ),
-                            result_model=_StartedDraft,
-                            execute=lambda: _StartedDraft(
-                                version_id=self._start_draft_from_commit(
-                                    session,
-                                    page,
-                                    source,
-                                    actor_kind=actor_kind,
-                                    actor_id=actor_id,
-                                ).id
-                            ),
-                        )
-                        version = self._require_named_open_edit(
-                            session, page, bound.version_id, actor_kind, actor_id
                         )
                     else:
                         version = self._start_draft_from_commit(
@@ -2807,7 +2759,6 @@ class PageService:
                         "base_version_id": base_version_id,
                         "base_content_hash": base_content_hash,
                         "on_conflict": on_conflict,
-                        **({"new_draft_key": new_draft_key} if new_draft_key else {}),
                     }
                 ),
                 result_model=PagePayload,
@@ -4097,25 +4048,17 @@ class PageService:
         version_id: UUID | None = None,
         base_snapshot: dict | None = None,
         on_conflict: str | None = None,
-        new_draft_key: str | None = None,
         start_from_version_id: UUID | None = None,
     ) -> PagePayload:
         from backend.services.context_draft_workflow import (
             DraftMergePreview,
             merge_side,
-            metadata_dict,
-            metadata_for,
             parents_for,
         )
         from backend.services.document_references import document_references_hash
 
-        if start_from_version_id is not None:
-            if start_from_version_id != version_id:
-                raise PageValidationError("start_from_version_id must match version_id")
-            if new_draft_key is not None:
-                raise PageValidationError(
-                    "start_from_version_id cannot be combined with new_draft_key"
-                )
+        if start_from_version_id is not None and start_from_version_id != version_id:
+            raise PageValidationError("start_from_version_id must match version_id")
         target_id = (
             version_id or editing_version_id or session_version_id or base_version_id
         )
@@ -4129,8 +4072,7 @@ class PageService:
                     raise PageNotFoundError("page not found")
                 if target_id is None:
                     raise PageValidationError("version_id is required to save a draft")
-                target = current = self._require_page_version(session, page, target_id)
-                expected_revision = expected_editing_revision
+                current = self._require_page_version(session, page, target_id)
 
                 def prepare_on(version, baseline=None):
                     return self._prepare_slot_edit(
@@ -4149,89 +4091,11 @@ class PageService:
                         baseline=baseline,
                     )
 
-                explicit_fork = (
-                    target.version_status != "draft" and new_draft_key is not None
-                )
-                fork_placement = None
-                if explicit_fork:
-                    if not target.commit_oid:
-                        raise PageValidationError(
-                            "Draft starting points must be commits"
-                        )
-                    # A browser save carries what it last saved: the merge
-                    # below brings in whatever the version gained since (a
-                    # discarded draft restarted with everything in it).
-                    if base_snapshot is None and not _matches_editing_revision(
-                        target, expected_revision, base_content_hash
-                    ):
-                        raise _editing_revision_conflict(target)
-                    started = False
-
-                    def start_draft():
-                        nonlocal started
-                        prepared, data = prepare_on(target)
-                        if prepared.body == target.body_md and data == metadata_dict(
-                            metadata_for(page, target)
-                        ):
-                            raise _NothingToSave(prepared)
-                        draft = self._start_draft_from_commit(
-                            session,
-                            page,
-                            target,
-                            actor_kind=actor_kind,
-                            actor_id=actor_id,
-                        )
-                        started = True
-                        return _StartedDraft(version_id=draft.id)
-
-                    try:
-                        bound = execute_idempotent_write(
-                            session,
-                            workspace_id=workspace_id,
-                            actor_kind=actor_kind,
-                            actor_id=actor_id,
-                            tool_name="start_context_draft",
-                            idempotency_key=new_draft_key,
-                            fingerprint=request_fingerprint(
-                                {"page_id": page.id, "source_version_id": target.id}
-                            ),
-                            result_model=_StartedDraft,
-                            execute=start_draft,
-                        )
-                    except _NothingToSave as unchanged:
-                        result = self._payload_from_page(
-                            session, page, target, prepared=unchanged.prepared
-                        )
-                        return self._autosave_receipt(
-                            result=result,
-                            with_edit_receipt=with_edit_receipt,
-                            receipt_base={
-                                "body": target.body_md,
-                                "revision": target.editing_revision,
-                                "requested": body_md,
-                                "fixes": unchanged.prepared.fixes,
-                            },
-                        )
-                    forked = self._require_page_version(session, page, bound.version_id)
-                    if forked.version_status == "draft":
-                        current = forked
-                        if started:
-                            expected_revision = current.editing_revision
-                            fork_placement = DraftPlacement(
-                                outcome="started", version_no=current.version_no
-                            )
-                    else:
-                        # The draft this key started has ended since: the save
-                        # follows the rule for any ended draft below.
-                        target = current = forked
-
                 def merge_conflict(destination, outcome, ours, theirs, server_snapshot):
                     # The person settles this in the browser: send both
                     # choices and the server version they were computed
                     # against, so confirming is an ordinary save on it.
-                    # A draft this save just started rolls back with the
-                    # conflict: confirming starts again from its source.
-                    pin = target if fork_placement is not None else destination
+                    pin = destination
                     conflict = DraftMergePreview(
                         pin.id,
                         pin.editing_revision,
@@ -4283,16 +4147,13 @@ class PageService:
                     actor_kind=actor_kind,
                     actor_id=actor_id,
                     actor_provenance=actor_provenance,
-                    expected_revision=expected_revision,
+                    expected_revision=expected_editing_revision,
                     base_content_hash=base_content_hash,
                     base_snapshot=base_snapshot,
                     on_conflict=on_conflict,
                     merge_conflict=merge_conflict,
                     explicit_start=start_from_version_id is not None,
-                    legacy_fork=explicit_fork,
                 )
-                if fork_placement is not None:
-                    result.draft_placement = fork_placement
                 return self._autosave_receipt(
                     result=result,
                     with_edit_receipt=with_edit_receipt,
@@ -4321,7 +4182,6 @@ class PageService:
                         "base_snapshot": base_snapshot,
                         "on_conflict": on_conflict,
                         # Only when sent, so earlier requests' retries still match.
-                        **({"new_draft_key": new_draft_key} if new_draft_key else {}),
                         **(
                             {"start_from_version_id": start_from_version_id}
                             if start_from_version_id is not None
@@ -4389,37 +4249,29 @@ class PageService:
         request_base: ContextPageVersion,
         *,
         explicit_start: bool = False,
-        legacy_fork: bool = False,
     ) -> ContextPageVersion:
         """Resolve a write target under the caller's page lock."""
-        from backend.services.context_drafts import (
-            latest_shared_draft_id,
-            load_draft_slots,
-        )
+        from backend.services.context_drafts import load_draft_slots
 
         if request_base.version_status == "draft":
             return request_base
         anchor_id = (
             request_base.id if explicit_start else page.current_published_version_id
         )
-        if legacy_fork:
-            # An ended draft bound to the old key still follows its legacy routing.
-            destination_id = latest_shared_draft_id(session, page)
-        else:
-            slots = load_draft_slots(session, page)
-            destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
-            if (
-                explicit_start
-                and destination_id is not None
-                and not slots.is_ancestor(request_base.id, destination_id)
-            ):
-                destination = self._require_page_version(session, page, destination_id)
-                raise PageConflictError(
-                    server_version_id=destination.id,
-                    server_content_hash=destination.content_hash,
-                    server_editing_revision=destination.editing_revision,
-                    error_code="context_start_has_shared_draft",
-                )
+        slots = load_draft_slots(session, page)
+        destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+        if (
+            explicit_start
+            and destination_id is not None
+            and not slots.is_ancestor(request_base.id, destination_id)
+        ):
+            destination = self._require_page_version(session, page, destination_id)
+            raise PageConflictError(
+                server_version_id=destination.id,
+                server_content_hash=destination.content_hash,
+                server_editing_revision=destination.editing_revision,
+                error_code="context_start_has_shared_draft",
+            )
         return self._require_page_version(session, page, destination_id or anchor_id)
 
     def _save_to_slot(
@@ -4446,7 +4298,6 @@ class PageService:
             | None
         ) = None,
         explicit_start: bool = False,
-        legacy_fork: bool = False,
         accept_closed_publication: bool = False,
     ) -> tuple[PagePayload, dict[str, object]]:
         """Save under the caller's page and media write locks.
@@ -4496,7 +4347,6 @@ class PageService:
                 page,
                 request_base,
                 explicit_start=explicit_start,
-                legacy_fork=legacy_fork,
             )
 
         before, revision_before = current.body_md, current.editing_revision
@@ -5374,10 +5224,13 @@ class PageService:
     ) -> ContextPageVersion:
         version = (
             session.scalar(
-                select(ContextPageVersion).where(
-                    ContextPageVersion.workspace_id == page.workspace_id,
-                    ContextPageVersion.page_id == page.id,
-                    ContextPageVersion.id == version_id,
+                select_in_workspace(
+                    ContextPageVersion,
+                    workspace_id=page.workspace_id,
+                    conditions=(
+                        ContextPageVersion.page_id == page.id,
+                        ContextPageVersion.id == version_id,
+                    ),
                 )
             )
             if version_id is not None

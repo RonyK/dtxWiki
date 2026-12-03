@@ -59,6 +59,8 @@ class _UploadStub:
             raise self.failure
         asset = SimpleNamespace(
             asset_id=kwargs["asset_id"],
+            page_id=kwargs["page_id"],
+            created_for_version_id=kwargs["editing_version_id"],
             canonical_media_type=kwargs["canonical_media_type"],
             logical_bytes=len(kwargs["content"]),
         )
@@ -67,6 +69,8 @@ class _UploadStub:
             logical_ref=f"media:{kwargs['asset_id']}",
             content_url=f"/content/{kwargs['asset_id']}",
             reused=True,
+            editing_revision=1,
+            content_hash="0" * 64,
         )
 
 

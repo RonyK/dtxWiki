@@ -93,7 +93,6 @@ import {
 } from "../../shared/api/operations";
 import {
   autosavePage,
-  beginPageEdit,
   bringInPageVersion,
   createPage,
   createPageComment,
@@ -739,7 +738,6 @@ export function PageEditor({
   const dismissalAutosaveFingerprintRef = useRef<string | null>(null);
   const sessionVersionIdRef = useRef<string | null>(null);
   const editablePageRef = useRef<PagePayload | null>(null);
-  const editableDraftPromiseRef = useRef<Promise<PagePayload> | null>(null);
   const autosavePromiseRef = useRef<Promise<PagePayload> | null>(null);
   const commandRef = useRef<(
     commandId: EditorCommandId,
@@ -924,17 +922,20 @@ export function PageEditor({
       snapshot.actorSessionGeneration === actorSessionGenerationRef.current &&
       snapshot.editorGeneration === editorGenerationRef.current &&
       snapshot.workspaceId === workspaceIdRef.current &&
-      snapshot.pageId === pageIdRef.current &&
-      snapshot.editingVersionId === baseVersionIdRef.current
+      snapshot.pageId === pageIdRef.current
     );
   }, []);
-  // A separate draft starts only from a version the person chose: History
-  // "Start from this version", or "Keep changes" on a closed draft. One key
-  // per editor session and starting version: every request that may start it
-  // (saves, the close-time backstop, retries, uploads) reaches the one draft
-  // the first of them starts. Without a key, the server continues the page's
-  // latest shared draft.
-  const newDraftKeyRef = useRef<{ source: string; key: string } | null>(null);
+  // Uploads stay valid while the person, workspace, document and the version
+  // they chose to open stay the same. Saves, references and uploads that move
+  // the editor to another draft of the same document do not end them.
+  const routeVersionKey = JSON.stringify([selectedEditVersionId ?? null, startFromVersionId ?? null]);
+  const routeVersionKeyRef = useRef(routeVersionKey);
+  routeVersionKeyRef.current = routeVersionKey;
+  const uploadAuthorityKeyOf = useCallback((actor: string | null | undefined, workspace: string | null | undefined,
+    pageId: string | null | undefined) => JSON.stringify([actor ?? null, mode, slug, workspace ?? null, pageId ?? null,
+    routeVersionKeyRef.current]), [mode, slug]);
+  // The finished version the person chose to start from: History "Start
+  // from this version", or "Keep changes" on a closed draft.
   const forkSourceRef = useRef(startFromVersionId);
   useLayoutEffect(() => {
     forkSourceRef.current = startFromVersionId;
@@ -942,13 +943,6 @@ export function PageEditor({
   // Keep or Discard after a closed draft: one choice at a time.
   const resolvingClosedRef = useRef(false);
   const [resolvingClosed, setResolvingClosed] = useState(false);
-  const newDraftKeyFor = useCallback((base: { version_id: string; version_status?: string | null }) => {
-    if (!isFinishedVersion(base) || base.version_id !== forkSourceRef.current) return undefined;
-    if (newDraftKeyRef.current?.source !== base.version_id) {
-      newDraftKeyRef.current = { source: base.version_id, key: newIdempotencyKey() };
-    }
-    return newDraftKeyRef.current.key;
-  }, []);
   // Saves from the finished version the person chose to start from name it,
   // so the server continues that version's slot: its shared draft, or a new
   // draft from the version when the slot has none.
@@ -968,9 +962,14 @@ export function PageEditor({
   // targeted may carry other people's work. Publishing then waits for one
   // more click, after the combined result is in the editor.
   const unseenSharedResultRef = useRef(false);
+  // Counts adopted server responses: a later response decides the target.
+  const adoptionSeqRef = useRef(0);
+  const adoptWrittenDraftRef = useRef<(pageId: string, versionId: string, isCurrent: () => boolean) => Promise<void>>(
+    async () => undefined);
   // Adopt server concurrency metadata immediately, including before React renders.
   const adoptEditablePage = useCallback((updated: PagePayload) => {
     unseenSharedResultRef.current = false;
+    adoptionSeqRef.current += 1;
     setEditorReview((current) =>
       current && current.versionId === updated.version_id && !(updated.superseded_review_count ?? 0)
         ? current
@@ -981,9 +980,6 @@ export function PageEditor({
     sessionVersionIdRef.current = updated.version_id;
     draftBaseSnapshotRef.current = draftBaseSnapshotOf(updated);
     setPage(updated);
-    // The key has started its draft. Starting from a finished version again
-    // later (after this draft ended) is a new start with a new key.
-    if (updated.version_status === "draft") newDraftKeyRef.current = null;
     if (mode === "edit") {
       const url = new URL(window.location.href);
       url.searchParams.set("version_id", updated.version_id);
@@ -993,46 +989,6 @@ export function PageEditor({
     }
     leaveReviewLinkUnlessHeld(updated);
   }, [leaveReviewLinkUnlessHeld, mode]);
-  const ensureEditableDraft = useCallback(async (selected: PagePayload): Promise<PagePayload> => {
-    if (editableDraftPromiseRef.current) return editableDraftPromiseRef.current;
-    const workspace = workspaceIdRef.current;
-    const generation = editorGenerationRef.current;
-    if (!workspace) throw new Error(PAGE_EDITOR_LOCAL_ERROR.workspaceUnavailable);
-    if (autosavePromiseRef.current) await autosavePromiseRef.current;
-    if (!isEditorMountedRef.current || workspaceIdRef.current !== workspace ||
-        editorGenerationRef.current !== generation || pageIdRef.current !== selected.id) {
-      throw new DOMException("Editor is no longer current.", "AbortError");
-    }
-    if (editableDraftPromiseRef.current) return editableDraftPromiseRef.current;
-    const current = editablePageRef.current?.id === selected.id ? editablePageRef.current : selected;
-    if (current.version_status === "draft") return current;
-    // Without "Start from this version", the server joins the page's latest
-    // shared draft (or starts one from the published version).
-    const forkKey = newDraftKeyFor(current);
-    const savedBase = draftBaseSnapshotRef.current;
-    const promise = beginPageEdit(workspace, current.id, forkKey ? current.version_id : undefined, forkKey).then((draft) => {
-      if (!isEditorMountedRef.current || workspaceIdRef.current !== workspace ||
-          editorGenerationRef.current !== generation || pageIdRef.current !== current.id) {
-        throw new DOMException("Editor is no longer current.", "AbortError");
-      }
-      if (draft.version_status !== "draft") throw new Error("Expected an editable draft.");
-      // This deliberate transition must not invalidate the upload preparing it.
-      uploadAuthorityKeyRef.current = JSON.stringify([
-        actorIdRef.current, mode, slug, workspace, draft.id, draft.version_id,
-      ]);
-      adoptEditablePage(draft);
-      // A joined draft can hold others' edits the editor never showed: later
-      // saves send only this editor's changes since what it last saved.
-      if (savedBase) draftBaseSnapshotRef.current = savedBase;
-      setPublicationState(draft.current_published_version_id ? "staged" : "never-published");
-      return draft;
-    });
-    const tracked = promise.finally(() => {
-      if (editableDraftPromiseRef.current === tracked) editableDraftPromiseRef.current = null;
-    });
-    editableDraftPromiseRef.current = tracked;
-    return tracked;
-  }, [adoptEditablePage, mode, newDraftKeyFor, slug]);
   const closeContextRail = useCallback(() => setContextRailOpen(false), []);
   const imageUploadOptions = useMemo<EditorPasteOptions>(() => ({
     getWorkspaceId: () => workspaceIdRef.current,
@@ -1060,15 +1016,10 @@ export function PageEditor({
       if (!workspaceId) {
         throw new Error(PAGE_EDITOR_LOCAL_ERROR.workspaceUnavailable);
       }
+      // The upload names the version the editor shows; the server attaches
+      // the image to the draft the slot rules choose.
       let pageId = pageIdRef.current;
       let editingVersionId = baseVersionIdRef.current;
-      if (pageId && editablePageRef.current?.version_status !== "draft") {
-        const selected = editablePageRef.current;
-        if (!selected) throw new Error(PAGE_EDITOR_LOCAL_ERROR.pageCreationNotStarted);
-        const draft = await waitForPromiseOrAbort(ensureEditableDraft(selected), signal);
-        pageId = draft.id;
-        editingVersionId = draft.version_id;
-      }
       if (!pageId || !editingVersionId) {
         if (!pageCreationPromiseRef.current) {
           // No page exists yet for this brand-new draft. Page-first creation
@@ -1097,14 +1048,9 @@ export function PageEditor({
             // page?.id/version_id-driven comparison sees this same creation
             // as an authority change and immediately invalidates the upload
             // that triggered it.
-            uploadAuthorityKeyRef.current = JSON.stringify([
-              actorIdRef.current,
-              mode,
-              slug,
-              workspaceIdRef.current,
-              created.id,
-              created.version_id,
-            ]);
+            uploadAuthorityKeyRef.current = uploadAuthorityKeyOf(
+              actorIdRef.current, workspaceIdRef.current, created.id,
+            );
             // A page created only because an image was pasted before any
             // title/slug existed would otherwise leave the slug field
             // permanently empty: it freezes (disabled) the instant `page` is
@@ -1131,7 +1077,7 @@ export function PageEditor({
         editingVersionId = created.version_id;
       }
       throwIfAborted(signal);
-      if (!pageId || !editingVersionId || editablePageRef.current?.version_status !== "draft") {
+      if (!pageId || !editingVersionId) {
         throw new Error(PAGE_EDITOR_LOCAL_ERROR.pageCreationNotStarted);
       }
       const snapshot = buildUploadTargetSnapshot({
@@ -1252,10 +1198,12 @@ export function PageEditor({
       if (!isCurrentUploadTarget(context.targetSnapshot)) {
         throw new DOMException("Upload target is no longer current.", "AbortError");
       }
+      const adoptedBefore = adoptionSeqRef.current;
       const result = await uploadEditorImage({
         file,
         marker: context.marker,
         editingVersionId: context.editingVersionId,
+        startFromVersionId: context.editingVersionId === forkSourceRef.current ? context.editingVersionId : undefined,
         workspaceId: context.targetSnapshot.workspaceId,
         pageId: context.pageId,
         policyRevision: context.targetSnapshot.policyRevision,
@@ -1264,6 +1212,14 @@ export function PageEditor({
       throwIfAborted(context.signal);
       if (!isCurrentUploadTarget(context.targetSnapshot)) {
         throw new DOMException("Upload target is no longer current.", "AbortError");
+      }
+      // The image went to another draft than the one shown: follow it, unless
+      // a later server response already chose where this editor writes.
+      if (result.version_id && result.version_id !== baseVersionIdRef.current &&
+          adoptionSeqRef.current === adoptedBefore) {
+        const snapshot = context.targetSnapshot;
+        await adoptWrittenDraftRef.current(result.page_id, result.version_id, () => isCurrentUploadTarget(snapshot))
+          .catch(() => undefined);
       }
       const assetId = result.asset_id;
       const contentUrl = result.content_url;
@@ -1275,7 +1231,7 @@ export function PageEditor({
       }
       return result;
     },
-  }), [adoptEditablePage, ensureEditableDraft, isCurrentUploadTarget, mode, slug]);
+  }), [adoptEditablePage, isCurrentUploadTarget, uploadAuthorityKeyOf]);
   const bodyAriaLabel = t("editor.bodyAria", { defaultValue: "Markdown body" });
   const resolveContextMediaAsset = useMemo<ContextMediaAssetUrlResolver>(
     () => (assetId: string) => {
@@ -1833,14 +1789,7 @@ export function PageEditor({
   }, [imageUploadOptions]);
 
   useLayoutEffect(() => {
-    const nextAuthorityKey = JSON.stringify([
-      actorId,
-      mode,
-      slug,
-      workspaceId,
-      page?.id ?? null,
-      page?.version_id ?? null,
-    ]);
+    const nextAuthorityKey = uploadAuthorityKeyOf(actorId, workspaceId, page?.id);
     pageIdRef.current = page?.id ?? null;
     baseVersionIdRef.current = page?.version_id ?? null;
     workspaceIdRef.current = workspaceId;
@@ -1857,7 +1806,6 @@ export function PageEditor({
       actorIdRef.current = actorId;
     }
     editorGenerationRef.current += 1;
-    editableDraftPromiseRef.current = null;
     autosavePromiseRef.current = null;
     uploadAuthorityKeyRef.current = nextAuthorityKey;
     pageCreationPromiseRef.current = null;
@@ -1870,10 +1818,10 @@ export function PageEditor({
   }, [
     actorId,
     imageUploadOptions,
-    mode,
     page?.id,
     page?.version_id,
-    slug,
+    routeVersionKey,
+    uploadAuthorityKeyOf,
     workspaceId,
   ]);
 
@@ -3372,31 +3320,48 @@ export function PageEditor({
     try {
       if (mode === "create" && !page) {
         const submittedDraft = authored;
-        const created = await createPage(workspaceId, {
-          title: submittedDraft.title,
-          body_md: serializeDraftBody(submittedDraft, frontmatterExtraLinesRef.current),
-          page_type: submittedDraft.pageType,
-          tags: submittedDraft.tags,
-          aliases: submittedDraft.aliases,
-          placement_parent_node_id: submittedDraft.destinationNodeId || null,
-        }, {
-          signal: controller.signal,
-        });
+        // One page per editor: an upload or reference may be creating it
+        // already, and they wait for this creation the same way.
+        const inFlight = pageCreationPromiseRef.current;
+        let created: PagePayload;
+        if (inFlight) {
+          created = await inFlight;
+        } else {
+          const creation = createPage(workspaceId, {
+            title: submittedDraft.title,
+            body_md: serializeDraftBody(submittedDraft, frontmatterExtraLinesRef.current),
+            page_type: submittedDraft.pageType,
+            tags: submittedDraft.tags,
+            aliases: submittedDraft.aliases,
+            placement_parent_node_id: submittedDraft.destinationNodeId || null,
+          }, {
+            signal: controller.signal,
+          });
+          pageCreationPromiseRef.current = creation;
+          try { created = await creation; }
+          finally { if (pageCreationPromiseRef.current === creation) pageCreationPromiseRef.current = null; }
+        }
         if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
         if (!isEditorMountedRef.current) return;
         adoptEditablePage(created);
         setPublicationState("never-published");
         sessionVersionIdRef.current = created.version_id;
-        acknowledgeEditorRevision(dispatchedRevision);
-        markEditorContentSaved({ ...submittedDraft, title: created.title, slug: created.slug });
+        // A page another request created holds none of this text yet.
+        const createdWithText = !inFlight;
+        if (createdWithText) {
+          acknowledgeEditorRevision(dispatchedRevision);
+          markEditorContentSaved({ ...submittedDraft, title: created.title, slug: created.slug });
+        }
         let savedPage = created;
         let savedDraft = submittedDraft;
         const followUpRevision = editorRevisionRef.current;
         const latestDraft = latestDraftRef.current;
         if (
-          followUpRevision > dispatchedRevision &&
-          latestDraft.slug === submittedDraft.slug &&
-          latestDraft.destinationNodeId === submittedDraft.destinationNodeId
+          !createdWithText || (
+            followUpRevision > dispatchedRevision &&
+            latestDraft.slug === submittedDraft.slug &&
+            latestDraft.destinationNodeId === submittedDraft.destinationNodeId
+          )
         ) {
           const followUpDraft = {
             ...latestDraft,
@@ -3531,8 +3496,6 @@ export function PageEditor({
         return;
       }
       const submittedDraft = authored;
-      if (editableDraftPromiseRef.current) await editableDraftPromiseRef.current;
-      if (!isCurrentSaveRequest(requestId, saveRequestIdRef) || !isEditorMountedRef.current) return;
       const saveBase = editablePageRef.current ?? page;
       const requestedSessionVersionId = sessionVersionIdRef.current;
       targetVersionId = requestedSessionVersionId ?? saveBase.version_id;
@@ -4142,7 +4105,6 @@ export function PageEditor({
       const restoredPublication = readPagePublicationState(latest);
       const content = editorContentOf(serverDraftOf(latest), contextTree);
       // Reload replaces the editing baseline even if the published ID is the same.
-      newDraftKeyRef.current = null;
       adoptEditablePage(latest);
       setEditorReview(openReviewOf(latest));
       sessionVersionIdRef.current = restoredPublication.sessionVersionId;
@@ -4737,21 +4699,35 @@ export function PageEditor({
       adoptEditablePage({ ...base, version_status: "draft", editing_revision: changed.editing_revision,
         references_hash: changed.references_hash, references: changed.references });
       if (keptBase) draftBaseSnapshotRef.current = keptBase;
+      setPublicationState(base.current_published_version_id ? "staged" : "never-published");
     } else {
-      const written = await readPage(workspaceIdRef.current ?? "", changed.page_id, changed.version_id);
-      if (!isCurrent()) return;
-      adoptEditablePage(written);
-      if (moved && !hasInputSince(dispatchedRevision) && !draftDiffersFromSaved(latestDraftRef.current)) {
-        const content = editorContentOf(serverDraftOf(written), contextTree);
-        showEditorContent(content);
-        markEditorContentSaved(content.draft);
-      } else {
-        if (keptBase) draftBaseSnapshotRef.current = keptBase;
-        if (moved && changed.draft_placement?.outcome === "joined") unseenSharedResultRef.current = true;
-      }
+      await adoptWrittenDraft(changed.page_id, changed.version_id, isCurrent, dispatchedRevision);
     }
-    setPublicationState(base.current_published_version_id ? "staged" : "never-published");
   }
+
+  // Takes the draft a reference command or an upload wrote to. The editor's
+  // text and the base it was typed on stay, so the next save sends only this
+  // editor's own changes; with nothing unsaved, the draft's text is shown.
+  // A draft holding text the editor does not show holds the next Publish.
+  async function adoptWrittenDraft(pageId: string, versionId: string, isCurrent: () => boolean,
+    dispatchedRevision?: number) {
+    const keptBase = draftBaseSnapshotRef.current;
+    const written = await readPage(workspaceIdRef.current ?? "", pageId, versionId);
+    if (!isCurrent()) return;
+    adoptEditablePage(written);
+    const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||
+      draftDiffersFromSaved(latestDraftRef.current);
+    if (!unsaved) {
+      const content = editorContentOf(serverDraftOf(written), contextTree);
+      showEditorContent(content);
+      markEditorContentSaved(content.draft);
+    } else {
+      if (keptBase) draftBaseSnapshotRef.current = keptBase;
+      if (keptBase && written.body_md !== keptBase.body_md) unseenSharedResultRef.current = true;
+    }
+    setPublicationState(written.current_published_version_id ? "staged" : "never-published");
+  }
+  adoptWrittenDraftRef.current = adoptWrittenDraft;
 
   // A reference command refused for a stale or ended draft takes the draft
   // Edit continues now (revision and references), keeping the editor's text

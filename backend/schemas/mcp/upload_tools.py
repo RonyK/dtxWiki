@@ -31,9 +31,8 @@ class UploadImageInput(BaseModel):
     page_id: MCPPageInput
     version_id: UUID = Field(
         description=(
-            "The open draft of this page the image is uploaded into. "
-            "The image is registered against it; uploading requires an open "
-            "draft, not merely page access."
+            "The version of this page you read. A published or merged version "
+            "continues the shared draft for the current publication."
         ),
     )
     alt_text: str | None = Field(default=None, max_length=1000)
@@ -60,6 +59,15 @@ class UploadImageInput(BaseModel):
 
 class UploadImageResult(BaseModel):
     asset_id: UUID
+    page_id: UUID
+    version_id: UUID = Field(description="The version where the image was registered.")
+    editing_revision: int = Field(
+        ge=1,
+        description=(
+            "Destination editing revision observed at registration or, on replay, "
+            "when the result is read."
+        ),
+    )
     logical_ref: str = Field(
         pattern=(
             r"^dtx-media://asset/"

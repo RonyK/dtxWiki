@@ -62,7 +62,6 @@ function pageDetail(overrides: Record<string, unknown> = {}) {
     is_draft_head: true,
     is_published_head: false,
     is_visible_head: true,
-    preserved_as_alternative: false,
     superseded_review_count: 0,
     reconciliation_available: false,
     reconciliation_pending_count: 0,

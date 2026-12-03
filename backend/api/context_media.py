@@ -22,6 +22,7 @@ from fastapi.responses import Response, StreamingResponse
 from backend.api.context_media_upload_limits import (
     ContextMediaUploadRoute,
 )
+from backend.api.context_pages import service_error_response
 from backend.api.deps import RestActorDep, ServicesDep, TargetResolvedRestActorDep
 from backend.app.errors import build_rest_error_response
 from backend.app.state import get_container_from_app
@@ -50,7 +51,7 @@ from backend.media.application import (
 )
 from backend.policy.auth import ActorContext
 from backend.policy.rest_scopes import scope_actor_to_resolved_workspace
-from backend.schemas.common import RESTErrorBody
+from backend.schemas.common import RESTConflictErrorBody, RESTErrorBody
 from backend.schemas.context_media import (
     ContextMediaAssetListResponse,
     ContextMediaCapabilitiesResponse,
@@ -67,11 +68,13 @@ from backend.services.context_media_access import (
     ContextMediaAccessPolicy,
 )
 from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.page_service import PageConflictError
 
 CONTEXT_MEDIA_UPLOAD_RESPONSES = {
     status_code: {"model": RESTErrorBody}
     for status_code in (400, 401, 403, 404, 409, 410, 413, 415, 422, 503)
 }
+CONTEXT_MEDIA_UPLOAD_RESPONSES[409] = {"model": RESTConflictErrorBody}
 CONTEXT_MEDIA_UPLOAD_RESPONSES[429] = {
     "model": RESTErrorBody,
     "headers": {
@@ -221,7 +224,13 @@ def create_context_media_router(
         access: AccessDep,
         file: Annotated[UploadFile, File()],
         marker_uuid: Annotated[UUID, Form()],
-        editing_version_id: Annotated[UUID, Form()],
+        editing_version_id: Annotated[
+            UUID, Form(description="The page version you were editing or reading.")
+        ],
+        start_from_version_id: Annotated[
+            UUID | None,
+            Form(description="Use this commit's slot. Must match editing_version_id."),
+        ] = None,
         policy_revision: Annotated[
             str | None,
             Header(alias="X-DTX-Media-Policy-Revision"),
@@ -250,6 +259,7 @@ def create_context_media_router(
             workspace_id=workspace_id,
             page_id=page_id,
             editing_version_id=editing_version_id,
+            start_from_version_id=start_from_version_id,
             actor=actor,
             services=services,
             session_factory=session_factory,
@@ -422,6 +432,7 @@ async def _register_upload(
     workspace_id: UUID,
     page_id: UUID,
     editing_version_id: UUID,
+    start_from_version_id: UUID | None,
     actor: ActorContext,
     services,
     session_factory,
@@ -443,6 +454,7 @@ async def _register_upload(
                 content=content,
                 page_id=page_id,
                 editing_version_id=editing_version_id,
+                start_from_version_id=start_from_version_id,
                 actor_kind=actor.actor_kind,
                 actor_id=actor.actor_id,
                 policy_revision=policy_revision,
@@ -450,9 +462,15 @@ async def _register_upload(
         )
     except ContextImageIngestError as exc:
         return _context_image_ingest_error_response(exc)
+    except PageConflictError as exc:
+        return service_error_response(exc)
     return {
         "data": {
             "asset_id": result.asset_id,
+            "page_id": result.page_id,
+            "version_id": result.version_id,
+            "editing_revision": result.editing_revision,
+            "content_hash": result.content_hash,
             "logical_ref": result.logical_ref,
             "content_url": result.content_url,
             "mime": result.canonical_media_type,

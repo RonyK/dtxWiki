@@ -506,7 +506,7 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
         assert persisted_bodies
         assert all("/api/v1/" not in body for body in persisted_bodies)
 
-    # An ended draft accepts no more images.
+    # A discarded draft requires an explicit restart.
     discarded = _mcp_structured(
         rest,
         headers,
@@ -537,7 +537,7 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
             "conversation_token": "new",
         },
     )
-    assert blocked["envelope"]["error_code"] == "media_editing_not_open"
+    assert blocked["envelope"]["error_code"] == "context_draft_closed"
     assert blocked["envelope"]["retryable"] is False
 
 

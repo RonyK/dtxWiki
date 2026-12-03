@@ -751,7 +751,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         "ended_reason": "published",
     }
 
-    begun = post("begin-edit", new_draft_key="unused-begin-key")
+    begun = post("begin-edit")
     assert begun["version_id"] == draft_id
     assert begun["draft_placement"] == {
         "outcome": "joined",
@@ -860,7 +860,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     restarted = save(
         continued,
         continued["body_md"].replace("Last continued.", "Last restarted."),
-        new_draft_key="keep-discarded",
+        start_from_version_id=latest_id,
         client=peer,
     )
     assert restarted["parent_version_id"] == latest_id
@@ -870,8 +870,8 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     assert "agent edit" in restarted["tags"]
 
     fork_body = original.replace("First paragraph.", "Forked from history.")
-    fork = save(initial, fork_body, new_draft_key="history-fork")
-    repeated = save(initial, fork_body, new_draft_key="history-fork")
+    fork = save(initial, fork_body, start_from_version_id=initial["version_id"])
+    repeated = save(initial, fork_body, start_from_version_id=initial["version_id"])
     assert repeated["version_id"] == fork["version_id"]
     assert fork["parent_version_id"] == initial["version_id"]
     assert "Last paragraph." in repeated["body_md"]
@@ -942,6 +942,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         initial,
         original,
         start_from_version_id=initial["version_id"],
-        new_draft_key="incompatible-legacy-key",
+        new_draft_key="removed-key",
         status=422,
     )

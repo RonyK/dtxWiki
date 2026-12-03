@@ -321,6 +321,9 @@ def test_upload_image_edge_survives_the_real_response_and_redaction(page_service
         ),
         data=UploadImageResult(
             asset_id=asset_id,
+            page_id=page_id,
+            version_id=editing_version_id,
+            editing_revision=1,
             logical_ref=f"dtx-media://asset/{asset_id}",
             content_url=(
                 f"/api/v1/workspaces/{workspace_id}/context/pages/{page_id}"

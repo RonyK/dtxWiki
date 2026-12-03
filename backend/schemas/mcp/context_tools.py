@@ -165,7 +165,6 @@ class BeginContextEditResult(PagePayload):
 
     # The shared REST model keeps these fields until its UI cleanup.
     # They are absent from the current MCP contract.
-    preserved_as_alternative: ClassVar[bool] = False
     superseded_review_count: ClassVar[int] = 0
     start_offer: ClassVar[None] = None
     id: UUID = Field(alias="page_id")

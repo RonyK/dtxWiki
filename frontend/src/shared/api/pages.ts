@@ -223,28 +223,6 @@ export async function readEditablePage(
   return { page, ended, joined, startOffer };
 }
 
-/**
- * Joins a named draft, or starts a new draft from a finished commit (or the
- * published version). An editor session sends its `newDraftKey`, so this and
- * its saves reach one draft.
- */
-export async function beginPageEdit(
-  workspaceId: string,
-  pageId: string,
-  fromVersionId?: string,
-  newDraftKey?: string,
-) {
-  const response = await apiRequest<PageResponse>(pagesPath(workspaceId, `/${pageId}/begin-edit`), {
-    method: "POST",
-    body: JSON.stringify({
-      idempotency_key: newIdempotencyKey(),
-      ...(fromVersionId ? { from: fromVersionId } : {}),
-      ...(newDraftKey ? { new_draft_key: newDraftKey } : {}),
-    }),
-  });
-  return response.data;
-}
-
 export async function submitPageForReview(
   workspaceId: string,
   pageId: string,

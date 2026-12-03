@@ -5372,11 +5372,6 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
-            /**
-             * New Draft Key
-             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
-             */
-            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
@@ -5402,6 +5397,7 @@ export interface components {
             /**
              * Editing Version Id
              * Format: uuid
+             * @description The page version you were editing or reading.
              */
             editing_version_id: string;
             /** File */
@@ -5411,6 +5407,11 @@ export interface components {
              * Format: uuid
              */
             marker_uuid: string;
+            /**
+             * Start From Version Id
+             * @description Use this commit's slot. Must match editing_version_id.
+             */
+            start_from_version_id?: string | null;
         };
         /** BringInContextVersionRequest */
         BringInContextVersionRequest: {
@@ -6191,13 +6192,34 @@ export interface components {
             asset_id: string;
             /** Bytes */
             bytes: number;
+            /**
+             * Content Hash
+             * @description Content hash of the returned version at the returned revision.
+             */
+            content_hash: string;
             /** Content Url */
             content_url: string;
+            /**
+             * Editing Revision
+             * @description Destination editing revision observed at registration or, on replay, when the result is read.
+             */
+            editing_revision: number;
             /** Logical Ref */
             logical_ref: string;
             mime: components["schemas"]["ContextImageMediaType"];
+            /**
+             * Page Id
+             * Format: uuid
+             */
+            page_id: string;
             /** Sha256 */
             sha256: string;
+            /**
+             * Version Id
+             * Format: uuid
+             * @description The version where the image was registered.
+             */
+            version_id: string;
         };
         /** ContextMediaUploadResponse */
         ContextMediaUploadResponse: {
@@ -6568,11 +6590,6 @@ export interface components {
              */
             pending_draft_warnings?: string[];
             pending_review?: components["schemas"]["PendingReviewInfo"] | null;
-            /**
-             * Preserved As Alternative
-             * @default false
-             */
-            preserved_as_alternative: boolean;
             /** Publish Blocked Reasons */
             publish_blocked_reasons?: components["schemas"]["DraftReviewReason"][];
             published_version_info?: components["schemas"]["PublishedVersionInfo"] | null;
@@ -6872,11 +6889,6 @@ export interface components {
              */
             pending_draft_warnings?: string[];
             pending_review?: components["schemas"]["PendingReviewInfo"] | null;
-            /**
-             * Preserved As Alternative
-             * @default false
-             */
-            preserved_as_alternative: boolean;
             /** Publish Blocked Reasons */
             publish_blocked_reasons?: components["schemas"]["DraftReviewReason"][];
             published_version_info?: components["schemas"]["PublishedVersionInfo"] | null;
@@ -10637,11 +10649,6 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
-            /**
-             * New Draft Key
-             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
-             */
-            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
@@ -10661,7 +10668,7 @@ export interface components {
             session_version_id?: string | null;
             /**
              * Start From Version Id
-             * @description Continue the slot of this commit. Must match version_id and cannot be combined with new_draft_key.
+             * @description Continue the slot of this commit. Must match version_id.
              */
             start_from_version_id?: string | null;
             /** Tags */
@@ -23193,7 +23200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RESTErrorBody"];
+                    "application/json": components["schemas"]["RESTConflictErrorBody"];
                 };
             };
             /** @description Gone */

@@ -72,7 +72,6 @@ const page = {
   is_public: false,
   is_published_head: false,
   is_visible_head: false,
-  preserved_as_alternative: false,
   reconciliation_available: false,
   reconciliation_pending_count: 0,
   reconciliation_pending_count_truncated: false,
@@ -120,7 +119,6 @@ function installLogicalPerformanceClock() {
 function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "fast_forward" | "automatic_merge" = "fast_forward") {
   const fetchMock = vi.mocked(globalThis.fetch);
   const fetchImplementation = fetchMock.getMockImplementation();
-  const readSnapshots = new Map<string, Record<string, unknown>>();
   if (fetchImplementation) fetchMock.mockImplementation(async (input, init) => {
     let url = String(input);
     if (url.endsWith("?for_edit=true")) {
@@ -135,16 +133,6 @@ function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "f
       else return current;
       input = url;
     }
-    if (url.endsWith("/begin-edit")) {
-      const from = JSON.parse(String(init?.body)).from;
-      const readUrl = url.slice(0, -"/begin-edit".length) + (from ? `?version_id=${encodeURIComponent(from)}` : "");
-      const selected = readSnapshots.get(readUrl);
-      if (selected) return jsonResponse({ data: { ...selected, version_status: "draft" } });
-      const response = await fetchImplementation(readUrl);
-      if (!response.ok) return response;
-      const fallback = await response.json();
-      return jsonResponse({ data: { ...fallback.data, version_status: "draft" } });
-    }
     if (url.endsWith("/merge-preview")) {
       const request = JSON.parse(String(init?.body));
       return jsonResponse({ data: { version_id: request.version_id, editing_revision: 1,
@@ -153,12 +141,7 @@ function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "f
           page_metadata: mergeKind === "automatic_merge" ? { title: "Merged publication", tags: ["release"], aliases: ["combined"], page_type: "guide" } : {},
           block_map: [], result_hash: "c".repeat(64) } } });
     }
-    const response = await fetchImplementation(input, init);
-    if ((!init?.method || init.method === "GET") && response.ok && /\/context\/pages\/[^/?]+(?:\?|$)/.test(url)) {
-      const payload = await response.clone().json();
-      if (payload.data?.id) readSnapshots.set(url, payload.data);
-    }
-    return response;
+    return fetchImplementation(input, init);
   });
   const router = createMemoryRouter(createRoutesFromElements(
     <>
@@ -2765,9 +2748,8 @@ describe("PageEditor", () => {
     const [refused, slotTaken, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
     expect(refused).toMatchObject({ version_id: "v2", title: "Kept change" });
     expect(refused.start_from_version_id).toBeUndefined();
-    // Keeping names the discarded draft as the start: no separate draft key.
+    // Keeping names the discarded draft as the start.
     expect(slotTaken).toMatchObject({ version_id: "v2", start_from_version_id: "v2", base_snapshot: { body_md: draft.body_md } });
-    expect(slotTaken.new_draft_key).toBeUndefined();
     // The slot's shared draft takes the discarded draft through the ordinary
     // bring-in, then the editor's own changes are saved onto it, based on
     // what the editor last saved.
@@ -3805,7 +3787,6 @@ describe("PageEditor", () => {
     const backstop = JSON.parse(await readBlobText(sendBeacon.mock.calls[0][1] as Blob));
     expect(saved).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
     expect(backstop).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
-    expect([saved.new_draft_key, backstop.new_draft_key]).toEqual([undefined, undefined]);
 
     await act(async () => {
       resolveAutosave(jsonResponse({
@@ -3870,7 +3851,6 @@ describe("PageEditor", () => {
     await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
     const [first, next] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
     expect(first).toMatchObject({ version_id: "v2", title: "After publication" });
-    expect(first.new_draft_key).toBeUndefined();
     expect(next).toMatchObject({ version_id: "v3", expected_editing_revision: 1, title: "Next change" });
 
     // Publishing a save that landed in another shared draft waits for one
@@ -7312,11 +7292,14 @@ describe("PageEditor", () => {
     })).toBeInTheDocument();
   });
 
-  it("cancels and retries an image upload from the accessible queue", async () => {
+  it("cancels and retries an image upload from the accessible queue, keeping it while a reference moves the editor to a draft", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "00000000-0000-4000-8000-000000000789",
     );
     let uploadAttempts = 0;
+    let finishRetry: (() => void) | undefined;
+    const legacyReferenceId = "44444444-4444-4444-8444-444444444444";
+    const hidden = { target_kind: "context_page", target_id: null, metadata_id: legacyReferenceId, number: 1, state: "unavailable", inline_count: 0, metadata_present: false, occurrences: [] };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
       async (input, init) => {
         const url = String(input);
@@ -7335,6 +7318,17 @@ describe("PageEditor", () => {
         if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
           return jsonResponse({ data: [page], next_cursor: null });
         }
+        if (url.endsWith("/references")) {
+          // The reference started draft v2 from the published version.
+          return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64),
+            publication_state: "draft", draft_placement: { outcome: "started", version_no: 2 }, references: [] } });
+        }
+        if (url.endsWith("?version_id=v2")) {
+          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, references: [] } });
+        }
+        if (url.endsWith("/autosave")) {
+          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4, references: [] } });
+        }
         if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222/media` && init?.method === "POST") {
           uploadAttempts += 1;
           if (uploadAttempts === 1) {
@@ -7349,8 +7343,10 @@ describe("PageEditor", () => {
               init.signal?.addEventListener("abort", rejectAbort, { once: true });
             });
           }
+          await new Promise<void>((resolve) => { finishRetry = resolve; });
           return jsonResponse({
             data: {
+              page_id: page.id, version_id: "v2", editing_revision: 3,
               asset_id: "00000000-0000-4000-8000-000000000789",
               logical_ref:
                 "dtx-media://asset/00000000-0000-4000-8000-000000000789",
@@ -7362,7 +7358,7 @@ describe("PageEditor", () => {
             },
           });
         }
-        return jsonResponse({ data: page });
+        return jsonResponse({ data: { ...page, references: [hidden] } });
       },
     );
 
@@ -7410,6 +7406,14 @@ describe("PageEditor", () => {
     });
     await waitFor(() => expect(retry).toBeEnabled());
     await typist().click(retry);
+    await waitFor(() => expect(finishRetry).toBeTypeOf("function"));
+
+    // A reference change answers first and moves the editor to draft v2:
+    // the upload stays valid for the same document and keeps its slot.
+    await typist().click(screen.getByRole("button", { name: /^References \(1\)/ }));
+    await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove reference/ })).not.toBeInTheDocument());
+    await act(async () => { finishRetry!(); });
 
     await waitFor(() => {
       expect(editor.textContent).toContain(
@@ -7423,6 +7427,15 @@ describe("PageEditor", () => {
         ([input]) => String(input) === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222/media`,
       ),
     ).toHaveLength(2);
+    const uploads = fetchMock.mock.calls.filter(
+      ([input, init]) => init?.method === "POST" && String(input).endsWith("/media"),
+    );
+    // Each attempt names the version shown when the image was pasted.
+    expect(uploads.map(([, init]) => (init?.body as FormData).get("editing_version_id"))).toEqual([page.version_id, page.version_id]);
+    await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
+    await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body))).toMatchObject({ version_id: "v2", expected_editing_revision: 3 });
   });
 
   it("aborts and fences a late image upload when the editor route changes", async () => {

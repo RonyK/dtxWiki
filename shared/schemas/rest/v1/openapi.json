@@ -4415,21 +4415,6 @@
             "title": "Idempotency Key",
             "type": "string"
           },
-          "new_draft_key": {
-            "anyOf": [
-              {
-                "maxLength": 160,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9._:-]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.",
-            "title": "New Draft Key"
-          },
           "on_conflict": {
             "anyOf": [
               {
@@ -4500,6 +4485,7 @@
       "Body_upload_page_media_api_v1_workspaces__workspace_id__context_pages__page_id__media_post": {
         "properties": {
           "editing_version_id": {
+            "description": "The page version you were editing or reading.",
             "format": "uuid",
             "title": "Editing Version Id",
             "type": "string"
@@ -4513,6 +4499,19 @@
             "format": "uuid",
             "title": "Marker Uuid",
             "type": "string"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Use this commit's slot. Must match editing_version_id.",
+            "title": "Start From Version Id"
           }
         },
         "required": [
@@ -6540,9 +6539,21 @@
             "title": "Bytes",
             "type": "integer"
           },
+          "content_hash": {
+            "description": "Content hash of the returned version at the returned revision.",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Content Hash",
+            "type": "string"
+          },
           "content_url": {
             "title": "Content Url",
             "type": "string"
+          },
+          "editing_revision": {
+            "description": "Destination editing revision observed at registration or, on replay, when the result is read.",
+            "minimum": 1.0,
+            "title": "Editing Revision",
+            "type": "integer"
           },
           "logical_ref": {
             "title": "Logical Ref",
@@ -6551,14 +6562,29 @@
           "mime": {
             "$ref": "#/components/schemas/ContextImageMediaType"
           },
+          "page_id": {
+            "format": "uuid",
+            "title": "Page Id",
+            "type": "string"
+          },
           "sha256": {
             "pattern": "^[0-9a-f]{64}$",
             "title": "Sha256",
+            "type": "string"
+          },
+          "version_id": {
+            "description": "The version where the image was registered.",
+            "format": "uuid",
+            "title": "Version Id",
             "type": "string"
           }
         },
         "required": [
           "asset_id",
+          "page_id",
+          "version_id",
+          "editing_revision",
+          "content_hash",
           "logical_ref",
           "content_url",
           "mime",
@@ -7706,11 +7732,6 @@
               }
             ]
           },
-          "preserved_as_alternative": {
-            "default": false,
-            "title": "Preserved As Alternative",
-            "type": "boolean"
-          },
           "publish_blocked_reasons": {
             "items": {
               "$ref": "#/components/schemas/DraftReviewReason"
@@ -8457,11 +8478,6 @@
                 "type": "null"
               }
             ]
-          },
-          "preserved_as_alternative": {
-            "default": false,
-            "title": "Preserved As Alternative",
-            "type": "boolean"
           },
           "publish_blocked_reasons": {
             "items": {
@@ -19225,21 +19241,6 @@
             "title": "Idempotency Key",
             "type": "string"
           },
-          "new_draft_key": {
-            "anyOf": [
-              {
-                "maxLength": 160,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9._:-]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.",
-            "title": "New Draft Key"
-          },
           "on_conflict": {
             "anyOf": [
               {
@@ -19311,7 +19312,7 @@
                 "type": "null"
               }
             ],
-            "description": "Continue the slot of this commit. Must match version_id and cannot be combined with new_draft_key.",
+            "description": "Continue the slot of this commit. Must match version_id.",
             "title": "Start From Version Id"
           },
           "tags": {
@@ -42956,7 +42957,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RESTErrorBody"
+                  "$ref": "#/components/schemas/RESTConflictErrorBody"
                 }
               }
             },
