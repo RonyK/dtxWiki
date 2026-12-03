@@ -2201,6 +2201,9 @@ describe("AskScreen", () => {
       .toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Deployment Guide" }))
       .toHaveAttribute("href", `/p/${WORKSPACE_ID}/00000000-0000-4000-8000-000000000103`);
+    // The answer cites sources by their pack number; the chip shows it.
+    expect(within(screen.getByRole("region", { name: "Cited evidence" })).getByRole("listitem"))
+      .toHaveTextContent(/^1\s*Deployment Guide/);
     expect(screen.getAllByText("Exact title")).toHaveLength(2);
     expect(screen.queryByText("/context/deployment-guide.md")).not.toBeInTheDocument();
     expect(screen.getByText("Search path")).toBeInTheDocument();

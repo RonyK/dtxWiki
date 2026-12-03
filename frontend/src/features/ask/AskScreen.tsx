@@ -2520,12 +2520,16 @@ function EvidencePack({ copy, turn }: { copy: AskCopy; turn: AskTurnDetail }) {
     ...turn.cited_context_page_ids,
     ...turn.cited_library_artifact_ids,
   ]);
-  const evidence = turn.retrieval_trace.filter((item) => citationIds.has(item.id));
+  // The trace is the numbered evidence pack in order, and the answer cites
+  // sources by that number, so each chip keeps its trace position.
+  const evidence = turn.retrieval_trace
+    .map((item, index) => ({ item, number: index + 1 }))
+    .filter(({ item }) => citationIds.has(item.id));
   return (
     <section aria-label={copy.evidence.heading} className="ask-evidence-pack">
       <h3>{copy.evidence.heading}</h3>
       <ol className="ask-evidence-list">
-        {evidence.map((item, index) => {
+        {evidence.map(({ item, number }) => {
           const href = searchResultHref({
             id: item.id,
             type: item.type,
@@ -2534,7 +2538,9 @@ function EvidencePack({ copy, turn }: { copy: AskCopy; turn: AskTurnDetail }) {
           const title = item.title || item.id;
           const reason = item.match_reason || "keyword";
           return (
-            <li className="ask-evidence-item" key={`${item.type}-${item.id}-${index}`}>
+            <li className="ask-evidence-item" key={`${item.type}-${item.id}-${number}`}>
+              {/* Chips have no list marker, so the number is shown here. */}
+              <span className="ask-evidence-no">{number}</span>
               <div className="ask-evidence-title-row">
                 {href ? <Link to={href}>{title}</Link> : <span>{title}</span>}
                 <StatusPill

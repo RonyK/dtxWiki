@@ -2467,17 +2467,22 @@ button.history-card {
   list-style: none;
 }
 
+/* The number sits in its own column, so a long title wraps beside it. */
 .ask-evidence-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
-  padding: 3px 4px 3px 12px;
+  padding: 3px 4px;
   font-size: 13px;
 }
 
 .ask-evidence-title-row {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
@@ -2488,6 +2493,22 @@ button.history-card {
 .ask-evidence-title-row > span {
   overflow-wrap: anywhere;
   font-weight: 600;
+}
+
+/* The number the answer cites the source by. */
+.ask-evidence-no {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--border);
+  color: var(--ink-soft);
+  padding: 0 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 .ask-search-path summary {
