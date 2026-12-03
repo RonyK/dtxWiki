@@ -2765,6 +2765,44 @@ describe("PageEditor", () => {
     expect(JSON.parse(String(autosaveCalls(fetchMock)[3][1]?.body))).toMatchObject({ version_id: "v5" });
   });
 
+  it("shows the merge of a History start before merging it, and merges what it showed", async () => {
+    const shared = { ...page, version_id: "v5", version_status: "draft", current_published_version_id: "v4",
+      editing_revision: 4, body_md: "# Hello\n\nShared text.", start_offer: { commit_version_id: "v3", version_no: 3 } };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        return jsonResponse({ data: contextTreeNodes() });
+      }
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
+        return jsonResponse({ data: [] });
+      }
+      if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
+        return jsonResponse({ data: [page], next_cursor: null });
+      }
+      if (init?.method === "POST" && url.endsWith("/bring-in")) {
+        return jsonResponse({ data: { ...shared, start_offer: null, editing_revision: 5,
+          body_md: "Exact combined publication content." } });
+      }
+      return jsonResponse({ data: shared });
+    });
+    renderWithRouter("/pages/hello/edit?start_from=v3", <></>, "automatic_merge");
+
+    const offer = within((await screen.findByText(/does not have the content of v3 you chose/)).closest("[role=status]") as HTMLElement);
+    // The merged result can be read before merging.
+    await typist().click(await offer.findByText("Show merged result"));
+    expect(offer.getByText("Exact combined publication content.")).toBeInTheDocument();
+    await typist().click(offer.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("Merged into the shared draft.")).toBeInTheDocument();
+    const bodies = (suffix: string) => fetchMock.mock.calls.filter(([request, init]) =>
+      init?.method === "POST" && String(request).endsWith(suffix)).map(([, init]) => JSON.parse(String(init?.body)));
+    // What is written is the merge that was shown, not one read again at the click.
+    expect(bodies("/merge-preview").filter((body) => body.commit_version_id === "v3")).toEqual([
+      expect.objectContaining({ version_id: "v5", commit_version_id: "v3" })]);
+    expect(bodies("/bring-in")).toEqual([expect.objectContaining({ version_id: "v5", commit_version_id: "v3",
+      expected_editing_revision: 1, result_hash: "c".repeat(64) })]);
+  });
+
   it("treats a stale publish target as a publish-eligibility failure, not a base conflict", async () => {
     // PUB-07: a 409 stale_context_draft means the publish target is not the
     // latest linear eligible draft (a second session, or a review that
@@ -3821,9 +3859,11 @@ describe("PageEditor", () => {
         autosaves += 1;
         const payload = JSON.parse(String(init.body));
         if (autosaves === 3) {
-          // v3 ended meanwhile: the save joined someone's shared draft v4.
+          // v3 ended meanwhile: the save joined someone's shared draft v4 and
+          // was merged with their text.
           return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 7,
-            current_published_version_id: "v2", draft_placement: { outcome: "joined", version_no: 4 } } });
+            current_published_version_id: "v2", autosave_merged: true,
+            draft_placement: { outcome: "joined", version_no: 4 } } });
         }
         // v2 was published meanwhile: the server saved onto the page's latest.
         return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v3", editing_revision: autosaves,

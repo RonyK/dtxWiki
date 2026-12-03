@@ -494,6 +494,15 @@ export function RoutedPageEditor(props: PageEditorProps) {
   return <PageEditor key={`${route?.workspaceId ?? ""}:${props.mode}:${pageId}:${versionId}:${startFrom}`} {...props} />;
 }
 
+// The text a person sees of a draft: its body and the metadata the editor shows.
+function sameShownText(a: DraftBaseSnapshot, b: DraftBaseSnapshot) {
+  const shown = (metadata: DraftBaseSnapshot["page_metadata"]) => {
+    const value = (metadata ?? {}) as Record<string, unknown>;
+    return JSON.stringify([value.title ?? null, value.page_type ?? null, value.tags ?? [], value.aliases ?? []]);
+  };
+  return a.body_md === b.body_md && shown(a.page_metadata) === shown(b.page_metadata);
+}
+
 export function PageEditor({
   mode,
   autosaveCheckpointMs = AUTOSAVE_CHECKPOINT_MS,
@@ -738,7 +747,6 @@ export function PageEditor({
   const dismissalAutosaveFingerprintRef = useRef<string | null>(null);
   const sessionVersionIdRef = useRef<string | null>(null);
   const editablePageRef = useRef<PagePayload | null>(null);
-  const autosavePromiseRef = useRef<Promise<PagePayload> | null>(null);
   const commandRef = useRef<(
     commandId: EditorCommandId,
     view?: EditorViewType | null,
@@ -943,6 +951,14 @@ export function PageEditor({
   // Keep or Discard after a closed draft: one choice at a time.
   const resolvingClosedRef = useRef(false);
   const [resolvingClosed, setResolvingClosed] = useState(false);
+  // The draft the editor writes to holds text the editor has not shown: its
+  // content differs from the base the editor's text was typed on (another
+  // person's save, a joined draft). Publishing waits until it is shown.
+  const serverTextUnshown = () => {
+    const shown = draftBaseSnapshotRef.current;
+    const target = editablePageRef.current;
+    return Boolean(shown && target && !sameShownText(shown, draftBaseSnapshotOf(target)));
+  };
   // Saves from the finished version the person chose to start from name it,
   // so the server continues that version's slot: its shared draft, or a new
   // draft from the version when the slot has none.
@@ -958,17 +974,18 @@ export function PageEditor({
   };
   // History start from a closed version whose slot has a shared draft.
   const [startOffer, setStartOffer] = useState<EditableEntry["startOffer"]>(null);
-  // A save that landed in a shared draft other than the one this editor
-  // targeted may carry other people's work. Publishing then waits for one
-  // more click, after the combined result is in the editor.
-  const unseenSharedResultRef = useRef(false);
+  // The merge of a History start into its slot's shared draft, read when the
+  // question shows so the person sees the result before merging.
+  const [startMergePreview, setStartMergePreview] = useState<
+    { key: string; status: "loading" | "ready" | "error"; value?: ContextMergePreview } | null
+  >(null);
+  const [startMergeReload, setStartMergeReload] = useState(0);
   // Counts adopted server responses: a later response decides the target.
   const adoptionSeqRef = useRef(0);
-  const adoptWrittenDraftRef = useRef<(pageId: string, versionId: string, isCurrent: () => boolean) => Promise<void>>(
-    async () => undefined);
+  const adoptWrittenDraftRef = useRef<(pageId: string, versionId: string, isCurrent: () => boolean,
+    adoptedBefore: number) => Promise<void>>(async () => undefined);
   // Adopt server concurrency metadata immediately, including before React renders.
   const adoptEditablePage = useCallback((updated: PagePayload) => {
-    unseenSharedResultRef.current = false;
     adoptionSeqRef.current += 1;
     setEditorReview((current) =>
       current && current.versionId === updated.version_id && !(updated.superseded_review_count ?? 0)
@@ -990,6 +1007,29 @@ export function PageEditor({
     leaveReviewLinkUnlessHeld(updated);
   }, [leaveReviewLinkUnlessHeld, mode]);
   const closeContextRail = useCallback(() => setContextRailOpen(false), []);
+  // One page per editor: a save, upload or reference command that finds no
+  // page joins the creation in flight or starts it. The editor's own new page
+  // is not an authority change for the uploads waiting on it.
+  const createEditorPage = useCallback((
+    workspace: string,
+    request: Parameters<typeof createPage>[1],
+    options: { signal?: AbortSignal; onCreated?: (created: PagePayload) => PagePayload } = {},
+  ): { promise: Promise<PagePayload>; started: boolean } => {
+    const inFlight = pageCreationPromiseRef.current;
+    if (inFlight) return { promise: inFlight, started: false };
+    const generation = editorGenerationRef.current;
+    const creation = createPage(workspace, request, { signal: options.signal }).then((created) => {
+      if (editorGenerationRef.current === generation && workspaceIdRef.current === workspace) {
+        uploadAuthorityKeyRef.current = uploadAuthorityKeyOf(actorIdRef.current, workspace, created.id);
+      }
+      return options.onCreated ? options.onCreated(created) : created;
+    });
+    const tracked = creation.finally(() => {
+      if (pageCreationPromiseRef.current === tracked) pageCreationPromiseRef.current = null;
+    });
+    pageCreationPromiseRef.current = tracked;
+    return { promise: tracked, started: true };
+  }, [uploadAuthorityKeyOf]);
   const imageUploadOptions = useMemo<EditorPasteOptions>(() => ({
     getWorkspaceId: () => workspaceIdRef.current,
     getUploadBatchCapabilities() {
@@ -1021,36 +1061,27 @@ export function PageEditor({
       let pageId = pageIdRef.current;
       let editingVersionId = baseVersionIdRef.current;
       if (!pageId || !editingVersionId) {
-        if (!pageCreationPromiseRef.current) {
-          // No page exists yet for this brand-new draft. Page-first creation
-          // (createPage with no slug) is the modern replacement for the
-          // deleted media-session bridge: it gives us a real page id and
-          // editing version id immediately, so the upload can target the
-          // normal /pages/{id}/media route from its very first attempt.
-          const createdPromise = createPage(workspaceId, {
-            placement_parent_node_id: destinationNodeIdRef.current || null,
-            body_md: "",
-          }).then((created) => {
+        // No page exists yet for this brand-new draft. Page-first creation
+        // (createPage with no slug) gives a real page id and editing version
+        // id at once, so the upload targets the normal /pages/{id}/media
+        // route from its very first attempt.
+        const { promise: creationPromise } = createEditorPage(workspaceId, {
+          placement_parent_node_id: destinationNodeIdRef.current || null,
+          body_md: "",
+        }, {
+          onCreated(created) {
+            // Others may wait for this page too: a stale upload only skips
+            // taking it here, and its own target check below ends it.
             if (
               actorSessionGenerationRef.current !== actorSessionGeneration ||
               editorGenerationRef.current !== editorGeneration ||
               workspaceIdRef.current !== workspaceId
             ) {
-              throw new DOMException(
-                "Upload target is no longer current.",
-                "AbortError",
-              );
+              return created;
             }
             pageIdRef.current = created.id;
             baseVersionIdRef.current = created.version_id;
             sessionVersionIdRef.current = created.version_id;
-            // Pre-empt the authority-key effect below: without this, its own
-            // page?.id/version_id-driven comparison sees this same creation
-            // as an authority change and immediately invalidates the upload
-            // that triggered it.
-            uploadAuthorityKeyRef.current = uploadAuthorityKeyOf(
-              actorIdRef.current, workspaceIdRef.current, created.id,
-            );
             // A page created only because an image was pasted before any
             // title/slug existed would otherwise leave the slug field
             // permanently empty: it freezes (disabled) the instant `page` is
@@ -1060,18 +1091,8 @@ export function PageEditor({
             adoptEditablePage(created);
             setPublicationState("never-published");
             return created;
-          });
-          const trackedPromise = createdPromise.finally(() => {
-            if (pageCreationPromiseRef.current === trackedPromise) {
-              pageCreationPromiseRef.current = null;
-            }
-          });
-          pageCreationPromiseRef.current = trackedPromise;
-        }
-        const creationPromise = pageCreationPromiseRef.current;
-        if (!creationPromise) {
-          throw new Error(PAGE_EDITOR_LOCAL_ERROR.pageCreationNotStarted);
-        }
+          },
+        });
         const created = await waitForPromiseOrAbort(creationPromise, signal);
         pageId = created.id;
         editingVersionId = created.version_id;
@@ -1088,6 +1109,7 @@ export function PageEditor({
         operationId,
         pageId,
         policyRevision,
+        startFromVersionId: editingVersionId === forkSourceRef.current ? editingVersionId : undefined,
         workspaceId,
       });
       if (!isCurrentUploadTarget(snapshot)) {
@@ -1203,7 +1225,8 @@ export function PageEditor({
         file,
         marker: context.marker,
         editingVersionId: context.editingVersionId,
-        startFromVersionId: context.editingVersionId === forkSourceRef.current ? context.editingVersionId : undefined,
+        // Captured with the marker: every retry of this upload sends the same request.
+        startFromVersionId: context.targetSnapshot.startFromVersionId,
         workspaceId: context.targetSnapshot.workspaceId,
         pageId: context.pageId,
         policyRevision: context.targetSnapshot.policyRevision,
@@ -1218,8 +1241,8 @@ export function PageEditor({
       if (result.version_id && result.version_id !== baseVersionIdRef.current &&
           adoptionSeqRef.current === adoptedBefore) {
         const snapshot = context.targetSnapshot;
-        await adoptWrittenDraftRef.current(result.page_id, result.version_id, () => isCurrentUploadTarget(snapshot))
-          .catch(() => undefined);
+        await adoptWrittenDraftRef.current(result.page_id, result.version_id, () => isCurrentUploadTarget(snapshot),
+          adoptedBefore).catch(() => undefined);
       }
       const assetId = result.asset_id;
       const contentUrl = result.content_url;
@@ -1231,7 +1254,7 @@ export function PageEditor({
       }
       return result;
     },
-  }), [adoptEditablePage, isCurrentUploadTarget, uploadAuthorityKeyOf]);
+  }), [adoptEditablePage, createEditorPage, isCurrentUploadTarget]);
   const bodyAriaLabel = t("editor.bodyAria", { defaultValue: "Markdown body" });
   const resolveContextMediaAsset = useMemo<ContextMediaAssetUrlResolver>(
     () => (assetId: string) => {
@@ -1788,6 +1811,51 @@ export function PageEditor({
     };
   }, [imageUploadOptions]);
 
+  // Read once per question: a merge the draft moved past since is refused
+  // and read again, so nothing is read on every save meanwhile.
+  const startMergeTarget = conflict?.kind === "slot"
+    ? { draftVersionId: conflict.draftVersionId, commitVersionId: conflict.commitVersionId }
+    : startOffer && !conflict && page?.version_status === "draft"
+      ? { draftVersionId: page.version_id, commitVersionId: startOffer.commitVersionId }
+      : null;
+  const startMergeKey = startMergeTarget && workspaceId && page
+    ? JSON.stringify([workspaceId, page.id, startMergeTarget.draftVersionId, startMergeTarget.commitVersionId,
+      startMergeReload])
+    : null;
+  useEffect(() => {
+    if (!startMergeKey) {
+      setStartMergePreview(null);
+      return;
+    }
+    const [workspace, pageId, draftVersionId, commitVersionId] = JSON.parse(startMergeKey) as string[];
+    let current = true;
+    setStartMergePreview({ key: startMergeKey, status: "loading" });
+    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId }).then(
+      (value) => { if (current) setStartMergePreview({ key: startMergeKey, status: "ready", value }); },
+      () => { if (current) setStartMergePreview({ key: startMergeKey, status: "error" }); },
+    );
+    return () => { current = false; };
+  }, [startMergeKey]);
+  const shownStartMerge = startMergePreview?.key === startMergeKey ? startMergePreview : null;
+  const startMergeReady = shownStartMerge?.status === "ready" ? shownStartMerge.value ?? null : null;
+  const startMergeView = shownStartMerge?.status === "error" ? (
+    <div>
+      {t("editor.startOfferLoadError")}{" "}
+      <button className="text-button" onClick={() => setStartMergeReload((value) => value + 1)} type="button">
+        {t("context:versionBar.mergeRetry")}
+      </button>
+    </div>
+  ) : startMergeReady?.kind === "conflict" ? (
+    <div>{t("editor.startOfferConflict", { count: mergeOverlapCount(startMergeReady) })}</div>
+  ) : startMergeReady?.result ? (
+    <div className="editor-merge-result">
+      <details>
+        <summary>{t("context:versionBar.mergeShowResult")}</summary>
+        <MarkdownView body={startMergeReady.result.body_md} workspaceId={workspaceId ?? undefined} />
+      </details>
+    </div>
+  ) : null;
+
   useLayoutEffect(() => {
     const nextAuthorityKey = uploadAuthorityKeyOf(actorId, workspaceId, page?.id);
     pageIdRef.current = page?.id ?? null;
@@ -1806,7 +1874,6 @@ export function PageEditor({
       actorIdRef.current = actorId;
     }
     editorGenerationRef.current += 1;
-    autosavePromiseRef.current = null;
     uploadAuthorityKeyRef.current = nextAuthorityKey;
     pageCreationPromiseRef.current = null;
     invalidateAllImageUploads(imageUploadOptions);
@@ -3320,34 +3387,25 @@ export function PageEditor({
     try {
       if (mode === "create" && !page) {
         const submittedDraft = authored;
-        // One page per editor: an upload or reference may be creating it
-        // already, and they wait for this creation the same way.
-        const inFlight = pageCreationPromiseRef.current;
-        let created: PagePayload;
-        if (inFlight) {
-          created = await inFlight;
-        } else {
-          const creation = createPage(workspaceId, {
-            title: submittedDraft.title,
-            body_md: serializeDraftBody(submittedDraft, frontmatterExtraLinesRef.current),
-            page_type: submittedDraft.pageType,
-            tags: submittedDraft.tags,
-            aliases: submittedDraft.aliases,
-            placement_parent_node_id: submittedDraft.destinationNodeId || null,
-          }, {
-            signal: controller.signal,
-          });
-          pageCreationPromiseRef.current = creation;
-          try { created = await creation; }
-          finally { if (pageCreationPromiseRef.current === creation) pageCreationPromiseRef.current = null; }
-        }
+        // An upload or reference may be creating the page already.
+        const creation = createEditorPage(workspaceId, {
+          title: submittedDraft.title,
+          body_md: serializeDraftBody(submittedDraft, frontmatterExtraLinesRef.current),
+          page_type: submittedDraft.pageType,
+          tags: submittedDraft.tags,
+          aliases: submittedDraft.aliases,
+          placement_parent_node_id: submittedDraft.destinationNodeId || null,
+        }, {
+          signal: controller.signal,
+        });
+        const created = await creation.promise;
         if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
         if (!isEditorMountedRef.current) return;
         adoptEditablePage(created);
         setPublicationState("never-published");
         sessionVersionIdRef.current = created.version_id;
         // A page another request created holds none of this text yet.
-        const createdWithText = !inFlight;
+        const createdWithText = creation.started;
         if (createdWithText) {
           acknowledgeEditorRevision(dispatchedRevision);
           markEditorContentSaved({ ...submittedDraft, title: created.title, slug: created.slug });
@@ -3445,10 +3503,9 @@ export function PageEditor({
         if (!options.publish) {
           return;
         }
-        if (unseenSharedResultRef.current) {
-          // Nothing is unsaved: show the shared draft as it stands, then the
-          // next Publish publishes what is shown.
-          unseenSharedResultRef.current = false;
+        if (serverTextUnshown()) {
+          // Nothing is unsaved: show the draft as it stands, then the next
+          // Publish publishes what is shown.
           const shown = editablePageRef.current?.id === page.id ? editablePageRef.current : page;
           const content = editorContentOf(serverDraftOf(shown), contextTree);
           showEditorContent(content);
@@ -3516,13 +3573,9 @@ export function PageEditor({
         on_stale: "conflict" as const,
         retry_only: false,
       };
-      const autosave = autosavePage(workspaceId, page.id, payload, {
+      const updated = await autosavePage(workspaceId, page.id, payload, {
         signal: controller.signal,
       });
-      autosavePromiseRef.current = autosave;
-      let updated: PagePayload;
-      try { updated = await autosave; }
-      finally { if (autosavePromiseRef.current === autosave) autosavePromiseRef.current = null; }
       if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
       if (!isEditorMountedRef.current) return;
       // The server writes where Edit continues: the named open draft, else
@@ -3532,7 +3585,6 @@ export function PageEditor({
       // A different version, or the same one published in place meanwhile.
       const moved = updated.version_id !== targetVersionId || updated.version_status !== saveBase.version_status;
       if (startedDraft || moved) adoptEditablePage(updated);
-      if (moved && updated.draft_placement?.outcome === "joined") unseenSharedResultRef.current = true;
       if (!startedDraft && moved) setPublicationState(readPagePublicationState(updated).state);
       const placementNotice = draftPlacementNotice(updated, saveBase.version_status === "draft", moved, t);
       if (placementNotice) setStatus(placementNotice);
@@ -3601,10 +3653,14 @@ export function PageEditor({
         }
         return;
       }
-      if (unseenSharedResultRef.current) {
-        // The combined result is in the editor now (or was the editor's own
-        // text): the next Publish publishes it.
-        unseenSharedResultRef.current = false;
+      if (updated.autosave_merged && !sameShownText(draftBaseSnapshotOf(updated), {
+        body_md: payload.body_md,
+        page_metadata: { title: submittedDraft.title, page_type: submittedDraft.pageType,
+          tags: submittedDraft.tags, aliases: submittedDraft.aliases },
+      })) {
+        // This save combined the editor's text with others' saved text: the
+        // combined result is in the editor now, and the next Publish
+        // publishes it.
         setStatus(t("editor.publishHeldShared"));
         return;
       }
@@ -4018,15 +4074,18 @@ export function PageEditor({
     }
     // The closed draft's slot has a shared draft now: "Keep changes" already
     // said to keep them, so they are merged into it.
-    if (taken) await bringStartIntoSharedDraft(taken.draftVersionId, taken.commitVersionId, true);
+    if (taken) await bringStartIntoSharedDraft(taken.draftVersionId, taken.commitVersionId, { fromConflict: true });
   }
 
   // Merges a finished version the person started from into its slot's shared
-  // draft with the ordinary bring-in (a clean merge at once, an overlap through
-  // the merge dialog), then saves the editor's own unsaved changes onto the
-  // result. The editor's text and the base it was typed on stay as they are,
-  // so that save sends only this editor's changes.
-  async function bringStartIntoSharedDraft(draftVersionId: string, commitVersionId: string, fromConflict: boolean) {
+  // draft with the ordinary bring-in, then saves the editor's own unsaved
+  // changes onto the result. The editor's text and the base it was typed on
+  // stay as they are, so that save sends only this editor's changes. With
+  // `preview`, the merge the person saw is written as shown (an overlap
+  // through the merge dialog); "Keep changes" already said to merge, so it
+  // reads the merge at once.
+  async function bringStartIntoSharedDraft(draftVersionId: string, commitVersionId: string,
+    { fromConflict, preview }: { fromConflict: boolean; preview?: ContextMergePreview }) {
     const pageId = pageIdRef.current ?? page?.id;
     if (!workspaceId || !pageId || !draftVersionId || !commitVersionId || resolvingClosedRef.current) return;
     const requestWorkspaceId = workspaceId;
@@ -4038,20 +4097,29 @@ export function PageEditor({
     takeStartSlotConflict();
     setConflict(null);
     try {
-      const merged = await merge.runMergeWrite({
-        kind: "bring_in",
-        workspaceId: requestWorkspaceId,
-        pageId,
-        loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId }),
-        write: (choice) => bringInPageVersion(requestWorkspaceId, pageId, draftVersionId, choice),
-      });
+      const adoptedBefore = adoptionSeqRef.current;
+      const target = { kind: "bring_in" as const, workspaceId: requestWorkspaceId, pageId };
+      const write = (choice: PreparedMergeChoice) => bringInPageVersion(requestWorkspaceId, pageId, draftVersionId, choice);
+      const merged = await (preview
+        ? merge.runMergeWrite({ ...target, preview, write })
+        : merge.runMergeWrite({
+          ...target,
+          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId }),
+          write,
+        }));
       if (!isEditorMountedRef.current || workspaceIdRef.current !== requestWorkspaceId ||
           editorGenerationRef.current !== generation || pageIdRef.current !== pageId) return;
       forkSourceRef.current = undefined;
       setStartOffer(null);
+      // A save that landed after the merge already holds it.
+      if (!isNewerServerResult(merged.version_id, merged.editing_revision, adoptedBefore)) {
+        setStatus(t("editor.startMerged"));
+        return;
+      }
       adoptEditablePage(merged);
       setPublicationState(readPagePublicationState(merged).state);
-      if (hadUnsaved) {
+      // Text typed while the merge was pending is unsaved too.
+      if (hadUnsaved || draftDiffersFromSaved(latestDraftRef.current)) {
         if (savedBase) draftBaseSnapshotRef.current = savedBase;
         lastSavedFingerprintRef.current = null;
         await saveAndCombine();
@@ -4065,8 +4133,9 @@ export function PageEditor({
       if (!(error instanceof DOMException && error.name === "AbortError")) {
         setStatus(apiErrorMessage(error, t("editor.saveFailed")));
       }
-      // Nothing was merged: the question stays.
+      // Nothing was merged: the question stays, with the merge read again.
       if (fromConflict) setConflict({ kind: "slot", draftVersionId, commitVersionId });
+      setStartMergeReload((value) => value + 1);
     } finally {
       resolvingClosedRef.current = false;
       setResolvingClosed(false);
@@ -4086,7 +4155,9 @@ export function PageEditor({
     }
   }
 
-  async function reloadLatest(): Promise<boolean> {
+  // `keepInputSince`: give up, leaving the editor as it is, when the person
+  // typed after that revision (the reload would replace their text).
+  async function reloadLatest(options: { keepInputSince?: number } = {}): Promise<boolean> {
     if (!workspaceId) return false;
     const requestWorkspaceId = workspaceId;
     const requestPageId = pageIdRef.current ?? page?.id ?? "";
@@ -4102,6 +4173,7 @@ export function PageEditor({
       const latest = (await readEditablePage(requestWorkspaceId, requestPageId, { versionId: page?.version_id })).page;
       if (!isCurrentReload()) return false;
       if (!latest) return false;
+      if (options.keepInputSince !== undefined && hasInputSince(options.keepInputSince)) return false;
       const restoredPublication = readPagePublicationState(latest);
       const content = editorContentOf(serverDraftOf(latest), contextTree);
       // Reload replaces the editing baseline even if the published ID is the same.
@@ -4592,7 +4664,7 @@ export function PageEditor({
         (cause.body.error_code === "editing_revision_conflict" || cause.body.error_code === "context_draft_closed");
       // The draft moved on or ended meanwhile: read it again, unless the
       // person typed since asking, so their text stays as it is.
-      if (draftChanged && !hasInputSince(startRevision) && await reloadLatest()) {
+      if (draftChanged && !hasInputSince(startRevision) && await reloadLatest({ keepInputSince: startRevision })) {
         if (isCurrent()) setStatus(t("editor.reviewRequestReloaded"));
         return;
       }
@@ -4625,15 +4697,12 @@ export function PageEditor({
       if (!isCurrent()) return;
       if (!base) {
         // A page that does not exist yet starts with the editor's text.
-        const creation = createPage(workspaceId, {
+        base = await createEditorPage(workspaceId, {
           title: snapshot.title.trim() || undefined,
           body_md: serializeDraftBody(snapshot, frontmatterExtraLinesRef.current),
           page_type: snapshot.pageType, tags: snapshot.tags, aliases: snapshot.aliases,
           placement_parent_node_id: snapshot.destinationNodeId || null,
-        });
-        pageCreationPromiseRef.current = creation;
-        try { base = await creation; }
-        finally { if (pageCreationPromiseRef.current === creation) pageCreationPromiseRef.current = null; }
+        }).promise;
         if (!isCurrent()) return;
         adoptEditablePage(base);
         setPageSlug(base.slug);
@@ -4652,14 +4721,15 @@ export function PageEditor({
         remove: operation === "remove" ? [target] : [],
       };
       pendingReferenceCommandRef.current = { scope: owner.scope, page: base, request, target, operation };
+      const adoptedBefore = adoptionSeqRef.current;
       const changed = await changePageReferences(workspaceId, base.id, request);
       if (!isCurrent()) return;
       pendingReferenceCommandRef.current = null;
       setReferenceRetryAvailable(false);
-      if (changed.publication_state !== "unchanged") {
-        await adoptReferenceResult(base, changed, dispatchedRevision, isCurrent);
-        if (!isCurrent()) return;
-      }
+      // Even an unchanged result names the draft the editor continues and
+      // its references.
+      await adoptReferenceResult(base, changed, dispatchedRevision, adoptedBefore, isCurrent);
+      if (!isCurrent()) return;
       setReferencePickerMode(null);
       const referenceStatus = t(operation === "add" ? "references.added" : "references.removed");
       const placement = changed.draft_placement?.outcome === "joined" && changed.version_id !== base.version_id
@@ -4692,28 +4762,37 @@ export function PageEditor({
   // base it was typed on stay as they are, so the next save sends only this
   // editor's own changes; with nothing unsaved, the draft's text is shown.
   async function adoptReferenceResult(base: PagePayload, changed: Awaited<ReturnType<typeof changePageReferences>>,
-    dispatchedRevision: number, isCurrent: () => boolean) {
+    dispatchedRevision: number, adoptedBefore: number, isCurrent: () => boolean) {
     const keptBase = draftBaseSnapshotRef.current;
     const moved = changed.version_id !== base.version_id;
     if (!moved && changed.references) {
-      adoptEditablePage({ ...base, version_status: "draft", editing_revision: changed.editing_revision,
+      if (!isNewerServerResult(changed.version_id, changed.editing_revision, adoptedBefore)) return;
+      adoptEditablePage({ ...base, editing_revision: changed.editing_revision,
         references_hash: changed.references_hash, references: changed.references });
       if (keptBase) draftBaseSnapshotRef.current = keptBase;
       setPublicationState(base.current_published_version_id ? "staged" : "never-published");
     } else {
-      await adoptWrittenDraft(changed.page_id, changed.version_id, isCurrent, dispatchedRevision);
+      await adoptWrittenDraft(changed.page_id, changed.version_id, isCurrent, adoptedBefore, dispatchedRevision);
     }
+  }
+
+  // A response decides where the editor writes only if nothing later was
+  // adopted since its request: the same draft only at a newer revision,
+  // another draft only when no other response was adopted meanwhile.
+  function isNewerServerResult(versionId: string, revision: number | null | undefined, adoptedBefore: number) {
+    const current = editablePageRef.current;
+    if (current?.version_id === versionId) return (revision ?? 0) > (current.editing_revision ?? 0);
+    return adoptionSeqRef.current === adoptedBefore;
   }
 
   // Takes the draft a reference command or an upload wrote to. The editor's
   // text and the base it was typed on stay, so the next save sends only this
   // editor's own changes; with nothing unsaved, the draft's text is shown.
-  // A draft holding text the editor does not show holds the next Publish.
   async function adoptWrittenDraft(pageId: string, versionId: string, isCurrent: () => boolean,
-    dispatchedRevision?: number) {
-    const keptBase = draftBaseSnapshotRef.current;
+    adoptedBefore: number, dispatchedRevision?: number) {
     const written = await readPage(workspaceIdRef.current ?? "", pageId, versionId);
-    if (!isCurrent()) return;
+    if (!isCurrent() || !isNewerServerResult(written.version_id, written.editing_revision, adoptedBefore)) return;
+    const keptBase = draftBaseSnapshotRef.current;
     adoptEditablePage(written);
     const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||
       draftDiffersFromSaved(latestDraftRef.current);
@@ -4721,11 +4800,10 @@ export function PageEditor({
       const content = editorContentOf(serverDraftOf(written), contextTree);
       showEditorContent(content);
       markEditorContentSaved(content.draft);
-    } else {
-      if (keptBase) draftBaseSnapshotRef.current = keptBase;
-      if (keptBase && written.body_md !== keptBase.body_md) unseenSharedResultRef.current = true;
+    } else if (keptBase) {
+      draftBaseSnapshotRef.current = keptBase;
     }
-    setPublicationState(written.current_published_version_id ? "staged" : "never-published");
+    setPublicationState(readPagePublicationState(written).state);
   }
   adoptWrittenDraftRef.current = adoptWrittenDraft;
 
@@ -4749,9 +4827,6 @@ export function PageEditor({
       if (!isCurrent()) return;
       adoptEditablePage(entry.page);
       if (keptBase) draftBaseSnapshotRef.current = keptBase;
-      if (entry.page.version_id !== base.version_id && entry.page.version_status === "draft") {
-        unseenSharedResultRef.current = true;
-      }
       setPublicationState(readPagePublicationState(entry.page).state);
     } catch {
       // The refusal message stays; the next command reads again.
@@ -5996,8 +6071,9 @@ export function PageEditor({
               <span className="banner-actions">
                 <button
                   className="inline-action"
-                  disabled={isSaving || resolvingClosed}
-                  onClick={() => void bringStartIntoSharedDraft(page.version_id, startOffer.commitVersionId, false)}
+                  disabled={isSaving || resolvingClosed || !startMergeReady}
+                  onClick={() => startMergeReady && void bringStartIntoSharedDraft(page.version_id,
+                    startOffer.commitVersionId, { fromConflict: false, preview: startMergeReady })}
                   type="button"
                 >
                   {t("editor.startOfferMerge")}
@@ -6011,6 +6087,7 @@ export function PageEditor({
             {startOffer.versionNo != null
               ? t("editor.startOffer", { version: startOffer.versionNo })
               : t("editor.startOfferUnnumbered")}
+            {startMergeView}
           </StatusBanner>
         ) : null}
         {conflict ? (
@@ -6027,9 +6104,10 @@ export function PageEditor({
                   <>
                     <button
                       className="inline-action"
-                      disabled={isSaving || resolvingClosed}
+                      disabled={isSaving || resolvingClosed || (conflict.kind === "slot" && !startMergeReady)}
                       onClick={() => void (conflict.kind === "slot"
-                        ? bringStartIntoSharedDraft(conflict.draftVersionId, conflict.commitVersionId, true)
+                        ? startMergeReady && bringStartIntoSharedDraft(conflict.draftVersionId, conflict.commitVersionId,
+                          { fromConflict: true, preview: startMergeReady })
                         : keepChangesAfterClose())}
                       type="button"
                     >
@@ -6061,7 +6139,7 @@ export function PageEditor({
               : conflict.kind === "closed"
                 ? t(`editor.draftClosed.${conflict.reason ?? "other"}`)
                 : conflict.kind === "slot"
-                ? t("editor.startSlotTaken")
+                ? <>{t("editor.startSlotTaken")}{startMergeView}</>
                 : t("editor.conflictBannerMessage", {
                     defaultValue: "Someone else updated this page. A newer version is available.",
                   })}

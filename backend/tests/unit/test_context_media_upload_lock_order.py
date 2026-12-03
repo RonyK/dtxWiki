@@ -131,6 +131,11 @@ class _ServiceTransaction:
         entity = statement.column_descriptions[0]["entity"]
         if entity is WorkspaceMediaWriteIntent:
             return SimpleNamespace(state="open")
+        if entity in (ContextPage, ContextPageVersion):
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert sql.rstrip().endswith("FOR UPDATE"), (
+                f"{entity.__name__} lookup must acquire FOR UPDATE"
+            )
         if entity is ContextPage:
             self.events.append("page_lock")
             return SimpleNamespace(lifecycle_status="active")

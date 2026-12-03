@@ -468,6 +468,9 @@
     "startOffer": "고른 v{{version}}의 내용이 이 공동 초안에 없습니다. 병합할까요?",
     "startOfferUnnumbered": "고른 버전의 내용이 이 공동 초안에 없습니다. 병합할까요?",
     "startOfferMerge": "병합",
+    "startOfferConflict_one": "이 공동 초안과 {{count}}곳이 겹칩니다. 병합할 때 어떻게 합칠지 고릅니다.",
+    "startOfferConflict_other": "이 공동 초안과 {{count}}곳이 겹칩니다. 병합할 때 어떻게 합칠지 고릅니다.",
+    "startOfferLoadError": "병합 결과를 확인하지 못했습니다.",
     "startOfferDismiss": "나중에",
     "startMerged": "공동 초안에 병합했습니다.",
     "publishHeldShared": "다른 사람도 쓰는 공동 초안에 합쳐 저장했습니다. 합쳐진 내용을 확인한 뒤 다시 게시하세요."

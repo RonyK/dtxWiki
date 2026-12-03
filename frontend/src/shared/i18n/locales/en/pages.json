@@ -468,6 +468,9 @@
     "startOffer": "This shared draft does not have the content of v{{version}} you chose. Merge it in?",
     "startOfferUnnumbered": "This shared draft does not have the content of the version you chose. Merge it in?",
     "startOfferMerge": "Merge",
+    "startOfferConflict_one": "{{count}} place overlaps this shared draft. Merging asks how to combine it.",
+    "startOfferConflict_other": "{{count}} places overlap this shared draft. Merging asks how to combine them.",
+    "startOfferLoadError": "Could not check the merged result.",
     "startOfferDismiss": "Not now",
     "startMerged": "Merged into the shared draft.",
     "publishHeldShared": "Saved into the shared draft others are editing. Check the combined content, then publish again."

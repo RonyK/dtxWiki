@@ -6,12 +6,15 @@
 
 - Context REST PATCH now saves to a shared draft. Request review explicitly
   or preview the merge and publish it. PATCH requires the editing revision
-  of an open draft and removes `preserve_as_alternative` and
-  `alternative_draft_id`.
+  of an open draft and removes `session_version_id`, `preserve_as_alternative`,
+  and `alternative_draft_id`. Autosave still accepts `session_version_id`.
+  HTTP 409 conflict responses can include `server_editing_revision`.
 - Context saves continue the shared draft in the corresponding publication
   slot. History starts can send `start_from_version_id` on autosave, and
   edit reads may return `start_offer` when the starting commit can be merged
-  into the slot's shared draft.
+  into the slot's shared draft. An explicit start returns
+  `context_start_has_shared_draft` when the slot's shared draft lacks the
+  starting commit in its ancestry.
 - Context reference commands and image uploads take the version you read and
   return the version they changed. REST autosave and begin-edit no longer
   accept `new_draft_key`, and Context page responses omit
