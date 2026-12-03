@@ -390,8 +390,9 @@ TOOL_META = {
         "Add or remove selected Context, Library or Agent document IDs in your "
         "shared Context draft's References. Use search and read/fetch to choose "
         "documents first. Requires page_id, version_id, expected_editing_revision "
-        "and idempotency_key; target version IDs are unnecessary. This mutates "
-        "draft metadata only. Published Graph citations change at final publish. "
+        "and idempotency_key; version_id is the Context version you read. "
+        "Target version IDs are unnecessary. This saves draft metadata only. "
+        "Published Graph citations change at final publish. "
         "Removing metadata preserves any remaining inline citations. "
         "Requires conversation_token: echo one or pass 'new'.",
         False,

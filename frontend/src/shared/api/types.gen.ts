@@ -5562,6 +5562,7 @@ export interface components {
             added?: components["schemas"]["DocumentReferenceInput"][];
             /** Audit Event Id */
             audit_event_id?: string | null;
+            draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Editing Revision */
             editing_revision: number;
             /**
@@ -5572,14 +5573,19 @@ export interface components {
             /**
              * Publication State
              * @default draft
-             * @constant
+             * @enum {string}
              */
-            publication_state: "draft";
+            publication_state: "draft" | "unchanged";
             /**
              * Receipt Id
              * Format: uuid
              */
             receipt_id: string;
+            /**
+             * References
+             * @description References on the returned version at the returned editing revision. Null when replaying a receipt that did not record this list.
+             */
+            references?: components["schemas"]["ReferenceView"][] | null;
             /** References Hash */
             references_hash: string;
             /** Remaining Inline Occurrences */
@@ -11586,7 +11592,7 @@ export interface components {
         };
         /**
          * ReferenceCommandRequest
-         * @description Change only the caller's explicit bibliography on an open Context edit.
+         * @description Change explicit bibliography entries using the Context version you read.
          */
         ReferenceCommandRequest: {
             /** Add */
@@ -11605,6 +11611,11 @@ export interface components {
              * @default false
              */
             retry_only: boolean;
+            /**
+             * Start From Version Id
+             * @description Use this starting commit's slot. Must match version_id.
+             */
+            start_from_version_id?: string | null;
             /**
              * Version Id
              * Format: uuid

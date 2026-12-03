@@ -9,10 +9,8 @@ from backend.schemas.context_merge import (
     ContextMergeCandidate,
 )
 from backend.schemas.context_write import (
-    CiteResult as ReferenceCommandResult,
-)
-from backend.schemas.context_write import (
     ReferenceCommand,
+    ReferenceCommandResult,
     SubmitFeedbackRequest,
     SubmitFeedbackResult,
 )
@@ -59,8 +57,7 @@ class CiteInput(ReferenceCommand):
 
 
 class CiteResult(ReferenceCommandResult):
-    # References belong to the shared mutable draft.
-    publication_state: Literal["draft"] = "draft"
+    """The saved bibliography receipt, without the REST reference projection."""
 
 
 class CiteToolOutput(BaseModel):

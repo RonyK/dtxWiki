@@ -491,6 +491,23 @@ def _editing_revision_conflict(version: ContextPageVersion) -> PageConflictError
     )
 
 
+def _context_draft_closed_reason(session: Session, version: ContextPageVersion):
+    if version.version_status == "discarded":
+        return "discarded"
+    return context_closed_reasons(session, (version,)).get(version.id)
+
+
+def _is_closed_publication(session, page, version, closed_reason):
+    if version.version_status != "closed" or closed_reason is not None:
+        return False
+    from backend.services.temporal_read import publish_timeline
+
+    return any(
+        event.version_id == version.id and event.is_publish
+        for event in publish_timeline(session, page.id)
+    )
+
+
 def _closed_context_draft_conflict(
     version: ContextPageVersion, reason: ContextClosedReason | None
 ) -> PageConflictError:
@@ -3682,20 +3699,12 @@ class PageService:
             )
         closed_publication = False
         if not is_draft:
-            closed_reason = (
-                "discarded"
-                if source.version_status == "discarded"
-                else context_closed_reasons(session, (source,)).get(source.id)
-            )
+            closed_reason = _context_draft_closed_reason(session, source)
             if expected_editing_revision is not None or not source.commit_oid:
                 raise _closed_context_draft_conflict(source, closed_reason)
-            if source.version_status == "closed" and closed_reason is None:
-                from backend.services.temporal_read import publish_timeline
-
-                closed_publication = any(
-                    event.version_id == source.id and event.is_publish
-                    for event in publish_timeline(session, page.id)
-                )
+            closed_publication = _is_closed_publication(
+                session, page, source, closed_reason
+            )
             if not (
                 source.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
                 or closed_reason == "merged"
@@ -4373,6 +4382,46 @@ class PageService:
             data["placement_parent_node_id"] = str(destination_node_id)
         return prepared, data
 
+    def _select_slot_destination(
+        self,
+        session: Session,
+        page: ContextPage,
+        request_base: ContextPageVersion,
+        *,
+        explicit_start: bool = False,
+        legacy_fork: bool = False,
+    ) -> ContextPageVersion:
+        """Resolve a write target under the caller's page lock."""
+        from backend.services.context_drafts import (
+            latest_shared_draft_id,
+            load_draft_slots,
+        )
+
+        if request_base.version_status == "draft":
+            return request_base
+        anchor_id = (
+            request_base.id if explicit_start else page.current_published_version_id
+        )
+        if legacy_fork:
+            # An ended draft bound to the old key still follows its legacy routing.
+            destination_id = latest_shared_draft_id(session, page)
+        else:
+            slots = load_draft_slots(session, page)
+            destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+            if (
+                explicit_start
+                and destination_id is not None
+                and not slots.is_ancestor(request_base.id, destination_id)
+            ):
+                destination = self._require_page_version(session, page, destination_id)
+                raise PageConflictError(
+                    server_version_id=destination.id,
+                    server_content_hash=destination.content_hash,
+                    server_editing_revision=destination.editing_revision,
+                    error_code="context_start_has_shared_draft",
+                )
+        return self._require_page_version(session, page, destination_id or anchor_id)
+
     def _save_to_slot(
         self,
         session: Session,
@@ -4415,10 +4464,6 @@ class PageService:
             metadata_from_dict,
             snapshot,
         )
-        from backend.services.context_drafts import (
-            latest_shared_draft_id,
-            load_draft_slots,
-        )
 
         def matches_revision(version):
             return _matches_editing_revision(
@@ -4432,13 +4477,7 @@ class PageService:
         ended_reason = None
         if needs_destination:
             if not explicit_start:
-                closed_reason = (
-                    "discarded"
-                    if request_base.version_status == "discarded"
-                    else context_closed_reasons(session, (request_base,)).get(
-                        request_base.id
-                    )
-                )
+                closed_reason = _context_draft_closed_reason(session, request_base)
                 if (
                     request_base.version_status in {"closed", "discarded"}
                     and closed_reason != "merged"
@@ -4452,31 +4491,12 @@ class PageService:
                 raise PageValidationError(
                     "base_snapshot is only supported for browser saves"
                 )
-            anchor_id = (
-                request_base.id if explicit_start else page.current_published_version_id
-            )
-            if legacy_fork:
-                # An ended draft bound to the old key still follows its legacy routing.
-                destination_id = latest_shared_draft_id(session, page)
-            else:
-                slots = load_draft_slots(session, page)
-                destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
-                if (
-                    explicit_start
-                    and destination_id is not None
-                    and not slots.is_ancestor(request_base.id, destination_id)
-                ):
-                    destination = self._require_page_version(
-                        session, page, destination_id
-                    )
-                    raise PageConflictError(
-                        server_version_id=destination.id,
-                        server_content_hash=destination.content_hash,
-                        server_editing_revision=destination.editing_revision,
-                        error_code="context_start_has_shared_draft",
-                    )
-            current = self._require_page_version(
-                session, page, destination_id or anchor_id
+            current = self._select_slot_destination(
+                session,
+                page,
+                request_base,
+                explicit_start=explicit_start,
+                legacy_fork=legacy_fork,
             )
 
         before, revision_before = current.body_md, current.editing_revision

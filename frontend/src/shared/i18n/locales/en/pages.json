@@ -121,6 +121,7 @@
     "requestReview": "Request review",
     "reviewRequested": "Review requested.",
     "reviewRequestFailed": "Could not request review. Try again.",
+    "reviewRequestReloaded": "The draft changed meanwhile, so its latest content was loaded. Check it, then request review again.",
     "reviewRequestWithdrawn": "A pending review request was withdrawn because the draft changed. Request review again when ready.",
     "publish": "Publish",
     "publishWebHint": "Publishing also updates the public web link.",

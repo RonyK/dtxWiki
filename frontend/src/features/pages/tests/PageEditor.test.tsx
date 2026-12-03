@@ -421,7 +421,7 @@ describe("PageEditor", () => {
       .toHaveStyle({ "--workspace-left-w": "560px" });
   });
 
-  it("retries a reference command exactly and reconciles ambiguous results without losing newer writing", async () => {
+  it("sends a reference command on the shown version, retries it exactly and reconciles without losing newer writing", async () => {
     const fetchMock = mockPublicationFlow();
     const baseFetch = fetchMock.getMockImplementation()!;
     const targetId = "33333333-3333-4333-8333-333333333333";
@@ -441,13 +441,14 @@ describe("PageEditor", () => {
           }]], has_more: !cursor, next_cursor: cursor ? null : "next-page",
         } });
       }
-      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 2 } });
+      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4 } });
       if (url.endsWith("/references")) return new Promise<Response>((_resolve, reject) => {
         referenceAttempts += 1;
         finishReference = () => reject(new TypeError("Connection lost after the server committed"));
       });
-      // Another editor saved a line to v2 after this editor's save.
-      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, body_md: "# Hello\n\nPeer line.", version_id: "v2", version_status: "draft", editing_revision: 3, references_hash: "c".repeat(64), references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
+      // The command landed in the shared draft v2, where another editor
+      // also saved a line; the shown version itself is unchanged.
+      if (url.endsWith(`?version_id=${page.version_id}`)) return jsonResponse({ data: { ...page, references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
       return baseFetch(input, init);
     });
     renderWithRouter("/pages/hello/edit", <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
@@ -473,10 +474,13 @@ describe("PageEditor", () => {
     await act(async () => { finishReference!(); });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a reference" })).not.toBeInTheDocument());
     const call = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/references"));
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ version_id: "v2", add: [{ target_kind: "context_page", target_id: targetId, note: "Background" }], remove: [] });
+    // The command names the version the editor shows; the server chooses the
+    // draft. No save or begin-edit runs first.
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ version_id: page.version_id, expected_editing_revision: page.editing_revision,
+      add: [{ target_kind: "context_page", target_id: targetId, note: "Background" }], remove: [] });
     const attempts = fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/references"));
     expect(attempts[1][1]?.body).toBe(attempts[0][1]?.body);
-    expect(autosaveCalls(fetchMock)).toHaveLength(1);
+    expect(autosaveCalls(fetchMock)).toHaveLength(0);
     expect(codeMirrorView().state.doc.toString()).toBe("# Hello");
     const newerBody = "# Hello\n\nWriting after the lost reference response";
     replaceEditorSelection(codeMirrorView(), newerBody);
@@ -485,14 +489,12 @@ describe("PageEditor", () => {
     expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
     await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
     await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
-    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
-    const saved = JSON.parse(String(autosaveCalls(fetchMock)[1][1]?.body));
-    expect(saved.expected_editing_revision).toBe(3);
-    expect(saved.version_id).toBe("v2");
-    // Still based on what this editor saved, so the server keeps the peer's line.
-    expect(saved.base_snapshot.body_md).not.toContain("Peer line.");
-    // The reference save named the opened version; the server placed it in a draft.
-    expect(JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body)).version_id).toBe(page.version_id);
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
+    // Saved from the shown version, based on what the editor showed: the
+    // server merges it into the shared draft and keeps the other line there.
+    expect(saved).toMatchObject({ version_id: page.version_id, expected_editing_revision: page.editing_revision });
+    expect(saved.base_snapshot.body_md).toBe(page.body_md);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
     expect(parsePageDocument(saved.body_md).body).toBe(newerBody);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/publish"))).toBe(false);
@@ -503,17 +505,25 @@ describe("PageEditor", () => {
     const baseFetch = fetchMock.getMockImplementation()!;
     const publishedReferenceId = "44444444-4444-4444-8444-444444444444";
     let reviewAttempts = 0;
+    let sharedRevision = 3;
     const hidden = { target_kind: "context_page", target_id: null, metadata_id: publishedReferenceId, number: 1, state: "unavailable", inline_count: 0, metadata_present: false, occurrences: [] };
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 2, can_submit_for_review: true, references: [hidden] } });
-      if (url.endsWith("/references")) return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64), publication_state: "draft" } });
+      if (url.endsWith("/references")) {
+        return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64),
+          publication_state: "draft", draft_placement: { outcome: "started", version_no: 2 } } });
+      }
       if (url.endsWith("/submit-for-review")) {
         reviewAttempts += 1;
-        if (reviewAttempts === 1) throw new TypeError("Review response lost");
-        return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, review_item_id: "review-references", can_submit_for_review: false, references: [] } });
+        if (reviewAttempts === 1) {
+          // Someone saved to the draft after this editor read it.
+          sharedRevision = 4;
+          return jsonResponse({ error_code: "editing_revision_conflict", message: "The draft changed.", request_id: "r-review",
+            warnings: [], server_version_id: "v2", server_editing_revision: 4 }, 409);
+        }
+        return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4, review_item_id: "review-references", can_submit_for_review: false, references: [] } });
       }
-      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, can_submit_for_review: true, references: [] } });
+      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: sharedRevision, can_submit_for_review: true, references: [] } });
       if (url.endsWith(`/context/pages/${page.id}`)) return jsonResponse({ data: { ...page, current_published_version_id: page.version_id, version_status: "published_snapshot", references: [hidden] } });
       return baseFetch(input, init);
     });
@@ -523,24 +533,24 @@ describe("PageEditor", () => {
     await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove reference/ })).not.toBeInTheDocument());
     const calls = fetchMock.mock.calls;
-    const save = calls.findIndex(([input]) => String(input).endsWith("/autosave"));
     const remove = calls.findIndex(([input]) => String(input).endsWith("/references"));
-    expect(save).toBeGreaterThanOrEqual(0);
-    expect(remove).toBeGreaterThan(save);
-    expect(JSON.parse(String(calls[save][1]?.body)).version_id).toBe(page.version_id);
-    // The save itself placed the text in a draft: no separate begin-edit.
+    // The command names the published version shown, with no save or
+    // begin-edit first; the server starts the draft it writes to.
+    expect(calls.some(([input]) => String(input).endsWith("/autosave"))).toBe(false);
     expect(calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
-    expect(JSON.parse(String(calls[remove][1]?.body))).toMatchObject({ version_id: "v2", add: [], remove: [{ reference_id: publishedReferenceId }] });
+    expect(JSON.parse(String(calls[remove][1]?.body))).toMatchObject({ version_id: page.version_id, add: [], remove: [{ reference_id: publishedReferenceId }] });
     const request = publicationActions().getByRole("button", { name: "Request review" });
     await waitFor(() => expect(request).toBeEnabled());
     await typist().click(request);
-    await screen.findByText("Could not request review. Try again.");
+    // The draft moved on and nothing was typed since: it is read again.
+    await screen.findByText("The draft changed meanwhile, so its latest content was loaded. Check it, then request review again.");
+    await waitFor(() => expect(request).toBeEnabled());
     await typist().click(request);
     await screen.findByText("Review requested.");
     const submissions = calls.filter(([input]) => String(input).endsWith("/submit-for-review"));
-    expect(submissions).toHaveLength(2);
-    expect(submissions[1][1]?.body).toBe(submissions[0][1]?.body);
-    expect(JSON.parse(String(submissions[0][1]?.body))).toMatchObject({ version_id: "v2", expected_editing_revision: 3 });
+    expect(submissions.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
+      { version_id: "v2", expected_editing_revision: 3 }, { version_id: "v2", expected_editing_revision: 4 },
+    ]);
     expect(request).toBeDisabled();
   });
 

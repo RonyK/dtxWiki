@@ -4955,6 +4955,16 @@
             ],
             "title": "Audit Event Id"
           },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "editing_revision": {
             "title": "Editing Revision",
             "type": "integer"
@@ -4965,8 +4975,11 @@
             "type": "string"
           },
           "publication_state": {
-            "const": "draft",
             "default": "draft",
+            "enum": [
+              "draft",
+              "unchanged"
+            ],
             "title": "Publication State",
             "type": "string"
           },
@@ -4974,6 +4987,21 @@
             "format": "uuid",
             "title": "Receipt Id",
             "type": "string"
+          },
+          "references": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReferenceView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "References on the returned version at the returned editing revision. Null when replaying a receipt that did not record this list.",
+            "title": "References"
           },
           "references_hash": {
             "pattern": "^[a-f0-9]{64}$",
@@ -21874,7 +21902,7 @@
       },
       "ReferenceCommandRequest": {
         "additionalProperties": false,
-        "description": "Change only the caller's explicit bibliography on an open Context edit.",
+        "description": "Change explicit bibliography entries using the Context version you read.",
         "properties": {
           "add": {
             "items": {
@@ -21909,6 +21937,19 @@
             "default": false,
             "title": "Retry Only",
             "type": "boolean"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Use this starting commit's slot. Must match version_id.",
+            "title": "Start From Version Id"
           },
           "version_id": {
             "format": "uuid",

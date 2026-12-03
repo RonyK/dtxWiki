@@ -315,6 +315,8 @@ def update_context_references(
                 workspace_id=workspace_id,
                 request=CiteRequest(page_id=page_id, **request_body.model_dump()),
                 actor=actor,
+                page_service=page_service,
+                include_references=True,
             )
     except PageServiceError as exc:
         return service_error_response(exc)

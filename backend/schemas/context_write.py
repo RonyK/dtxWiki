@@ -9,12 +9,14 @@ from backend.schemas.common import DraftReviewReason, RESTErrorBody, RESTRespons
 from backend.schemas.document_reference import (
     DocumentReferenceInput,
     DocumentReferenceRemoveInput,
+    ReferenceView,
 )
 from backend.schemas.input_policy import InputRequest
 from backend.schemas.page import (
     BODY_MD_MAX_LENGTH,
     CONTENT_HASH_PATTERN,
     CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD,
+    DraftPlacement,
     PageMetadataPatch,
 )
 
@@ -471,7 +473,7 @@ class PublishContextPageResult(BaseModel):
 
 
 class ReferenceCommand(BaseModel):
-    """Change only the caller's explicit bibliography on an open Context edit."""
+    """Change explicit bibliography entries using the Context version you read."""
 
     version_id: UUID
     expected_editing_revision: int = Field(ge=1)
@@ -508,18 +510,32 @@ class ReferenceCommandRequest(ReferenceCommand):
 
     # Keep lookup-only retries on REST without adding them to the MCP input.
     retry_only: bool = False
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description="Use this starting commit's slot. Must match version_id.",
+    )
+
+    @model_validator(mode="after")
+    def _validate_start_from(self):
+        if (
+            self.start_from_version_id is not None
+            and self.start_from_version_id != self.version_id
+        ):
+            raise ValueError("start_from_version_id must match version_id")
+        return self
 
 
 class CiteRequest(ReferenceCommandRequest):
     page_id: UUID
 
 
-class CiteResult(BaseModel):
+class ReferenceCommandResult(BaseModel):
     page_id: UUID
     version_id: UUID
     editing_revision: int
     references_hash: str = Field(pattern=CONTENT_HASH_PATTERN)
-    publication_state: Literal["draft"] = "draft"
+    publication_state: Literal["draft", "unchanged"] = "draft"
+    draft_placement: DraftPlacement | None = None
     added: list[DocumentReferenceInput] = Field(default_factory=list)
     removed: list[DocumentReferenceRemoveInput] = Field(default_factory=list)
     unchanged: list[DocumentReferenceInput | DocumentReferenceRemoveInput] = Field(
@@ -531,6 +547,16 @@ class CiteResult(BaseModel):
     replayed: bool = False
 
     model_config = ConfigDict(extra="forbid")
+
+
+class CiteResult(ReferenceCommandResult):
+    references: list[ReferenceView] | None = Field(
+        default=None,
+        description=(
+            "References on the returned version at the returned editing revision. "
+            "Null when replaying a receipt that did not record this list."
+        ),
+    )
 
 
 class CiteResponse(RESTResponseBase):
