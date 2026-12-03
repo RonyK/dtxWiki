@@ -1931,7 +1931,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update Page */
+        /**
+         * Update Page
+         * @description PATCH, update_context_edit and patch_context_edit only save to a draft. To publish, explicitly request review, or preview the merge and then publish. PATCH requires expected_editing_revision when the base is an open draft.
+         */
         patch: operations["update_page_api_v1_workspaces__workspace_id__context_pages__page_id__patch"];
         trace?: never;
     };
@@ -6240,7 +6243,7 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -6421,8 +6424,6 @@ export interface components {
         ContextPageDetail: {
             /** Aliases */
             aliases?: string[];
-            /** Alternative Draft Id */
-            alternative_draft_id?: string | null;
             /**
              * Autosave Merged
              * @default false
@@ -6734,8 +6735,6 @@ export interface components {
         ContextPageWriteDetail: {
             /** Aliases */
             aliases?: string[];
-            /** Alternative Draft Id */
-            alternative_draft_id?: string | null;
             /**
              * Autosave Merged
              * @default false
@@ -10642,9 +10641,9 @@ export interface components {
             /**
              * On Stale
              * @default conflict
-             * @enum {string}
+             * @constant
              */
-            on_stale: "conflict" | "preserve_as_alternative";
+            on_stale: "conflict";
             /** Page Type */
             page_type?: ("overview" | "source" | "entity" | "concept" | "synthesis" | "comparison" | "decision" | "contradiction" | "query" | "guide") | null;
             /**
@@ -10868,13 +10867,11 @@ export interface components {
             /**
              * On Stale
              * @default conflict
-             * @enum {string}
+             * @constant
              */
-            on_stale: "conflict" | "preserve_as_alternative";
+            on_stale: "conflict";
             /** Page Type */
             page_type?: ("overview" | "source" | "entity" | "concept" | "synthesis" | "comparison" | "decision" | "contradiction" | "query" | "guide") | null;
-            /** Session Version Id */
-            session_version_id?: string | null;
             /** Tags */
             tags?: string[] | null;
             /**
@@ -11373,7 +11370,7 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;

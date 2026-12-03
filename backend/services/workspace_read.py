@@ -131,7 +131,9 @@ REQUIRED_WORKFLOW = [
         "(existing page) once per task; patch_context_edit (local changes) or "
         "update_context_edit (whole body) as often as needed, taking the next "
         "editing_revision and block ids from each response's edit_receipt "
-        "instead of re-reading; submit_context_edit_for_review once when done. "
+        "instead of re-reading. PATCH, update and patch only save to a draft. "
+        "Explicitly request review with submit_context_edit_for_review once "
+        "when done, or preview the merge and then publish. "
         "Continue editing submitted drafts by version_id. Use begin_context_edit "
         "with from to join an existing draft or start from a commit."
     ),

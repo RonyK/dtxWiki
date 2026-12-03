@@ -966,8 +966,13 @@ export function PageEditor({
   };
   // History start from a closed version whose slot has a shared draft.
   const [startOffer, setStartOffer] = useState<EditableEntry["startOffer"]>(null);
+  // A save that landed in a shared draft other than the one this editor
+  // targeted may carry other people's work. Publishing then waits for one
+  // more click, after the combined result is in the editor.
+  const unseenSharedResultRef = useRef(false);
   // Adopt server concurrency metadata immediately, including before React renders.
   const adoptEditablePage = useCallback((updated: PagePayload) => {
+    unseenSharedResultRef.current = false;
     setEditorReview((current) =>
       current && current.versionId === updated.version_id && !(updated.superseded_review_count ?? 0)
         ? current
@@ -3477,6 +3482,11 @@ export function PageEditor({
         if (!options.publish) {
           return;
         }
+        if (unseenSharedResultRef.current) {
+          unseenSharedResultRef.current = false;
+          setStatus(t("editor.publishHeldShared"));
+          return;
+        }
         publishRequestStarted = true;
         const shownMerge = editorMergePreviewRef.current;
         const publishedResult = await publishEditorPage(
@@ -3554,6 +3564,7 @@ export function PageEditor({
       // A different version, or the same one published in place meanwhile.
       const moved = updated.version_id !== targetVersionId || updated.version_status !== saveBase.version_status;
       if (startedDraft || moved) adoptEditablePage(updated);
+      if (moved && updated.draft_placement?.outcome === "joined") unseenSharedResultRef.current = true;
       if (!startedDraft && moved) setPublicationState(readPagePublicationState(updated).state);
       const placementNotice = draftPlacementNotice(updated, saveBase.version_status === "draft", moved, t);
       if (placementNotice) setStatus(placementNotice);
@@ -3620,6 +3631,13 @@ export function PageEditor({
           navigationConfirmedRef.current = true;
           navigate(`${contextEditHref(workspaceId, updated.id)}?version_id=${encodeURIComponent(updated.version_id)}`, { replace: true });
         }
+        return;
+      }
+      if (unseenSharedResultRef.current) {
+        // The combined result is in the editor now (or was the editor's own
+        // text): the next Publish publishes it.
+        unseenSharedResultRef.current = false;
+        setStatus(t("editor.publishHeldShared"));
         return;
       }
       publishRequestStarted = true;

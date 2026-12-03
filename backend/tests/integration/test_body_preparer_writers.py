@@ -22,6 +22,7 @@ from backend.services.body_preparer import BodyPreparer
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.okf import import_okf_bundle
+from backend.tests.utils.context_git import save_then_publish
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 RAW = "# Golden\n\n* item\n\n\n\nend   \n"
@@ -49,7 +50,8 @@ def _published(page_service, slug, body=BASE):
 
 
 def _advance(page_service, created):
-    return page_service.update_page(
+    return save_then_publish(
+        page_service.update_page,
         page_id=created.id,
         title="Golden",
         body_md="# Golden\n\nhead\n",
@@ -168,6 +170,8 @@ def test_all_body_writers_preserve_golden_persisted_bytes(
                 base_version_id=initial.version_id,
                 base_content_hash=initial.content_hash,
             )
+            if writer == "update":
+                save_args["expected_editing_revision"] = changed.editing_revision
             repeated = save(
                 **save_args,
                 base_version_id=changed.version_id,

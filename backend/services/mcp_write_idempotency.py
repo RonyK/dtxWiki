@@ -196,6 +196,8 @@ def restore_ledger_result[ResultT: BaseModel](
     metadata_overrides = payload.pop("_metadata_overrides", [])
     placement_changed = payload.pop("_placement_changed", False)
     placement_parent_node_id = payload.pop("_placement_parent_node_id", None)
+    if issubclass(result_model, PagePayload):
+        payload.pop("alternative_draft_id", None)
     result = result_model.model_validate(payload)
     if isinstance(result, PagePayload):
         if receipt is not None:

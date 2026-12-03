@@ -3811,7 +3811,7 @@ describe("PageEditor", () => {
     });
   });
 
-  it("continues on the page's latest after its draft was published and says where", async () => {
+  it("continues on the page's latest after its draft was published, says where, and holds a publish that joined another draft", async () => {
     const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1" };
     let autosaves = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -3829,10 +3829,25 @@ describe("PageEditor", () => {
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         autosaves += 1;
         const payload = JSON.parse(String(init.body));
+        if (autosaves === 3) {
+          // v3 ended meanwhile: the save joined someone's shared draft v4.
+          return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 7,
+            current_published_version_id: "v2", draft_placement: { outcome: "joined", version_no: 4 } } });
+        }
         // v2 was published meanwhile: the server saved onto the page's latest.
         return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v3", editing_revision: autosaves,
           current_published_version_id: "v2",
           draft_placement: autosaves === 1 ? { outcome: "started", version_no: 3, ended_reason: "published" } : null } });
+      }
+      if (url.endsWith("/merge-preview")) {
+        const request = JSON.parse(String(init?.body));
+        return jsonResponse({ data: { version_id: request.version_id, editing_revision: 7,
+          published_version_id: "v2", target_version_id: null, parent_version_ids: [], kind: "fast_forward",
+          result: { body_md: draft.body_md, page_metadata: {}, block_map: [], result_hash: "c".repeat(64) } } });
+      }
+      if (init?.method === "POST" && url.endsWith("/publish")) {
+        return jsonResponse({ data: { ...draft, version_id: "v4", version_status: "published_snapshot",
+          current_published_version_id: "v4" } });
       }
       return jsonResponse({ data: draft });
     });
@@ -3847,6 +3862,19 @@ describe("PageEditor", () => {
     expect(first).toMatchObject({ version_id: "v2", title: "After publication" });
     expect(first.new_draft_key).toBeUndefined();
     expect(next).toMatchObject({ version_id: "v3", expected_editing_revision: 1, title: "Next change" });
+
+    // Publishing a save that landed in another shared draft waits for one
+    // more click: the joined result is shown first.
+    await setEditorTitle(getTitleEditor(), "Publish me");
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText(i18n.t("pages:editor.publishHeldShared"))).toBeInTheDocument();
+    const publishCalls = () => fetchMock.mock.calls.filter(([request, init]) =>
+      init?.method === "POST" && String(request).endsWith("/publish"));
+    expect(publishCalls()).toHaveLength(0);
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(publishCalls()).toHaveLength(1));
+    expect(String(publishCalls()[0][0])).toContain("/versions/v4/publish");
+    expect(autosaveCalls(fetchMock)).toHaveLength(3);
   });
 
   it("does not send an unload autosave after a save error", async () => {

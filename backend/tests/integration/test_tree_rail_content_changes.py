@@ -20,6 +20,7 @@ from backend.services.agent_page_service import AgentPageService
 from backend.services.library_service import LibraryService
 from backend.services.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
+from backend.tests.utils.context_git import save_then_publish
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 INITIAL_TIME = datetime(2026, 10, 1, 9, tzinfo=UTC)
@@ -129,7 +130,8 @@ def test_context_publication_tracks_content_but_not_rename_or_autosave(
     assert _content_time(session_factory, ContextPage, original.id) == INITIAL_TIME
 
     clock["now"] += timedelta(days=1)
-    renamed = page_service.update_page(
+    renamed = save_then_publish(
+        page_service.update_page,
         page_id=original.id,
         title="After rename",
         body_md=original.body_md,
@@ -141,7 +143,8 @@ def test_context_publication_tracks_content_but_not_rename_or_autosave(
     )
     assert _content_time(session_factory, ContextPage, original.id) == INITIAL_TIME
 
-    changed = page_service.update_page(
+    changed = save_then_publish(
+        page_service.update_page,
         page_id=original.id,
         title=renamed.title,
         body_md="# Body\n\nA meaningful content change.",

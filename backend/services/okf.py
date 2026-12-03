@@ -36,6 +36,7 @@ from backend.services.context_visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
 from backend.services.index_refs import format_index_ref, index_line
 from backend.services.mcp_read_projection import record_served_read
+from backend.services.read_errors import DuplicateSlugError
 from backend.utils.page_frontmatter import (
     _parse_scalar,
     derive_nav_description,
@@ -616,8 +617,11 @@ def import_okf_bundle(
                 page_type=page_type,
                 tags=parsed.tags,
                 aliases=parsed.aliases,
+                create_only=True,
             )
             imported.append(slug)
+        except DuplicateSlugError:
+            skipped.append(slug)
         except Exception as exc:  # record and continue
             failed.append(slug)
             logger.warning("okf import: failed to import %r: %s", slug, exc)

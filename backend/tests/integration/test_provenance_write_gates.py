@@ -16,6 +16,7 @@ from backend.tests.integration._cross_transport_helpers import (
     issue_personal_api_token,
     make_client,
 )
+from backend.tests.utils.context_git import save_then_publish
 
 
 def _workspace_id(client) -> UUID:
@@ -53,13 +54,15 @@ def _create_context_page(client, workspace_id: UUID, slug: str) -> dict:
     created = client.post(pages_url, json={"title": f"Title {slug}", "body_md": ""})
     assert created.status_code == 201, created.text
     data = created.json()["data"]
-    published = client.patch(
+    published = save_then_publish(
+        client.patch,
         f"{pages_url}/{data['id']}",
         json={
             "title": f"Title {slug}",
             "body_md": f"# {slug}\n\nPublished body.",
             "base_version_id": data["version_id"],
             "base_content_hash": data["content_hash"],
+            "expected_editing_revision": data["editing_revision"],
         },
     )
     assert published.status_code == 200, published.text
@@ -426,7 +429,18 @@ def test_workspace_can_stop_requiring_a_person_for_ai_writes(page_service):
         },
     )
     assert response.status_code == 200, response.text
-    version_id = UUID(response.json()["data"]["version_id"])
+    saved = response.json()["data"]
+    submitted = client.post(
+        f"{_pages_url(workspace_id)}/{created['id']}/submit-for-review",
+        headers=headers,
+        json={
+            "version_id": saved["version_id"],
+            "expected_editing_revision": saved["editing_revision"],
+            "idempotency_key": "submit-trusted-patch",
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    version_id = UUID(saved["version_id"])
 
     with page_service.session_factory() as session:
         page = session.get(ContextPage, UUID(created["id"]))

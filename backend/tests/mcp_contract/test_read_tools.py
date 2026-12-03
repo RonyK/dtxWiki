@@ -18,6 +18,7 @@ from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.outline_location import raw_body_sha256
+from backend.tests.utils.context_git import save_then_publish
 from backend.utils.content_hash import content_hash as calculate_content_hash
 
 
@@ -409,7 +410,8 @@ def test_read_context_outline_cursor_round_trip_and_version_binding(
         cursor = page_response.section.next_cursor
     assert "".join(parts) == body
 
-    page_service.write_page(
+    save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="outline-cursor",
         title="Outline Cursor",

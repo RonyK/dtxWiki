@@ -28,14 +28,17 @@ from backend.schemas.tree import TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.domain_read import DomainReadService
 from backend.services.page_service import (
+    PageConflictError,
     PageNotFoundError,
     PageService,
 )
-from backend.services.read_errors import StaleBaseVersionError
 from backend.services.review_service import ReviewService
 from backend.services.search_service import SearchService
 from backend.services.tree_service import TreeService
-from backend.tests.utils.context_git import configure_test_context_storage
+from backend.tests.utils.context_git import (
+    configure_test_context_storage,
+    save_then_publish,
+)
 
 
 def make_service(change_audit_recorder=None) -> PageService:
@@ -105,27 +108,39 @@ def test_page_service_first_touch_race_converges_on_existing_slug(monkeypatch):
         actor_id="dev-local-user",
         actor_provenance="browser_session",
     )
-    original = context_page_repo.get_page_by_slug_for_update
-    calls = 0
+    shared = service.write_page(
+        workspace_slug="default",
+        slug="raced-page",
+        title="Raced Page",
+        body_md="# Raced Page\n\nFirst writer.\n\nShared draft.",
+        actor_kind="human",
+        actor_id="dev-local-user",
+        actor_provenance="browser_session",
+    )
+    original_lookup = context_page_repo.get_page_by_slug_for_update
+    original_insert = context_page_repo.insert_page_or_get_locked
+    lookups = 0
+    inserts = []
 
     def stale_first_lookup(session, workspace_id, slug):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return None
-        return original(session, workspace_id, slug)
+        nonlocal lookups
+        lookups += 1
+        return None if lookups == 1 else original_lookup(session, workspace_id, slug)
+
+    def observe_insert(*args, **kwargs):
+        page, created = original_insert(*args, **kwargs)
+        inserts.append((page.id, created))
+        return page, created
 
     monkeypatch.setattr(
-        context_page_repo,
-        "get_page_by_slug_for_update",
-        stale_first_lookup,
+        context_page_repo, "get_page_by_slug_for_update", stale_first_lookup
     )
-
+    monkeypatch.setattr(context_page_repo, "insert_page_or_get_locked", observe_insert)
     updated = service.write_page(
         workspace_slug="default",
         slug="raced-page",
         title="Raced Page",
-        body_md="# Raced Page\n\nSecond writer.",
+        body_md="# Second title\n\nFirst writer.",
         actor_kind="human",
         actor_id="dev-local-user",
         base_version_id=winner.version_id,
@@ -133,10 +148,11 @@ def test_page_service_first_touch_race_converges_on_existing_slug(monkeypatch):
         actor_provenance="browser_session",
     )
 
-    assert calls == 0
-    assert updated.id == winner.id
-    assert updated.version_id != winner.version_id
-    assert updated.body_md.endswith("Second writer.")
+    assert inserts == [(winner.id, False)]
+    assert updated.version_id == shared.version_id
+    assert updated.current_published_version_id == winner.version_id
+    assert "Second title" in updated.body_md
+    assert "Shared draft." in updated.body_md
 
 
 def test_legacy_page_publish_enqueues_embed_for_created_version():
@@ -262,7 +278,8 @@ def test_page_service_updates_with_linear_parent_and_audit_row():
     ]
     created_audit_ids = {audit.id for audit in created_audits}
 
-    updated = service.write_page(
+    updated = save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="hello",
         title="Hello v2",
@@ -283,14 +300,13 @@ def test_page_service_updates_with_linear_parent_and_audit_row():
 
     # The two service calls establish the order; wall-clock timestamps do not,
     # because the clock may step back between the writes.
-    assert len(audits) == 5
+    assert len(audits) == 4
     assert all(audits[audit.id].action == audit.action for audit in created_audits)
     update_audits = [
         audit for key, audit in audits.items() if key not in created_audit_ids
     ]
     assert {audit.action for audit in update_audits} == {
         "context_page.draft.save",
-        "page.submit_context_edit_for_review",
         "context_page.draft.publish",
     }
     saved = next(
@@ -318,7 +334,8 @@ def test_page_service_emits_change_review_audit_bundle_for_writes():
     ]
     created_audit_ids = {audit.id for audit in created_audits}
 
-    updated = service.write_page(
+    updated = save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="hello",
         title="Hello v2",
@@ -336,25 +353,23 @@ def test_page_service_emits_change_review_audit_bundle_for_writes():
         reviews = session.scalars(select(ReviewItem)).all()
         audits = _page_service_audit_rows(session)
 
-    # Every update is recorded like a submission the review policy decides.
-    assert len(change_sets) == 5
+    # The draft save and explicit publication each record their own operation.
+    assert len(change_sets) == 4
     assert all(change.status == "applied" for change in change_sets)
     assert {(operation.operation, operation.diff_ref) for operation in operations} == {
         ("create", f"context_page_version:{created.version_id}"),
         ("publish", f"context_page_version:{created.version_id}"),
         ("save_draft", f"context_page_version:{updated.version_id}"),
-        ("update", f"context_page_version:{updated.version_id}"),
         ("publish", f"context_page_version:{updated.version_id}"),
     }
-    assert [review.status for review in reviews] == ["approved", "approved"]
+    assert [review.status for review in reviews] == ["approved"]
     audits_by_id = {audit.id: audit for audit in audits}
-    assert len(audits) == 5
+    assert len(audits) == 4
     assert all(
         audits_by_id[audit.id].action == audit.action for audit in created_audits
     )
     assert {audit.action for audit in audits if audit.id not in created_audit_ids} == {
         "context_page.draft.save",
-        "page.submit_context_edit_for_review",
         "context_page.draft.publish",
     }
 
@@ -408,7 +423,8 @@ def test_page_service_rejects_stale_update_without_overwriting():
         actor_id="dev-local-user",
         actor_provenance="browser_session",
     )
-    service.write_page(
+    save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="hello",
         title="Hello v2",
@@ -432,7 +448,7 @@ def test_page_service_rejects_stale_update_without_overwriting():
             base_content_hash=created.content_hash,
             actor_provenance="browser_session",
         )
-    except StaleBaseVersionError as exc:
+    except PageConflictError as exc:
         conflict = exc
     else:
         raise AssertionError("Expected stale update to raise PageConflictError")
@@ -452,8 +468,8 @@ def test_page_update_finishes_every_writer_and_preserves_stale_bytes():
         actor_id="dev-local-user",
         actor_provenance="browser_session",
     )
-    # A token write in a workspace that wants a person opens a review instead
-    # of leaving a draft nobody is asked to decide.
+    with service.session_factory() as session:
+        review_ids = set(session.scalars(select(ReviewItem.id)))
     staged = service.update_page(
         page_id=created.id,
         title="Hello",
@@ -464,27 +480,43 @@ def test_page_update_finishes_every_writer_and_preserves_stale_bytes():
         base_content_hash=created.content_hash,
         actor_provenance="personal_access_token",
     )
-    assert staged.review_item_id is not None
+    assert staged.review_item_id is None
+    assert staged.draft_placement.outcome == "started"
+    assert staged.current_published_version_id == created.version_id
+    with pytest.raises(PageConflictError) as conflict:
+        service.update_page(
+            page_id=created.id,
+            title="Hello",
+            body_md="# Hello\n\nMy stale edit.",
+            actor_kind="human",
+            actor_id="dev-local-user",
+            base_version_id=staged.version_id,
+            base_content_hash=staged.content_hash,
+            expected_editing_revision=staged.editing_revision - 1,
+            actor_provenance="browser_session",
+        )
+    assert conflict.value.server_editing_revision == staged.editing_revision
+    assert conflict.value.server_content_hash == staged.content_hash
+    with service.session_factory() as session:
+        assert set(session.scalars(select(ReviewItem.id))) == review_ids
+        saved = session.get(ContextPageVersion, staged.version_id)
+        assert saved.body_md == staged.body_md
     assert service.read_page(page_id=created.id).body_md == "# Hello"
-    # A stale save of that shared draft is kept as its own draft, unpublished.
-    preserved = service.update_page(
+
+    preview = service.preview_context_merge(created.id, staged.version_id)
+    published = service.publish_draft(
         page_id=created.id,
-        title="Hello",
-        body_md="# Hello\n\nMy stale edit.",
+        version_id=staged.version_id,
+        reason="Explicit publication after PATCH",
+        publish_despite_findings=False,
+        expected_editing_revision=preview["editing_revision"],
+        expected_published_version_id=created.version_id,
+        result_hash=preview["result"]["result_hash"],
         actor_kind="human",
         actor_id="dev-local-user",
-        base_version_id=staged.version_id,
-        base_content_hash=created.content_hash,
         actor_provenance="browser_session",
-        on_stale="preserve_as_alternative",
     )
-    assert preserved.alternative_draft_id not in {None, staged.version_id}
-    assert service.read_page(page_id=created.id).body_md == "# Hello"
-    with service.session_factory() as session:
-        kept = session.get(ContextPageVersion, preserved.alternative_draft_id)
-        assert kept.version_status == "draft"
-        assert kept.parent_version_id == created.version_id
-        assert kept.body_md == "# Hello\n\nMy stale edit."
+    assert published.page.current_published_version_id == staged.version_id
 
 
 def test_page_service_rejects_version_id_belonging_to_another_page():
@@ -697,7 +729,8 @@ def test_wikilink_pin_survives_rename_rescan_and_restore():
         )
         assert [(entry.id, entry.weight) for entry in neighbors] == [(target.id, 4.0)]
 
-    duplicate = service.write_page(
+    duplicate = save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="link-source",
         title="Link Source",
@@ -708,7 +741,8 @@ def test_wikilink_pin_survives_rename_rescan_and_restore():
         base_content_hash=linked.content_hash,
         actor_provenance="browser_session",
     )
-    service.write_page(
+    save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="link-source",
         title="Link Source",
@@ -930,7 +964,8 @@ def test_page_service_noop_duplicate_content_returns_current_version():
         )
 
     def revise(previous, body):
-        saved = service.write_page(
+        saved = save_then_publish(
+            service.write_page,
             workspace_slug="default",
             slug="hello",
             title="Hello",
@@ -971,7 +1006,8 @@ def _seed_restored_draft(service):
         actor_id="dev-local-user",
         actor_provenance="browser_session",
     )
-    updated = service.write_page(
+    updated = save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="restore-meta",
         title="Restore Meta",
@@ -1129,7 +1165,8 @@ def test_metadata_only_update_keeps_restore_draft_unpublished(monkeypatch):
         actor_kind="human",
         actor_id="dev-local-user",
         base_version_id=restored.version_id,
-        base_content_hash=restored.content_hash,
+        base_content_hash=patched.content_hash,
+        expected_editing_revision=patched.editing_revision,
         actor_provenance="browser_session",
     )
     with service.session_factory() as session:
@@ -1156,6 +1193,7 @@ def test_pending_title_is_editor_only_until_restore_draft_is_published():
         actor_id="dev-local-user",
         base_version_id=restored.version_id,
         base_content_hash=restored.content_hash,
+        expected_editing_revision=restored.editing_revision,
         actor_provenance="personal_access_token",
     )
 

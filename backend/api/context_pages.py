@@ -850,6 +850,11 @@ def set_page_public(
     "/{page_id}",
     response_model=ContextPageWriteResponse,
     responses=REST_WRITE_ERROR_RESPONSES,
+    description=(
+        "PATCH, update_context_edit and patch_context_edit only save to a draft. "
+        "To publish, explicitly request review, or preview the merge and then publish. "
+        "PATCH requires expected_editing_revision when the base is an open draft."
+    ),
 )
 def update_page(
     request: Request,
@@ -875,7 +880,6 @@ def update_page(
             base_version_id=request_body.base_version_id,
             base_content_hash=request_body.base_content_hash,
             expected_editing_revision=request_body.expected_editing_revision,
-            on_stale=request_body.on_stale,
             destination_node_id=request_body.destination_node_id,
         )
     except PageServiceError as exc:

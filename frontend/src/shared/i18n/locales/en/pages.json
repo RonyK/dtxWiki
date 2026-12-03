@@ -265,15 +265,12 @@
     "syncPillError": "Couldn't save or publish · Retry",
     "syncSavingDraft": "Saving…",
     "syncSavingWithNewerEdits": "Saving · newer changes pending",
-    "syncPublishing": "Saving draft and publishing…",
     "syncPillPublished": "Published {{time}}",
     "syncPillPublishedJustNow": "Published just now",
     "syncPillPublishedState": "Published",
     "syncPillEditing": "Editing",
-    "syncPillSaveAndPublish": "Save and publish",
     "syncPillSaved": "Saved",
     "syncPillSavedJustNow": "Saved just now",
-    "syncPillPublishNow": "Publish",
     "syncPillNeverPublished": "Not published yet",
     "syncPillDraftNeverPublished": "Draft saved · not published yet",
     "syncPillDraftSaved": "Unpublished draft saved",
@@ -310,7 +307,6 @@
     "fencePublishCancel": "Cancel",
     "fencePublishAnyway": "Publish anyway",
     "fenceCloseAndPublish": "Close the fence and publish",
-    "shortcutSaveAndPublish": "Save draft and publish",
     "saveBlockedTitle": "Add a title before saving.",
     "titleWhitespaceHint": "Leading and trailing spaces are removed when saving.",
     "saveBlockedAliases": "Fix the aliases before saving.",
@@ -472,7 +468,8 @@
     "startOfferUnnumbered": "This shared draft does not have the content of the version you chose. Merge it in?",
     "startOfferMerge": "Merge",
     "startOfferDismiss": "Not now",
-    "startMerged": "Merged into the shared draft."
+    "startMerged": "Merged into the shared draft.",
+    "publishHeldShared": "Saved into the shared draft others are editing. Check the combined content, then publish again."
   },
   "blocks": {
     "groups": {

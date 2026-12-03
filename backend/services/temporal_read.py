@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
-from backend.repositories.context_visibility import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.repositories.workspace_scoped import (
     select_in_workspace,
     select_in_workspace_by_ids,
@@ -36,6 +35,8 @@ _PUBLISH_OPERATIONS = ("create", "update", "publish")
 # being that version's publish instant.
 _REPOINT_OPERATIONS = ("publish_revert", "unarchive")
 _TIMELINE_OPERATIONS = (*_PUBLISH_OPERATIONS, "archive", *_REPOINT_OPERATIONS)
+
+_PUBLISHED_STATUSES = {"published_snapshot", "superseded_snapshot"}
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -93,11 +94,7 @@ def _draft_write_version_ids(
             session.scalars(
                 select(ContextPageVersion.id)
                 .where(ContextPageVersion.id.in_(referenced))
-                .where(
-                    ContextPageVersion.version_status.in_(
-                        PUBLISHED_CONTEXT_VERSION_STATUSES
-                    )
-                )
+                .where(ContextPageVersion.version_status.in_(_PUBLISHED_STATUSES))
             ).all()
         )
     return {
@@ -225,6 +222,8 @@ def _published_heads_at(
 def publish_timeline(
     session: Session,
     page_id: UUID,
+    *,
+    published_status_ids: set[UUID] | None = None,
 ) -> list[TimelineEvent]:
     """Ascending publish/archive events for one page.
 
@@ -232,18 +231,9 @@ def publish_timeline(
     later create/update naming the same (already-published) version is a
     metadata re-touch, not a second publish, and is dropped. A ``publish`` op
     is always an instant: the same version publishes again only after an
-    undone approval reverted it.
+    undone approval reverted it. A caller that already read the page's
+    published version ids passes them to skip re-reading their statuses.
     """
-    return _publish_timeline(session, page_id)
-
-
-def _publish_timeline(
-    session: Session,
-    page_id: UUID,
-    *,
-    published_status_ids: set[UUID] | None = None,
-) -> list[TimelineEvent]:
-    """Reuse already loaded publication statuses when resolving draft writes."""
     rows = session.execute(
         select(ChangeOperation, ChangeSet)
         .join(ChangeSet, ChangeOperation.change_set_id == ChangeSet.id)
@@ -324,7 +314,7 @@ def resolve_version_as_of(
     # A ``publish`` op proves the version was live at that instant even after
     # an undone approval returned it to draft; other ops need its status.
     if (
-        version.version_status not in PUBLISHED_CONTEXT_VERSION_STATUSES
+        version.version_status not in _PUBLISHED_STATUSES
         and chosen.operation != "publish"
     ):
         return None

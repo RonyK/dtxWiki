@@ -737,7 +737,7 @@ class RESTConflictErrorBody(RESTErrorBody):
     server_version_id: UUID | None = None
     server_content_hash: str | None = None
     server_editing_revision: int | None = None
-    closed_reason: Literal["discarded", "rejected"] | None = None
+    closed_reason: ContextClosedReason | None = None
     limit_bytes: int | None = None
     settings_link: str | None = None
     candidates: list[PageNameDisambiguationCandidate] | None = None

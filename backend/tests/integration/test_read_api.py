@@ -23,6 +23,7 @@ from backend.services.graph_observation_service import GraphObservationService
 from backend.services.library_service import LibraryService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
+from backend.tests.utils.context_git import save_then_publish
 
 _CONVERTER_HEALTH_READY: set = set()
 # Mirrors the inherited-environment allowlist in ``_run_bounded``.
@@ -118,13 +119,15 @@ def _create_published_page(
     created = client.post(pages_url, json={"title": title, "body_md": ""})
     assert created.status_code == 201, created.text
     data = created.json()["data"]
-    published = client.patch(
+    published = save_then_publish(
+        client.patch,
         f"{pages_url}/{data['id']}",
         json={
             "title": title,
             "body_md": body_md,
             "base_version_id": data["version_id"],
             "base_content_hash": data["content_hash"],
+            "expected_editing_revision": data["editing_revision"],
         },
     )
     assert published.status_code == 200, published.text

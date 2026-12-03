@@ -4,6 +4,14 @@
 
 ### Important changes
 
+- Context REST PATCH now saves to a shared draft. Request review explicitly
+  or preview the merge and publish it. PATCH requires the editing revision
+  of an open draft and removes `preserve_as_alternative` and
+  `alternative_draft_id`.
+- Context saves continue the shared draft in the corresponding publication
+  slot. History starts can send `start_from_version_id` on autosave, and
+  edit reads may return `start_offer` when the starting commit can be merged
+  into the slot's shared draft.
 - The MCP tool contract adds the Ask warnings `llm_composer_retryable`,
   `llm_answer_incomplete` and `llm_answer_refused`, and each `open_drafts` item
   and `list_context_drafts` item adds the draft's `version_no`. Refresh cached

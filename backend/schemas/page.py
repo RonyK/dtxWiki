@@ -161,7 +161,6 @@ class PagePayload(PageSummary):
     draft_placement: DraftPlacement | None = None
     start_offer: DraftStartOffer | None = None
     created_at: datetime
-    alternative_draft_id: UUID | None = None
     change_set_id: UUID | None = None
     review_item_id: UUID | None = None
     preserved_as_alternative: bool = False
@@ -475,9 +474,8 @@ class PageUpdateRequest(InputRequest):
     # this narrower check, the base_version_id/base_content_hash check above
     # still applies.
     expected_editing_revision: int | None = Field(default=None, ge=1)
-    session_version_id: UUID | None = None
     destination_node_id: UUID | None = None
-    on_stale: Literal["conflict", "preserve_as_alternative"] = "conflict"
+    on_stale: Literal["conflict"] = "conflict"
 
     model_config = ConfigDict(extra="forbid")
 
@@ -505,6 +503,7 @@ class PageAutosaveRequest(PageUpdateRequest):
     base_version_id: UUID | None = None
     base_content_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
     version_id: UUID
+    session_version_id: UUID | None = None
     base_snapshot: DraftBaseSnapshot | None = None
     on_conflict: Literal["keep_both", "latest"] | None = None
     expected_editing_revision: int = Field(ge=1)

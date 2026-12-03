@@ -48,6 +48,7 @@ from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_commands import merge_binding, review_binding
+from backend.tests.utils.context_git import save_then_publish
 
 # 1x1 transparent PNG accepted by both Library and Context validators.
 # Route-shape parameters only need a well-formed id that no row carries: the
@@ -159,7 +160,8 @@ def test_public_media_scope_advances_with_new_unlisted_publication(
     assert scope.page_version_id == created.version_id
     assert scope.exposure_scope == "unlisted_web"
 
-    updated = page_service.update_page(
+    updated = save_then_publish(
+        page_service.update_page,
         page_id=created.id,
         title="Unlisted Media Grant",
         body_md="# Unlisted Media Grant\n\nNew snapshot.",

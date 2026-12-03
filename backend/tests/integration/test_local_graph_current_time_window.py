@@ -24,6 +24,7 @@ from backend.services.graph_observation_service import GraphObservationService
 from backend.services.graph_query_service import graph_node_id
 from backend.services.page_service import sync_page_projections
 from backend.tests.conftest import authenticate_test_client_in_workspace
+from backend.tests.utils.context_git import save_then_publish
 from backend.utils.markdown_links import rendered_wikilinks
 
 pytestmark = pytest.mark.integration
@@ -51,7 +52,8 @@ def graph_client(page_service):
 
 
 def _publish(page_service, slug, body, *, previous=None):
-    return page_service.write_page(
+    return save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug=slug,
         title=slug,

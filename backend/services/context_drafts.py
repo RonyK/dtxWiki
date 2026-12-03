@@ -10,7 +10,7 @@ from datetime import datetime
 from graphlib import TopologicalSorter
 from uuid import UUID
 
-from sqlalchemy import String, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from backend.models.audit import AuditEvent
@@ -40,7 +40,7 @@ from backend.services.context_version_refs import (
 )
 from backend.services.list_pagination import keyset_utc_timestamp
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
-from backend.services.temporal_read import TimelineEvent, _publish_timeline
+from backend.services.temporal_read import TimelineEvent, publish_timeline
 
 
 def _reviews_for_versions(session, workspace_id, versions):
@@ -443,7 +443,7 @@ class ContextDraftSlots:
 
 
 def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
-    """Read slot ancestry and eligible draft IDs with four page-scoped queries."""
+    """Read slot ancestry and eligible draft IDs with five page-scoped queries."""
     versions: dict[UUID, tuple[str, int]] = {}
     parents: dict[UUID, list[UUID]] = {}
     for version_id, parent_id, status, version_no in session.execute(
@@ -471,7 +471,7 @@ def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
     ):
         if version_id in parents:
             parents[version_id].append(parent_id)
-    timeline = _publish_timeline(
+    timeline = publish_timeline(
         session,
         page.id,
         published_status_ids={
@@ -482,27 +482,26 @@ def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
     )
     slots = _slots_by_version(versions, parents, timeline)
 
-    separate_revision = (
-        select(1)
-        .where(
-            AuditEvent.workspace_id == page.workspace_id,
-            AuditEvent.target_kind == "context_page",
-            AuditEvent.target_id == page.id,
-            AuditEvent.action.in_(("page.lint_autofix", "page.restore_version")),
-            # SQLite stores UUIDs without the hyphens used in audit payloads.
-            func.replace(AuditEvent.payload["version_id"].as_string(), "-", "")
-            == func.replace(ContextPageVersion.id.cast(String), "-", ""),
+    # Lint repairs and restores start their own drafts for review; those are
+    # opened by name, never chosen as a slot's shared draft.
+    separate_ids = {
+        UUID(value)
+        for value in session.scalars(
+            select(AuditEvent.payload["version_id"].as_string()).where(
+                AuditEvent.workspace_id == page.workspace_id,
+                AuditEvent.target_kind == "context_page",
+                AuditEvent.target_id == page.id,
+                AuditEvent.action.in_(("page.lint_autofix", "page.restore_version")),
+            )
         )
-        .exists()
-    )
-    candidates = (
-        _select_open_drafts(session, page.workspace_id, page.id, None)
-        .with_only_columns(ContextPageVersion.id)
-        .where(~separate_revision)
-    )
+        if value
+    }
+    candidates = _select_open_drafts(
+        session, page.workspace_id, page.id, None
+    ).with_only_columns(ContextPageVersion.id)
     shared_drafts: dict[UUID | None, UUID] = {}
     for version_id in session.scalars(candidates):
-        if version_id in slots:
+        if version_id in slots and version_id not in separate_ids:
             shared_drafts.setdefault(slots[version_id], version_id)
     return ContextDraftSlots(slots, shared_drafts, parents)
 

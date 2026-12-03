@@ -6703,6 +6703,7 @@
               {
                 "enum": [
                   "discarded",
+                  "merged",
                   "rejected"
                 ],
                 "type": "string"
@@ -7327,18 +7328,6 @@
             },
             "title": "Aliases",
             "type": "array"
-          },
-          "alternative_draft_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alternative Draft Id"
           },
           "autosave_merged": {
             "default": false,
@@ -8110,18 +8099,6 @@
             },
             "title": "Aliases",
             "type": "array"
-          },
-          "alternative_draft_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alternative Draft Id"
           },
           "autosave_merged": {
             "default": false,
@@ -19251,11 +19228,8 @@
             "title": "On Conflict"
           },
           "on_stale": {
+            "const": "conflict",
             "default": "conflict",
-            "enum": [
-              "conflict",
-              "preserve_as_alternative"
-            ],
             "title": "On Stale",
             "type": "string"
           },
@@ -19881,11 +19855,8 @@
             "title": "Expected Editing Revision"
           },
           "on_stale": {
+            "const": "conflict",
             "default": "conflict",
-            "enum": [
-              "conflict",
-              "preserve_as_alternative"
-            ],
             "title": "On Stale",
             "type": "string"
           },
@@ -19911,18 +19882,6 @@
               }
             ],
             "title": "Page Type"
-          },
-          "session_version_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Version Id"
           },
           "tags": {
             "anyOf": [
@@ -21204,6 +21163,7 @@
               {
                 "enum": [
                   "discarded",
+                  "merged",
                   "rejected"
                 ],
                 "type": "string"
@@ -41380,6 +41340,7 @@
         ]
       },
       "patch": {
+        "description": "PATCH, update_context_edit and patch_context_edit only save to a draft. To publish, explicitly request review, or preview the merge and then publish. PATCH requires expected_editing_revision when the base is an open draft.",
         "operationId": "update_page_api_v1_workspaces__workspace_id__context_pages__page_id__patch",
         "parameters": [
           {
