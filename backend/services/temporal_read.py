@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
+from backend.repositories.context_visibility import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.repositories.workspace_scoped import (
     select_in_workspace,
     select_in_workspace_by_ids,
@@ -35,8 +36,6 @@ _PUBLISH_OPERATIONS = ("create", "update", "publish")
 # being that version's publish instant.
 _REPOINT_OPERATIONS = ("publish_revert", "unarchive")
 _TIMELINE_OPERATIONS = (*_PUBLISH_OPERATIONS, "archive", *_REPOINT_OPERATIONS)
-
-_PUBLISHED_STATUSES = {"published_snapshot", "superseded_snapshot"}
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -56,10 +55,16 @@ class TimelineEvent:
     change_set_id: UUID
     reason: str | None
 
+    @property
+    def is_publish(self) -> bool:
+        return self.version_id is not None and self.operation in _PUBLISH_OPERATIONS
+
 
 def _draft_write_version_ids(
     session: Session,
     rows: list,
+    *,
+    published_status_ids: set[UUID] | None = None,
 ) -> set[UUID]:
     """Version ids whose create/update operations are draft writes, not
     publish instants.
@@ -83,13 +88,18 @@ def _draft_write_version_ids(
             referenced.add(version_id)
     if not referenced:
         return set()
-    published_status_ids = set(
-        session.scalars(
-            select(ContextPageVersion.id)
-            .where(ContextPageVersion.id.in_(referenced))
-            .where(ContextPageVersion.version_status.in_(_PUBLISHED_STATUSES))
-        ).all()
-    )
+    if published_status_ids is None:
+        published_status_ids = set(
+            session.scalars(
+                select(ContextPageVersion.id)
+                .where(ContextPageVersion.id.in_(referenced))
+                .where(
+                    ContextPageVersion.version_status.in_(
+                        PUBLISHED_CONTEXT_VERSION_STATUSES
+                    )
+                )
+            ).all()
+        )
     return {
         version_id
         for version_id in referenced
@@ -224,6 +234,16 @@ def publish_timeline(
     is always an instant: the same version publishes again only after an
     undone approval reverted it.
     """
+    return _publish_timeline(session, page_id)
+
+
+def _publish_timeline(
+    session: Session,
+    page_id: UUID,
+    *,
+    published_status_ids: set[UUID] | None = None,
+) -> list[TimelineEvent]:
+    """Reuse already loaded publication statuses when resolving draft writes."""
     rows = session.execute(
         select(ChangeOperation, ChangeSet)
         .join(ChangeSet, ChangeOperation.change_set_id == ChangeSet.id)
@@ -236,7 +256,9 @@ def publish_timeline(
             ChangeOperation.id.asc(),
         )
     ).all()
-    draft_writes = _draft_write_version_ids(session, rows)
+    draft_writes = _draft_write_version_ids(
+        session, rows, published_status_ids=published_status_ids
+    )
     events: list[TimelineEvent] = []
     published_versions: set[UUID] = set()
     for operation, change_set in rows:
@@ -302,7 +324,7 @@ def resolve_version_as_of(
     # A ``publish`` op proves the version was live at that instant even after
     # an undone approval returned it to draft; other ops need its status.
     if (
-        version.version_status not in _PUBLISHED_STATUSES
+        version.version_status not in PUBLISHED_CONTEXT_VERSION_STATUSES
         and chosen.operation != "publish"
     ):
         return None
