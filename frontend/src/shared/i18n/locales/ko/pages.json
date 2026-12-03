@@ -466,7 +466,13 @@
     },
     "keepUnsavedChanges": "변경 유지",
     "discardUnsavedChangesAction": "변경 버리기",
-    "restartedClosedDraft": "이전 초안의 내용과 저장하지 않은 변경으로 새 초안을 시작했습니다."
+    "restartedClosedDraft": "이전 초안의 내용과 저장하지 않은 변경으로 새 초안을 시작했습니다.",
+    "startSlotTaken": "그 사이 같은 버전에서 공동 초안이 시작됐습니다. 내 변경을 그 초안에 병합할까요?",
+    "startOffer": "고른 v{{version}}의 내용이 이 공동 초안에 없습니다. 병합할까요?",
+    "startOfferUnnumbered": "고른 버전의 내용이 이 공동 초안에 없습니다. 병합할까요?",
+    "startOfferMerge": "병합",
+    "startOfferDismiss": "나중에",
+    "startMerged": "공동 초안에 병합했습니다."
   },
   "blocks": {
     "groups": {

@@ -7767,6 +7767,16 @@
             "title": "Slug",
             "type": "string"
           },
+          "start_offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftStartOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "superseded_review_count": {
             "default": 0,
             "title": "Superseded Review Count",
@@ -8520,6 +8530,16 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "start_offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftStartOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "superseded_review_count": {
             "default": 0,
@@ -9463,6 +9483,26 @@
           "message"
         ],
         "title": "DraftReviewReason",
+        "type": "object"
+      },
+      "DraftStartOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "commit_version_id": {
+            "format": "uuid",
+            "title": "Commit Version Id",
+            "type": "string"
+          },
+          "version_no": {
+            "title": "Version No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commit_version_id",
+          "version_no"
+        ],
+        "title": "DraftStartOffer",
         "type": "object"
       },
       "EmailConflictRequestData": {
@@ -19259,6 +19299,19 @@
             ],
             "title": "Session Version Id"
           },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Continue the slot of this commit. Must match version_id and cannot be combined with new_draft_key.",
+            "title": "Start From Version Id"
+          },
           "tags": {
             "anyOf": [
               {
@@ -21233,6 +21286,17 @@
               }
             ],
             "title": "Server Content Hash"
+          },
+          "server_editing_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Editing Revision"
           },
           "server_version_id": {
             "anyOf": [
@@ -41219,15 +41283,34 @@
             }
           },
           {
-            "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+            "description": "Read the shared draft in the current published version's slot, or the published version when the slot is empty.",
             "in": "query",
             "name": "for_edit",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version.",
+              "description": "Read the shared draft in the current published version's slot, or the published version when the slot is empty.",
               "title": "For Edit",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "With for_edit, select the slot of this commit instead.",
+            "in": "query",
+            "name": "start_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With for_edit, select the slot of this commit instead.",
+              "title": "Start From"
             }
           }
         ],

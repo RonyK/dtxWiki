@@ -171,6 +171,7 @@ class BeginContextEditResult(PagePayload):
     alternative_draft_id: ClassVar[None] = None
     preserved_as_alternative: ClassVar[bool] = False
     superseded_review_count: ClassVar[int] = 0
+    start_offer: ClassVar[None] = None
     id: UUID = Field(alias="page_id")
     replayed: bool = False
 

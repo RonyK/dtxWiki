@@ -94,6 +94,7 @@ import {
 import {
   autosavePage,
   beginPageEdit,
+  bringInPageVersion,
   createPage,
   createPageComment,
   listPageTags,
@@ -111,7 +112,7 @@ import {
   sendPageAutosave,
   submitPageForReview,
 } from "../../shared/api/pages";
-import type { ContextMergeConflict, ContextMergePreview, DraftBaseSnapshot, PagePayload, PageSummary, PreparedMergeChoice, PreparedPagePublication, PageWriteOptions, PublishPageVersionInput } from "../../shared/api/pages";
+import type { ContextMergeConflict, ContextMergePreview, DraftBaseSnapshot, EditableEntry, PagePayload, PageSummary, PreparedMergeChoice, PreparedPagePublication, PageWriteOptions, PublishPageVersionInput } from "../../shared/api/pages";
 import { listLibraryItems } from "../../shared/api/library";
 import type { LibraryItemSummary } from "../../shared/api/library";
 import {
@@ -267,6 +268,9 @@ type EditorConflict =
   | { kind: "merge" }
   // The draft this session saved to was discarded or rejected meanwhile.
   | { kind: "closed"; reason: "discarded" | "rejected" | null; versionId: string }
+  // A finished version this editor started from (History, or "Keep changes")
+  // now has a shared draft in its slot that lacks it: merge it in first.
+  | { kind: "slot"; draftVersionId: string; commitVersionId: string }
   | { kind: "other" };
 type ExecuteEditorCommandOptions = {
   replaceRange?: { from: number; to: number } | null;
@@ -947,6 +951,21 @@ export function PageEditor({
     }
     return newDraftKeyRef.current.key;
   }, []);
+  // Saves from the finished version the person chose to start from name it,
+  // so the server continues that version's slot: its shared draft, or a new
+  // draft from the version when the slot has none.
+  const startFromFor = useCallback((base: { version_id: string; version_status?: string | null }) => (
+    isFinishedVersion(base) && base.version_id === forkSourceRef.current ? base.version_id : undefined
+  ), []);
+  // The slot conflict a save just met, read right after "Keep changes" saves.
+  const startSlotTakenRef = useRef<{ draftVersionId: string; commitVersionId: string } | null>(null);
+  const takeStartSlotConflict = () => {
+    const taken = startSlotTakenRef.current;
+    startSlotTakenRef.current = null;
+    return taken;
+  };
+  // History start from a closed version whose slot has a shared draft.
+  const [startOffer, setStartOffer] = useState<EditableEntry["startOffer"]>(null);
   // Adopt server concurrency metadata immediately, including before React renders.
   const adoptEditablePage = useCallback((updated: PagePayload) => {
     setEditorReview((current) =>
@@ -2199,11 +2218,14 @@ export function PageEditor({
         setEditorReview(openReviewOf(loaded));
         setDraftContainsChanges(loaded.version_status === "draft");
         draftBaseSnapshotRef.current = draftBaseSnapshotOf(loaded);
-        if (!startFromVersionId) {
+        if (!startFromVersionId || loaded.version_status === "draft") {
           const url = new URL(window.location.href);
           url.searchParams.set("version_id", loaded.version_id);
+          // The start opened its slot's shared draft: reopening edits it.
+          url.searchParams.delete("start_from");
           window.history.replaceState(window.history.state, "", url);
         }
+        setStartOffer(entry?.startOffer ?? null);
         leaveReviewLinkUnlessHeld(loaded);
         const joinedNo = entry?.joined?.versionNo ?? null;
         if (!entry?.ended && entry?.joined) {
@@ -3512,7 +3534,7 @@ export function PageEditor({
         base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
         destination_node_id: submittedDraft.destinationNodeId || null,
         idempotency_key: newIdempotencyKey(),
-        new_draft_key: newDraftKeyFor(saveBase),
+        start_from_version_id: startFromFor(saveBase),
         on_stale: "conflict" as const,
         retry_only: false,
       };
@@ -3719,6 +3741,17 @@ export function PageEditor({
         setConflict({ kind: "merge" });
         return overlap;
       }
+      if (exc instanceof ApiError && exc.status === 409 && exc.body.error_code === "context_start_has_shared_draft") {
+        // The version this editor started from has a shared draft in its slot
+        // now, without this version in it: it is merged in before saving.
+        const taken = {
+          draftVersionId: exc.body.server_version_id ?? "",
+          commitVersionId: targetVersionId || (page?.version_id ?? ""),
+        };
+        startSlotTakenRef.current = taken;
+        setConflict({ kind: "slot", ...taken });
+        return;
+      }
       if (exc instanceof ApiError && exc.status === 409 && exc.body.error_code === "context_draft_closed") {
         // Someone decided against the draft: the editor keeps its text and
         // asks whether to keep the unsaved changes.
@@ -3885,7 +3918,7 @@ export function PageEditor({
         base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
         destination_node_id: draft.destinationNodeId || null,
         idempotency_key: newIdempotencyKey(),
-        new_draft_key: newDraftKeyFor(saveBase),
+        start_from_version_id: startFromFor(saveBase),
         on_stale: "conflict",
         retry_only: false,
       });
@@ -3978,18 +4011,76 @@ export function PageEditor({
     const closedId = conflict.versionId;
     resolvingClosedRef.current = true;
     setResolvingClosed(true);
+    let taken: { draftVersionId: string; commitVersionId: string } | null = null;
     try {
       editablePageRef.current = { ...current, version_id: closedId, version_status: "closed" };
       sessionVersionIdRef.current = closedId;
       forkSourceRef.current = closedId;
+      takeStartSlotConflict();
       setConflict(null);
       await saveAndCombine();
+      taken = takeStartSlotConflict();
       const now = editablePageRef.current;
-      if (now?.version_status === "draft" && now.version_id !== closedId) {
+      if (!taken && now?.version_status === "draft" && now.version_id !== closedId) {
         setStatus(t("editor.restartedClosedDraft"));
       }
     } catch (error) {
       setStatus(apiErrorMessage(error, t("editor.saveFailed")));
+    } finally {
+      resolvingClosedRef.current = false;
+      setResolvingClosed(false);
+    }
+    // The closed draft's slot has a shared draft now: "Keep changes" already
+    // said to keep them, so they are merged into it.
+    if (taken) await bringStartIntoSharedDraft(taken.draftVersionId, taken.commitVersionId, true);
+  }
+
+  // Merges a finished version the person started from into its slot's shared
+  // draft with the ordinary bring-in (a clean merge at once, an overlap through
+  // the merge dialog), then saves the editor's own unsaved changes onto the
+  // result. The editor's text and the base it was typed on stay as they are,
+  // so that save sends only this editor's changes.
+  async function bringStartIntoSharedDraft(draftVersionId: string, commitVersionId: string, fromConflict: boolean) {
+    const pageId = pageIdRef.current ?? page?.id;
+    if (!workspaceId || !pageId || !draftVersionId || !commitVersionId || resolvingClosedRef.current) return;
+    const requestWorkspaceId = workspaceId;
+    const generation = editorGenerationRef.current;
+    const savedBase = draftBaseSnapshotRef.current;
+    const hadUnsaved = draftDiffersFromSaved(latestDraftRef.current);
+    resolvingClosedRef.current = true;
+    setResolvingClosed(true);
+    takeStartSlotConflict();
+    setConflict(null);
+    try {
+      const merged = await merge.runMergeWrite({
+        kind: "bring_in",
+        workspaceId: requestWorkspaceId,
+        pageId,
+        loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId }),
+        write: (choice) => bringInPageVersion(requestWorkspaceId, pageId, draftVersionId, choice),
+      });
+      if (!isEditorMountedRef.current || workspaceIdRef.current !== requestWorkspaceId ||
+          editorGenerationRef.current !== generation || pageIdRef.current !== pageId) return;
+      forkSourceRef.current = undefined;
+      setStartOffer(null);
+      adoptEditablePage(merged);
+      setPublicationState(readPagePublicationState(merged).state);
+      if (hadUnsaved) {
+        if (savedBase) draftBaseSnapshotRef.current = savedBase;
+        lastSavedFingerprintRef.current = null;
+        await saveAndCombine();
+      } else {
+        const content = editorContentOf(serverDraftOf(merged), contextTree);
+        showEditorContent(content);
+        markEditorContentSaved(content.draft);
+      }
+      setStatus(t("editor.startMerged"));
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setStatus(apiErrorMessage(error, t("editor.saveFailed")));
+      }
+      // Nothing was merged: the question stays.
+      if (fromConflict) setConflict({ kind: "slot", draftVersionId, commitVersionId });
     } finally {
       resolvingClosedRef.current = false;
       setResolvingClosed(false);
@@ -4577,7 +4668,7 @@ export function PageEditor({
             version_id: sessionVersionIdRef.current ?? saveBase.version_id,
             base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
             destination_node_id: snapshot.destinationNodeId || null,
-            idempotency_key: newIdempotencyKey(), new_draft_key: newDraftKeyFor(saveBase),
+            idempotency_key: newIdempotencyKey(), start_from_version_id: startFromFor(saveBase),
             on_stale: "conflict", retry_only: false,
           });
           if (!isCurrent()) return;
@@ -5892,6 +5983,30 @@ export function PageEditor({
           onRetry={retryContextImageUpload}
           onRetryFailed={retryFailedContextImageUploads}
         />
+        {startOffer && !conflict && page?.version_status === "draft" ? (
+          <StatusBanner
+            tone="info"
+            action={
+              <span className="banner-actions">
+                <button
+                  className="inline-action"
+                  disabled={isSaving || resolvingClosed}
+                  onClick={() => void bringStartIntoSharedDraft(page.version_id, startOffer.commitVersionId, false)}
+                  type="button"
+                >
+                  {t("editor.startOfferMerge")}
+                </button>
+                <button className="inline-action" onClick={() => setStartOffer(null)} type="button">
+                  {t("editor.startOfferDismiss")}
+                </button>
+              </span>
+            }
+          >
+            {startOffer.versionNo != null
+              ? t("editor.startOffer", { version: startOffer.versionNo })
+              : t("editor.startOfferUnnumbered")}
+          </StatusBanner>
+        ) : null}
         {conflict ? (
           <StatusBanner
             tone="warning"
@@ -5902,10 +6017,17 @@ export function PageEditor({
                     {t("editor.combineChanges")}
                   </button>
                 ) : null}
-                {conflict.kind === "closed" ? (
+                {conflict.kind === "closed" || conflict.kind === "slot" ? (
                   <>
-                    <button className="inline-action" disabled={isSaving || resolvingClosed} onClick={() => void keepChangesAfterClose()} type="button">
-                      {t("editor.keepUnsavedChanges")}
+                    <button
+                      className="inline-action"
+                      disabled={isSaving || resolvingClosed}
+                      onClick={() => void (conflict.kind === "slot"
+                        ? bringStartIntoSharedDraft(conflict.draftVersionId, conflict.commitVersionId, true)
+                        : keepChangesAfterClose())}
+                      type="button"
+                    >
+                      {conflict.kind === "slot" ? t("editor.startOfferMerge") : t("editor.keepUnsavedChanges")}
                     </button>
                     <button className="inline-action" disabled={isSaving || resolvingClosed} onClick={() => void discardChangesAfterClose()} type="button">
                       {t("editor.discardUnsavedChangesAction")}
@@ -5932,10 +6054,12 @@ export function PageEditor({
               ? t("editor.conflictOverlap")
               : conflict.kind === "closed"
                 ? t(`editor.draftClosed.${conflict.reason ?? "other"}`)
+                : conflict.kind === "slot"
+                ? t("editor.startSlotTaken")
                 : t("editor.conflictBannerMessage", {
                     defaultValue: "Someone else updated this page. A newer version is available.",
                   })}
-            {reloadDiscardWarning && conflict.kind !== "closed"
+            {reloadDiscardWarning && conflict.kind !== "closed" && conflict.kind !== "slot"
               ? <div id={reloadDiscardWarningId}>{reloadDiscardWarning}</div>
               : null}
           </StatusBanner>

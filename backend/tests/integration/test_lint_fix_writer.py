@@ -483,10 +483,23 @@ def test_lint_fix_writer_keeps_edits_cas_retries_and_rollback_atomic(page_servic
         page = session.get(ContextPage, source.id)
         assert page.current_published_version_id == changed.version_id
         assert page.latest_draft_version_id is None
-        assert (
-            session.get(ContextPageVersion, reviewed.version_id).version_status
-            == "draft"
+        lint_draft = session.get(ContextPageVersion, reviewed.version_id)
+        human_draft = session.get(ContextPageVersion, shared.version_id)
+        assert lint_draft.version_status == "draft"
+        assert lint_draft.last_saved_at > human_draft.last_saved_at
+        reader = editor_link_actor("human", "author", workspace_id=workspace_id)
+        _, selected, _ = page_service.resolve_page_version_for_read(
+            session, page_id=source.id, actor=reader, for_edit=True
         )
+        assert selected.id == shared.version_id
+        _, named, _ = page_service.resolve_page_version_for_read(
+            session,
+            page_id=source.id,
+            version_id=lint_draft.id,
+            actor=reader,
+            for_edit=True,
+        )
+        assert named.id == lint_draft.id
         review = session.scalar(
             select(ReviewItem)
             .join(

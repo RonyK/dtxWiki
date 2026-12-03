@@ -122,6 +122,13 @@ class DraftPlacement(BaseModel):
     ended_reason: Literal["published", "merged"] | None = None
 
 
+class DraftStartOffer(BaseModel):
+    commit_version_id: UUID
+    version_no: int
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class PagePayload(PageSummary):
     references: list[ReferenceView] = Field(default_factory=list)
     references_hash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
@@ -152,6 +159,7 @@ class PagePayload(PageSummary):
     page_metadata: dict[str, Any] = Field(default_factory=dict)
     autosave_merged: bool = False
     draft_placement: DraftPlacement | None = None
+    start_offer: DraftStartOffer | None = None
     created_at: datetime
     alternative_draft_id: UUID | None = None
     change_set_id: UUID | None = None
@@ -501,6 +509,13 @@ class PageAutosaveRequest(PageUpdateRequest):
     on_conflict: Literal["keep_both", "latest"] | None = None
     expected_editing_revision: int = Field(ge=1)
     new_draft_key: str | None = NEW_DRAFT_KEY_FIELD
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Continue the slot of this commit. Must match version_id and "
+            "cannot be combined with new_draft_key."
+        ),
+    )
 
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
     # REST retains lookup-only retries; MCP uses get_operation_status instead.

@@ -57,6 +57,7 @@ from backend.schemas.page import (
     PAGE_LIST_LIMIT_MAX,
     DiscardContextEditResult,
     DraftPlacement,
+    DraftStartOffer,
     ListMyContextEditsResult,
     MyContextEditSummary,
     PageBacklink,
@@ -70,6 +71,7 @@ from backend.schemas.page import (
 )
 from backend.services.actor_visible_read import (
     PUBLISHED_CONTEXT_VERSION_STATUSES,
+    context_page_visible,
     context_parent_projection,
     context_version_is_visible,
 )
@@ -604,6 +606,7 @@ class PageService:
         *,
         actor: ActorContext | None = None,
         for_edit: bool = False,
+        start_from: UUID | None = None,
     ) -> tuple[ContextPage, ContextPageVersion, PagePayload]:
         """Session-scoped variant of ``read_page`` (P9.1).
 
@@ -615,7 +618,7 @@ class PageService:
         ``for_edit`` without a version reads the version Edit opens: the
         shared draft when there is one, else the default version.
         """
-        page, version = self.resolve_page_version_for_read(
+        page, version, start_offer = self.resolve_page_version_for_read(
             session,
             page_id=page_id,
             workspace_slug=workspace_slug,
@@ -623,6 +626,7 @@ class PageService:
             version_id=version_id,
             actor=actor,
             for_edit=for_edit,
+            start_from=start_from,
         )
         visible_version_id = (
             version.id
@@ -637,6 +641,7 @@ class PageService:
             can_read_drafts=actor_can_read_drafts(actor),
             parent_visibility_actor=actor,
         )
+        payload.start_offer = start_offer
         return page, version, payload
 
     def resolve_page_version_for_read(
@@ -649,30 +654,57 @@ class PageService:
         *,
         actor: ActorContext | None = None,
         for_edit: bool = False,
-    ) -> tuple[ContextPage, ContextPageVersion]:
-        """Resolve an actor-visible version without constructing its payload."""
-        from backend.services.context_drafts import shared_context_draft_id
+        start_from: UUID | None = None,
+    ) -> tuple[ContextPage, ContextPageVersion, DraftStartOffer | None]:
+        """Resolve the visible version and any offer to bring in the starting commit."""
+        from backend.services.context_drafts import load_draft_slots
 
         page = self._resolve_page(session, page_id, workspace_slug, slug)
-        shared_id = (
-            shared_context_draft_id(session, page, actor)
-            if for_edit and version_id is None
-            else None
-        )
-        selected_version_id = version_id or shared_id
+        selected_version_id = version_id
+        if for_edit and (version_id is None or start_from is not None):
+            source = None
+            if start_from is not None:
+                source = self._require_page_version(session, page, start_from)
+                if not context_version_is_visible(source, actor):
+                    raise PageNotFoundError("page version not found")
+                if source.version_status == "draft" or not source.commit_oid:
+                    raise PageValidationError("Draft starting points must be commits")
+            if actor_can_read_drafts(actor) and context_page_visible(page, actor):
+                slots = load_draft_slots(session, page)
+                anchor_id = start_from or page.current_published_version_id
+                shared_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+                if shared_id is not None:
+                    draft = self._require_page_version(session, page, shared_id)
+                    if draft.version_status == "draft" and context_version_is_visible(
+                        draft, actor
+                    ):
+                        offer = (
+                            DraftStartOffer(
+                                commit_version_id=source.id,
+                                version_no=source.version_no,
+                            )
+                            if source is not None
+                            and not slots.is_ancestor(source.id, draft.id)
+                            else None
+                        )
+                        return page, draft, offer
+                    # The selected draft ended after the slot query.
+                    session.refresh(page)
+                if source is None:
+                    version = self._require_page_version(
+                        session, page, page.current_published_version_id
+                    )
+                    if not context_version_is_visible(version, actor):
+                        raise PageNotFoundError("page version not found")
+                    return page, version, None
+            if source is not None:
+                return page, source, None
         if selected_version_id is None:
             selected_version_id = visible_context_version_id(page, actor)[0]
         version = self._require_page_version(session, page, selected_version_id)
-        if shared_id is not None and version.version_status != "draft":
-            # The draft ended after it was chosen (it may be the published
-            # version now): Edit opens the page's default as it stands.
-            session.refresh(page)
-            version = self._require_page_version(
-                session, page, visible_context_version_id(page, actor)[0]
-            )
         if not context_version_is_visible(version, actor):
             raise PageNotFoundError("page version not found")
-        return page, version
+        return page, version, None
 
     def read_public_page(
         self,
@@ -4249,6 +4281,7 @@ class PageService:
         base_snapshot: dict | None = None,
         on_conflict: str | None = None,
         new_draft_key: str | None = None,
+        start_from_version_id: UUID | None = None,
     ) -> PagePayload:
         from backend.services.context_draft_workflow import (
             DraftMergePreview,
@@ -4259,6 +4292,13 @@ class PageService:
         )
         from backend.services.document_references import document_references_hash
 
+        if start_from_version_id is not None:
+            if start_from_version_id != version_id:
+                raise PageValidationError("start_from_version_id must match version_id")
+            if new_draft_key is not None:
+                raise PageValidationError(
+                    "start_from_version_id cannot be combined with new_draft_key"
+                )
         target_id = (
             version_id or editing_version_id or session_version_id or base_version_id
         )
@@ -4446,6 +4486,8 @@ class PageService:
                     base_snapshot=base_snapshot,
                     on_conflict=on_conflict,
                     merge_conflict=merge_conflict,
+                    explicit_start=start_from_version_id is not None,
+                    legacy_fork=explicit_fork,
                 )
                 if fork_placement is not None:
                     result.draft_placement = fork_placement
@@ -4478,6 +4520,11 @@ class PageService:
                         "on_conflict": on_conflict,
                         # Only when sent, so earlier requests' retries still match.
                         **({"new_draft_key": new_draft_key} if new_draft_key else {}),
+                        **(
+                            {"start_from_version_id": start_from_version_id}
+                            if start_from_version_id is not None
+                            else {}
+                        ),
                     }
                 ),
                 result_model=PagePayload,
@@ -4505,6 +4552,8 @@ class PageService:
             [ContextPageVersion, MergeOutcome, MergeSnapshot, MergeSnapshot, dict],
             PageConflictError,
         ],
+        explicit_start: bool = False,
+        legacy_fork: bool = False,
     ) -> tuple[PagePayload, dict[str, object]]:
         """Save under the caller's page and media write locks.
 
@@ -4521,7 +4570,10 @@ class PageService:
             metadata_from_dict,
             snapshot,
         )
-        from backend.services.context_drafts import latest_shared_draft_id
+        from backend.services.context_drafts import (
+            latest_shared_draft_id,
+            load_draft_slots,
+        )
 
         def matches_revision(version):
             return _matches_editing_revision(
@@ -4529,43 +4581,68 @@ class PageService:
             )
 
         current = request_base
+        needs_destination = request_base.version_status != "draft"
+        if explicit_start and (not needs_destination or not request_base.commit_oid):
+            raise PageValidationError("Draft starting points must be commits")
         ended_reason = None
-        if current.version_status != "draft":
-            closed_reason = (
-                "discarded"
-                if request_base.version_status == "discarded"
-                else context_closed_reasons(session, (request_base,)).get(
-                    request_base.id
+        if needs_destination:
+            if not explicit_start:
+                closed_reason = (
+                    "discarded"
+                    if request_base.version_status == "discarded"
+                    else context_closed_reasons(session, (request_base,)).get(
+                        request_base.id
+                    )
                 )
-            )
-            if (
-                request_base.version_status in {"closed", "discarded"}
-                and closed_reason != "merged"
-            ):
-                raise PageConflictError(
-                    server_version_id=request_base.id,
-                    server_content_hash=request_base.content_hash,
-                    server_editing_revision=request_base.editing_revision,
-                    error_code="context_draft_closed",
-                    closed_reason=closed_reason,
-                )
+                if (
+                    request_base.version_status in {"closed", "discarded"}
+                    and closed_reason != "merged"
+                ):
+                    raise PageConflictError(
+                        server_version_id=request_base.id,
+                        server_content_hash=request_base.content_hash,
+                        server_editing_revision=request_base.editing_revision,
+                        error_code="context_draft_closed",
+                        closed_reason=closed_reason,
+                    )
+                ended_reason = "merged" if closed_reason == "merged" else "published"
             if base_snapshot is None and not matches_revision(request_base):
                 raise _editing_revision_conflict(request_base)
             if base_snapshot is not None and actor_provenance != "browser_session":
                 raise PageValidationError(
                     "base_snapshot is only supported for browser saves"
                 )
-            ended_reason = "merged" if closed_reason == "merged" else "published"
-            destination_id = (
-                latest_shared_draft_id(session, page)
-                or page.current_published_version_id
+            anchor_id = (
+                request_base.id if explicit_start else page.current_published_version_id
             )
-            current = self._require_page_version(session, page, destination_id)
+            if legacy_fork:
+                # An ended draft bound to the old key still follows its legacy routing.
+                destination_id = latest_shared_draft_id(session, page)
+            else:
+                slots = load_draft_slots(session, page)
+                destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+                if (
+                    explicit_start
+                    and destination_id is not None
+                    and not slots.is_ancestor(request_base.id, destination_id)
+                ):
+                    destination = self._require_page_version(
+                        session, page, destination_id
+                    )
+                    raise PageConflictError(
+                        server_version_id=destination.id,
+                        server_content_hash=destination.content_hash,
+                        server_editing_revision=destination.editing_revision,
+                        error_code="context_start_has_shared_draft",
+                    )
+            current = self._require_page_version(
+                session, page, destination_id or anchor_id
+            )
 
         before, revision_before = current.body_md, current.editing_revision
         destination_metadata = metadata_for(page, current)
         destination_data = metadata_dict(destination_metadata)
-        source = request_base if ended_reason is not None else current
+        source = request_base if needs_destination else current
         base_data = base_snapshot.get("page_metadata") if base_snapshot else None
 
         def browser_base():
@@ -4576,7 +4653,7 @@ class PageService:
             )
 
         base = None
-        if ended_reason is not None:
+        if needs_destination:
             if base_snapshot is not None:
                 base = browser_base()
             prepared, data = edit(request_base, base)
@@ -4653,7 +4730,7 @@ class PageService:
             and metadata_dict(candidate.metadata) == destination_data
         )
         placement = None
-        if ended_reason is not None:
+        if needs_destination:
             if unchanged:
                 placement = DraftPlacement(
                     outcome="unchanged",

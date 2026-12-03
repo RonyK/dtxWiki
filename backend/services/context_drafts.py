@@ -415,16 +415,31 @@ class ContextDraftSlots:
         self,
         slots: dict[UUID, UUID | None],
         shared_drafts: dict[UUID | None, UUID],
+        parents: dict[UUID, list[UUID]],
     ) -> None:
         self._slots = slots
         self._shared_drafts = shared_drafts
+        self._parents = parents
 
-    def slot_of(self, version_id: UUID) -> UUID | None:
-        """Return the slot of a version on this page. None is the root slot."""
-        return self._slots[version_id]
+    def slot_of(self, version_id: UUID | None) -> UUID | None:
+        """Return the slot of a version on this page. None denotes the root."""
+        return self._slots[version_id] if version_id is not None else None
 
     def shared_draft_in_slot(self, slot: UUID | None) -> UUID | None:
         return self._shared_drafts.get(slot)
+
+    def is_ancestor(self, ancestor: UUID, descendant: UUID) -> bool:
+        """Check ancestry, including the version itself, using the loaded edges."""
+        pending = [descendant]
+        seen: set[UUID] = set()
+        while pending:
+            version_id = pending.pop()
+            if version_id == ancestor:
+                return True
+            if version_id not in seen:
+                seen.add(version_id)
+                pending.extend(self._parents.get(version_id, ()))
+        return False
 
 
 def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
@@ -489,7 +504,7 @@ def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
     for version_id in session.scalars(candidates):
         if version_id in slots:
             shared_drafts.setdefault(slots[version_id], version_id)
-    return ContextDraftSlots(slots, shared_drafts)
+    return ContextDraftSlots(slots, shared_drafts, parents)
 
 
 def count_drafts_in_review(session, page, actor) -> int:

@@ -6597,6 +6597,7 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -6902,6 +6903,7 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -7272,6 +7274,16 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** DraftStartOffer */
+        DraftStartOffer: {
+            /**
+             * Commit Version Id
+             * Format: uuid
+             */
+            commit_version_id: string;
+            /** Version No */
+            version_no: number;
         };
         /** EmailConflictRequestData */
         EmailConflictRequestData: {
@@ -10642,6 +10654,11 @@ export interface components {
             retry_only: boolean;
             /** Session Version Id */
             session_version_id?: string | null;
+            /**
+             * Start From Version Id
+             * @description Continue the slot of this commit. Must match version_id and cannot be combined with new_draft_key.
+             */
+            start_from_version_id?: string | null;
             /** Tags */
             tags?: string[] | null;
             /**
@@ -11377,6 +11394,8 @@ export interface components {
             request_id?: string;
             /** Server Content Hash */
             server_content_hash?: string | null;
+            /** Server Editing Revision */
+            server_editing_revision?: number | null;
             /** Server Version Id */
             server_version_id?: string | null;
             /** Settings Link */
@@ -22191,8 +22210,10 @@ export interface operations {
         parameters: {
             query?: {
                 version_id?: string | null;
-                /** @description Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version. */
+                /** @description Read the shared draft in the current published version's slot, or the published version when the slot is empty. */
                 for_edit?: boolean;
+                /** @description With for_edit, select the slot of this commit instead. */
+                start_from?: string | null;
             };
             header?: never;
             path: {

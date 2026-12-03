@@ -148,7 +148,7 @@ function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "f
     if (url.endsWith("/merge-preview")) {
       const request = JSON.parse(String(init?.body));
       return jsonResponse({ data: { version_id: request.version_id, editing_revision: 1,
-        published_version_id: null, target_version_id: null, parent_version_ids: [], kind: mergeKind,
+        published_version_id: null, target_version_id: request.commit_version_id ?? null, parent_version_ids: [], kind: mergeKind,
         result: { body_md: mergeKind === "automatic_merge" ? "Exact combined publication content." : page.body_md,
           page_metadata: mergeKind === "automatic_merge" ? { title: "Merged publication", tags: ["release"], aliases: ["combined"], page_type: "guide" } : {},
           block_map: [], result_hash: "c".repeat(64) } } });
@@ -2706,10 +2706,11 @@ describe("PageEditor", () => {
     );
   });
 
-  it("keeps everything the editor shows as a new draft after its draft was discarded", async () => {
+  it("keeps everything the editor shows after its draft was discarded, merged into the slot's shared draft", async () => {
     const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1",
       body_md: "# Hello\n\nDraft text." };
     const published = { ...page, version_status: "published_snapshot", current_published_version_id: "v1" };
+    const shared = { ...draft, version_id: "v5", editing_revision: 4, body_md: "# Hello\n\nShared text.\n\nDraft text." };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
@@ -2722,14 +2723,22 @@ describe("PageEditor", () => {
       if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
         return jsonResponse({ data: [page], next_cursor: null });
       }
+      if (init?.method === "POST" && url.endsWith("/bring-in")) {
+        return jsonResponse({ data: shared });
+      }
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         const payload = JSON.parse(String(init.body));
-        if (!payload.new_draft_key) {
+        if (payload.version_id === "v2" && !payload.start_from_version_id) {
           return jsonResponse({ error_code: "context_draft_closed", message: "This draft was discarded.",
             request_id: "r-closed", warnings: [], server_version_id: "v2", closed_reason: "discarded" }, 409);
         }
-        return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v9", parent_version_id: "v2",
-          editing_revision: 1, draft_placement: { outcome: "started", version_no: 9 } } });
+        if (payload.version_id === "v2") {
+          // Someone started the slot's shared draft meanwhile, without v2 in it.
+          return jsonResponse({ error_code: "context_start_has_shared_draft", message: "The slot has a shared draft.",
+            request_id: "r-slot", warnings: [], server_version_id: "v5", server_editing_revision: 4 }, 409);
+        }
+        return jsonResponse({ data: { ...shared, title: payload.title, editing_revision: 5,
+          draft_placement: { outcome: "joined", version_no: 5 } } });
       }
       if (url.endsWith("?version_id=v2")) return jsonResponse({ data: draft });
       return jsonResponse({ data: published });
@@ -2742,21 +2751,26 @@ describe("PageEditor", () => {
     expect(screen.getByRole("button", { name: "Discard changes" })).toBeEnabled();
     await typist().click(screen.getByRole("button", { name: "Keep changes" }));
 
-    expect(await screen.findByText(
-      "Started a new draft with the earlier draft's content and your unsaved changes.",
-    )).toBeInTheDocument();
-    const [refused, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(await screen.findByText("Merged into the shared draft.")).toBeInTheDocument();
+    const [refused, slotTaken, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
     expect(refused).toMatchObject({ version_id: "v2", title: "Kept change" });
-    expect(refused.new_draft_key).toBeUndefined();
-    // A separate draft starts from the discarded one with the editor's whole
-    // text, based on what the editor last saved to it.
-    expect(kept).toMatchObject({ version_id: "v2", title: "Kept change", base_snapshot: { body_md: draft.body_md } });
-    expect(kept.new_draft_key).toEqual(expect.any(String));
+    expect(refused.start_from_version_id).toBeUndefined();
+    // Keeping names the discarded draft as the start: no separate draft key.
+    expect(slotTaken).toMatchObject({ version_id: "v2", start_from_version_id: "v2", base_snapshot: { body_md: draft.body_md } });
+    expect(slotTaken.new_draft_key).toBeUndefined();
+    // The slot's shared draft takes the discarded draft through the ordinary
+    // bring-in, then the editor's own changes are saved onto it, based on
+    // what the editor last saved.
+    const bringIn = fetchMock.mock.calls.find(([request, init]) => init?.method === "POST" && String(request).endsWith("/bring-in"));
+    expect(JSON.parse(String(bringIn?.[1]?.body))).toMatchObject({ version_id: "v5", commit_version_id: "v2", expected_editing_revision: 1 });
+    expect(kept).toMatchObject({ version_id: "v5", title: "Kept change", expected_editing_revision: 4,
+      base_snapshot: { body_md: draft.body_md } });
+    expect(kept.start_from_version_id).toBeUndefined();
     await expectEditorTitle("Kept change");
     await setEditorTitle(getTitleEditor(), "After keeping");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(3));
-    expect(JSON.parse(String(autosaveCalls(fetchMock)[2][1]?.body))).toMatchObject({ version_id: "v9" });
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(4));
+    expect(JSON.parse(String(autosaveCalls(fetchMock)[3][1]?.body))).toMatchObject({ version_id: "v5" });
   });
 
   it("treats a stale publish target as a publish-eligibility failure, not a base conflict", async () => {

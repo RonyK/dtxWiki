@@ -466,7 +466,13 @@
     },
     "keepUnsavedChanges": "Keep changes",
     "discardUnsavedChangesAction": "Discard changes",
-    "restartedClosedDraft": "Started a new draft with the earlier draft's content and your unsaved changes."
+    "restartedClosedDraft": "Started a new draft with the earlier draft's content and your unsaved changes.",
+    "startSlotTaken": "A shared draft was started from the same version meanwhile. Merge your changes into it?",
+    "startOffer": "This shared draft does not have the content of v{{version}} you chose. Merge it in?",
+    "startOfferUnnumbered": "This shared draft does not have the content of the version you chose. Merge it in?",
+    "startOfferMerge": "Merge",
+    "startOfferDismiss": "Not now",
+    "startMerged": "Merged into the shared draft."
   },
   "blocks": {
     "groups": {
