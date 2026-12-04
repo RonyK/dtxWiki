@@ -58,9 +58,6 @@ import {
   fetchTreeNodeIndexPreview,
   listTreeData,
   readTreeNode,
-  moveTreeNode,
-  reorderTreeNodeAt,
-  updateTreeNode,
 } from "../../shared/api/workspace";
 import type {
   TreeNodePayload,
@@ -92,8 +89,15 @@ import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import {
+  deletedSubtree,
+  treeNodeActions,
+  withoutDeletedTargets,
+} from "../../shared/components/treeNodeActions";
+import { useTreeRefresh } from "../../shared/components/useTreeRefresh";
+import {
   resolveExpandedNodeIds,
   TREE_EXPANDED_PARAM,
+  nextExpandedNodeIds,
   writeExpandedNodeIdsToStorage,
 } from "../../shared/components/treeRouteState";
 import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
@@ -248,7 +252,9 @@ export function LibraryScreen() {
     setData: setState,
     setError,
   } = useAsyncLoad<LibraryState>(
-    async () => {
+    async (): Promise<LibraryState> => {
+      // In order with the tree's other reads; see useTreeRefresh.
+      treeRefresh.fullLoad.start();
       const workspaceId = routeWorkspaceId;
       const [itemsPage, treeData, capabilities] = await Promise.all([
         listLibraryItems(workspaceId, { limit: pageSize }),
@@ -332,6 +338,7 @@ export function LibraryScreen() {
     },
     [routeWorkspaceId, route?.targetKind === "artifact" ? route.targetId : null, pageSize, t],
     {
+      current: (): boolean => treeRefresh.fullLoad.current(),
       errorMessage: t("errors.load"),
       formatError: (exc, fallback) => {
         if (exc instanceof LibraryRouteTargetNotFoundError) {
@@ -355,6 +362,7 @@ export function LibraryScreen() {
         selectedArtifactVersion: null,
       },
       onSuccess: (nextState) => {
+        treeRefresh.fullLoad.shown();
         const libraryTree = libraryExplorerTreeNodes(nextState.tree);
         const expansionTargetId = route?.targetKind === "artifact"
           ? nextState.selectedArtifactVersion?.library_item_id ?? null
@@ -372,7 +380,6 @@ export function LibraryScreen() {
           : null;
         const workspaceChanged =
           expandedWorkspaceRef.current !== nextState.workspaceId;
-        const validNodeIds = new Set(libraryTree.map((node) => node.id));
         setExpandedNodeIds((current) => {
           if (workspaceChanged) {
             return resolveExpandedNodeIds(
@@ -390,7 +397,7 @@ export function LibraryScreen() {
               { defaultMode: "none" },
             );
           }
-          return current.filter((nodeId) => validNodeIds.has(nodeId));
+          return nextExpandedNodeIds(current, { nodes: libraryTree });
         });
         expandedWorkspaceRef.current = nextState.workspaceId;
         revealedRouteTargetRef.current = revealKey;
@@ -405,12 +412,12 @@ export function LibraryScreen() {
 
   const libraryWorkspaceId = state?.workspaceId ?? "";
   // The loader fetches page 1 (state.items); these accumulate the appended
-  // pages on top of it. Keyed on the base page so a fresh first page (page-size
-  // change / upload / delete) drops the appended tail. Derived synchronously so
-  // Load more always reads the live cursor rather than a one-render-stale one.
-  const overviewBaseKey = `${libraryWorkspaceId}:${pageSize}:${overviewRevision}:${
-    state?.items.length ?? 0
-  }:${state?.items[0]?.id ?? ""}`;
+  // pages on top of it. Keyed on the load so a fresh first page (page-size
+  // change / reload) drops the appended tail; other first-page reads (upload,
+  // tree refresh) restart it with restartOverviewTail, and rows removed on
+  // screen leave it with pruneOverviewTail. Derived synchronously so Load more
+  // always reads the live cursor rather than a one-render-stale one.
+  const overviewBaseKey = `${libraryWorkspaceId}:${pageSize}:${overviewRevision}`;
   const [appended, setAppended] = useState<{
     key: string;
     items: LibraryItemSummary[];
@@ -427,6 +434,25 @@ export function LibraryScreen() {
       cursor: state?.itemsCursor ?? null,
     });
   }, [overviewBaseKey, state?.itemsCursor]);
+
+  // A first page read outside the loader starts a new tail; a Load more still
+  // on its way belongs to the replaced page.
+  function restartOverviewTail(cursor: string | null) {
+    overviewGenerationRef.current += 1;
+    setLoadingMore(false);
+    setAppended((current) => ({ key: current.key, items: [], cursor }));
+  }
+
+  // Rows removed on screen leave the tail too, and a Load more still on its
+  // way, read before the removal, must not bring them back.
+  function pruneOverviewTail(removedIds: Set<string>) {
+    overviewGenerationRef.current += 1;
+    setLoadingMore(false);
+    setAppended((current) => {
+      const items = withoutDeletedTargets(current.items, removedIds);
+      return items === current.items ? current : { ...current, items };
+    });
+  }
   const routedItemId = route?.targetKind === "item"
     ? route.targetId
     : route?.targetKind === "artifact"
@@ -475,10 +501,7 @@ export function LibraryScreen() {
                 }
               : current,
           );
-          setAppended((current) => ({
-            ...current,
-            items: current.items.filter((item) => item.id !== itemId),
-          }));
+          pruneOverviewTail(new Set([itemId]));
           navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
           setItemUnavailableNotice(
             t("errors.itemUnavailable", {
@@ -674,11 +697,13 @@ export function LibraryScreen() {
       title: input.title,
     });
     if (routeIdentityRef.current !== originRouteIdentity) return;
-    const nextExpandedNodeIds = expandNodeIds(
-      expandedNodeIds,
-      folder.parent_id,
+    // The rail shows the new folder from a tree read taken after it exists,
+    // so no read started earlier can put the tree back without it.
+    await treeRefresh.refresh({ revealNodeIds: [folder.parent_id] });
+    if (routeIdentityRef.current !== originRouteIdentity) return;
+    setStoredExpandedNodeIds((current) =>
+      nextExpandedNodeIds(current, { revealIds: [folder.parent_id] }),
     );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
     navigate(withWorkspaceQuery(
       workspaceTargetHref(routeWorkspaceId, "library", folder.id, "folder"),
       searchParams,
@@ -687,100 +712,142 @@ export function LibraryScreen() {
       current
         ? {
             ...current,
-            tree: [...current.tree, folder],
+            // Still shown when the read above failed.
+            tree: current.tree.some((node) => node.id === folder.id)
+              ? current.tree
+              : [...current.tree, folder],
             detail: null,
           }
         : current,
     );
   }
 
-  async function moveTreeNodeToParent(
-    node: TreeNodePayload,
-    newParentId: string,
-    reason: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    await moveTreeNode(state.workspaceId, {
-      node_id: node.id,
-      new_parent_id: newParentId,
-      reason,
-    });
-    await reload();
-  }
-
-  async function moveTreeNodeByDrop(
-    node: TreeNodePayload,
-    newParentNode: TreeNodePayload,
-  ) {
-    try {
-      await moveTreeNodeToParent(
-        node,
-        newParentNode.id,
-        "Drag-and-drop move in Library explorer",
+  const treeRefresh = useTreeRefresh({
+    section: "library",
+    workspaceId: state?.workspaceId,
+    routeIdentity,
+    routeIdentityRef,
+    overviewKey: String(pageSize),
+    loadOverview: (id) => listLibraryItems(id, { limit: pageSize }),
+    updateExpandedNodeIds: setStoredExpandedNodeIds,
+    apply: (treeData, itemsPage) => {
+      const unavailableItemId = unavailableItemIdRef.current;
+      if (itemsPage) {
+        restartOverviewTail(itemsPage.next_cursor);
+      }
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              ...(treeData
+                ? {
+                    tree: treeData.nodes.filter(
+                      (node) => !unavailableItemId || node.target_id !== unavailableItemId,
+                    ),
+                    treePolicies: treeData.policies,
+                  }
+                : {}),
+              ...(itemsPage
+                ? {
+                    items: itemsPage.data.filter((item) => item.id !== unavailableItemId),
+                    itemsCursor: itemsPage.next_cursor,
+                    itemsTotal: itemsPage.total,
+                    itemsHasMore: itemsPage.has_more,
+                  }
+                : {}),
+            }
+          : current,
       );
-    } catch (exc) {
-      setError(libraryErrorMessage(exc, t("errors.moveTreeNode")));
-    }
-  }
+    },
+    clearError,
+    showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
+    failureMessage: t("errors.refreshTree"),
+  });
 
-  async function reorderTreeNodeToAnchor(
-    node: TreeNodePayload,
-    anchorNode: TreeNodePayload,
-    placement: "before" | "after",
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    try {
-      await reorderTreeNodeAt(
-        state.workspaceId,
-        node.id,
-        anchorNode.id,
-        placement,
-      );
-      await reload();
-    } catch (exc) {
-      setError(libraryErrorMessage(exc, t("errors.reorderTreeNode")));
-      // Rethrow so TreeRail's live region announces the failed move rather
-      // than a landing.
-      throw exc;
-    }
-  }
-
-  async function renameTreeNodeById(
-    node: TreeNodePayload,
-    displayName: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: displayName,
-    });
-    await reload();
-  }
+  const treeEdits = treeNodeActions({
+    workspaceId: state?.workspaceId,
+    dropReason: "Drag-and-drop move in Library explorer",
+    failureMessages: {
+      move: t("errors.moveTreeNode"),
+      reorder: t("errors.reorderTreeNode"),
+    },
+    clearError,
+    showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
+    // The list and the open item show the item's own title, which a tree
+    // rename leaves alone, so only the tree needs re-reading.
+    refresh: async ({ revealNodeIds }) => {
+      await treeRefresh.refresh({ revealNodeIds });
+    },
+  });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
       return;
     }
     clearError();
+    const deleted = deletedSubtree(state.tree, node.id);
+    // The open folder or item, read from the route; an artifact route opens
+    // its item once that artifact is the one loaded.
+    const openTargetId =
+      route?.targetKind === "artifact"
+        ? state.selectedArtifactId === route.targetId
+          ? state.selectedArtifactVersion?.library_item_id
+          : null
+        : route?.targetId;
+    const opensDeleted =
+      !!openTargetId &&
+      (deleted.nodeIds.has(openTargetId) || deleted.targetIds.has(openTargetId));
+    const originRouteIdentity = routeIdentity;
     await deleteTreeNode(state.workspaceId, node.id);
-    // A folder delete can archive items that exist only in the Load-more
-    // tail. The reloaded first page may keep the same key and cursor, so reset
-    // the tail explicitly instead of relying on the base-page effect to infer
-    // that destructive mutation.
-    setAppended({
-      key: overviewBaseKey,
-      items: [],
-      cursor: state.itemsCursor,
-    });
-    await reload();
+    if (routeIdentityRef.current !== originRouteIdentity) return;
+    // The deleted nodes and their archived items leave the screen now, so
+    // they stay gone even if the re-read below fails; nothing already on its
+    // way may bring them back.
+    treeRefresh.dropPending();
+    pruneOverviewTail(deleted.targetIds);
+    setState((current) =>
+      current
+        ? {
+            ...current,
+            tree: current.tree.filter((treeNode) => !deleted.nodeIds.has(treeNode.id)),
+            items: withoutDeletedTargets(current.items, deleted.targetIds),
+            // Only the server counts what the delete archived; the re-read
+            // below restores the total.
+            ...(deleted.targetIds.size > 0 ? { itemsTotal: null } : {}),
+          }
+        : current,
+    );
+    try {
+      await treeRefresh.refresh({ refreshOverview: true });
+    } finally {
+      // Deleting the open item or folder returns to the Library home, after
+      // the refresh so its answer still belongs to the route it was asked on.
+      if (opensDeleted && routeIdentityRef.current === originRouteIdentity) {
+        setState((current) => (current ? { ...current, detail: null } : current));
+        navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
+      }
+    }
+  }
+
+  // The item dialog's delete: the item leaves the screen at once, the
+  // Load-more tail included, and like an item found unavailable it is kept out
+  // of every read still on its way.
+  function removeDeletedItem(itemId: string) {
+    unavailableItemIdRef.current = itemId;
+    navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
+    pruneOverviewTail(new Set([itemId]));
+    setState((current) =>
+      current
+        ? {
+            ...current,
+            detail: null,
+            items: current.items.filter((item) => item.id !== itemId),
+            itemsTotal:
+              current.itemsTotal === null ? null : Math.max(0, current.itemsTotal - 1),
+            tree: current.tree.filter((node) => node.target_id !== itemId),
+          }
+        : current,
+    );
   }
 
   function copyTreeNodeLink(node: TreeNodePayload) {
@@ -940,33 +1007,47 @@ export function LibraryScreen() {
         : null;
       if (lastUploaded) {
         try {
+          const request = treeRefresh.begin();
           const [itemsPage, treeData] = await Promise.all([
             listLibraryItems(state.workspaceId, { limit: pageSize }),
             listTreeData(state.workspaceId, "library"),
           ]);
           if (!isCurrentRun()) return;
-          const tree = treeData.nodes;
+          const unavailableItemId = unavailableItemIdRef.current;
+          const tree = treeData.nodes.filter(
+            (node) => !unavailableItemId || node.target_id !== unavailableItemId,
+          );
+          // A part older than what a newer read already showed keeps that
+          // newer part; the item then opens through its own read.
+          const freshTree = treeRefresh.claim(request, { overview: false });
+          const freshItems = treeRefresh.claim(request, { tree: false });
           const selectUploaded = isOriginRoute();
+          if (freshItems) restartOverviewTail(itemsPage.next_cursor);
           setState((current) =>
             current
               ? {
                   ...current,
-                  items: itemsPage.data,
-                  itemsCursor: itemsPage.next_cursor,
-                  itemsTotal: itemsPage.total,
-                  itemsHasMore: itemsPage.has_more,
-                  tree,
-                  treePolicies: treeData.policies,
-                  ...(selectUploaded ? { detail: lastUploaded } : {}),
+                  ...(freshItems
+                    ? {
+                        items: itemsPage.data.filter((item) => item.id !== unavailableItemId),
+                        itemsCursor: itemsPage.next_cursor,
+                        itemsTotal: itemsPage.total,
+                        itemsHasMore: itemsPage.has_more,
+                      }
+                    : {}),
+                  ...(freshTree ? { tree, treePolicies: treeData.policies } : {}),
+                  ...(selectUploaded && freshTree ? { detail: lastUploaded } : {}),
                 }
               : current,
           );
-          if (selectUploaded) {
+          if (selectUploaded && freshTree) {
             const uploadedNode = libraryExplorerTreeNodes(tree).find(
               (node) => node.target_id === lastUploaded.id,
             );
-            setStoredExpandedNodeIds(
-              expandNodeIds(expandedNodeIds, uploadedNode?.parent_id ?? null),
+            setStoredExpandedNodeIds((current) =>
+              nextExpandedNodeIds(current, {
+                revealIds: [uploadedNode?.parent_id ?? null],
+              }),
             );
           }
         } catch {
@@ -1107,9 +1188,16 @@ export function LibraryScreen() {
     setUploadNotice(null);
   }
 
-  function setStoredExpandedNodeIds(nodeIds: string[]) {
-    setExpandedNodeIds(nodeIds);
-    writeExpandedNodeIdsToStorage("library", nodeIds, routeWorkspaceId);
+  // Applied to the latest expansion so a folder toggled while a request was
+  // pending stays as the actor left it; storage is written only on a change.
+  function setStoredExpandedNodeIds(update: (current: string[]) => string[]) {
+    setExpandedNodeIds((current) => {
+      const next = update(current);
+      if (next !== current) {
+        writeExpandedNodeIdsToStorage("library", next, routeWorkspaceId);
+      }
+      return next;
+    });
   }
 
   useDocumentTitle(
@@ -1215,16 +1303,17 @@ export function LibraryScreen() {
             } : undefined}
             onCopyNodeLink={copyTreeNodeLink}
             onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? moveTreeNodeByDrop : undefined}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? reorderTreeNodeToAnchor : undefined}
+            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRenameNode={canEdit ? setRenameNode : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
             onExpandedNodeIdsChange={(nodeIds) => {
-              setStoredExpandedNodeIds(nodeIds);
+              setStoredExpandedNodeIds(() => nodeIds);
             }}
-            onRefresh={reload}
+            onRefresh={treeRefresh.refreshFromRail}
+            refreshing={treeRefresh.refreshing}
             onSelectTarget={(node) => {
               if (node.target_kind === "library_item" && node.target_id) {
                 selectLibraryItem(node.target_id);
@@ -1513,7 +1602,7 @@ export function LibraryScreen() {
           node={renameNode}
           onClose={() => setRenameNode(null)}
           onSubmit={(displayName) =>
-            renameTreeNodeById(renameNode, displayName).then(() =>
+            treeEdits.rename(renameNode, displayName).then(() =>
               setRenameNode(null),
             )
           }
@@ -1525,7 +1614,7 @@ export function LibraryScreen() {
           targets={selectableMoveTargets(libraryTree, moveNode)}
           onClose={() => setMoveNode(null)}
           onSubmit={(parentNodeId, reason) =>
-            moveTreeNodeToParent(moveNode, parentNodeId, reason).then(() =>
+            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
               setMoveNode(null),
             )
           }
@@ -1548,33 +1637,7 @@ export function LibraryScreen() {
           onDeleted={() => {
             const deletedId = deleteItem.id;
             setDeleteItem(null);
-            navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
-            // Drop every cached occurrence before the route update commits.
-            // The overview has a separate Load-more accumulator, so filtering
-            // only the first page leaves a dead selectable row behind when the
-            // deleted item came from an appended page.
-            setAppended((current) => ({
-              ...current,
-              items: current.items.filter((item) => item.id !== deletedId),
-            }));
-            setState((current) =>
-              current
-                ? {
-                    ...current,
-                    detail: null,
-                    items: current.items.filter(
-                      (item) => item.id !== deletedId,
-                    ),
-                    itemsTotal:
-                      current.itemsTotal === null
-                        ? null
-                        : Math.max(0, current.itemsTotal - 1),
-                    tree: current.tree.filter(
-                      (node) => node.target_id !== deletedId,
-                    ),
-                  }
-                : current,
-            );
+            removeDeletedItem(deletedId);
           }}
         />
       ) : null}
@@ -3004,11 +3067,4 @@ function libraryExplorerTreeNodes(nodes: TreeNodePayload[]) {
       has_children: childrenCount > 0,
     };
   });
-}
-
-function expandNodeIds(current: string[], nodeId: string | null) {
-  if (!nodeId || current.includes(nodeId)) {
-    return current;
-  }
-  return [...current, nodeId];
 }

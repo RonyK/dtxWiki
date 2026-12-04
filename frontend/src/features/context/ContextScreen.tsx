@@ -96,9 +96,7 @@ import {
   deleteTreeNode,
   fetchTreeNodeIndexPreview,
   listTreeData,
-  moveTreeNode,
   readTreeNode,
-  reorderTreeNodeAt,
   updateTreeNode,
 } from "../../shared/api/workspace";
 import {
@@ -146,6 +144,12 @@ import {
 import { TreeRail } from "../../shared/components/TreeRail";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
+import {
+  deletedSubtree,
+  treeNodeActions,
+  withoutDeletedTargets,
+} from "../../shared/components/treeNodeActions";
+import { useTreeRefresh } from "../../shared/components/useTreeRefresh";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { readContextPublishNotice } from "../../shared/lib/contextPublishNavigation";
 import {
@@ -162,6 +166,7 @@ import {
   TREE_EXPANDED_PARAM,
   TREE_VERSION_PARAM,
   updateTreeSearchParams,
+  nextExpandedNodeIds,
   writeExpandedNodeIdsToStorage,
 } from "../../shared/components/treeRouteState";
 import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
@@ -254,7 +259,6 @@ function ScopedContextScreen() {
   const [renameNode, setRenameNode] = useState<TreeNodePayload | null>(null);
   const [moveNode, setMoveNode] = useState<TreeNodePayload | null>(null);
   const [deleteNode, setDeleteNode] = useState<TreeNodePayload | null>(null);
-  const [treeRefreshing, setTreeRefreshing] = useState(false);
   const [detailUnavailableNotice, setDetailUnavailableNotice] = useState<string | null>(null);
   const [treeCopyFeedback, setTreeCopyFeedback] =
     useState<CopyTextDetailedResult | null>(null);
@@ -328,7 +332,9 @@ function ScopedContextScreen() {
     setData: setState,
     setError,
   } = useAsyncLoad<ContextState>(
-    async () => {
+    async (): Promise<ContextState> => {
+      // In order with the tree's other reads; see useTreeRefresh.
+      treeRefresh.fullLoad.start();
       const workspaceId = routeWorkspaceId;
       if (!workspaceId) {
         throw new Error(
@@ -381,6 +387,7 @@ function ScopedContextScreen() {
     },
     [pageSize, draftFilter, routeWorkspaceId, routedPageId, requestedTargetId, workspaceRoute?.targetKind],
     {
+      current: (): boolean => treeRefresh.fullLoad.current(),
       errorMessage: t("errors.load", {
         defaultValue: "Failed to load Context",
       }),
@@ -417,6 +424,7 @@ function ScopedContextScreen() {
         tombstones: [],
       },
       onSuccess: (nextState) => {
+        treeRefresh.fullLoad.shown();
         setExpandedNodeIds((current) => {
           const workspaceChanged =
             expansionWorkspaceRef.current !== nextState.workspaceId;
@@ -469,12 +477,12 @@ function ScopedContextScreen() {
     [navigate, searchParams, state?.pages, state?.tree, workspaceId],
   );
   // The loader fetches page 1 (state.pages); these accumulate the appended
-  // pages on top of it. Keyed on the base page so a fresh first page (page-size
-  // change / reload) drops the appended tail. Derived synchronously so Load
-  // more always reads the live cursor rather than a one-render-stale one.
-  const overviewBaseKey = `${workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${
-    state?.pages.length ?? 0
-  }:${state?.pages[0]?.id ?? ""}`;
+  // pages on top of it. Keyed on the load so a fresh first page (page-size
+  // change / reload) drops the appended tail; other first-page reads restart
+  // it with restartOverviewTail, and rows removed on screen leave it with
+  // pruneOverviewTail. Derived synchronously so Load more always reads the
+  // live cursor rather than a one-render-stale one.
+  const overviewBaseKey = `${workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}`;
   const [appended, setAppended] = useState<{
     key: string;
     items: ContextPageSummary[];
@@ -490,7 +498,26 @@ function ScopedContextScreen() {
       items: [],
       cursor: state?.pagesCursor ?? null,
     });
-  }, [overviewBaseKey, state?.pages, state?.pagesCursor]);
+  }, [overviewBaseKey, state?.pagesCursor]);
+
+  // A first page read outside the loader starts a new tail; a Load more still
+  // on its way belongs to the replaced page.
+  function restartOverviewTail(cursor: string | null) {
+    overviewGenerationRef.current += 1;
+    setLoadingMore(false);
+    setAppended((current) => ({ key: current.key, items: [], cursor }));
+  }
+
+  // Rows removed on screen leave the tail too, and a Load more still on its
+  // way, read before the removal, must not bring them back.
+  function pruneOverviewTail(removedIds: Set<string>) {
+    overviewGenerationRef.current += 1;
+    setLoadingMore(false);
+    setAppended((current) => {
+      const items = withoutDeletedTargets(current.items, removedIds);
+      return items === current.items ? current : { ...current, items };
+    });
+  }
 
   // When the accumulator key matches the current base its cursor is
   // authoritative (it starts at the base cursor and advances/exhausts to null);
@@ -632,11 +659,13 @@ function ScopedContextScreen() {
       title: input.title,
     });
     if (routeIdentityRef.current !== originRouteIdentity) return;
-    const nextExpandedNodeIds = expandNodeIds(
-      expandedNodeIds,
-      folder.parent_id,
+    // The rail shows the new folder from a tree read taken after it exists,
+    // so no read started earlier can put the tree back without it.
+    await treeRefresh.refresh({ revealNodeIds: [folder.parent_id] });
+    if (routeIdentityRef.current !== originRouteIdentity) return;
+    setStoredExpandedNodeIds((current) =>
+      nextExpandedNodeIds(current, { revealIds: [folder.parent_id] }),
     );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
     const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
     nextParams.delete("tab");
     nextParams.delete("compareFrom");
@@ -652,7 +681,10 @@ function ScopedContextScreen() {
       current
         ? {
             ...current,
-            tree: [...current.tree, folder],
+            // Still shown when the read above failed.
+            tree: current.tree.some((node) => node.id === folder.id)
+              ? current.tree
+              : [...current.tree, folder],
             selectedNodeId: folder.id,
             detail: null,
             history: null,
@@ -669,94 +701,44 @@ function ScopedContextScreen() {
     navigate(`${href}${titleQuery}`);
   }
 
-  async function refreshTree(
-    options: {
-      clearSelection?: boolean;
-      expandedNodeIds?: string[];
-      refreshOverview?: boolean;
-      targetNodeId?: string | null;
-    } = {},
-  ) {
-    if (!state) {
-      return;
-    }
-    const originRouteIdentity = routeIdentity;
-    const [treeData, pageData] = await Promise.all([
-      listTreeData(state.workspaceId, "context"),
-      options.refreshOverview
-        ? listContextPages(state.workspaceId, {
-            has_draft: hasDraft,
-            limit: pageSize,
-          })
-        : Promise.resolve(null),
-    ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    if (pageData) {
-      const pages = pageData.data;
-      setAppended({
-        key: `${state.workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${pages.length}:${pages[0]?.id ?? ""}`,
-        items: [],
-        cursor: pageData.next_cursor,
-      });
-    }
-    const selectedNodeId = options.clearSelection
-      ? null
-      : (options.targetNodeId ?? state.selectedNodeId);
-    const nextExpandedNodeIds =
-      options.expandedNodeIds ??
-      resolveExpandedNodeIds(treeData.nodes, expandedNodeIds.join(","), null, {
-        defaultMode: "none",
-      });
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            pages: pageData ? pageData.data : current.pages,
-            pagesCursor: pageData
-              ? pageData.next_cursor
-              : current.pagesCursor,
-            pagesTotal: pageData ? pageData.total : current.pagesTotal,
-            pagesHasMore: pageData ? pageData.has_more : current.pagesHasMore,
-            tree: treeData.nodes,
-            treePolicies: treeData.policies,
-            selectedNodeId,
-            detail: options.clearSelection ? null : current.detail,
-            history: options.clearSelection ? null : current.history,
-          }
-        : current,
-    );
-    // A plain rail refresh must preserve the URL's existing target form. A
-    // page id and its tree-node id resolve to the same selection, but rewriting
-    // between them changes the route-reveal key and would reopen a folder that
-    // the actor deliberately collapsed. Selection-changing operations pass an
-    // explicit target (or clearSelection) and still update the route.
-    if (options.clearSelection === true || options.targetNodeId !== undefined) {
-      replaceContextRouteTarget(selectedNodeId);
-    }
-  }
-
-  async function refreshTreeFromRail() {
-    if (treeRefreshing) {
-      return;
-    }
-    setTreeRefreshing(true);
-    setError(null);
-    try {
-      await refreshTree({ refreshOverview: true });
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.refreshTree", {
-            defaultValue: "Could not refresh the Context tree. Try again.",
-          }),
-        ),
+  const treeRefresh = useTreeRefresh({
+    section: "context",
+    workspaceId: state?.workspaceId,
+    routeIdentity,
+    routeIdentityRef,
+    overviewKey: `${draftFilter}:${pageSize}`,
+    loadOverview: (id) =>
+      listContextPages(id, { has_draft: hasDraft, limit: pageSize }),
+    updateExpandedNodeIds: setStoredExpandedNodeIds,
+    apply: (treeData, pageData) => {
+      if (pageData) {
+        restartOverviewTail(pageData.next_cursor);
+      }
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              ...(treeData
+                ? { tree: treeData.nodes, treePolicies: treeData.policies }
+                : {}),
+              ...(pageData
+                ? {
+                    pages: pageData.data,
+                    pagesCursor: pageData.next_cursor,
+                    pagesTotal: pageData.total,
+                    pagesHasMore: pageData.has_more,
+                  }
+                : {}),
+            }
+          : current,
       );
-    } finally {
-      setTreeRefreshing(false);
-    }
-  }
+    },
+    clearError: () => setError(null),
+    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
+    failureMessage: t("errors.refreshTree", {
+      defaultValue: "Could not refresh the Context tree. Try again.",
+    }),
+  });
 
   async function saveNavSummary(
     node: TreeNodePayload,
@@ -770,7 +752,7 @@ function ScopedContextScreen() {
       display_name: node.title,
       nav_summary: navSummary,
     });
-    await refreshTree({ targetNodeId: node.id });
+    await treeRefresh.refresh();
   }
 
   const folderChildMeta = (child: TreeNodePayload) => {
@@ -793,114 +775,81 @@ function ScopedContextScreen() {
     };
   };
 
-  async function renameTreeNode(node: TreeNodePayload, displayName: string) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: displayName,
-    });
-    await refreshTree({ targetNodeId: node.id });
-  }
-
-  async function moveTreeNodeToParent(
-    node: TreeNodePayload,
-    newParentId: string,
-    reason: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await moveTreeNode(state.workspaceId, {
-      new_parent_id: newParentId,
-      node_id: node.id,
-      ...(reason.trim() ? { reason: reason.trim() } : {}),
-    });
-    await refreshTree({
-      expandedNodeIds: expandNodeIds(expandedNodeIds, newParentId),
-      targetNodeId: node.id,
-    });
-  }
-
-  async function moveTreeNodeByDrop(
-    node: TreeNodePayload,
-    newParentNode: TreeNodePayload,
-  ) {
-    try {
-      await moveTreeNodeToParent(
-        node,
-        newParentNode.id,
-        "Drag-and-drop move in Context explorer",
-      );
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.moveTreeNode", {
-            defaultValue: "Could not move the Context item. Try again.",
-          }),
-        ),
-      );
-    }
-  }
-
-  async function reorderTreeNodeToAnchor(
-    node: TreeNodePayload,
-    anchorNode: TreeNodePayload,
-    placement: "before" | "after",
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    try {
-      await reorderTreeNodeAt(
-        state.workspaceId,
-        node.id,
-        anchorNode.id,
-        placement,
-      );
-      await refreshTree({ targetNodeId: node.id });
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.reorderTreeNode", {
-            defaultValue: "Could not reorder the Context item. Try again.",
-          }),
-        ),
-      );
-      // Rethrow so TreeRail's live region announces the failed move rather
-      // than a landing.
-      throw exc;
-    }
-  }
+  const treeEdits = treeNodeActions({
+    workspaceId: state?.workspaceId,
+    dropReason: "Drag-and-drop move in Context explorer",
+    failureMessages: {
+      move: t("errors.moveTreeNode"),
+      reorder: t("errors.reorderTreeNode"),
+    },
+    clearError: () => setError(null),
+    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
+    refresh: async ({ renamed, ...options }) => {
+      await treeRefresh.refresh(options);
+      // Renaming the open page renames (and may republish) what it shows:
+      // re-read the version on screen, keeping any ?version.
+      const renamedPageId = renamed?.target_id;
+      if (renamedPageId && renamedPageId === state?.detail?.id) {
+        await treeRefresh.followUp(
+          () => reloadDisplayedVersion(renamedPageId),
+          t("errors.loadDetail"),
+        );
+      }
+    },
+  });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
       return;
     }
     setError(null);
-    const deletedNodeIds = collectSubtreeNodeIds(state.tree, node.id);
+    const deleted = deletedSubtree(state.tree, node.id);
     const clearsSelection = state.selectedNodeId
-      ? deletedNodeIds.has(state.selectedNodeId)
+      ? deleted.nodeIds.has(state.selectedNodeId)
       : false;
+    const originRouteIdentity = routeIdentity;
     await deleteTreeNode(state.workspaceId, node.id);
+    if (routeIdentityRef.current !== originRouteIdentity) return;
     if (clearsSelection && requestedTargetId) {
       unavailableTargetIdRef.current = requestedTargetId;
     }
-    await refreshTree({
-      clearSelection: clearsSelection,
-      refreshOverview: true,
-    });
+    // The deleted nodes and their archived pages leave the screen now, so
+    // they stay gone even if the re-read below fails; nothing already on its
+    // way may bring them back.
+    treeRefresh.dropPending();
+    pruneOverviewTail(deleted.targetIds);
+    setState((current) =>
+      current
+        ? {
+            ...current,
+            tree: current.tree.filter((treeNode) => !deleted.nodeIds.has(treeNode.id)),
+            pages: withoutDeletedTargets(current.pages, deleted.targetIds),
+            // Only the server counts what the delete archived; the re-read
+            // below restores the total.
+            ...(deleted.targetIds.size > 0 ? { pagesTotal: null } : {}),
+          }
+        : current,
+    );
+    try {
+      await treeRefresh.refresh({ refreshOverview: true });
+    } finally {
+      // Deleting the open node returns to the home, after the refresh so its
+      // answer still belongs to the route it was asked on.
+      if (clearsSelection && routeIdentityRef.current === originRouteIdentity) {
+        setState((current) =>
+          current
+            ? { ...current, selectedNodeId: null, detail: null, history: null }
+            : current,
+        );
+        replaceContextRouteTarget(null);
+      }
+    }
   }
 
   // Re-reads the version on screen (a draft keeps its ?version), for a write
   // that was refused because the draft or the published version moved.
   async function reloadDisplayedVersion(pageId: string) {
-    if (!state || requestedTargetId !== pageId) return;
+    if (!state || state.detail?.id !== pageId) return;
     const versionId = selectedReadVersionId;
     const originRouteIdentity = routeIdentity;
     const [detail, history] = await Promise.all([
@@ -921,6 +870,7 @@ function ScopedContextScreen() {
     }
     const originRouteIdentity = routeIdentity;
     setError(null);
+    const request = treeRefresh.begin();
     const [pageData, treeData, detail, history] =
       await Promise.all([
         listContextPages(state.workspaceId, {
@@ -933,25 +883,30 @@ function ScopedContextScreen() {
       ]);
     if (routeIdentityRef.current !== originRouteIdentity) return;
     if (requestedTargetId !== pageId) return;
+    // A part older than what a newer read already showed keeps that part.
+    const freshTree = treeRefresh.claim(request, { overview: false });
+    const freshPages = treeRefresh.claim(request, { tree: false });
     const pages = pageData.data;
     const targetNodeId = nodeIdForPage(treeData.nodes, pageId) ?? pageId;
-    const nextExpandedNodeIds = resolveExpandedNodeIds(
-      treeData.nodes,
-      expandedNodeIds.join(","),
-      null,
-      { defaultMode: "none", storageKey: "context" },
-    );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
+    if (freshTree) {
+      setStoredExpandedNodeIds((current) =>
+        nextExpandedNodeIds(current, { nodes: treeData.nodes }),
+      );
+    }
+    if (freshPages) restartOverviewTail(pageData.next_cursor);
     setState((current) =>
       current
         ? {
             ...current,
-            pages,
-            pagesCursor: pageData.next_cursor,
-            pagesTotal: pageData.total,
-            pagesHasMore: pageData.has_more,
-            tree: treeData.nodes,
-            treePolicies: treeData.policies,
+            ...(freshPages
+              ? {
+                  pages,
+                  pagesCursor: pageData.next_cursor,
+                  pagesTotal: pageData.total,
+                  pagesHasMore: pageData.has_more,
+                }
+              : {}),
+            ...(freshTree ? { tree: treeData.nodes, treePolicies: treeData.policies } : {}),
             selectedNodeId: targetNodeId,
             detail,
             detailReadVersionId: null,
@@ -981,9 +936,16 @@ function ScopedContextScreen() {
     return copyTextWithReason(href);
   }
 
-  function setStoredExpandedNodeIds(nodeIds: string[]) {
-    setExpandedNodeIds(nodeIds);
-    writeExpandedNodeIdsToStorage("context", nodeIds, workspaceId);
+  // Applied to the latest expansion so a folder toggled while a request was
+  // pending stays as the actor left it; storage is written only on a change.
+  function setStoredExpandedNodeIds(update: (current: string[]) => string[]) {
+    setExpandedNodeIds((current) => {
+      const next = update(current);
+      if (next !== current) {
+        writeExpandedNodeIdsToStorage("context", next, workspaceId);
+      }
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -1131,12 +1093,7 @@ function ScopedContextScreen() {
         }
         if (exc instanceof ApiError && exc.status === 404) {
           unavailableTargetIdRef.current = requestedTargetId ?? selectedPageId;
-          setAppended((current) => ({
-            ...current,
-            items: current.items.filter(
-              (page) => page.id !== selectedPageId,
-            ),
-          }));
+          pruneOverviewTail(new Set([selectedPageId]));
           setState((current) =>
             current
               ? {
@@ -1295,17 +1252,17 @@ function ScopedContextScreen() {
               void copyTreeNodeLink(node).then(setTreeCopyFeedback);
             }}
             onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? moveTreeNodeByDrop : undefined}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
             onExpandedNodeIdsChange={(nodeIds) => {
-              setStoredExpandedNodeIds(nodeIds);
+              setStoredExpandedNodeIds(() => nodeIds);
             }}
             onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? reorderTreeNodeToAnchor : undefined}
+            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRenameNode={canEdit ? setRenameNode : undefined}
-            onRefresh={refreshTreeFromRail}
-            refreshing={treeRefreshing}
+            onRefresh={treeRefresh.refreshFromRail}
+            refreshing={treeRefresh.refreshing}
             onSelectTarget={(node) => {
               selectNode(node);
             }}
@@ -1630,7 +1587,7 @@ function ScopedContextScreen() {
           node={renameNode}
           onClose={() => setRenameNode(null)}
           onSubmit={(displayName) =>
-            renameTreeNode(renameNode, displayName).then(() =>
+            treeEdits.rename(renameNode, displayName).then(() =>
               setRenameNode(null),
             )
           }
@@ -1642,7 +1599,7 @@ function ScopedContextScreen() {
           targets={moveTargetNodes}
           onClose={() => setMoveNode(null)}
           onSubmit={(parentNodeId, reason) =>
-            moveTreeNodeToParent(moveNode, parentNodeId, reason).then(() =>
+            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
               setMoveNode(null),
             )
           }
@@ -1913,7 +1870,8 @@ function ContextReader({
   const historyLoadGenerationRef = useRef(0);
   // The URL is the tab source of truth. Keeping a second local tab state made
   // BrowserRouter popstate navigation restore the search string while the UI
-  // remained on the previously clicked tab until another render happened.
+  // remained on the previously clicked tab until another render happened. A
+  // Children tab with no children left shows View and keeps the address.
   const tab: ContextReaderTab =
     routeTab === "children" && !hasChildren ? "view" : routeTab;
   const [graphMountedPageId, setGraphMountedPageId] = useState<string | null>(
@@ -2005,12 +1963,6 @@ function ContextReader({
     setIsPublic(Boolean(detail.is_public));
   }, [detail.id, detail.is_public]);
   useEffect(() => {
-    if (tab !== routeTab) {
-      const next = new URLSearchParams(searchParams);
-      next.delete("tab");
-      next.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
-      setSearchParams(next, { replace: true });
-    }
     if (routeTab !== "history") {
       setHistoryFocusVersionId(null);
       pendingHistoryFocusRef.current = null;
@@ -2018,7 +1970,7 @@ function ContextReader({
       setCompareStateError(null);
       appliedCompareRouteRef.current = null;
     }
-  }, [detail.id, routeTab, searchParams, setSearchParams, tab]);
+  }, [detail.id, routeTab]);
   useEffect(() => {
     if (tab === "graph") {
       setGraphMountedPageId(detail.id);
@@ -2143,6 +2095,8 @@ function ContextReader({
   useEffect(() => {
     if (!compareFromParam || !compareToParam) {
       setComparePair(null);
+      // A warning about the address's pair leaves with the pair.
+      if (appliedCompareRouteRef.current !== null) setCompareStateError(null);
       appliedCompareRouteRef.current = null;
       return;
     }
@@ -2154,19 +2108,10 @@ function ContextReader({
     const candidate: CompareCandidate = { from, to: compareToParam, origin: "deep-link" };
     const normalized = normalizeComparePair(versions, candidate);
     if (normalized) {
-      // The route keeps the pair in its normalized order (older first).
-      const normalizedFrom = normalized.from ?? EMPTY_BASELINE_COMPARE_PARAM;
-      appliedCompareRouteRef.current = `${detail.id}:${normalized.from ?? ""}:${normalized.to}`;
+      // The pair shows older first; the address keeps the order it was opened with.
+      appliedCompareRouteRef.current = routeKey;
       setComparePair(normalized);
       setCompareStateError(null);
-      if (normalizedFrom !== compareFromParam || normalized.to !== compareToParam) {
-        setSearchParams((previous) => {
-          const next = new URLSearchParams(previous);
-          next.set("compareFrom", normalizedFrom);
-          next.set("compareTo", normalized.to);
-          return next;
-        }, { replace: true });
-      }
       return;
     }
     const missing = [from, compareToParam].filter((id): id is string =>
@@ -2176,20 +2121,15 @@ function ContextReader({
       if (!historyLoadError) void loadOlderHistory(missing);
       return;
     }
+    // An invalid pair is reported where it is shown; the address stays as opened.
+    appliedCompareRouteRef.current = routeKey;
     setComparePair(null);
     setCompareStateError(
       tShell("diff.invalidComparison", {
         defaultValue: "These versions cannot be compared from this history.",
       }),
     );
-    setSearchParams((previous) => {
-      const next = new URLSearchParams(previous);
-      next.set("tab", "history");
-      next.delete("compareFrom");
-      next.delete("compareTo");
-      return next;
-    }, { replace: true });
-  }, [compareFromParam, compareToParam, detail.id, historyLoadError, loadOlderHistory, loadedHistory, setSearchParams, tShell, versions]);
+  }, [compareFromParam, compareToParam, detail.id, historyLoadError, loadOlderHistory, loadedHistory, tShell, versions]);
 
   const closeComparison = useCallback(() => {
     setComparePair(null);
@@ -3393,21 +3333,10 @@ function useContextChildPage(totalItems: number, pageParam: string) {
   const requestedPage = validRawPage
     ? Number.parseInt(rawPageParam ?? "1", 10)
     : 1;
+  // An unreadable or out-of-range page shows the nearest real page without
+  // rewriting the address: the children can change under it (a tree edit
+  // moves the last one away) and the address stays what the actor opened.
   const page = Math.min(requestedPage, totalPages);
-
-  useEffect(() => {
-    const canonicalPageParam = page === 1 ? null : String(page);
-    if (rawPageParam === canonicalPageParam) {
-      return;
-    }
-    const next = new URLSearchParams(searchParams);
-    if (page === 1) {
-      next.delete(pageParam);
-    } else {
-      next.set(pageParam, String(page));
-    }
-    setSearchParams(next, { replace: true });
-  }, [page, pageParam, rawPageParam, searchParams, setSearchParams]);
 
   const setPage = useCallback(
     (nextPage: number) => {
@@ -4672,25 +4601,6 @@ function selectableMoveTargets(
   );
 }
 
-function collectSubtreeNodeIds(nodes: TreeNodePayload[], rootNodeId: string) {
-  const nodeIds = new Set([rootNodeId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (
-        node.parent_id &&
-        nodeIds.has(node.parent_id) &&
-        !nodeIds.has(node.id)
-      ) {
-        nodeIds.add(node.id);
-        changed = true;
-      }
-    }
-  }
-  return nodeIds;
-}
-
 function isTreeDescendant(
   nodes: TreeNodePayload[],
   candidateNodeId: string,
@@ -4705,11 +4615,4 @@ function isTreeDescendant(
     parentId = byId.get(parentId)?.parent_id ?? null;
   }
   return false;
-}
-
-function expandNodeIds(current: string[], nodeId: string | null) {
-  if (!nodeId || current.includes(nodeId)) {
-    return current;
-  }
-  return [...current, nodeId];
 }
