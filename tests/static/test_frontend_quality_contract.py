@@ -223,7 +223,12 @@ def test_page_properties_popover_uses_dynamic_anchor_position():
 def test_mobile_ask_composer_remains_sticky_in_ask_surface():
     stylesheet = read_app_styles()
 
-    composer = declarations_for_selector(stylesheet, ".ask-screen .ask-composer")
+    composer = declarations_for_selector(stylesheet, ".ask-composer")
+    # The phone composer spans the viewport: the reading column's width would
+    # otherwise cancel its negative margins and leave a gap at each side.
+    phone_composer = declarations_for_selector(
+        stylesheet, ".ask-screen .feature-main > .ask-composer"
+    )
     # H-3 (260908 UI audit): the shared `.workspace-screen[data-mobile-action-
     # reserve="true"] .feature-main` rule below is (0,3,0) specificity, so a
     # plain `.ask-screen .feature-main` (0,2,0) silently lost to it -- no
@@ -242,6 +247,7 @@ def test_mobile_ask_composer_remains_sticky_in_ask_surface():
         stylesheet,
         ".ask-screen .feature-main.ask-empty .ask-composer",
     )
+    # History/Details sit in the screen's header row, not over the composer.
     mobile_actions = declarations_for_selector(
         stylesheet,
         ".ask-screen .workspace-mobile-actions",
@@ -256,25 +262,22 @@ def test_mobile_ask_composer_remains_sticky_in_ask_surface():
     )
     assert composer["position"] == "sticky"
     assert composer["bottom"] == "0"
-    assert composer["z-index"] == "60"
-    assert composer["background"] == "var(--surface)"
+    assert phone_composer["width"] == "auto"
     # H-3 (260908 UI audit): a sticky-bottom element's stuck position moves UP
     # by exactly its container's own padding-bottom (it sticks to the padding
     # edge, not the border edge). The old 24px (and the 150-230px it evolved
-    # from) never closed the gap between the composer and the last turn card
+    # from) never closed the gap between the composer and the last turn
     # -- measured overlap plateaus at a constant 13.75px for any value from
     # 48px to 180px, while 0 measured an 18px clearance instead. Only the
     # safe-area inset is genuinely needed here (notch clearance).
     assert feature_main["padding-bottom"] == "env(safe-area-inset-bottom)"
     assert ".ask-composer-reserve" not in stylesheet
-    assert mobile_actions["bottom"] == "calc(76px + env(safe-area-inset-bottom))"
-    assert mobile_actions["background"] == "var(--surface)"
-    assert mobile_actions["border"] == "1px solid var(--border)"
+    assert mobile_actions["position"] == "static"
+    assert mobile_actions["grid-row"] == "1"
     assert empty_feature_main["padding-bottom"] == (
         "calc(24px + env(safe-area-inset-bottom))"
     )
     assert empty_composer["position"] == "static"
-    assert empty_composer["box-shadow"] == "none"
 
 
 def test_oauth_consents_empty_state_routes_authorization_to_app_hub():

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, useContext } from "react";
 import { Link, MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -107,7 +107,7 @@ describe("AskScreen", () => {
       </MemoryRouter>,
     );
     const composer = await screen.findByRole("textbox", { name: "Message" });
-    await waitFor(() => expect(composer).toBeEnabled());
+    await waitFor(() => expect(composer).not.toHaveAttribute("readonly"));
     await userEvent.type(composer, "Unsent local question");
     await userEvent.click(screen.getByRole("link", { name: "Main menu Ask" }));
     await screen.findByText("New Ask Probe");
@@ -141,7 +141,10 @@ describe("AskScreen", () => {
         };
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/ask/sessions/${SESSION_ID}`) {
-        return { data: sessionDetail([askTurn({ user_message: question })]) };
+        return { data: sessionDetail([askTurn({
+          user_message: question,
+          promotion_state: acceptedBody ? "accepted" : "not_promoted",
+        })]) };
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/ask/turns/${TURN_ID}/promote`) {
         promotedBody = JSON.parse(String(init?.body));
@@ -186,9 +189,9 @@ describe("AskScreen", () => {
     await userEvent.selectOptions(pageType, "comparison");
     await userEvent.click(screen.getByRole("button", { name: "Propose placement" }));
     expect(await screen.findByText("Ask turn 1")).toBeInTheDocument();
-    // The promotion-state pill renders the translated label, not the raw
-    // "not_promoted" enum value (C4 domainLabel routing).
-    expect(screen.getByText("Not promoted")).toBeInTheDocument();
+    // An answer that was never saved shows no promotion pill, and never the
+    // raw "not_promoted" enum value.
+    expect(screen.queryByText("Not promoted")).not.toBeInTheDocument();
     expect(screen.queryByText("not_promoted")).not.toBeInTheDocument();
     expect(screen.getByText("1 alternatives")).toBeInTheDocument();
     expect(screen.getByText("Destination")).toBeInTheDocument();
@@ -215,6 +218,9 @@ describe("AskScreen", () => {
       review_required: false,
     });
     expect(await screen.findByText("Saved to Context")).toBeInTheDocument();
+    // Once saved, the answer shows its translated promotion state.
+    expect(await within(screen.getByRole("article", { name: "Turn 1" })).findByText("Accepted"))
+      .toBeInTheDocument();
   });
 
   it("hides the Details rail when no Ask session is selected", async () => {
@@ -501,7 +507,7 @@ describe("AskScreen", () => {
       "Follow up question",
     );
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await screen.findByText("Turn 2");
+    await screen.findByRole("article", { name: "Turn 2" });
 
     // Saving the newer turn must not inherit turn 1's title/proposal state.
     await userEvent.click(screen.getByRole("button", { name: "Save answer" }));
@@ -559,25 +565,30 @@ describe("AskScreen", () => {
     );
 
     await screen.findByText(/Context-first retrieval summary/);
-    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Second question");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    // Shift+Enter breaks the line, an Enter that ends an IME composition only
+    // commits the text, and Enter sends the whole message.
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(composer, "Second{Shift>}{Enter}{/Shift}question");
+    fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
+    expect(composer).toHaveValue("Second\nquestion");
+    expect(composer).not.toHaveAttribute("readonly");
+    await userEvent.type(composer, "{Enter}");
 
     expect(
       await screen.findByText("Internal server error. The answer was not saved."),
     ).toBeInTheDocument();
     expect(sentBody).toEqual({
-      user_message: "Second question",
+      user_message: "Second\nquestion",
       request_id: expect.any(String),
     });
-    expect(screen.getByText("Second question")).toBeInTheDocument();
     // The send error stays. The failed turn has nothing to save, but the
     // answer before it still can be saved.
     expect(
       screen.getByText("The server could not complete the request. Please try again."),
     ).toBeInTheDocument();
-    const failedCard = screen.getByText("Second question").closest("article");
-    expect(failedCard).not.toBeNull();
-    expect(within(failedCard!).queryByRole("button", { name: "Save answer" })).toBeNull();
+    const failedTurn = screen.getByRole("article", { name: "Turn 2" });
+    expect(within(failedTurn).getByText("Second question")).toBeInTheDocument();
+    expect(within(failedTurn).queryByRole("button", { name: "Save answer" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Save answer" })).toHaveLength(1);
   });
 
@@ -652,9 +663,16 @@ describe("AskScreen", () => {
     expect(queueButton).toBeEnabled();
     const localOption = await screen.findByRole("option", { name: "Search without AI" });
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "LLM connection" }), localOption);
-    await userEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    // From the keyboard (Tab past the connection select): the button goes
+    // away once the field is cleared, and focus stays in the message field.
+    composer.focus();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Add instruction" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(await screen.findByText("Waiting to apply")).toBeInTheDocument();
     expect(steeringBody).toEqual({ user_message: instruction.user_message, request_id: expect.any(String) });
+    expect(composer).toHaveFocus();
 
     const steered = { ...pending, steering_messages: [{ ...instruction, status: "applied" }] };
     stream.enqueue(encoder.encode(`event: state\ndata: ${JSON.stringify(steered)}\n\n`));
@@ -828,15 +846,22 @@ describe("AskScreen", () => {
     // A new question waits for the model picker; an instruction keeps the
     // running turn's model.
     expect(screen.getByRole("button", { name: "Queue next question" })).toBeDisabled();
+    const activeStatus = within(screen.getByRole("article", { name: "Turn 1" })).getByRole("status");
     await userEvent.click(screen.getByRole("button", { name: "Add instruction" }));
 
     expect(await screen.findByText("Stopped. The answer was not saved.")).toBeInTheDocument();
+    // The stop is announced by the same live region that said it was running.
+    expect(within(screen.getByRole("article", { name: "Turn 1" })).getByRole("status")).toBe(activeStatus);
     expect(replacementBody).toEqual({
       user_message: "Change the answer",
       request_id: expect.any(String),
     });
-    expect(screen.getAllByText(/^Turn [123]$/).map((label) => label.textContent))
-      .toEqual(["Turn 1", "Turn 3", "Turn 2"]);
+    // The queued question waits above the composer until it runs.
+    expect(within(screen.getByRole("region", { name: "Turns" }))
+      .getAllByRole("article", { name: /^Turn \d+$/ })
+      .map((turn) => turn.getAttribute("aria-label"))).toEqual(["Turn 1", "Turn 3"]);
+    expect(within(screen.getByRole("list", { name: "Queued" })).getByText("Queued question"))
+      .toBeInTheDocument();
     await waitFor(() => expect([...streams.keys()]).toEqual([active.id, replacement.id]));
     streams.get(replacement.id)!.enqueue(encoder.encode('event: delta\ndata: {"text":"Replacement preview"}\n\n'));
     expect(await screen.findByText("Replacement preview")).toBeInTheDocument();
@@ -846,6 +871,11 @@ describe("AskScreen", () => {
     holdRefresh = true;
     streams.get(replacement.id)!.enqueue(encoder.encode(`event: state\ndata: ${JSON.stringify(regenerated)}\n\n`));
     await waitFor(() => expect(streams.has(queued.id)).toBe(true));
+    // With nothing running, the next question moves from the tray into the
+    // thread and shows that it is waiting to start.
+    expect(within(screen.getByRole("article", { name: "Turn 2" })).getByRole("status"))
+      .toHaveTextContent("Queued");
+    expect(screen.queryByRole("list", { name: "Queued" })).not.toBeInTheDocument();
     await waitFor(() => expect(resolveRefresh).toBeDefined());
     const pending = {
       ...queued, status: "pending", started_at: "2026-05-09T00:00:04Z",
@@ -853,7 +883,7 @@ describe("AskScreen", () => {
     streams.get(queued.id)!.enqueue(encoder.encode(
       `event: state\ndata: ${JSON.stringify(pending)}\n\n`,
     ));
-    await screen.findByRole("button", { name: "Add instruction" });
+    await screen.findByRole("button", { name: "Stop generation" });
     holdRefresh = false;
     await act(async () => {
       resolveRefresh!(jsonResponse({
@@ -866,7 +896,10 @@ describe("AskScreen", () => {
       }));
     });
     expect(screen.getByRole("heading", { name: "Refreshed Ask" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add instruction" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop generation" })).toBeInTheDocument();
+    // The handed-over turn takes instructions again.
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Shorter please");
+    expect(screen.getByRole("button", { name: "Add instruction" })).toBeEnabled();
     const followUp = {
       ...pending, status: "completed", assistant_message: "Queued answer",
     } as const;
@@ -874,9 +907,10 @@ describe("AskScreen", () => {
     streams.get(queued.id)!.enqueue(encoder.encode(`event: state\ndata: ${JSON.stringify(followUp)}\n\n`));
 
     await screen.findByText("Queued answer");
-    const lastCard = screen.getByText("Turn 2").closest("article")!;
-    expect(within(lastCard).getByRole("button", { name: "Save answer" })).toBeEnabled();
-    expect(screen.getAllByText(/^Turn [123]$/).map((label) => label.textContent))
+    const lastTurn = screen.getByRole("article", { name: "Turn 2" });
+    expect(within(lastTurn).getByRole("button", { name: "Save answer" })).toBeEnabled();
+    const thread = screen.getByRole("region", { name: "Turns" });
+    expect(within(thread).getAllByRole("article", { name: /^Turn \d+$/ }).map((turn) => turn.getAttribute("aria-label")))
       .toEqual(["Turn 1", "Turn 3", "Turn 2"]);
   });
 
@@ -914,7 +948,7 @@ describe("AskScreen", () => {
     const composer = screen.getByRole("textbox", { name: "Message" });
     await userEvent.type(composer, "Existing draft");
     await userEvent.click(screen.getByRole("button", { name: "Copy to message" }));
-    expect(composer).toHaveValue(`Existing draft ${failed.user_message}`);
+    expect(composer).toHaveValue(`Existing draft\n${failed.user_message}`);
     expect(searches).toBe(0);
     await userEvent.click(action);
     expect(await screen.findByText("Keyword evidence")).toBeInTheDocument();
@@ -1585,7 +1619,7 @@ describe("AskScreen", () => {
       }),
     );
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+      expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
     });
   });
 
@@ -1814,7 +1848,8 @@ describe("AskScreen", () => {
 
     expect(newButton).toBeDisabled();
     expect(screen.getByRole("button", { name: /Second Ask/ })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    // Read-only rather than disabled, so the field keeps focus.
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: /Second Ask/ }));
     expect(secondDetailRequests).toBe(0);
@@ -1822,7 +1857,7 @@ describe("AskScreen", () => {
     resolveCreate(jsonResponse({ data: createdSession }));
     expect(await screen.findAllByText("Created Ask")).not.toHaveLength(0);
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+      expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
     });
   });
 
@@ -2071,7 +2106,7 @@ describe("AskScreen", () => {
       .toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Local question");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Turn 3")).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Turn 3" })).toBeInTheDocument();
     expect(sentBody).toEqual(expect.objectContaining({ selection: null }));
 
     const defaultOption = screen.getByRole("option", { name: "Default" });
@@ -2177,6 +2212,9 @@ describe("AskScreen", () => {
       .toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Deployment Guide" }))
       .toHaveAttribute("href", `/p/${WORKSPACE_ID}/00000000-0000-4000-8000-000000000103`);
+    // The answer cites sources by their pack number; the chip shows it.
+    expect(within(screen.getByRole("region", { name: "Cited evidence" })).getByRole("listitem"))
+      .toHaveTextContent(/^1\s*Deployment Guide/);
     expect(screen.getAllByText("Exact title")).toHaveLength(2);
     expect(screen.queryByText("/context/deployment-guide.md")).not.toBeInTheDocument();
     expect(screen.getByText("Search path")).toBeInTheDocument();
