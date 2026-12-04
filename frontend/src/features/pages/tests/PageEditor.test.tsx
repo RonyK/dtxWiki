@@ -3840,7 +3840,7 @@ describe("PageEditor", () => {
     });
   });
 
-  it("continues on the page's latest after its draft was published, says where, and holds a publish that joined another draft", async () => {
+  it("continues on the page's latest after its draft was published, says where, and holds a publish until others' text and references are shown", async () => {
     const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1" };
     let autosaves = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -3864,6 +3864,11 @@ describe("PageEditor", () => {
           return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 7,
             current_published_version_id: "v2", autosave_merged: true,
             draft_placement: { outcome: "joined", version_no: 4 } } });
+        }
+        if (autosaves === 4) {
+          // Only the references changed meanwhile: the text is as sent.
+          return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 9,
+            current_published_version_id: "v2", references_hash: "d".repeat(64) } });
         }
         // v2 was published meanwhile: the server saved onto the page's latest.
         return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v3", editing_revision: autosaves,
@@ -3901,10 +3906,19 @@ describe("PageEditor", () => {
     const publishCalls = () => fetchMock.mock.calls.filter(([request, init]) =>
       init?.method === "POST" && String(request).endsWith("/publish"));
     expect(publishCalls()).toHaveLength(0);
+    // So does a save whose draft gained references the editor did not show.
+    await setEditorTitle(getTitleEditor(), "Publish me now");
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(4));
+    expect(await screen.findByText(i18n.t("pages:editor.publishHeldShared"))).toBeInTheDocument();
+    expect(publishCalls()).toHaveLength(0);
+    // Others' references are shown in the list, not as a count alone.
+    expect(screen.getByRole("dialog", { name: i18n.t("pages:references.title") })).toBeInTheDocument();
     await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
     await waitFor(() => expect(publishCalls()).toHaveLength(1));
     expect(String(publishCalls()[0][0])).toContain("/versions/v4/publish");
-    expect(autosaveCalls(fetchMock)).toHaveLength(3);
+    expect(JSON.parse(String(publishCalls()[0][1]?.body))).toMatchObject({ expected_references_hash: "d".repeat(64) });
+    expect(autosaveCalls(fetchMock)).toHaveLength(4);
   });
 
   it("does not send an unload autosave after a save error", async () => {
@@ -7364,7 +7378,9 @@ describe("PageEditor", () => {
             publication_state: "draft", draft_placement: { outcome: "started", version_no: 2 }, references: [] } });
         }
         if (url.endsWith("?version_id=v2")) {
-          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, references: [] } });
+          // Someone else's text is in v2 too.
+          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3,
+            body_md: `${page.body_md}\n\nAnother person's text.`, references: [] } });
         }
         if (url.endsWith("/autosave")) {
           return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4, references: [] } });
@@ -7449,7 +7465,8 @@ describe("PageEditor", () => {
     await waitFor(() => expect(finishRetry).toBeTypeOf("function"));
 
     // A reference change answers first and moves the editor to draft v2:
-    // the upload stays valid for the same document and keeps its slot.
+    // the upload stays valid for the same document and keeps its slot, and
+    // v2's other text does not replace the editor's while the image uploads.
     await typist().click(screen.getByRole("button", { name: /^References \(1\)/ }));
     await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove reference/ })).not.toBeInTheDocument());
@@ -7475,7 +7492,12 @@ describe("PageEditor", () => {
     await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
     await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
-    expect(JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body))).toMatchObject({ version_id: "v2", expected_editing_revision: 3 });
+    const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
+    // The save carries the image on the text it was typed on, so the server
+    // merges it with v2's other text.
+    expect(saved).toMatchObject({ version_id: "v2", expected_editing_revision: 3, base_snapshot: { body_md: page.body_md } });
+    expect(saved.body_md).toContain("![retry.png](dtx-media://asset/00000000-0000-4000-8000-000000000789)");
+    expect(saved.body_md).not.toContain("Another person's text.");
   });
 
   it("aborts and fences a late image upload when the editor route changes", async () => {
