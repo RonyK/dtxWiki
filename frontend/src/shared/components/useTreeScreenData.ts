@@ -356,6 +356,14 @@ export function useTreeScreenData<Item extends { id: string }>({
     [claim, commit, read],
   );
 
+  /** Whether the tree or the list on screen shows this page or item. */
+  const lists = useCallback(
+    (targetId: string) =>
+      (dataRef.current.tree?.nodes.some((node) => node.target_id === targetId) ?? false) ||
+      (dataRef.current.list?.rows.some((item) => item.id === targetId) ?? false),
+    [],
+  );
+
   /** Whether this screen removed the page or item. */
   const wasRemoved = useCallback(
     (targetId: string) => removedTargetsRef.current.has(targetId),
@@ -411,6 +419,7 @@ export function useTreeScreenData<Item extends { id: string }>({
     loadMore,
     removeLocally,
     addLocally,
+    lists,
     wasRemoved,
     patchItems,
   };
