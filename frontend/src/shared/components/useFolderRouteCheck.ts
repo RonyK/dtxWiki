@@ -1,0 +1,62 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+
+import { ApiError } from "../api/client";
+import { readTreeNode, type TreeNodePayload } from "../api/workspace";
+
+/**
+ * A folder route names a visible folder of this section, as the tree lists
+ * them. Checked once the tree is in, against the tree, or against the node
+ * itself when the tree does not list it; a tree still loading proves nothing.
+ */
+export function useFolderRouteCheck({
+  workspaceId,
+  section,
+  folderId,
+  tree,
+  onNotFound,
+  onError,
+}: {
+  workspaceId: string | null | undefined;
+  section: "context" | "agent" | "library";
+  /** The routed folder, or null on another route. */
+  folderId: string | null;
+  tree: TreeNodePayload[] | null;
+  onNotFound: () => void;
+  onError: (error: unknown) => void;
+}) {
+  const latest = useRef({ tree, onNotFound, onError });
+  useLayoutEffect(() => {
+    latest.current = { tree, onNotFound, onError };
+  });
+  const treeReady = tree !== null;
+  useEffect(() => {
+    if (!workspaceId || !folderId || !treeReady) return;
+    let cancelled = false;
+    const check = (folder: TreeNodePayload) => {
+      if (
+        !cancelled &&
+        (folder.section !== section ||
+          folder.node_kind !== "folder" ||
+          folder.visibility_status !== "visible")
+      ) {
+        latest.current.onNotFound();
+      }
+    };
+    const listed = latest.current.tree?.find((node) => node.id === folderId);
+    if (listed) {
+      check(listed);
+    } else {
+      readTreeNode(workspaceId, folderId).then(check, (exc: unknown) => {
+        if (cancelled) return;
+        if (exc instanceof ApiError && exc.status === 404) {
+          latest.current.onNotFound();
+        } else {
+          latest.current.onError(exc);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [folderId, section, treeReady, workspaceId]);
+}

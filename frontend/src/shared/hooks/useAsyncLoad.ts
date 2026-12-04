@@ -10,12 +10,6 @@ type UseAsyncLoadOptions<T> = {
   fallbackData?: T;
   onSuccess?: (data: T) => void;
   /**
-   * Checked where a settled load would be shown, success or failure: false
-   * runs the load again instead, for a caller whose other reads showed
-   * something newer while it ran.
-   */
-  current?: () => boolean;
-  /**
    * Whether the loader receives an AbortSignal. Read once at the first render.
    * Toggling this value across renders is unsupported.
    */
@@ -67,21 +61,9 @@ export function useAsyncLoad<T>(
       controller?.signal.aborted === true ||
       generation !== generationRef.current;
 
-    // Settled but no longer current for the caller: load again, keeping the
-    // loading state on.
-    let again = false;
-    const loadAgain = () => {
-      again = true;
-      setReloadKey((current) => current + 1);
-    };
-
     load(controller?.signal)
       .then((nextData) => {
         if (isStale()) {
-          return;
-        }
-        if (options.current && !options.current()) {
-          loadAgain();
           return;
         }
         shownDepsRef.current = deps;
@@ -97,10 +79,6 @@ export function useAsyncLoad<T>(
         // superseded - treat it the same as a real abort instead of bubbling
         // it to the UI as an error message.
         if (exc instanceof DOMException && exc.name === "AbortError") {
-          return;
-        }
-        if (options.current && !options.current()) {
-          loadAgain();
           return;
         }
         setError(
@@ -127,7 +105,7 @@ export function useAsyncLoad<T>(
         }
       })
       .finally(() => {
-        if (isStale() || again) {
+        if (isStale()) {
           return;
         }
         setLoading(false);

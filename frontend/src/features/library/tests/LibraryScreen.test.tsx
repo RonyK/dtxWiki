@@ -602,8 +602,8 @@ describe("LibraryScreen", () => {
     ).toBeInTheDocument();
 
     // The delete succeeds but the list read after it fails: the archived item
-    // leaves the list and the tree, the Load-more rows stay, and the count of
-    // what the delete archived is unknown, so the chip shows the loaded rows.
+    // leaves the list and the tree, the Load-more rows stay, and the count
+    // drops by the listed row the delete archived.
     fireEvent.contextMenu(screen.getByRole("treeitem", { name: "Base item" }), {
       clientX: 40,
       clientY: 40,
@@ -620,7 +620,7 @@ describe("LibraryScreen", () => {
     ).toHaveTextContent("Request failed. Please try again.");
     expect(screen.queryByText("Base item", { selector: "strong" })).toBeNull();
     expect(screen.getByText("Appendix", { selector: "strong" })).toBeInTheDocument();
-    expect(screen.getByText("1+ item")).toBeInTheDocument();
+    expect(screen.getByText("4 items")).toBeInTheDocument();
   });
 
   it("removes a recently deleted item when its detail returns 404", async () => {

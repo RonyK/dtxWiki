@@ -4,7 +4,7 @@ import {
   updateTreeNode,
   type TreeNodePayload,
 } from "../api/workspace";
-import type { TreeRefreshOptions } from "./useTreeRefresh";
+import type { TreeScreenRead } from "./useTreeScreenData";
 
 export type TreeRailFailure = "move" | "reorder";
 
@@ -15,7 +15,7 @@ export type TreeRailFailure = "move" | "reorder";
  * in the section's list and in its open view too, so the screen also gets the
  * renamed node as the server answered it.
  */
-export type TreeEditRefresh = TreeRefreshOptions & {
+export type TreeEditRefresh = Pick<TreeScreenRead, "reveal" | "list"> & {
   renamed?: TreeNodePayload;
 };
 
@@ -41,15 +41,6 @@ export function deletedSubtree(nodes: TreeNodePayload[], rootNodeId: string) {
     ),
   );
   return { nodeIds, targetIds };
-}
-
-/** `items` without the deleted targets; the same array when none was listed. */
-export function withoutDeletedTargets<T extends { id: string }>(
-  items: T[],
-  targetIds: Set<string>,
-): T[] {
-  const kept = items.filter((item) => !targetIds.has(item.id));
-  return kept.length === items.length ? items : kept;
 }
 
 /**
@@ -103,7 +94,7 @@ export function treeNodeActions({
   function rename(node: TreeNodePayload, displayName: string) {
     return write(
       (id) => updateTreeNode(id, node.id, { display_name: displayName }),
-      (renamed) => ({ refreshOverview: renamed.target_id !== null, renamed }),
+      (renamed) => ({ list: renamed.target_id !== null, renamed }),
     );
   }
 
@@ -116,7 +107,7 @@ export function treeNodeActions({
           ...(reason.trim() ? { reason: reason.trim() } : {}),
         }),
       (moved) => ({
-        revealNodeIds: moved.breadcrumb
+        reveal: moved.breadcrumb
           .map((entry) => entry.id)
           .filter((nodeId) => nodeId !== moved.id),
       }),
