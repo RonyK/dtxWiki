@@ -1,19 +1,24 @@
 import { useRouteWorkspaceId, useWorkspaceRoute, workspacePath, withWorkspaceQuery } from "../../shared/lib/workspaceRoutes";
 import { NotFoundScreen } from "../errors/NotFoundScreen";
 import {
+  ArrowUp,
   Check,
+  CircleAlert,
+  CircleStop,
+  Clock,
+  CornerDownRight,
   FileText,
   Library,
   MessageSquare,
   Plus,
   Save,
   Search,
-  Send,
+  Square,
   X,
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import type { FormEvent } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -58,7 +63,6 @@ import { WorkspaceFirstUseChecklist } from "../../shared/components/FirstUseChec
 import { RouteLoading } from "../../shared/components/RouteLoading";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { CountChip } from "../../shared/components/CountChip";
-import { ListPanelHeader } from "../../shared/components/ListPanelHeader";
 import { RelativeTime } from "../../shared/components/RelativeTime";
 import { StatusPill } from "../../shared/components/StatusPill";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
@@ -111,7 +115,6 @@ type AskLocale = "en" | "ko";
 
 type AskCopy = {
   title: string;
-  eyebrow: string;
   detailHeading: string;
   inspectorLabel: string;
   inspectorHideLabel: string;
@@ -141,7 +144,10 @@ type AskCopy = {
     manageConnections: string;
     retry: string;
     queue: string;
+    queueShort: string;
+    queueTitle: string;
     steer: string;
+    steerTitle: string;
     stop: string;
     cancelQueued: string;
     queued: string;
@@ -276,7 +282,6 @@ const DEFAULT_MODEL_CHOICE: ModelChoice = { connectionKey: "" };
 const ASK_COPY = {
   en: {
     title: "Ask",
-    eyebrow: "Context-first Ask",
     detailHeading: "Ask detail",
     inspectorLabel: "Details",
     inspectorHideLabel: "Hide Details",
@@ -307,6 +312,9 @@ const ASK_COPY = {
       retry: "Retry",
       queue: "Queue next question",
       steer: "Add instruction",
+      queueShort: "Queue",
+      queueTitle: "Queue as the next question",
+      steerTitle: "Add an instruction to the answer in progress",
       stop: "Stop generation",
       cancelQueued: "Cancel queued question",
       queued: "Queued",
@@ -471,7 +479,6 @@ const ASK_COPY = {
   },
   ko: {
     title: "질문",
-    eyebrow: "컨텍스트 우선 질문",
     detailHeading: "질문 상세",
     inspectorLabel: "세부 정보",
     inspectorHideLabel: "세부 정보 숨기기",
@@ -502,6 +509,9 @@ const ASK_COPY = {
       retry: "다시 시도",
       queue: "다음 질문 예약",
       steer: "지시 추가",
+      queueShort: "예약",
+      queueTitle: "다음 질문으로 예약",
+      steerTitle: "생성 중인 답변에 지시 추가",
       stop: "답변 생성 중지",
       cancelQueued: "예약 질문 취소",
       queued: "예약됨",
@@ -851,7 +861,111 @@ export function AskScreen() {
   // control that silently does nothing.
   const canCompose = canEdit && Boolean(state?.workspaceId);
   const [message, setMessage] = useState("");
-  const composerRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerHadFocusRef = useRef(false);
+  // The message field grows with its lines up to its CSS max-height, then
+  // scrolls. It refits whenever a field mounts (loading another session
+  // replaces the screen while the draft stays), when the text changes and
+  // when the field's width changes.
+  // A send from the overview opens the new session behind a loading screen,
+  // which unmounts the message field. If it had focus then and nothing has
+  // taken focus since, the new field takes it back.
+  const attachComposer = useCallback((field: HTMLTextAreaElement | null) => {
+    if (!field) return;
+    composerRef.current = field;
+    if (composerHadFocusRef.current) field.focus();
+    composerHadFocusRef.current = false;
+    fitComposerHeight(field);
+    let width = field.clientWidth;
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+        if (field.clientWidth === width) return;
+        width = field.clientWidth;
+        fitComposerHeight(field);
+      });
+    observer?.observe(field);
+    return () => {
+      if (document.activeElement === field) {
+        composerHadFocusRef.current = true;
+        document.addEventListener("focusin", () => { composerHadFocusRef.current = false; }, { once: true });
+      }
+      observer?.disconnect();
+      if (composerRef.current === field) composerRef.current = null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (composerRef.current) fitComposerHeight(composerRef.current);
+  }, [message]);
+  // The composer's height cap never squeezes out its buttons or the last
+  // line of the message field (CSS reads the measured floor). Where that
+  // floor would cover the whole column, the composer is marked tight: it
+  // leaves a strip of the conversation in view and scrolls inside itself.
+  // The floor is measured after every render, before paint; a resize the
+  // observer reports is measured in the next frame, outside the observer's
+  // delivery, so the write cannot start a resize loop.
+  // A control that takes focus under the floating composer, by keyboard or
+  // by a script, scrolls up into view before the next paint; WebKit's focus
+  // scrolling ignores scroll-padding, so this is done here for every browser.
+  // Focus from a pointer press is left alone: scrolling under a pressed
+  // button would move it away from the pointer and lose the click.
+  const fitComposerFormRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => fitComposerFormRef.current?.());
+  const attachComposerForm = useCallback((form: HTMLFormElement | null) => {
+    const column = form?.parentElement;
+    const box = form?.querySelector<HTMLElement>(".ask-composer-box");
+    const toolbar = form?.querySelector<HTMLElement>(".ask-composer-toolbar");
+    if (!form || !column || !box || !toolbar) return;
+    const fit = () => {
+      const floor = composerFloor(form, box, toolbar);
+      const room = column.clientHeight - COMPOSER_THREAD_ROOM;
+      const tight = floor > room;
+      const cap = `${tight ? Math.max(room, 0) : floor}px`;
+      if (form.style.getPropertyValue("--ask-composer-floor") !== cap) {
+        form.style.setProperty("--ask-composer-floor", cap);
+      }
+      form.toggleAttribute("data-tight", tight);
+    };
+    fit();
+    fitComposerFormRef.current = fit;
+    let fitFrame = 0;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      window.cancelAnimationFrame(fitFrame);
+      fitFrame = window.requestAnimationFrame(fit);
+    });
+    for (const element of [column, form, box, toolbar]) observer?.observe(element);
+    let pressing = false;
+    const press = () => { pressing = true; };
+    const release = () => { pressing = false; };
+    let revealFrame = 0;
+    const reveal = (event: FocusEvent) => {
+      const target = event.target;
+      if (pressing || !(target instanceof HTMLElement) || form.contains(target)) return;
+      window.cancelAnimationFrame(revealFrame);
+      revealFrame = window.requestAnimationFrame(() => {
+        if (document.activeElement !== target || getComputedStyle(form).position !== "sticky") return;
+        const rect = target.getBoundingClientRect();
+        const covered = rect.bottom + COMPOSER_FOCUS_GAP - form.getBoundingClientRect().top;
+        // A control taller than the space above the composer shows its top.
+        const room = rect.top - column.getBoundingClientRect().top;
+        if (covered > 0) column.scrollTop += Math.min(covered, room);
+      });
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+    column.addEventListener("focusin", reveal);
+    return () => {
+      if (fitComposerFormRef.current === fit) fitComposerFormRef.current = null;
+      observer?.disconnect();
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      column.removeEventListener("focusin", reveal);
+      window.cancelAnimationFrame(fitFrame);
+      window.cancelAnimationFrame(revealFrame);
+    };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [savingTurn, setSavingTurn] = useState<AskTurnDetail | null>(null);
   const [savedLabel, setSavedLabel] = useState<string | null>(null);
@@ -859,7 +973,8 @@ export function AskScreen() {
   const [startingSession, setStartingSession] = useState(false);
   const [routeRetryKey, setRouteRetryKey] = useState(0);
   const [selectingSessionId, setSelectingSessionId] = useState<string | null>(null);
-  const [sendingTurn, setSendingTurn] = useState(false);
+  // The composer action whose request is in flight, so its button says so.
+  const [sendingTurn, setSendingTurn] = useState<"queue" | "steer" | null>(null);
   const [turnActionId, setTurnActionId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog | null>(null);
   const [modelRetry, setModelRetry] = useState(0);
@@ -1219,7 +1334,7 @@ export function AskScreen() {
     }
     setError(null);
     setLastTurnWarnings([]);
-    setSendingTurn(true);
+    setSendingTurn(action);
     // The route this submission belongs to. A new session moves it to that
     // session's URL; any other navigation means the user went elsewhere.
     const startRoute = routeIdentity;
@@ -1342,7 +1457,7 @@ export function AskScreen() {
       }
     } finally {
       if (mountedRef.current) {
-        setSendingTurn(false);
+        setSendingTurn(null);
       }
     }
   }
@@ -1383,7 +1498,7 @@ export function AskScreen() {
   }
 
   function copyToMessage(text: string) {
-    setMessage((draft) => draft ? `${draft} ${text}` : text);
+    setMessage((draft) => draft ? `${draft}\n${text}` : text);
     composerRef.current?.focus();
   }
 
@@ -1616,6 +1731,15 @@ export function AskScreen() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [requestedSessionId, routeIdentity, routeWorkspaceId, streamAttempt, watchedTurnId]);
+  const composerBusy = startingSession || Boolean(sendingTurn) || Boolean(selectingSessionId) || Boolean(turnActionId);
+  // A composer button that its own action removes (Add instruction, Queue,
+  // Send, Stop, a queued row's cancel) first hands keyboard focus to the
+  // message field. A keyboard press clicks the focused button with detail 0;
+  // a pointer press keeps the default, so a tap does not raise the on-screen
+  // keyboard, and a script's click on an unfocused button moves nothing.
+  function keepKeyboardFocus(click: { detail: number; currentTarget: EventTarget }) {
+    if (click.detail === 0 && click.currentTarget === document.activeElement) composerRef.current?.focus();
+  }
   if (notFound) return <NotFoundScreen />;
   if (requestedSessionId && !detailMatchesRoute) {
     if (error) {
@@ -1663,9 +1787,10 @@ export function AskScreen() {
   const latestAnsweredTurn = displayedTurns.filter((turn) => turn.status === "completed").at(-1);
   const uiLanguage = normalizeAskLocale(resolveInitialLocale(state.workspaceLanguage));
   const copy = ASK_COPY[uiLanguage];
-  const composerBusy =
-    startingSession || sendingTurn || Boolean(selectingSessionId) || Boolean(turnActionId);
   const composerEmpty = !message.trim();
+  // Questions waiting behind the watched turn sit above the composer; the
+  // watched turn itself, running or next to start, is in the thread.
+  const queuedTurns = displayedTurns.filter((turn) => turn.status === "queued" && turn.id !== watchedTurnId);
   // A7: on the empty state the composer is rendered non-sticky (it would
   // otherwise overlap the first-use checklist on mobile) and the redundant
   // create FAB is dropped — the header "+ New" and "Start first Ask session"
@@ -1698,7 +1823,7 @@ export function AskScreen() {
           onExpandWidth={onExpandWidth}
           onLoadMore={loadMoreSessions}
           onSelect={requestSession}
-          sending={sendingTurn || startingSession}
+          sending={Boolean(sendingTurn) || startingSession}
           sessions={state.sessions}
         />
       )}
@@ -1711,7 +1836,6 @@ export function AskScreen() {
         <Breadcrumbs items={[{ label: copy.title }]} />
         <div className="feature-header">
           <div>
-            <p className="eyebrow">{copy.eyebrow}</p>
             {/* No static subtitle here, unlike the other feature headers: this
                 h1 is the live session title, so a fixed sentence under it would
                 describe the screen while the heading names one conversation. */}
@@ -1756,65 +1880,153 @@ export function AskScreen() {
               latestTurnId={latestAnsweredTurn?.id ?? null}
               locale={uiLanguage}
               onSave={canCompose ? setSavingTurn : undefined}
-              onStop={canCompose ? stopTurn : undefined}
               onRestore={canCompose ? copyToMessage : undefined}
-              mutationsBusy={sendingTurn || Boolean(turnActionId)}
+              mutationsBusy={Boolean(sendingTurn) || Boolean(turnActionId)}
               preview={preview}
               reconnectingTurnId={reconnectingTurnId}
-              turns={displayedTurns}
+              turns={displayedTurns.filter((turn) => turn.status !== "queued" || turn.id === watchedTurnId)}
             />
           )}
         </div>
         {canCompose ? (
-            <form className="ask-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+            <form className="ask-composer" ref={attachComposerForm} onSubmit={(event: FormEvent<HTMLFormElement>) => {
               event.preventDefault();
               void sendTurn("queue");
             }}>
-              <AskModelPicker
-                catalog={catalog}
-                connectionKey={connectionKey}
-                profileId={selectedModel?.model_profile_id ?? ""}
-                profiles={connectionAvailable ? profiles : []}
-                copy={copy}
-                disabled={composerBusy}
-                manageHref={workspaceContext?.selectedWorkspace?.role === "owner"
-                  ? `${workspacePath(routeWorkspaceId, "settings")}?section=workspace-llm`
-                  : "/account/integrations?section=llm"}
-                onChange={changeModelChoice}
-                onRetry={() => {
-                  setModelCatalog(null);
-                  setModelRetry((attempt) => attempt + 1);
-                }}
-              />
-              <input
-                aria-label={copy.composerLabel}
-                disabled={composerBusy}
-                placeholder={copy.composerPlaceholder}
-                ref={composerRef}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-              />
-              <button
-                aria-busy={sendingTurn}
-                className="icon-button primary"
-                disabled={composerBusy || composerEmpty || modelChoicePending}
-                type="submit"
-              >
-                <Send size={16} aria-hidden="true" />
-                <span>{sendingTurn ? copy.sending : watchedTurn ? copy.generation.queue : copy.send}</span>
-              </button>
-              {activeTurn ? (
-                <div className="ask-generation-actions">
-                  <button
-                    type="button"
-                    className="icon-button text-button"
-                    disabled={composerBusy || composerEmpty}
-                    onClick={() => void sendTurn("steer")}
-                  >
-                    {copy.generation.steer}
-                  </button>
-                </div>
+              {queuedTurns.length > 0 ? (
+                <ul className="ask-queue" aria-label={copy.generation.queued}>
+                  {queuedTurns.map((turn) => (
+                    <li key={turn.id}>
+                      <Clock size={14} aria-hidden="true" />
+                      <span className="ask-queue-label">{copy.generation.queued}</span>
+                      <span className="ask-queue-text" id={`ask-queue-text-${turn.id}`}>{turn.user_message}</span>
+                      <button
+                        type="button"
+                        className="ask-ghost-icon"
+                        aria-label={copy.generation.cancelQueued}
+                        aria-describedby={`ask-queue-text-${turn.id}`}
+                        title={copy.generation.cancelQueued}
+                        disabled={Boolean(sendingTurn) || Boolean(turnActionId)}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
+                          void stopTurn(turn);
+                        }}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
+              <div className="ask-composer-box">
+                {/* Read-only, not disabled, while a request is in flight, so
+                    the field keeps focus across a send. */}
+                <textarea
+                  aria-label={copy.composerLabel}
+                  readOnly={composerBusy}
+                  placeholder={copy.composerPlaceholder}
+                  ref={attachComposer}
+                  rows={1}
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  onKeyDown={(event) => {
+                    // Enter does what Enter did in the one-line field (the
+                    // form's submit button, only when it is enabled);
+                    // Shift+Enter, IME composition and touch keyboards
+                    // insert a line break. Ctrl/Cmd+Enter sends everywhere,
+                    // also from a hardware keyboard on a touch device.
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    const shortcut = event.ctrlKey || event.metaKey;
+                    if (
+                      !shortcut
+                      && (event.shiftKey || window.matchMedia?.("(pointer: coarse)").matches)
+                    ) return;
+                    event.preventDefault();
+                    const form = event.currentTarget.form;
+                    const submit = form?.querySelector<HTMLButtonElement>("button[type=submit]");
+                    if (form && submit && !submit.disabled) form.requestSubmit(submit);
+                  }}
+                />
+                <div className="ask-composer-toolbar">
+                  <AskModelPicker
+                    catalog={catalog}
+                    connectionKey={connectionKey}
+                    profileId={selectedModel?.model_profile_id ?? ""}
+                    profiles={connectionAvailable ? profiles : []}
+                    copy={copy}
+                    disabled={composerBusy}
+                    manageHref={workspaceContext?.selectedWorkspace?.role === "owner"
+                      ? `${workspacePath(routeWorkspaceId, "settings")}?section=workspace-llm`
+                      : "/account/integrations?section=llm"}
+                    onChange={changeModelChoice}
+                    onRetry={() => {
+                      setModelCatalog(null);
+                      setModelRetry((attempt) => attempt + 1);
+                    }}
+                  />
+                  <div className="ask-composer-actions">
+                    {activeTurn && !composerEmpty ? (
+                      <button
+                        type="button"
+                        className="icon-button ask-pill-button"
+                        aria-busy={sendingTurn === "steer"}
+                        title={copy.generation.steerTitle}
+                        disabled={composerBusy}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
+                          void sendTurn("steer");
+                        }}
+                      >
+                        <CornerDownRight size={15} aria-hidden="true" />
+                        <span>{sendingTurn === "steer" ? copy.sending : copy.generation.steer}</span>
+                      </button>
+                    ) : null}
+                    {watchedTurn && !composerEmpty ? (
+                      <button
+                        aria-busy={sendingTurn === "queue"}
+                        aria-label={sendingTurn === "queue" ? copy.sending : copy.generation.queue}
+                        className="icon-button ask-pill-button primary"
+                        title={copy.generation.queueTitle}
+                        disabled={composerBusy || modelChoicePending}
+                        type="submit"
+                        onClick={(event) => keepKeyboardFocus(event)}
+                      >
+                        <Clock size={15} aria-hidden="true" />
+                        <span>{sendingTurn === "queue" ? copy.sending : copy.generation.queueShort}</span>
+                      </button>
+                    ) : null}
+                    {watchedTurn ? (
+                      <button
+                        type="button"
+                        className="icon-button ask-round-button stop"
+                        aria-label={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
+                        title={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
+                        disabled={Boolean(sendingTurn) || Boolean(turnActionId)}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
+                          void stopTurn(watchedTurn);
+                        }}
+                      >
+                        <Square size={12} fill="currentColor" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <button
+                        aria-busy={sendingTurn === "queue"}
+                        aria-label={sendingTurn === "queue" ? copy.sending : copy.send}
+                        className="icon-button ask-round-button primary"
+                        title={sendingTurn === "queue" ? copy.sending : copy.send}
+                        disabled={composerBusy || composerEmpty || modelChoicePending}
+                        type="submit"
+                        onClick={(event) => keepKeyboardFocus(event)}
+                      >
+                        {sendingTurn === "queue"
+                          ? <span className="spinner-glyph" aria-hidden="true" />
+                          : <ArrowUp size={17} aria-hidden="true" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </form>
         ) : null}
       </section>
@@ -1868,9 +2080,14 @@ function AskModelPicker({
   return (
     <div className="ask-model-controls">
       <label className="field-stack">
-        <span>{labels.connection}</span>
+        <span className="visually-hidden">{labels.connection}</span>
         <select
           disabled={disabled}
+          title={connectionKey === ""
+            ? labels.defaultModel
+            : connectionKey === SEARCH_ONLY
+              ? labels.searchOnly
+              : connections.get(connectionKey)?.connection_label ?? labels.unresolvedConnection}
           value={connectionKey}
           onChange={(event) => onChange({ connectionKey: event.target.value })}
         >
@@ -1895,9 +2112,10 @@ function AskModelPicker({
       </label>
       {connectionKey !== SEARCH_ONLY ? (
         <label className="field-stack">
-          <span>{labels.model}</span>
+          <span className="visually-hidden">{labels.model}</span>
           <select
             disabled={disabled || profiles.length === 0}
+            title={profiles.find((model) => model.model_profile_id === profileId)?.model_label ?? labels.chooseModel}
             value={profileId}
             onChange={(event) => onChange({ connectionKey, profileId: event.target.value })}
           >
@@ -2106,7 +2324,6 @@ function TurnList({
   latestTurnId,
   locale,
   onSave,
-  onStop,
   onRestore,
   mutationsBusy,
   preview,
@@ -2117,7 +2334,6 @@ function TurnList({
   latestTurnId: string | null;
   locale: AskLocale;
   onSave?: (turn: AskTurnDetail) => void;
-  onStop?: (turn: AskTurnDetail) => Promise<void>;
   onRestore?: (text: string) => void;
   mutationsBusy: boolean;
   preview: { turnId: string; text: string } | null;
@@ -2137,32 +2353,31 @@ function TurnList({
     );
   }
   return (
-    <section className="feature-section">
-      <ListPanelHeader
-        title={copy.turns.heading}
-        count={turns.length}
-        countText={formatTurns(turns.length, copy)}
-      />
-      <div className="turn-list">
-        {turns.map((turn) => (
-          <TurnCard
-            copy={copy}
-            key={turn.id}
-            latestTurnId={latestTurnId}
-            locale={locale}
-            onSave={onSave}
-            onStop={onStop}
-            onRestore={onRestore}
-            mutationsBusy={mutationsBusy}
-            preview={preview?.turnId === turn.id ? preview.text : undefined}
-            reconnecting={reconnectingTurnId === turn.id}
-            turn={turn}
-          />
-        ))}
-      </div>
+    <section className="ask-thread" aria-label={copy.turns.heading}>
+      {turns.map((turn) => (
+        <TurnCard
+          copy={copy}
+          key={turn.id}
+          latestTurnId={latestTurnId}
+          locale={locale}
+          onSave={onSave}
+          onRestore={onRestore}
+          mutationsBusy={mutationsBusy}
+          preview={preview?.turnId === turn.id ? preview.text : undefined}
+          reconnecting={reconnectingTurnId === turn.id}
+          turn={turn}
+        />
+      ))}
     </section>
   );
 }
+
+const STEER_ICON = {
+  waiting: <Clock size={12} aria-hidden="true" />,
+  applied: <Check size={12} aria-hidden="true" />,
+  failed: <CircleAlert size={12} aria-hidden="true" />,
+  unknown: <CircleAlert size={12} aria-hidden="true" />,
+};
 
 function TurnCard({
   copy,
@@ -2170,7 +2385,6 @@ function TurnCard({
   latestTurnId,
   locale,
   onSave,
-  onStop,
   onRestore,
   mutationsBusy,
   preview,
@@ -2181,7 +2395,6 @@ function TurnCard({
   latestTurnId: string | null;
   locale: AskLocale;
   onSave?: (turn: AskTurnDetail) => void;
-  onStop?: (turn: AskTurnDetail) => Promise<void>;
   onRestore?: (text: string) => void;
   mutationsBusy: boolean;
   preview?: string;
@@ -2190,120 +2403,141 @@ function TurnCard({
   const noEvidence = isNoEvidenceTurn(turn);
   const workspaceId = useRouteWorkspaceId();
   const recoveryDescriptionId = `no-evidence-recovery-${turn.id}`;
-  const instructions = (turn.steering_messages?.length ?? 0) > 0 ? (
-    <ul className="ask-turn-instructions" aria-label={copy.generation.steeringMessages}>
-      {turn.steering_messages?.map((message) => (
-        <li key={message.id}>
-          <span>{message.user_message}</span>
-          <small>{copy.generation.steeringStatus[message.status]}</small>
-          {onRestore && (message.status === "failed" || message.status === "unknown") ? (
-            <button
-              type="button"
-              className="inline-action"
-              disabled={mutationsBusy}
-              onClick={() => onRestore(message.user_message)}
-            >
-              {copy.generation.copyToMessage}
-            </button>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  ) : null;
-  if (turn.status !== "completed") {
-    return (
-      <article className="turn-card">
-        <div className="turn-card-header">
-          <span>{copy.turns.turnPrefix} {turn.turn_no}</span>
-        </div>
-        <div className="turn-bubble user">{turn.user_message}</div>
-        {instructions}
-        <StatusBanner tone={turn.status === "failed" ? "warning" : "info"}>
-          {reconnecting && isUnfinishedTurn(turn)
-            ? copy.generation.reconnecting
-            : unansweredTurnLabel(turn, copy)}
-        </StatusBanner>
-        {turn.status === "pending" && preview ? (
-          <div className="turn-bubble assistant ask-stream-preview">{preview}</div>
-        ) : null}
-        {isUnfinishedTurn(turn) && onStop ? (
-          <button
-            type="button"
-            className="icon-button text-button"
-            disabled={mutationsBusy}
-            onClick={() => void onStop(turn)}
-          >
-            {turn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
-          </button>
-        ) : null}
-        {turn.status === "failed" && turn.can_search && workspaceId ? (
-          <AskSearchPreview copy={copy} workspaceId={workspaceId} turnId={turn.id} locale={locale} />
-        ) : null}
-        {turn.status === "failed" && turn.error_code === "server_restarted" && turn.user_message && onRestore ? (
-          <button
-            type="button"
-            className="icon-button text-button"
-            disabled={mutationsBusy}
-            onClick={() => onRestore(turn.user_message ?? "")}
-          >
-            {copy.generation.copyToMessage}
-          </button>
-        ) : null}
-      </article>
-    );
-  }
+  const failed = turn.status === "failed";
+  const unfinished = isUnfinishedTurn(turn);
+  const canSave = Boolean(onSave) && turn.id === latestTurnId;
+  const hasTrace = turn.retrieval_trace.length > 0 || (turn.tried_lanes ?? []).length > 0;
+  const promoted = turn.promotion_state !== "not_promoted";
   return (
-    <article className={`turn-card ${noEvidence ? "no-evidence-turn" : ""}`}>
-      <div className="turn-card-header">
-        <span>{copy.turns.turnPrefix} {turn.turn_no}</span>
-        <StatusPill
-          status={turn.promotion_state}
-          label={domainLabel("review", "promotionState", turn.promotion_state)}
-          compact
-        />
+    <article className="ask-exchange" aria-label={`${copy.turns.turnPrefix} ${turn.turn_no}`}>
+      <div className="ask-user-row">
+        <div className="ask-user-bubble">{turn.user_message}</div>
       </div>
-      <div className="turn-bubble user">{turn.user_message}</div>
-      {instructions}
-      <div className={`turn-bubble assistant ${noEvidence ? "no-evidence" : ""}`}>
-        {/* Model answers render Markdown, with internal links activated only
-            when the server confirms their cited targets for this turn. */}
-        <MarkdownView
-          body={turn.assistant_message ?? copy.turns.noAnswer}
-          renderPolicy="confirmed-links"
-          workspaceId={workspaceId}
-          linkTargets={turn.link_targets ?? undefined}
-          wikilinkMode="plain"
-        />
+      {(turn.steering_messages ?? []).length > 0 ? (
+        <ul className="ask-steer-list" aria-label={copy.generation.steeringMessages}>
+          {turn.steering_messages?.map((message) => (
+            <li key={message.id}>
+              <span className="ask-user-bubble ask-steer-bubble">
+                <CornerDownRight size={13} aria-hidden="true" />
+                {message.user_message}
+              </span>
+              <span className={`ask-steer-status ask-steer-${message.status}`}>
+                {STEER_ICON[message.status]}
+                {copy.generation.steeringStatus[message.status]}
+              </span>
+              {onRestore && (message.status === "failed" || message.status === "unknown") ? (
+                <button
+                  type="button"
+                  className="ask-text-action"
+                  disabled={mutationsBusy}
+                  onClick={() => onRestore(message.user_message)}
+                >
+                  {copy.generation.copyToMessage}
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="ask-answer">
+        {turn.status === "pending" && preview ? (
+          // The partial answer renders like the final one. A reconnect clears
+          // it until the server sends the text again, so it never shows words
+          // the answer no longer has.
+          <div className="ask-answer-body ask-stream-preview" aria-busy="true">
+            <MarkdownView body={preview} renderPolicy="confirmed-links" workspaceId={workspaceId} wikilinkMode="plain" />
+          </div>
+        ) : null}
+        {/* One status line from queued to stopped or failed, so assistive
+            technology hears each change of the same live region; its role
+            never changes, since a role change can go unannounced. While the
+            answer streams in, the line is read but not shown. */}
+        {turn.status !== "completed" ? (
+          <p
+            className={!unfinished
+              ? `ask-turn-note${failed ? " failed" : ""}`
+              : preview && !reconnecting
+                ? "visually-hidden"
+                : `ask-progress${reconnecting ? " reconnecting" : ""}`}
+            role="status"
+          >
+            {unfinished
+              ? <span className="ask-progress-dots" aria-hidden="true"><i /><i /><i /></span>
+              : failed
+                ? <CircleAlert size={15} aria-hidden="true" />
+                : <CircleStop size={15} aria-hidden="true" />}
+            <span>{unfinished && reconnecting ? copy.generation.reconnecting : unansweredTurnLabel(turn, copy)}</span>
+          </p>
+        ) : null}
+        {failed ? (
+          <>
+            {turn.can_search && workspaceId ? (
+              <AskSearchPreview copy={copy} workspaceId={workspaceId} turnId={turn.id} locale={locale} />
+            ) : null}
+            {turn.error_code === "server_restarted" && turn.user_message && onRestore ? (
+              <div className="ask-answer-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  disabled={mutationsBusy}
+                  onClick={() => onRestore(turn.user_message ?? "")}
+                >
+                  {copy.generation.copyToMessage}
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {turn.status === "completed" ? (
+          <>
+            <div className={`ask-answer-body${noEvidence ? " no-evidence" : ""}`}>
+              <MarkdownView
+                body={turn.assistant_message ?? copy.turns.noAnswer}
+                renderPolicy="confirmed-links"
+                workspaceId={workspaceId}
+                linkTargets={turn.link_targets ?? undefined}
+                wikilinkMode="plain"
+              />
+            </div>
+            {hasCitations(turn) ? <EvidencePack copy={copy} turn={turn} /> : null}
+            <AskWarnings codes={turn.warning_codes ?? []} copy={copy} locale={locale} />
+            {turn.fallback_disclosure && !noEvidence ? (
+              <p className="ask-turn-note">{copy.evidence.fallbackNotice}</p>
+            ) : null}
+            {canSave || hasTrace || promoted ? (
+            <div className="ask-answer-actions">
+              {canSave ? (
+                <button
+                  aria-describedby={noEvidence ? recoveryDescriptionId : undefined}
+                  className="icon-button"
+                  disabled={noEvidence}
+                  type="button"
+                  onClick={() => onSave?.(turn)}
+                >
+                  <Save size={15} aria-hidden="true" />
+                  <span>{copy.turns.saveAnswer}</span>
+                </button>
+              ) : null}
+              {hasTrace ? <SearchTrace copy={copy} turn={turn} /> : null}
+              {promoted ? (
+                <StatusPill
+                  status={turn.promotion_state}
+                  label={domainLabel("review", "promotionState", turn.promotion_state)}
+                  compact
+                />
+              ) : null}
+            </div>
+            ) : null}
+            {noEvidence ? (
+              <NoEvidenceRecoveryPanel
+                copy={copy}
+                descriptionId={recoveryDescriptionId}
+                searchQuery={turn.user_message}
+              />
+            ) : null}
+          </>
+        ) : null}
       </div>
-      {hasCitations(turn) ? (
-        <EvidencePack copy={copy} turn={turn} />
-      ) : null}
-      {turn.retrieval_trace.length > 0 || (turn.tried_lanes ?? []).length > 0 ? (
-        <SearchTrace copy={copy} turn={turn} />
-      ) : null}
-      <AskWarnings codes={turn.warning_codes ?? []} copy={copy} locale={locale} />
-      {turn.fallback_disclosure && !noEvidence ? (
-        <StatusBanner tone="info">{copy.evidence.fallbackNotice}</StatusBanner>
-      ) : null}
-      {onSave && turn.id === latestTurnId ? (
-        <button
-          aria-describedby={noEvidence ? recoveryDescriptionId : undefined}
-          className="icon-button"
-          disabled={noEvidence}
-          type="button"
-          onClick={() => onSave(turn)}
-        >
-          <Save size={15} aria-hidden="true" />
-          <span>{copy.turns.saveAnswer}</span>
-        </button>
-      ) : null}
-      {noEvidence ? (
-        <NoEvidenceRecoveryPanel
-          copy={copy}
-          descriptionId={recoveryDescriptionId}
-          searchQuery={turn.user_message}
-        />
-      ) : null}
     </article>
   );
 }
@@ -2391,12 +2625,16 @@ function EvidencePack({ copy, turn }: { copy: AskCopy; turn: AskTurnDetail }) {
     ...turn.cited_context_page_ids,
     ...turn.cited_library_artifact_ids,
   ]);
-  const evidence = turn.retrieval_trace.filter((item) => citationIds.has(item.id));
+  // The trace is the numbered evidence pack in order, and the answer cites
+  // sources by that number, so each chip keeps its trace position.
+  const evidence = turn.retrieval_trace
+    .map((item, index) => ({ item, number: index + 1 }))
+    .filter(({ item }) => citationIds.has(item.id));
   return (
     <section aria-label={copy.evidence.heading} className="ask-evidence-pack">
       <h3>{copy.evidence.heading}</h3>
       <ol className="ask-evidence-list">
-        {evidence.map((item, index) => {
+        {evidence.map(({ item, number }) => {
           const href = searchResultHref({
             id: item.id,
             type: item.type,
@@ -2405,7 +2643,9 @@ function EvidencePack({ copy, turn }: { copy: AskCopy; turn: AskTurnDetail }) {
           const title = item.title || item.id;
           const reason = item.match_reason || "keyword";
           return (
-            <li className="ask-evidence-item" key={`${item.type}-${item.id}-${index}`}>
+            <li className="ask-evidence-item" key={`${item.type}-${item.id}-${number}`}>
+              {/* Chips have no list marker, so the number is shown here. */}
+              <span className="ask-evidence-no">{number}</span>
               <div className="ask-evidence-title-row">
                 {href ? <Link to={href}>{title}</Link> : <span>{title}</span>}
                 <StatusPill
@@ -2972,6 +3212,36 @@ function AskWorkflowActions({
 
 function isNoEvidenceTurn(turn: AskTurnDetail) {
   return turn.status === "completed" && !hasCitations(turn);
+}
+
+// Space kept between a focused control and the composer above which it
+// scrolls into view.
+const COMPOSER_FOCUS_GAP = 8;
+// The strip of the conversation a tight composer leaves in view: one
+// touch-size control and that gap.
+const COMPOSER_THREAD_ROOM = 44 + COMPOSER_FOCUS_GAP;
+
+// The least height the composer needs: its own padding, one queued row, the
+// box's padding and border, one line of the message field and the toolbar.
+function composerFloor(form: HTMLElement, box: HTMLElement, toolbar: HTMLElement) {
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  const formStyle = getComputedStyle(form);
+  const boxStyle = getComputedStyle(box);
+  const field = box.querySelector("textarea");
+  const queue = form.querySelector(".ask-queue");
+  return Math.ceil(
+    px(formStyle.paddingTop) + px(formStyle.paddingBottom)
+    + (queue ? px(getComputedStyle(queue).minHeight) + px(formStyle.rowGap) : 0)
+    + px(boxStyle.paddingTop) + px(boxStyle.paddingBottom)
+    + px(boxStyle.borderTopWidth) + px(boxStyle.borderBottomWidth)
+    + (field ? px(getComputedStyle(field).minHeight) + px(boxStyle.rowGap) : 0)
+    + toolbar.offsetHeight,
+  );
+}
+
+function fitComposerHeight(field: HTMLTextAreaElement) {
+  field.style.height = "auto";
+  field.style.height = `${field.scrollHeight}px`;
 }
 
 function unansweredTurnLabel(turn: AskTurnDetail, copy: AskCopy) {

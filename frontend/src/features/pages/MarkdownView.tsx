@@ -2145,21 +2145,23 @@ type MarkdownPreProps = ComponentPropsWithoutRef<"pre"> & SourceAnchorAttributes
   node?: unknown;
 };
 
+/* Horizontally scrollable code must be keyboard-focusable so keyboard users
+   can reach content beyond the visible edge. This narrowly scoped exception
+   applies to the named read-only regions below, not arbitrary static content. */
+/* eslint-disable jsx-a11y/no-noninteractive-tabindex */
 function UntrustedPreviewCodeBlock({
   children,
   node: _node,
 }: MarkdownPreProps) {
+  const { t } = useTranslation("pages");
+  const language = displayLanguage(extractCodeLanguage(children));
   return (
-    <pre>
+    <pre aria-label={t("reader.scrollableCode", { language })} role="region" tabIndex={0}>
       <code>{extractCodeText(children)}</code>
     </pre>
   );
 }
 
-/* Horizontally scrollable code must be keyboard-focusable so keyboard users
-   can reach content beyond the visible edge. This narrowly scoped exception
-   applies to the named read-only region below, not arbitrary static content. */
-/* eslint-disable jsx-a11y/no-noninteractive-tabindex */
 function MarkdownCodeBlock({ children, node: _node, ...props }: MarkdownPreProps) {
   const { t } = useTranslation("pages");
   const codeText = extractCodeText(children);

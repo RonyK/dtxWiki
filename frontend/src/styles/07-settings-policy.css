@@ -2156,120 +2156,333 @@ button.history-card {
   padding: 8px 10px;
 }
 
-.turn-list {
-  display: grid;
-  gap: 10px;
-}
-
-.turn-card {
-  display: grid;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 12px;
-}
-
-.turn-card-header {
+/* Ask reads as one conversation: the question is a right-aligned bubble and
+   the answer, its sources and its actions follow as plain text, with no box
+   per turn. Title, thread and composer share one reading column. */
+.ask-screen .feature-main {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--ink-soft);
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
+  flex-direction: column;
+  background: var(--surface);
 }
 
-.turn-bubble {
-  border-radius: 8px;
-  padding: 10px 12px;
+.ask-screen .feature-main > :not(.upload-drop-overlay) {
+  width: min(100%, 760px);
 }
 
-.turn-bubble.user {
+.ask-screen .breadcrumbs {
+  margin-bottom: 6px;
+}
+
+.ask-screen .feature-main > .feature-header {
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.ask-screen .feature-main > .feature-header h1 {
+  font-size: 20px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ask-thread {
+  display: grid;
+  gap: 40px;
+  padding: 16px 0 32px;
+}
+
+.ask-exchange {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ask-exchange .status-banner {
+  margin: 0;
+}
+
+.ask-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ask-user-bubble {
+  max-width: min(85%, 600px);
+  border-radius: 18px;
   background: var(--surface-active);
   color: var(--ink);
-}
-
-.turn-bubble.assistant {
-  margin: 0;
-  overflow: auto;
-  background: #0f172a;
-  color: #e2e8f0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  padding: 10px 16px;
+  font-size: 15px;
   line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
-.turn-bubble.assistant .markdown-body {
+/* Added instructions hang under the question as smaller bubbles, each
+   followed (to its left) by its status. */
+.ask-steer-list {
+  display: grid;
+  gap: 6px;
+  margin: -8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-steer-list li {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  word-break: keep-all;
+}
+
+.ask-steer-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 5px 12px;
+  font-size: 14px;
+}
+
+.ask-steer-bubble > svg {
+  flex: none;
+  color: var(--ink-soft);
+}
+
+.ask-steer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.ask-steer-applied {
+  color: var(--ok-strong);
+}
+
+.ask-steer-failed {
+  color: var(--danger-strong);
+}
+
+.ask-text-action {
+  position: relative;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  padding: 0;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The answer column never grows past the thread: wide code blocks and
+   tables scroll inside it instead of being clipped by the main column. */
+.ask-answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.ask-answer-body,
+.ask-answer-body .markdown-body {
   max-width: none;
   margin: 0;
-  color: #e2e8f0;
-  line-height: 1.55;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
-/* M-9 (260908 UI audit): .markdown-body's headings/table/code colors assume
-   a light page background (var(--ink), var(--surface-subtle), ...) -- this
-   bubble kept its existing dark terminal background, so those need their own
-   values here instead of inheriting the light-background defaults. */
-.turn-bubble.assistant .markdown-body h1,
-.turn-bubble.assistant .markdown-body h2,
-.turn-bubble.assistant .markdown-body h3 {
-  color: #f8fafc;
-  border-bottom-color: #334155;
+.ask-answer-body .markdown-body > :first-child {
+  margin-top: 0;
 }
 
-.turn-bubble.assistant .markdown-body th,
-.turn-bubble.assistant .markdown-body td {
-  border-color: #334155;
+.ask-answer-body .markdown-body > :last-child {
+  margin-bottom: 0;
 }
 
-.turn-bubble.assistant .markdown-body th {
-  background: #1e293b;
-  color: #f8fafc;
+.ask-answer-body .markdown-body table {
+  margin-block: 10px;
 }
 
-.turn-bubble.assistant .markdown-body blockquote {
-  background: #1e293b;
-  border-left-color: #475569;
-  color: #cbd5f5;
+.ask-answer-body.no-evidence {
+  border-radius: 12px;
+  background: #fffbeb;
+  padding: 12px 14px;
 }
 
-.turn-bubble.assistant .markdown-body :not(pre) > code {
-  border-color: #334155;
-  background: #1e293b;
-  color: #e2e8f0;
+/* A streaming answer renders like the final one, with a caret after it. */
+.ask-stream-preview .markdown-body > :last-child::after {
+  display: inline-block;
+  width: 8px;
+  height: 1.05em;
+  margin-inline-start: 3px;
+  border-radius: 2px;
+  background: var(--ask);
+  vertical-align: -3px;
+  content: "";
+  animation: ask-caret 1s steps(1) infinite;
 }
 
-.turn-bubble.assistant .markdown-body li::marker {
-  color: #94a3b8;
+@keyframes ask-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Before the first words, and while the stream reconnects: one quiet line. */
+.ask-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.ask-progress-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ask-progress-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ask);
+  animation: ask-bounce 1.2s ease-in-out infinite;
+}
+
+.ask-progress-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.ask-progress-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.ask-progress.reconnecting .ask-progress-dots i {
+  background: var(--warning);
+}
+
+@keyframes ask-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* Stopped, failed and fallback notes: one line, actions below. */
+.ask-turn-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 14px;
+  word-break: keep-all;
+}
+
+.ask-turn-note > svg {
+  flex: none;
+}
+
+.ask-turn-note.failed {
+  color: var(--danger-strong);
+}
+
+.ask-answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: -8px;
+}
+
+.ask-answer-actions .icon-button,
+.ask-search-preview > .icon-button {
+  min-height: 30px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.ask-answer-actions .icon-button:hover:not(:disabled),
+.ask-search-preview > .icon-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.ask-search-preview > .icon-button {
+  margin-inline-start: -8px;
+}
+
+.ask-answer-actions .ask-search-path {
+  padding: 4px 8px;
+}
+
+.ask-answer-actions .ask-search-path summary {
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ask-answer-actions .ask-search-path[open] {
+  flex-basis: 100%;
 }
 
 .ask-evidence-pack {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
 }
 
 .ask-evidence-pack h3 {
   margin: 0;
-  font-size: 14px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .ask-evidence-list {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 0;
-  padding-left: 22px;
+  padding: 0;
+  list-style: none;
 }
 
+/* The number sits in its own column, so a long title wraps beside it. */
 .ask-evidence-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 3px 4px;
+  font-size: 13px;
 }
 
 .ask-evidence-title-row {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
@@ -2279,17 +2492,23 @@ button.history-card {
 .ask-evidence-title-row > a,
 .ask-evidence-title-row > span {
   overflow-wrap: anywhere;
-  font-weight: 700;
+  font-weight: 600;
 }
 
-.ask-evidence-path {
-  display: block;
-  max-width: 100%;
-  margin-top: 3px;
-  overflow-wrap: anywhere;
+/* The number the answer cites the source by. */
+.ask-evidence-no {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--border);
   color: var(--ink-soft);
+  padding: 0 5px;
   font-size: 11px;
-  white-space: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 .ask-search-path summary {
@@ -2323,54 +2542,6 @@ button.history-card {
   overflow-wrap: anywhere;
 }
 
-.no-evidence-turn {
-  border-color: #fde68a;
-  background: #fffbeb;
-}
-
-.turn-bubble.assistant.no-evidence {
-  border: 1px solid #fde68a;
-  background: #fff7ed;
-  color: #78350f;
-}
-
-/* The dark-terminal markdown-body overrides above assume the default dark
-   background; .no-evidence swaps to a light amber panel instead, so its
-   nested markdown-body needs the light-appropriate counterpart. */
-.turn-bubble.assistant.no-evidence .markdown-body,
-.turn-bubble.assistant.no-evidence .markdown-body h1,
-.turn-bubble.assistant.no-evidence .markdown-body h2,
-.turn-bubble.assistant.no-evidence .markdown-body h3 {
-  color: #78350f;
-  border-bottom-color: #fde68a;
-}
-
-.turn-bubble.assistant.no-evidence .markdown-body th,
-.turn-bubble.assistant.no-evidence .markdown-body td {
-  border-color: #fde68a;
-}
-
-.turn-bubble.assistant.no-evidence .markdown-body th {
-  background: #fef3c7;
-  color: #78350f;
-}
-
-.turn-bubble.assistant.no-evidence .markdown-body blockquote {
-  background: #fef3c7;
-  border-left-color: #fbbf24;
-  color: #78350f;
-}
-
-.turn-bubble.assistant.no-evidence .markdown-body :not(pre) > code {
-  border-color: #fde68a;
-  background: #fef3c7;
-  color: #78350f;
-}
-
-.turn-bubble.assistant.no-evidence .markdown-body li::marker {
-  color: #92400e;
-}
-
 .no-evidence-panel {
   display: grid;
   gap: 10px;
@@ -2393,25 +2564,44 @@ button.history-card {
   line-height: 1.45;
 }
 
+/* The composer: one rounded box holding the message field and a toolbar with
+   the model choice and the actions. Queued questions wait above it. */
+/* At most 60% of the Ask column: the queue gives way first, then the message
+   field. The cap never goes below the measured floor (AskScreen sets it: one
+   queued row, one line of the field and the whole toolbar), so the buttons
+   stay on screen even on a landscape phone with a model help line. */
 .ask-composer {
   position: sticky;
   z-index: 20;
   bottom: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  margin-top: auto;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  /* The bottom padding only shows once the transcript scrolls and the composer
-     pins to the scrollport edge; without it the input's border sat flush
-     against the bottom of the window (the mobile branch already reserves it). */
-  padding: 14px 0 16px;
-}
-
-.ask-screen .feature-main {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  max-height: max(60%, var(--ask-composer-floor, 0px));
+  min-width: 0;
+  margin-top: auto;
+  /* The transcript fades out above the box instead of ending at a rule. */
+  background: linear-gradient(to bottom, transparent, var(--surface) 18px);
+  padding: 18px 0 16px;
+}
+
+/* Where that floor would cover the whole column (a phone in split screen),
+   AskScreen marks the composer tight and sets the cap to leave a strip of the
+   conversation in view. The composer then scrolls inside itself: the box
+   keeps its content's height, so the toolbar stays inside its border, and
+   the inline padding keeps the box's focus ring clear of the scroll edge
+   (phones already have it). A scroll container's least flex height is 0, so
+   it must not shrink with the column's content. */
+.ask-composer[data-tight] {
+  flex-shrink: 0;
+  max-height: var(--ask-composer-floor);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 4px;
+}
+
+.ask-composer[data-tight] .ask-composer-box {
+  min-height: auto;
 }
 
 .ask-content-region {
@@ -2425,45 +2615,220 @@ button.history-card {
   width: 100%;
 }
 
-.ask-model-controls {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
+.ask-composer-box {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 4px 18px rgb(15 23 42 / 7%);
+  padding: 10px 10px 8px 14px;
 }
 
-.ask-model-help,
-.ask-generation-actions {
-  grid-column: 1 / -1;
+/* The box shows the app's focus ring for the message field inside it. */
+.ask-composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+/* The field grows with its lines (AskScreen sets its height) up to here. */
+.ask-composer textarea {
+  display: block;
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 34px;
+  max-height: min(40vh, 320px);
+  overflow-y: auto;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 6px 2px;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+}
+
+/* The box shows the focus of the field inside it. */
+.ask-composer .ask-composer-box textarea:focus-visible {
+  outline: 0;
+}
+
+/* While a request is in flight the field is read-only and dimmed. */
+.ask-composer textarea[readonly] {
+  color: var(--ink-muted);
+}
+
+/* The model selects and the actions share the first row; a help line about
+   the model list (load failure, no connection) takes the row below. */
+.ask-composer-toolbar {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 2px;
+}
+
+.ask-model-controls {
+  display: contents;
+}
+
+.ask-model-controls .field-stack {
+  min-width: 0;
+  /* A long connection or model name is cut (its tooltip and the open list
+     show it whole), so both selects and the actions share one row wherever
+     the composer is wide enough. */
+  max-width: min(100%, 12rem);
+}
+
+.ask-model-controls > .field-stack:first-child {
+  margin-inline-start: -6px;
+}
+
+.ask-model-controls .field-stack select {
+  min-height: 30px;
+  max-width: 100%;
+  border-color: transparent;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--ink-muted);
+  padding: 3px 26px 3px 8px;
+  font-size: 13px;
+}
+
+.ask-model-controls .field-stack select:hover:not(:disabled) {
+  background-color: var(--surface-hover);
 }
 
 .ask-model-help {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  order: 1;
+  align-items: center;
+  gap: 8px;
   color: var(--ink-muted);
+  padding-inline-start: 8px;
   font-size: 12px;
 }
 
-.ask-stream-preview {
-  white-space: pre-wrap;
+.ask-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.ask-pill-button {
+  min-height: 34px;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.ask-round-button {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 999px;
+  padding: 0;
+}
+
+.ask-round-button.stop {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+/* Queued questions scroll inside their own band, so a long queue cannot grow
+   the sticky composer over the answer in progress. */
+.ask-queue {
+  display: grid;
+  flex: 0 1000 auto;
+  gap: 4px;
+  max-height: min(30vh, 180px);
+  min-height: 40px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+  padding: 4px 4px 4px 12px;
+  font-size: 13px;
+  word-break: keep-all;
+}
+
+.ask-queue li > svg {
+  flex: none;
+}
+
+.ask-queue-label {
+  flex: none;
+  font-weight: 600;
+}
+
+/* A queued question shows in full with its line breaks; a long queue
+   scrolls inside its band. */
+.ask-queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
-.ask-turn-instructions {
+.ask-ghost-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.ask-ghost-icon:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.ask-search-preview {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  justify-items: start;
+}
+
+.ask-search-preview > :not(button) {
+  justify-self: stretch;
+}
+
+.ask-search-preview h3 {
   margin: 0;
-  padding-inline-start: 20px;
+  font-size: 14px;
 }
 
-.ask-turn-instructions small {
-  margin-inline-start: 8px;
-  color: var(--ink-muted);
-}
-
-.ask-composer input,
 .field-stack input:not([type="checkbox"]):not([type="radio"]),
 .field-stack select,
 .field-stack textarea {
@@ -3441,17 +3806,21 @@ input[type="checkbox"].switch-control:checked::before {
 
   /* Context pages can contain horizontally pannable diagrams anywhere in the
      document. Keep the New and Details actions in a dedicated mobile header
-     row so fixed controls never cover chart nodes while the diagram pans. */
-  .context-screen {
+     row so fixed controls never cover chart nodes while the diagram pans.
+     Ask uses the same row so nothing floats over its sticky composer. */
+  .context-screen,
+  .ask-screen {
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  .context-screen .workspace-mobile-drawer-toggle {
+  .context-screen .workspace-mobile-drawer-toggle,
+  .ask-screen .workspace-mobile-drawer-toggle {
     grid-row: 1;
     grid-column: 1;
   }
 
-  .context-screen .workspace-mobile-actions {
+  .context-screen .workspace-mobile-actions,
+  .ask-screen .workspace-mobile-actions {
     position: static;
     z-index: 35;
     grid-row: 1;
@@ -3464,7 +3833,8 @@ input[type="checkbox"].switch-control:checked::before {
     max-width: calc(100% - 112px);
   }
 
-  .context-screen > .feature-main {
+  .context-screen > .feature-main,
+  .ask-screen > .feature-main {
     grid-row: 2;
     grid-column: 1;
   }
@@ -3472,6 +3842,13 @@ input[type="checkbox"].switch-control:checked::before {
   .context-screen .feature-main {
     --feature-main-bottom-padding: calc(32px + env(safe-area-inset-bottom));
     padding-bottom: calc(32px + env(safe-area-inset-bottom));
+  }
+
+  /* The sticky composer ends the Ask column, so the shared 180px action
+     reserve would only float it above the bottom edge. */
+  .workspace-screen.ask-screen .feature-main {
+    --feature-main-bottom-padding: env(safe-area-inset-bottom);
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   .workspace-mobile-inspector-toggle {
@@ -3641,7 +4018,6 @@ input[type="checkbox"].switch-control:checked::before {
   .review-auto-approve-row,
   .account-grid,
   .account-quick-grid,
-  .ask-composer,
   .policy-edit-control,
   .unit-input-row,
   .duration-editor,
@@ -4322,7 +4698,8 @@ input[type="checkbox"].switch-control:checked::before {
 @media (max-width: 1024px), (any-pointer: coarse) {
   .settings-content input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
   .settings-content select,
-  .ask-composer input,
+  .ask-composer textarea,
+  .ask-composer .field-stack select,
   .empty-suggestions button,
   .search-panel select,
   .inline-action,
@@ -4333,6 +4710,20 @@ input[type="checkbox"].switch-control:checked::before {
 
   .ask-search-path summary {
     padding-block: 13px;
+  }
+
+  /* The queue's cancel button is a real 44px box (an overlay would be
+     clipped by the scrolling queue); the text action keeps its size and a
+     transparent overlay makes the 44px target. */
+  .ask-ghost-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .ask-text-action::after {
+    position: absolute;
+    inset: -13px -4px;
+    content: "";
   }
 }
 
