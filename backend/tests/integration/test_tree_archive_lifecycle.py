@@ -32,6 +32,7 @@ from backend.services.review_service import ReviewService
 from backend.services.tree_service import TreeService
 from backend.services.vector_store import BruteForceVectorStore
 from backend.tests.integration._cross_transport_helpers import make_client
+from backend.tests.utils.context_git import save_then_publish
 
 pytestmark = pytest.mark.integration
 
@@ -71,7 +72,8 @@ def _write(page_service: PageService, slug: str, title: str, base=None):
             "base_version_id": base.version_id,
             "base_content_hash": base.content_hash,
         }
-    return page_service.write_page(
+    return save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug=slug,
         title=title,

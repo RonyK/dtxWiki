@@ -1931,7 +1931,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update Page */
+        /**
+         * Update Page
+         * @description PATCH, update_context_edit and patch_context_edit only save to a draft. To publish, explicitly request review, or preview the merge and then publish. PATCH requires expected_editing_revision when the base is an open draft.
+         */
         patch: operations["update_page_api_v1_workspaces__workspace_id__context_pages__page_id__patch"];
         trace?: never;
     };
@@ -5369,11 +5372,6 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
-            /**
-             * New Draft Key
-             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
-             */
-            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
@@ -5399,6 +5397,7 @@ export interface components {
             /**
              * Editing Version Id
              * Format: uuid
+             * @description The page version you were editing or reading.
              */
             editing_version_id: string;
             /** File */
@@ -5408,6 +5407,11 @@ export interface components {
              * Format: uuid
              */
             marker_uuid: string;
+            /**
+             * Start From Version Id
+             * @description Use this commit's slot. Must match editing_version_id.
+             */
+            start_from_version_id?: string | null;
         };
         /** BringInContextVersionRequest */
         BringInContextVersionRequest: {
@@ -5559,6 +5563,7 @@ export interface components {
             added?: components["schemas"]["DocumentReferenceInput"][];
             /** Audit Event Id */
             audit_event_id?: string | null;
+            draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Editing Revision */
             editing_revision: number;
             /**
@@ -5569,14 +5574,19 @@ export interface components {
             /**
              * Publication State
              * @default draft
-             * @constant
+             * @enum {string}
              */
-            publication_state: "draft";
+            publication_state: "draft" | "unchanged";
             /**
              * Receipt Id
              * Format: uuid
              */
             receipt_id: string;
+            /**
+             * References
+             * @description References on the returned version at the returned editing revision. Null when replaying a receipt that did not record this list.
+             */
+            references?: components["schemas"]["ReferenceView"][] | null;
             /** References Hash */
             references_hash: string;
             /** Remaining Inline Occurrences */
@@ -6182,13 +6192,34 @@ export interface components {
             asset_id: string;
             /** Bytes */
             bytes: number;
+            /**
+             * Content Hash
+             * @description Content hash of the returned version at the returned revision.
+             */
+            content_hash: string;
             /** Content Url */
             content_url: string;
+            /**
+             * Editing Revision
+             * @description Destination editing revision observed at registration or, on replay, when the result is read.
+             */
+            editing_revision: number;
             /** Logical Ref */
             logical_ref: string;
             mime: components["schemas"]["ContextImageMediaType"];
+            /**
+             * Page Id
+             * Format: uuid
+             */
+            page_id: string;
             /** Sha256 */
             sha256: string;
+            /**
+             * Version Id
+             * Format: uuid
+             * @description The version where the image was registered.
+             */
+            version_id: string;
         };
         /** ContextMediaUploadResponse */
         ContextMediaUploadResponse: {
@@ -6240,7 +6271,7 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -6421,8 +6452,6 @@ export interface components {
         ContextPageDetail: {
             /** Aliases */
             aliases?: string[];
-            /** Alternative Draft Id */
-            alternative_draft_id?: string | null;
             /**
              * Autosave Merged
              * @default false
@@ -6561,11 +6590,6 @@ export interface components {
              */
             pending_draft_warnings?: string[];
             pending_review?: components["schemas"]["PendingReviewInfo"] | null;
-            /**
-             * Preserved As Alternative
-             * @default false
-             */
-            preserved_as_alternative: boolean;
             /** Publish Blocked Reasons */
             publish_blocked_reasons?: components["schemas"]["DraftReviewReason"][];
             published_version_info?: components["schemas"]["PublishedVersionInfo"] | null;
@@ -6597,6 +6621,7 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -6733,8 +6758,6 @@ export interface components {
         ContextPageWriteDetail: {
             /** Aliases */
             aliases?: string[];
-            /** Alternative Draft Id */
-            alternative_draft_id?: string | null;
             /**
              * Autosave Merged
              * @default false
@@ -6866,11 +6889,6 @@ export interface components {
              */
             pending_draft_warnings?: string[];
             pending_review?: components["schemas"]["PendingReviewInfo"] | null;
-            /**
-             * Preserved As Alternative
-             * @default false
-             */
-            preserved_as_alternative: boolean;
             /** Publish Blocked Reasons */
             publish_blocked_reasons?: components["schemas"]["DraftReviewReason"][];
             published_version_info?: components["schemas"]["PublishedVersionInfo"] | null;
@@ -6902,6 +6920,7 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -7272,6 +7291,16 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** DraftStartOffer */
+        DraftStartOffer: {
+            /**
+             * Commit Version Id
+             * Format: uuid
+             */
+            commit_version_id: string;
+            /** Version No */
+            version_no: number;
         };
         /** EmailConflictRequestData */
         EmailConflictRequestData: {
@@ -10620,19 +10649,14 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
-            /**
-             * New Draft Key
-             * @description Starts a separate draft from version_id (History 'Start from this version'). Requests with the same key reach that one draft. Without it, a write naming a finished version or an ended draft continues the page's latest shared draft.
-             */
-            new_draft_key?: string | null;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
              * On Stale
              * @default conflict
-             * @enum {string}
+             * @constant
              */
-            on_stale: "conflict" | "preserve_as_alternative";
+            on_stale: "conflict";
             /** Page Type */
             page_type?: ("overview" | "source" | "entity" | "concept" | "synthesis" | "comparison" | "decision" | "contradiction" | "query" | "guide") | null;
             /**
@@ -10642,6 +10666,11 @@ export interface components {
             retry_only: boolean;
             /** Session Version Id */
             session_version_id?: string | null;
+            /**
+             * Start From Version Id
+             * @description Continue the slot of this commit. Must match version_id.
+             */
+            start_from_version_id?: string | null;
             /** Tags */
             tags?: string[] | null;
             /**
@@ -10851,13 +10880,11 @@ export interface components {
             /**
              * On Stale
              * @default conflict
-             * @enum {string}
+             * @constant
              */
-            on_stale: "conflict" | "preserve_as_alternative";
+            on_stale: "conflict";
             /** Page Type */
             page_type?: ("overview" | "source" | "entity" | "concept" | "synthesis" | "comparison" | "decision" | "contradiction" | "query" | "guide") | null;
-            /** Session Version Id */
-            session_version_id?: string | null;
             /** Tags */
             tags?: string[] | null;
             /**
@@ -11356,7 +11383,7 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected") | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -11377,6 +11404,8 @@ export interface components {
             request_id?: string;
             /** Server Content Hash */
             server_content_hash?: string | null;
+            /** Server Editing Revision */
+            server_editing_revision?: number | null;
             /** Server Version Id */
             server_version_id?: string | null;
             /** Settings Link */
@@ -11570,7 +11599,7 @@ export interface components {
         };
         /**
          * ReferenceCommandRequest
-         * @description Change only the caller's explicit bibliography on an open Context edit.
+         * @description Change explicit bibliography entries using the Context version you read.
          */
         ReferenceCommandRequest: {
             /** Add */
@@ -11589,6 +11618,11 @@ export interface components {
              * @default false
              */
             retry_only: boolean;
+            /**
+             * Start From Version Id
+             * @description Use this starting commit's slot. Must match version_id.
+             */
+            start_from_version_id?: string | null;
             /**
              * Version Id
              * Format: uuid
@@ -22191,8 +22225,10 @@ export interface operations {
         parameters: {
             query?: {
                 version_id?: string | null;
-                /** @description Without version_id, read the version Edit opens: the most recently saved open draft that contains the published version, else the published version. */
+                /** @description Read the shared draft in the current published version's slot, or the published version when the slot is empty. */
                 for_edit?: boolean;
+                /** @description With for_edit, select the slot of this commit instead. */
+                start_from?: string | null;
             };
             header?: never;
             path: {
@@ -23164,7 +23200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RESTErrorBody"];
+                    "application/json": components["schemas"]["RESTConflictErrorBody"];
                 };
             };
             /** @description Gone */

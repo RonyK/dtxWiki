@@ -375,8 +375,8 @@ TOOL_META = {
         "Upload a PNG, JPEG, GIF, or WebP image before referencing it in a "
         "Context draft. Store data.markdown or data.logical_ref; content_url is "
         "preview transport only and must never be persisted in Markdown. "
-        "Requires an existing page_id and the named shared draft "
-        "version_id -- there is no page-less upload. "
+        "Use the existing page_id and the version_id you read. "
+        "The result identifies the draft where the image was registered. "
         "Never fall back to a data: URI when upload fails. "
         "Requires conversation_token: "
         "echo one from an earlier envelope or pass the literal 'new'.",
@@ -390,8 +390,9 @@ TOOL_META = {
         "Add or remove selected Context, Library or Agent document IDs in your "
         "shared Context draft's References. Use search and read/fetch to choose "
         "documents first. Requires page_id, version_id, expected_editing_revision "
-        "and idempotency_key; target version IDs are unnecessary. This mutates "
-        "draft metadata only. Published Graph citations change at final publish. "
+        "and idempotency_key; version_id is the Context version you read. "
+        "Target version IDs are unnecessary. This saves draft metadata only. "
+        "Published Graph citations change at final publish. "
         "Removing metadata preserves any remaining inline citations. "
         "Requires conversation_token: echo one or pass 'new'.",
         False,

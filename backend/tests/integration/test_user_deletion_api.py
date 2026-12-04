@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -226,7 +227,7 @@ def test_withdrawal_retains_until_deadline_and_retries_blob_reclamation(
             actor_display_name=target.display_name,
             created_by_actor_kind="human",
             created_by_actor_id=str(target.user_id),
-            content_hash="draft-content-hash",
+            content_hash=sha256(b"Unsent draft edit").hexdigest(),
             version_status="draft",
         )
         session.add(draft_version)

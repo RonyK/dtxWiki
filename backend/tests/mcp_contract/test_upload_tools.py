@@ -299,6 +299,9 @@ def test_upload_image_uses_workspace_plane_not_control_plane(
             version_id = uuid4()
             return SimpleNamespace(
                 asset_id=asset_id,
+                page_id=page_id,
+                version_id=version_id,
+                editing_revision=1,
                 logical_ref=f"dtx-media://asset/{asset_id}",
                 content_url=(
                     f"/api/v1/workspaces/{workspace_id}/context/pages/{page_id}"

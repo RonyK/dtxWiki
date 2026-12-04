@@ -68,6 +68,7 @@ from backend.tests.conftest import (
     authenticate_test_client,
     authenticate_test_client_in_workspace,
 )
+from backend.tests.utils.context_git import save_then_publish
 
 pytestmark = pytest.mark.integration
 
@@ -449,7 +450,8 @@ def test_restore_version_does_not_poison_the_publish_timeline(
         actor_id="tester",
         actor_provenance="browser_session",
     )
-    v2 = page_service.write_page(
+    v2 = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="restore-timeline",
         title="Restore Timeline",
@@ -665,7 +667,8 @@ def test_restore_version_revives_archived_tree_node(session_factory, page_servic
         actor_id="tester",
         actor_provenance="browser_session",
     )
-    v2 = page_service.write_page(
+    v2 = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="restore-revive",
         title="Restore Revive",
@@ -828,7 +831,8 @@ def test_revive_reallocates_sort_key_after_reorder(session_factory, page_service
             actor_kind="human",
             actor_id="tester",
         )
-    page_service.write_page(
+    save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="sortkey-revive",
         title="Sortkey Revive",
@@ -1686,7 +1690,8 @@ def test_metadata_only_update_records_a_new_publish_commit(
     _pin_version_times(session_factory, published.id, published.version_id, _at(10))
     since = _at(20)
     # Title metadata changes belong to a new commit even when body prose is stable.
-    updated = page_service.update_page(
+    updated = save_then_publish(
+        page_service.update_page,
         page_id=published.id,
         title="Meta Only Renamed",
         body_md="# MO\n\nStable body.",

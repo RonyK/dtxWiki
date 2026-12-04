@@ -18,6 +18,7 @@ from backend.policy.auth import ActorContext
 from backend.services.context_write_service import (
     stale_pages_for_conversation,
 )
+from backend.tests.utils.context_git import save_then_publish
 
 
 @pytest.fixture
@@ -133,7 +134,8 @@ def test_stale_read_warning_is_bounded_scoped_and_clears_after_reread(
                 )
             )
             token = initial["envelope"]["conversation_token"]
-            advanced = page_service.write_page(
+            advanced = save_then_publish(
+                page_service.write_page,
                 workspace_slug="default",
                 slug=page.slug,
                 title=page.title,

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.context_media.domain.image_formats import ContextImageMediaType
 from backend.schemas.common import RESTResponseBase
+from backend.schemas.page import CONTENT_HASH_PATTERN
 
 
 class ContextMediaCapabilitiesPayload(BaseModel):
@@ -29,6 +30,19 @@ class ContextMediaCapabilitiesResponse(RESTResponseBase):
 
 class ContextMediaUploadPayload(BaseModel):
     asset_id: UUID
+    page_id: UUID
+    version_id: UUID = Field(description="The version where the image was registered.")
+    editing_revision: int = Field(
+        ge=1,
+        description=(
+            "Destination editing revision observed at registration or, on replay, "
+            "when the result is read."
+        ),
+    )
+    content_hash: str = Field(
+        pattern=CONTENT_HASH_PATTERN,
+        description="Content hash of the returned version at the returned revision.",
+    )
     logical_ref: str
     content_url: str
     mime: ContextImageMediaType

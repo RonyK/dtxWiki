@@ -2,9 +2,11 @@
 
 import os
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from backend.app.context_version_storage import build_context_storage
 from backend.context_versions.codecs import MarkdownCodec
+from backend.schemas.page import PagePayload
 
 
 def configure_test_context_storage(factory, root: Path | None = None):
@@ -62,6 +64,57 @@ def merge_preview_binding(client, publish_url, *, headers=None):
         "result_hash": result_hash,
         "idempotency_key": f"publish:{version_id}:{result_hash}",
     }
+
+
+def save_then_publish(save, /, *args, **kwargs):
+    """Publish fixture edits explicitly, through the same transport that saved them."""
+    saved = save(*args, **kwargs)
+    if isinstance(saved, PagePayload):
+        if saved.version_status != "draft":
+            return saved
+        service = save.__self__
+        actor = {
+            field: kwargs[field]
+            for field in ("actor_kind", "actor_id", "actor_provenance")
+        }
+        preview = service.preview_context_merge(
+            saved.id, saved.version_id, saved.workspace_id, **actor
+        )
+        assert preview["result"] is not None, preview
+        head_id = preview["published_version_id"]
+        return service.publish_draft(
+            page_id=saved.id,
+            version_id=saved.version_id,
+            reason="Publish the fixture edit",
+            publish_despite_findings=False,
+            expected_content_hash=saved.content_hash,
+            expected_references_hash=saved.references_hash,
+            expected_editing_revision=preview["editing_revision"],
+            expected_published_version_id=UUID(head_id) if head_id else None,
+            result_hash=preview["result"]["result_hash"],
+            idempotency_key=str(uuid4()),
+            **actor,
+        ).page
+
+    assert saved.status_code == 200, saved.text
+    data = saved.json()["data"]
+    if data["version_status"] != "draft":
+        return saved
+    client = save.__self__
+    headers = kwargs.get("headers")
+    publish_url = f"{saved.request.url.path}/versions/{data['version_id']}/publish"
+    published = client.post(
+        publish_url,
+        headers=headers,
+        json={
+            **merge_preview_binding(client, publish_url, headers=headers),
+            "reason": "Publish the fixture edit",
+            "expected_content_hash": data["content_hash"],
+            "expected_references_hash": data["references_hash"],
+        },
+    )
+    assert published.status_code == 200, published.text
+    return published
 
 
 def historical_context_version_model(engine):

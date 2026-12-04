@@ -212,13 +212,13 @@ def test_rest_stale_patch_after_mcp_update_returns_conflict(page_service):
             "body_md": "# stale",
             "base_version_id": v1["data"]["version_id"],
             "base_content_hash": v1["data"]["content_hash"],
-            "on_stale": "conflict",
+            "expected_editing_revision": v1["data"]["editing_revision"],
         },
     )
 
     assert stale.status_code == 409, stale.text
     body = stale.json()
-    assert body["error_code"] == "stale_base_version", body
+    assert body["error_code"] == "editing_revision_conflict", body
 
     # Drafts are shared with every editor, and the MCP save rewrote the same
     # draft in place, so the 409 names the draft the caller already sent and
@@ -242,3 +242,23 @@ def test_rest_stale_patch_after_mcp_update_returns_conflict(page_service):
     assert after["data"]["body_markdown"].endswith("# v2"), after["data"][
         "body_markdown"
     ]
+
+    assert body["server_editing_revision"] == updated["data"]["editing_revision"]
+    page_url = (
+        f"/api/v1/workspaces/{workspace_id}/context/pages/{v1['data']['page_id']}"
+    )
+    before = browser_client.get(page_url).json()["data"]["current_published_version_id"]
+    latest = browser_client.patch(
+        page_url,
+        json={
+            "body_md": "# v3",
+            "base_version_id": updated["data"]["version_id"],
+            "base_content_hash": updated["data"]["content_hash"],
+            "expected_editing_revision": updated["data"]["editing_revision"],
+        },
+    )
+    assert latest.status_code == 200, latest.text
+    saved = latest.json()["data"]
+    assert saved["version_id"] == updated["data"]["version_id"]
+    assert saved["review_item_id"] is None
+    assert saved["current_published_version_id"] == before

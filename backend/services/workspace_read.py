@@ -131,7 +131,9 @@ REQUIRED_WORKFLOW = [
         "(existing page) once per task; patch_context_edit (local changes) or "
         "update_context_edit (whole body) as often as needed, taking the next "
         "editing_revision and block ids from each response's edit_receipt "
-        "instead of re-reading; submit_context_edit_for_review once when done. "
+        "instead of re-reading. PATCH, update and patch only save to a draft. "
+        "Explicitly request review with submit_context_edit_for_review once "
+        "when done, or preview the merge and then publish. "
         "Continue editing submitted drafts by version_id. Use begin_context_edit "
         "with from to join an existing draft or start from a commit."
     ),
@@ -175,9 +177,9 @@ REQUIRED_WORKFLOW = [
     (
         "for an image: upload_image first; store data.markdown or "
         "data.logical_ref, never data.content_url or an /api/v1 transport URL; "
-        "upload_image always requires an existing page_id and the shared draft "
-        "version_id, so create the page first for a new page, then "
-        "upload and call update_context_edit; never fall back to data:"
+        "upload_image takes an existing page_id and the version_id you read. "
+        "Create the page first for a new page. Use the returned version_id "
+        "and editing_revision for update_context_edit; never fall back to data:"
     ),
 ]
 # Above this, the guide sends agents to search and get_index instead of
@@ -254,10 +256,10 @@ RECOMMENDED_AGENT_GUIDANCE_FLOW = [
     (
         "For images, call upload_image first and store data.markdown or "
         "data.logical_ref. Never persist data.content_url or another /api/v1 "
-        "transport URL. upload_image always requires an existing page_id and "
-        "your own currently-open version_id -- create the page first "
-        "for a new page, then upload with page_id and call "
-        "update_context_edit. If upload fails, stop and report the failure; "
+        "transport URL. upload_image takes an existing page_id and the "
+        "version_id you read. Create the page first for a new page. Use the "
+        "returned version_id and editing_revision for update_context_edit. "
+        "If upload fails, stop and report the failure; "
         "never substitute a data: URI."
     ),
 ]

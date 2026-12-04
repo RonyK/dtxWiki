@@ -9,18 +9,35 @@ from backend.models.context import ContextPageVersion
 from backend.policy.mcp_scopes import has_required_scope
 from backend.repositories.context_page_repo import get_page_by_id_for_update
 from backend.repositories.workspace_scoped import get_in_workspace
-from backend.schemas.context_write import CiteRequest, CiteResult
+from backend.schemas.context_write import (
+    CiteRequest,
+    CiteResult,
+    ReferenceCommandResult,
+)
+from backend.schemas.page import DraftPlacement
+from backend.services.actor_visible_read import (
+    PUBLISHED_CONTEXT_VERSION_STATUSES,
+    context_version_is_visible,
+)
 from backend.services.audit_service import AuditService
 from backend.services.db_write_intent import acquire_write_intent
 from backend.services.document_references import (
+    ReferenceDeltaConflict,
     apply_reference_delta,
     document_references_hash,
+    read_document_references,
 )
 from backend.services.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
 )
-from backend.services.page_service import PageConflictError
+from backend.services.page_service import (
+    PageService,
+    _closed_context_draft_conflict,
+    _context_draft_closed_reason,
+    _editing_revision_conflict,
+    _is_closed_publication,
+)
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadValidationError,
@@ -48,7 +65,9 @@ class CitationService:
         request: CiteRequest,
         *,
         actor: ActorContext,
-    ) -> CiteResult:
+        page_service: PageService,
+        include_references: bool = False,
+    ) -> ReferenceCommandResult:
         if actor.workspace_id is not None and actor.workspace_id != workspace_id:
             raise ReadNotFoundError("context page not found")
         if actor.provenance != "browser_session" and not has_required_scope(
@@ -56,47 +75,79 @@ class CitationService:
         ):
             raise ScopeDeniedError("draft-write scope required")
 
-        def execute() -> CiteResult:
-            acquire_write_intent(session)
+        result_model = CiteResult if include_references else ReferenceCommandResult
+        explicit_start = request.start_from_version_id is not None
+        if explicit_start and request.start_from_version_id != request.version_id:
+            raise ReadValidationError("start_from_version_id must match version_id")
+
+        def execute() -> ReferenceCommandResult:
             page = get_page_by_id_for_update(session, request.page_id)
             if page is None or page.workspace_id != workspace_id:
                 raise ReadNotFoundError("context page not found")
             session.refresh(page)
             if page.lifecycle_status == "archived":
                 raise ReadNotFoundError("context page not found")
-            version = get_in_workspace(
+            base = get_in_workspace(
                 session,
                 ContextPageVersion,
                 workspace_id=workspace_id,
                 resource_id=request.version_id,
             )
-            if version is None or version.page_id != page.id:
+            if base is None or base.page_id != page.id:
                 raise ReadNotFoundError("context page version not found")
-            # Refresh under the page lock: a long-lived identity map is not a
-            # concurrency check, particularly for metadata-only changes.
-            session.refresh(version)
-            if (
-                version.version_status != "draft"
-                or version.editing_revision != request.expected_editing_revision
+            # The lock, rather than a possibly long-lived identity map, pins
+            # the exact revision whose registrations the caller could see.
+            session.refresh(base)
+            if not context_version_is_visible(base, actor):
+                raise ReadNotFoundError("context page version not found")
+            ended_reason = None
+            if explicit_start and (
+                base.version_status == "draft" or not base.commit_oid
             ):
-                raise PageConflictError(
-                    server_version_id=version.id,
-                    server_content_hash=version.content_hash,
-                    server_editing_revision=(
-                        version.editing_revision
-                        if version.version_status == "draft"
-                        else None
-                    ),
-                )
-            try:
-                delta = apply_reference_delta(
+                raise ReadValidationError("Draft starting points must be commits")
+            if base.version_status != "draft" and not explicit_start:
+                closed_reason = _context_draft_closed_reason(session, base)
+                if not (
+                    base.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
+                    or closed_reason == "merged"
+                    or _is_closed_publication(session, page, base, closed_reason)
+                ):
+                    raise _closed_context_draft_conflict(base, closed_reason)
+                ended_reason = "merged" if closed_reason == "merged" else "published"
+            if base.editing_revision != request.expected_editing_revision:
+                raise _editing_revision_conflict(base)
+
+            version = page_service._select_slot_destination(
+                session, page, base, explicit_start=explicit_start
+            )
+            if version is not base:
+                session.refresh(version)
+            if not context_version_is_visible(version, actor):
+                raise ReadNotFoundError("context page version not found")
+
+            def start_draft():
+                return page_service._start_draft_from_commit(
                     session,
+                    page,
+                    version,
+                    actor_kind=actor.actor_kind,
+                    actor_id=actor.actor_id,
+                )
+
+            destination_was_open = version.version_status == "draft"
+            try:
+                version, delta = apply_reference_delta(
+                    session,
+                    base=base,
                     version=version,
                     add=request.add,
                     remove=request.remove,
                     actor=actor,
                     self_origins=self.self_origins,
+                    start_draft=None if destination_was_open else start_draft,
                 )
+            except ReferenceDeltaConflict as exc:
+                raise _editing_revision_conflict(version) from exc
             except ValueError as exc:
                 raise ReadValidationError(str(exc)) from exc
             changed = bool(delta["changed"])
@@ -135,12 +186,22 @@ class CitationService:
                 )
                 audit_event_id = event.id
             session.flush()
-            return CiteResult(
+            placement = DraftPlacement(
+                outcome=("joined" if destination_was_open else "started")
+                if changed
+                else "unchanged",
+                version_no=version.version_no
+                if version.version_status == "draft"
+                else None,
+                ended_reason=ended_reason,
+            )
+            return result_model(
                 page_id=page.id,
                 version_id=version.id,
                 editing_revision=version.editing_revision,
                 references_hash=document_references_hash(session, version),
-                publication_state=version.version_status,
+                publication_state="draft" if changed else "unchanged",
+                draft_placement=placement,
                 receipt_id=receipt_id,
                 audit_event_id=audit_event_id,
                 # The receipt names changed registrations. Notes are authored
@@ -156,8 +217,25 @@ class CitationService:
                     for ref in delta["unchanged"]
                 ],
                 remaining_inline_occurrences=delta["remaining_inline_occurrences"],
+                **(
+                    {
+                        "references": read_document_references(
+                            session,
+                            version=version,
+                            actor=actor,
+                            self_origins=self.self_origins,
+                        )
+                    }
+                    if include_references
+                    else {}
+                ),
             )
 
+        if not request.retry_only:
+            # Cloning may copy attachment usage. Take media intent before the
+            # idempotency workspace FK and the page lock.
+            acquire_write_intent(session)
+            page_service._lock_context_media_usage_intent(session, workspace_id)
         return execute_idempotent_write(
             session,
             workspace_id=workspace_id,
@@ -167,10 +245,13 @@ class CitationService:
             idempotency_key=request.idempotency_key,
             fingerprint=request_fingerprint(
                 request.model_dump(
-                    mode="json", exclude={"idempotency_key", "retry_only"}
+                    mode="json",
+                    exclude={"idempotency_key", "retry_only", "start_from_version_id"}
+                    if not explicit_start
+                    else {"idempotency_key", "retry_only"},
                 )
             ),
-            result_model=CiteResult,
+            result_model=result_model,
             execute=execute,
             replay_transform=lambda result: result.model_copy(
                 update={"replayed": True}

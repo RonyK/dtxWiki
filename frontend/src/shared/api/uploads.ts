@@ -26,7 +26,11 @@ export class ImageUploadApiError extends ApiError {
 export type ImageUploadInput = {
   file: File;
   marker: string;
+  /** The version the editor shows; the server attaches the image to the
+   * draft the slot rules choose and returns it. */
   editingVersionId: string;
+  /** The finished version a History start or "Keep changes" began from. */
+  startFromVersionId?: string;
   workspaceId: string;
   pageId: string;
   policyRevision?: string;
@@ -41,6 +45,7 @@ export async function uploadImage({
   file,
   marker,
   editingVersionId,
+  startFromVersionId,
   workspaceId,
   pageId,
   policyRevision,
@@ -51,6 +56,7 @@ export async function uploadImage({
   formData.set("file", file);
   formData.set("marker_uuid", marker);
   formData.set("editing_version_id", editingVersionId);
+  if (startFromVersionId) formData.set("start_from_version_id", startFromVersionId);
 
   const headers = new Headers({ Accept: "application/json" });
   const apiToken = getApiToken();

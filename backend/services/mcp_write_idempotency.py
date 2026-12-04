@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.base import utc_now
 from backend.models.mcp_trace import MCPWriteIdempotency
+from backend.schemas.context_write import ReferenceCommandResult
 from backend.schemas.edit_receipt import EditReceipt
 from backend.schemas.page import PagePayload
 from backend.services.db_write_intent import acquire_write_intent
@@ -196,6 +197,11 @@ def restore_ledger_result[ResultT: BaseModel](
     metadata_overrides = payload.pop("_metadata_overrides", [])
     placement_changed = payload.pop("_placement_changed", False)
     placement_parent_node_id = payload.pop("_placement_parent_node_id", None)
+    if issubclass(result_model, PagePayload):
+        payload.pop("alternative_draft_id", None)
+        payload.pop("preserved_as_alternative", None)
+    if result_model is ReferenceCommandResult:
+        payload.pop("references", None)
     result = result_model.model_validate(payload)
     if isinstance(result, PagePayload):
         if receipt is not None:

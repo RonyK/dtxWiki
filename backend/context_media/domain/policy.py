@@ -40,11 +40,11 @@ CONTEXT_MEDIA_UPLOAD_POLICY = ContextMediaUploadPolicy(
     max_files_per_batch=10,
     max_batch_bytes=50 * 1024 * 1024,
     max_parallel_uploads=2,
-    # The REST route accepts exactly one file plus its two required form
-    # fields (marker_uuid, editing_version_id). Encoded multipart overhead is
-    # bounded separately from the advertised decoded-file ceiling.
+    # One file plus marker_uuid, editing_version_id, and the optional
+    # start_from_version_id. Encoded multipart
+    # overhead is bounded separately from the decoded-file ceiling.
     max_request_body_bytes=MAX_CONTEXT_IMAGE_UPLOAD_BYTES + (256 * 1024),
-    max_multipart_parts=3,
+    max_multipart_parts=4,
     max_headers_per_part=8,
     max_header_line_bytes=8 * 1024,
     spool_memory_bytes=1024 * 1024,

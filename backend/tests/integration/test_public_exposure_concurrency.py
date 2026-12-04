@@ -15,7 +15,10 @@ from backend.services.page_service import (
     PagePublicVersionConflictError,
     PageService,
 )
-from backend.tests.utils.context_git import configure_test_context_storage
+from backend.tests.utils.context_git import (
+    configure_test_context_storage,
+    save_then_publish,
+)
 
 
 def test_concurrent_unlisted_share_and_publish_never_exposes_stale_version(
@@ -64,7 +67,8 @@ def test_concurrent_unlisted_share_and_publish_never_exposes_stale_version(
 
         def publish():
             start.wait()
-            return service.update_page(
+            return save_then_publish(
+                service.update_page,
                 page_id=original.id,
                 title="Share Publish Race",
                 body_md="# Share Publish Race\n\nVersion two.",

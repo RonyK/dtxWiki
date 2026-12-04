@@ -10,6 +10,7 @@ from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.repositories.context_page_repo import insert_version
 from backend.tests.integration._cross_transport_helpers import make_client
+from backend.tests.utils.context_git import save_then_publish
 from backend.tests.utils.prepared_body import prepare_context_body
 
 
@@ -32,13 +33,15 @@ def _create_published(client, *, title: str, body_md: str) -> dict:
     created = client.post(pages_url, json={"title": title, "body_md": ""})
     assert created.status_code == 201, created.text
     data = created.json()["data"]
-    published = client.patch(
+    published = save_then_publish(
+        client.patch,
         f"{pages_url}/{data['id']}",
         json={
             "title": title,
             "body_md": body_md,
             "base_version_id": data["version_id"],
             "base_content_hash": data["content_hash"],
+            "expected_editing_revision": data["editing_revision"],
         },
     )
     assert published.status_code == 200, published.text

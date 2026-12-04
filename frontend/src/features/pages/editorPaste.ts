@@ -77,6 +77,8 @@ export type UploadTargetSnapshot = Readonly<{
   pageId: string;
   payloadFingerprint: UploadPayloadFingerprint;
   policyRevision: string;
+  /** The finished version a History start began from, sent with every attempt. */
+  startFromVersionId?: string;
   workspaceId: string;
 }>;
 
@@ -177,6 +179,7 @@ export function createUploadTargetSnapshot({
   operationId,
   pageId,
   policyRevision,
+  startFromVersionId,
   workspaceId,
 }: {
   actorSessionGeneration: number;
@@ -186,6 +189,7 @@ export function createUploadTargetSnapshot({
   operationId: string;
   pageId: string;
   policyRevision: string;
+  startFromVersionId?: string;
   workspaceId: string;
 }): UploadTargetSnapshot {
   if (!operationId.trim()) {
@@ -208,6 +212,7 @@ export function createUploadTargetSnapshot({
     pageId,
     payloadFingerprint,
     policyRevision,
+    startFromVersionId,
     workspaceId,
   });
 }

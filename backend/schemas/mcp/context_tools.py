@@ -9,10 +9,8 @@ from backend.schemas.context_merge import (
     ContextMergeCandidate,
 )
 from backend.schemas.context_write import (
-    CiteResult as ReferenceCommandResult,
-)
-from backend.schemas.context_write import (
     ReferenceCommand,
+    ReferenceCommandResult,
     SubmitFeedbackRequest,
     SubmitFeedbackResult,
 )
@@ -59,8 +57,7 @@ class CiteInput(ReferenceCommand):
 
 
 class CiteResult(ReferenceCommandResult):
-    # References belong to the shared mutable draft.
-    publication_state: Literal["draft"] = "draft"
+    """The saved bibliography receipt, without the REST reference projection."""
 
 
 class CiteToolOutput(BaseModel):
@@ -168,9 +165,8 @@ class BeginContextEditResult(PagePayload):
 
     # The shared REST model keeps these fields until its UI cleanup.
     # They are absent from the current MCP contract.
-    alternative_draft_id: ClassVar[None] = None
-    preserved_as_alternative: ClassVar[bool] = False
     superseded_review_count: ClassVar[int] = 0
+    start_offer: ClassVar[None] = None
     id: UUID = Field(alias="page_id")
     replayed: bool = False
 

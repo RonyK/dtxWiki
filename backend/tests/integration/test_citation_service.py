@@ -1,6 +1,7 @@
 """The bibliography write is one atomic, retryable editing command."""
 
 from datetime import timedelta
+from functools import partial
 from uuid import uuid4
 
 import pytest
@@ -30,7 +31,7 @@ from backend.services.document_references import (
     read_document_references,
 )
 from backend.services.mcp_trace_capture import derive_artifact_links
-from backend.services.page_service import PageConflictError
+from backend.services.page_service import PageConflictError, PageService
 from backend.services.read_errors import (
     IdempotencyKeyConflictError,
     OperationOutcomeUnknownError,
@@ -55,7 +56,8 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
     # This replaces the removed recommender integration cases. One DB lifecycle
     # is required to observe the command's shared metadata/revision/receipt
     # transaction; a parser or mock cannot prove partial-write rollback.
-    service = CitationService()
+    pages = PageService(session_factory)
+    cite_command = partial(CitationService().cite, page_service=pages)
 
     def version(page, number, status, *, parent=None):
         return ContextPageVersion(
@@ -117,14 +119,14 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         with monkeypatch.context() as limit:
             limit.setattr(document_references, "MAX_DOCUMENT_REFERENCES", 1)
             with pytest.raises(ReadValidationError, match="500 unique"):
-                service.cite(session, ws_id, command, actor=ACTOR)
+                cite_command(session, ws_id, command, actor=ACTOR)
         assert edit.editing_revision == 1
         assert not list(session.scalars(select(ContextDocumentReference)))
         edit.body_md = "# Owner"
         edit.last_saved_at = utc_now() - timedelta(days=1)
         session.flush()
         saved_before_reference_edit = edit.last_saved_at
-        first = service.cite(session, ws_id, command, actor=ACTOR)
+        first = cite_command(session, ws_id, command, actor=ACTOR)
         assert first.editing_revision == 2
         assert edit.last_saved_at > saved_before_reference_edit
         assert first.added[0].target_id == target_id
@@ -143,7 +145,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         assert all(link.version_id is None and link.root_hash is None for link in links)
     with session_factory.begin() as session:
         lookup = command.model_copy(update={"retry_only": True})
-        replay = service.cite(session, ws_id, lookup, actor=ACTOR)
+        replay = cite_command(session, ws_id, lookup, actor=ACTOR)
         assert replay.replayed and replay.receipt_id == first.receipt_id
         assert replay.editing_revision == 2
         assert (
@@ -157,7 +159,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         )
         assert len(list(session.scalars(select(ContextDocumentReference)))) == 1
         with pytest.raises(IdempotencyKeyConflictError):
-            service.cite(
+            cite_command(
                 session,
                 ws_id,
                 lookup.model_copy(
@@ -168,7 +170,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
                 actor=ACTOR,
             )
         with pytest.raises(PageConflictError):
-            service.cite(
+            cite_command(
                 session,
                 ws_id,
                 command.model_copy(update={"idempotency_key": "stale-reference"}),
@@ -183,7 +185,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
             }
         )
         with pytest.raises(ReadNotFoundError):
-            service.cite(session, ws_id, invalid, actor=ACTOR)
+            cite_command(session, ws_id, invalid, actor=ACTOR)
         assert session.get(ContextPageVersion, edit_id).editing_revision == 2
         assert len(list(session.scalars(select(ContextDocumentReference)))) == 1
 
@@ -202,7 +204,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         receipt.expires_at = expired_at
         session.flush()
         with pytest.raises(OperationOutcomeUnknownError):
-            service.cite(session, ws_id, lookup, actor=ACTOR)
+            cite_command(session, ws_id, lookup, actor=ACTOR)
         preserved = session.get(MCPWriteIdempotency, receipt_id)
         assert preserved is not None
         assert preserved.result_payload == receipt_payload
@@ -210,7 +212,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         assert session.get(ContextPageVersion, edit_id).editing_revision == 2
         assert len(list(session.scalars(select(ContextDocumentReference)))) == 1
     with session_factory.begin() as session:
-        noop = service.cite(
+        noop = cite_command(
             session,
             ws_id,
             command.model_copy(
@@ -231,7 +233,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         # Disabling a kind refuses new registration without erasing existing
         # references, while authors can still remove those registrations.
         with pytest.raises(RejectedByPolicyError):
-            service.cite(
+            cite_command(
                 session,
                 ws_id,
                 command.model_copy(
@@ -250,7 +252,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         )
         session.flush()
         assert len(read_document_references(session, version=edit, actor=ACTOR)) == 2
-        remove = service.cite(
+        remove = cite_command(
             session,
             ws_id,
             CiteRequest(
@@ -269,10 +271,9 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
     with pytest.raises(ValidationError):
         CiteRequest.model_validate({"claim_text": "old discovery must never mutate"})
 
-    # A human chooses Remove while still viewing a published source, then
-    # opens an edit which copies registrations with fresh IDs. The opaque
-    # source IDs must work for hidden authored and legacy targets, while a
-    # sibling's ID must never authorize a removal on this edit.
+    # The IDs shown on the published source belong to that immutable
+    # baseline, even though the destination copied them under fresh IDs.
+    # An ID from a sibling must never authorize a removal.
     with session_factory.begin() as session:
         source = session.get(ContextPage, page_id)
         old = session.get(ContextPageVersion, edit_id)
@@ -347,6 +348,8 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         session.add(sibling_ref)
         source.current_version_id = source.latest_draft_version_id = next_edit.id
         session.flush()
+        next_edit.last_saved_at = sibling.last_saved_at + timedelta(seconds=1)
+        old_revision = old.editing_revision
         next_id, authored_id, legacy_id, sibling_id = (
             next_edit.id,
             authored.id,
@@ -355,7 +358,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         )
     with session_factory.begin() as session:
         with pytest.raises(ReadNotFoundError):
-            service.cite(
+            cite_command(
                 session,
                 ws_id,
                 CiteRequest(
@@ -367,18 +370,19 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
                 ),
                 actor=ACTOR,
             )
-        result = service.cite(
+        result = cite_command(
             session,
             ws_id,
             CiteRequest(
                 page_id=page_id,
-                version_id=next_id,
-                expected_editing_revision=1,
+                version_id=edit_id,
+                expected_editing_revision=old_revision,
                 idempotency_key="reference-source-opaque-remove",
                 remove=[{"reference_id": authored_id}, {"reference_id": legacy_id}],
             ),
             actor=ACTOR,
         )
+        assert result.version_id == next_id
         assert {row.reference_id for row in result.removed} == {authored_id, legacy_id}
         assert session.get(ContextDocumentReference, authored_id) is not None
         assert session.get(ContextCitation, legacy_id) is not None
@@ -397,13 +401,10 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
     # A bibliography follows the same real Git DAG as the body. Preserve
     # published-only registrations when another shared draft is published,
     # then use the merge commit's second parent as the next merge base.
-    from backend.services.page_service import PageService
-
     with session_factory.begin() as session:
         session.get(Workspace, ws_id).citation_policy = {
             "accepted_document_kinds": ["context_page", "library_item"]
         }
-    pages = PageService(session_factory)
 
     def published(slug):
         return pages.write_page(
@@ -432,7 +433,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
 
     def cite(draft, target, note=None):
         with session_factory.begin() as session:
-            result = service.cite(
+            result = cite_command(
                 session,
                 ws_id,
                 CiteRequest(
@@ -508,3 +509,84 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
             actor=ACTOR,
         )
         assert {row.target_id for row in rows} == {target_a.id, target_b.id}
+
+    immutable = CiteRequest(
+        page_id=owner.id,
+        version_id=merged.version_id,
+        expected_editing_revision=merged.editing_revision,
+        idempotency_key="reference-immutable-base",
+        add=[
+            {
+                "target_kind": "context_page",
+                "target_id": target_a.id,
+                "note": "First note",
+            }
+        ],
+    )
+    with session_factory.begin() as session:
+        _, destination, _ = pages.resolve_page_version_for_read(
+            session, page_id=owner.id, actor=ACTOR, for_edit=True
+        )
+        first = cite_command(
+            session, ws_id, immutable, actor=ACTOR, include_references=True
+        )
+        assert first.version_id == destination.id != immutable.version_id
+        assert first.draft_placement.outcome == "joined"
+        assert {row.target_id for row in first.references} == {target_a.id, target_b.id}
+        latest = cite_command(
+            session,
+            ws_id,
+            immutable.model_copy(
+                update={
+                    "idempotency_key": "reference-direct-collaborator",
+                    "version_id": first.version_id,
+                    "expected_editing_revision": first.editing_revision,
+                    "add": [
+                        immutable.add[0].model_copy(update={"note": "A later note"})
+                    ],
+                }
+            ),
+            actor=ACTOR,
+        )
+        assert latest.editing_revision == first.editing_revision + 1
+    with session_factory.begin() as session:
+        replay = cite_command(
+            session,
+            ws_id,
+            immutable.model_copy(update={"retry_only": True}),
+            actor=ACTOR,
+            include_references=True,
+        )
+        assert replay.replayed and replay.version_id == first.version_id
+        assert replay.editing_revision == first.editing_revision
+        assert replay.references == first.references
+        from backend.mcp.operation_tools import keyed_result
+
+        stored = session.scalar(
+            select(MCPWriteIdempotency).where(
+                MCPWriteIdempotency.workspace_id == ws_id,
+                MCPWriteIdempotency.tool_name == "cite",
+                MCPWriteIdempotency.idempotency_key == immutable.idempotency_key,
+            )
+        )
+        assert "references" not in keyed_result("cite", stored.result_payload)
+
+        with pytest.raises(PageConflictError) as conflict:
+            cite_command(
+                session,
+                ws_id,
+                immutable.model_copy(
+                    update={"idempotency_key": "reference-competing-note"}
+                ),
+                actor=ACTOR,
+            )
+        assert conflict.value.server_version_id == latest.version_id
+        assert conflict.value.server_editing_revision == latest.editing_revision
+        destination = session.get(ContextPageVersion, latest.version_id)
+        assert destination.editing_revision == latest.editing_revision
+        refs = read_document_references(session, version=destination, actor=ACTOR)
+        assert {row.target_id for row in refs} == {target_a.id, target_b.id}
+        assert (
+            next(row.note for row in refs if row.target_id == target_a.id)
+            == "A later note"
+        )

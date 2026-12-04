@@ -403,6 +403,11 @@ class LinkResolutionBatch:
                 for locator in eligible:
                     if locator.key in self.pins:
                         continue
+                    if (
+                        locator.node_id is not None
+                        and f"page_id:{locator.node_id}" in self.pins
+                    ):
+                        continue
                     fallback_keys.add(locator.key)
                     if locator.node_id is not None:
                         fallback_keys.add(f"page_id:{locator.node_id}")
@@ -624,6 +629,12 @@ class LinkResolutionBatch:
     def pin_for(self, locator: Locator) -> tuple[bool, UUID | None]:
         if locator.key in self.pins:
             return True, self.pins[locator.key]
+        if self.source_version_id is not None and locator.node_id is not None:
+            # A legacy navigation locator can share this version's UUID pin.
+            # An unrelated draft's newer pin may only fill a missing one.
+            key = f"page_id:{locator.node_id}"
+            if key in self.pins:
+                return True, self.pins[key]
         if self.source_version_id is None:
             return False, None
         candidate_keys = [locator.key]
@@ -692,10 +703,13 @@ def resolve(
         and batch is None
         and ctx.source_page_id is not None
     ):
+        keys = [locator.key]
+        if ctx.source_version_id is not None and locator.node_id is not None:
+            keys.append(f"page_id:{locator.node_id}")
         conditions = [
             PageLink.source_page_id == ctx.source_page_id,
             PageLink.target_page_id.is_not(None),
-            PageLink.locator_key == locator.key,
+            PageLink.locator_key.in_(keys),
         ]
         # During a rolling upgrade the legacy model has no locator_key yet.
         if ctx.source_version_id is not None:
@@ -703,7 +717,11 @@ def resolve(
         statement = select_in_workspace(
             PageLink, workspace_id=ctx.workspace_id, conditions=conditions
         ).with_only_columns(PageLink.target_page_id)
-        pinned = session.scalar(statement.order_by(PageLink.created_at.desc()).limit(1))
+        pinned = session.scalar(
+            statement.order_by(
+                (PageLink.locator_key == locator.key).desc(), PageLink.created_at.desc()
+            ).limit(1)
+        )
         if (
             pinned is None
             and ctx.source_version_id is not None
@@ -711,9 +729,6 @@ def resolve(
         ):
             # A newly opened copy has no projection yet. Live source pins
             # still own its locators before the save-time fixer runs.
-            keys = [locator.key]
-            if locator.node_id is not None:
-                keys.append(f"page_id:{locator.node_id}")
             pinned = session.scalar(
                 select_in_workspace(
                     PageLink,

@@ -10,7 +10,8 @@ import hashlib
 import json
 import re
 from bisect import bisect_right
-from dataclasses import asdict
+from collections import defaultdict
+from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -871,44 +872,118 @@ def _ancestor_registration_keys(session, *, version, reference_ids, current_keys
     return result
 
 
-def apply_reference_delta(session, *, version, add, remove, actor, self_origins=None):
+class ReferenceDeltaConflict(Exception):
+    """The same registration changed after the command's reference baseline."""
+
+
+_NO_REGISTRATION = object()
+
+
+@dataclass
+class _ReferenceRegistrations:
+    authored: dict
+    legacy: list
+    deleted: dict
+
+    @classmethod
+    def load(cls, session, version):
+        return cls(
+            {
+                row.reference.key: row
+                for row in authored_document_references(session, version)
+            },
+            legacy_document_references(session, version),
+            deleted_document_references(session, version),
+        )
+
+    def metadata(self):
+        """Compare registered rows by key and content, ignoring copied row IDs."""
+        legacy = defaultdict(list)
+        for row, reference in self.legacy:
+            legacy[reference.key].append(
+                (row.citation_type, row.location, row.snippet, row.verification_status)
+            )
+        deleted_notes = {
+            key: entry.get("note")
+            for key, (_, entry) in self.deleted.items()
+            if entry.get(
+                "metadata_present", entry.get("registration_origin") == "metadata"
+            )
+        }
+        return {
+            key: (
+                self.authored[key].note if key in self.authored else _NO_REGISTRATION,
+                tuple(
+                    sorted(
+                        legacy.get(key, ()),
+                        key=lambda value: json.dumps(value, sort_keys=True),
+                    )
+                ),
+                deleted_notes.get(key, _NO_REGISTRATION),
+            )
+            for key in self.authored.keys() | legacy.keys() | deleted_notes.keys()
+        }
+
+    def removals(self, session, version, remove):
+        owned_ids = {row.id: key for key, row in self.authored.items()}
+        owned_ids.update({row.id: ref.key for row, ref in self.legacy})
+        for key, (_stone, value) in self.deleted.items():
+            reference_id = value.get("reference_id") or value.get("citation_id")
+            if reference_id is not None:
+                owned_ids[UUID(str(reference_id))] = key
+        if version.version_status == "draft":
+            # Compatibility for callers that opened an edit after selecting
+            # a reference from its parent. Never use the destination's IDs
+            # to authorize an opaque removal from a named immutable base.
+            missing_ids = {
+                value.reference_id
+                for value in remove
+                if getattr(value, "reference_id", None) is not None
+                and value.reference_id not in owned_ids
+            }
+            owned_ids.update(
+                _ancestor_registration_keys(
+                    session,
+                    version=version,
+                    reference_ids=missing_ids,
+                    current_keys=set(owned_ids.values()),
+                )
+            )
+        removals = {}
+        for value in remove:
+            reference_id = getattr(value, "reference_id", None)
+            if reference_id is not None:
+                key = owned_ids.get(reference_id)
+                if key is None:
+                    raise ReadNotFoundError("reference registration not found")
+                removals[key] = {"reference_id": reference_id}
+            else:
+                key = _ref(value).key
+                removals[key] = {"target_kind": key[0], "target_id": key[1]}
+        return removals
+
+
+def _reference_change_needed(before, current, requested):
+    if requested == before or requested == current:
+        return False
+    if before != current:
+        raise ReferenceDeltaConflict()
+    return True
+
+
+def apply_reference_delta(
+    session, *, base, version, add, remove, actor, self_origins=None, start_draft=None
+):
+    """Validate a key-wise merge, then apply it to the existing or new draft."""
     _require_reference_policy(session, version, add)
     additions = {_ref(value).key: value for value in add}
-    existing_rows = authored_document_references(session, version)
-    existing = {row.reference.key: row for row in existing_rows}
-    legacy_rows = legacy_document_references(session, version)
-    owned_ids = {row.id: row.reference.key for row in existing_rows}
-    owned_ids.update({row.id: ref.key for row, ref in legacy_rows})
-    deleted = deleted_document_references(session, version)
-    for key, (_stone, value) in deleted.items():
-        reference_id = value.get("reference_id") or value.get("citation_id")
-        if reference_id is not None:
-            owned_ids[UUID(str(reference_id))] = key
-    missing_ids = {
-        value.reference_id
-        for value in remove
-        if getattr(value, "reference_id", None) is not None
-        and value.reference_id not in owned_ids
-    }
-    owned_ids.update(
-        _ancestor_registration_keys(
-            session,
-            version=version,
-            reference_ids=missing_ids,
-            current_keys=set(owned_ids.values()),
-        )
+    destination = _ReferenceRegistrations.load(session, version)
+    baseline = (
+        destination
+        if base.id == version.id
+        else _ReferenceRegistrations.load(session, base)
     )
-    removals = {}
-    for value in remove:
-        reference_id = getattr(value, "reference_id", None)
-        if reference_id is not None:
-            key = owned_ids.get(reference_id)
-            if key is None:
-                raise ReadNotFoundError("reference registration not found")
-            removals[key] = {"reference_id": reference_id}
-        else:
-            key = _ref(value).key
-            removals[key] = {"target_kind": key[0], "target_id": key[1]}
+    removals = baseline.removals(session, base, remove)
     if additions.keys() & removals.keys():
         raise ValueError("A document cannot be added and removed in the same request")
     resolved = resolve_document_targets(session, version.workspace_id, add, actor)
@@ -919,31 +994,58 @@ def apply_reference_delta(session, *, version, add, remove, actor, self_origins=
     for value in add:
         if getattr(value, "note", None) is not None:
             validate_text(value.note, field="note", max_length=2000)
+    current = destination.metadata()
+    before = current if baseline is destination else baseline.metadata()
+    absent = (_NO_REGISTRATION, (), _NO_REGISTRATION)
+    addition_changes = {}
+    removal_changes = {}
+    unchanged_additions = []
+    unchanged_removals = []
+    for key, value in additions.items():
+        old = before.get(key, absent)
+        desired = (value.note, old[1], old[2])
+        if _reference_change_needed(old, current.get(key, absent), desired):
+            addition_changes[key] = value
+        else:
+            unchanged_additions.append(
+                {"target_kind": key[0], "target_id": key[1], "note": value.note}
+            )
+    for key, output in removals.items():
+        if _reference_change_needed(
+            before.get(key, absent), current.get(key, absent), absent
+        ):
+            removal_changes[key] = output
+        else:
+            unchanged_removals.append(output)
+
     inline_entries = inline_document_references(
         version.body_md or "",
         version.workspace_id,
         strict=False,
         self_origins=self_origins,
     )
-    retained_metadata = (
-        set(existing)
-        | {ref.key for _row, ref in legacy_rows}
-        | {
-            key
-            for key, (_stone, value) in deleted.items()
-            if value.get(
-                "metadata_present", value.get("registration_origin") == "metadata"
-            )
-        }
-    ) - removals.keys()
     if (
-        len(retained_metadata | additions.keys() | inline_entries.keys())
+        len(
+            (current.keys() - removal_changes.keys())
+            | addition_changes.keys()
+            | inline_entries.keys()
+        )
         > MAX_DOCUMENT_REFERENCES
     ):
         raise CitationSyntaxError("A document supports at most 500 unique references")
-    added, removed, unchanged = [], [], []
+    if (addition_changes or removal_changes) and start_draft is not None:
+        version = start_draft()
+        destination = _ReferenceRegistrations.load(session, version)
+    if (addition_changes or removal_changes) and version.version_status != "draft":
+        raise ValueError("Reference changes require a draft")
+    existing = destination.authored
+    existing_rows = existing.values()
+    legacy_rows = destination.legacy
+    deleted = destination.deleted
+    added, removed = [], []
+    unchanged = [*unchanged_removals, *unchanged_additions]
     inline_by_key = {key: entry["occurrences"] for key, entry in inline_entries.items()}
-    for key, output in removals.items():
+    for key, output in removal_changes.items():
         row = existing.get(key)
         found = False
         if row:
@@ -982,7 +1084,7 @@ def apply_reference_delta(session, *, version, add, remove, actor, self_origins=
             found = True
         (removed if found else unchanged).append(output)
     order = max((row.sort_order for row in existing_rows), default=-1) + 1
-    for key, value in additions.items():
+    for key, value in addition_changes.items():
         row = existing.get(key)
         note = getattr(value, "note", None)
         if row is not None and row.note == note:
@@ -1010,7 +1112,7 @@ def apply_reference_delta(session, *, version, add, remove, actor, self_origins=
         ): len(inline_by_key.get(key, ()))
         for key, output in removals.items()
     }
-    return {
+    return version, {
         "changed": bool(added or removed),
         "added": added,
         "removed": removed,

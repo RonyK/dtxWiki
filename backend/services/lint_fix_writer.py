@@ -217,17 +217,13 @@ class LintFixWriter:
             counts = dict(prepared.module_fix_counts)
             if prepared.body == base.body_md or not fix_existing.intersection(counts):
                 raise _NoLintChanges
-            opened = service.begin_context_edit(
-                page_id=page_id,
-                workspace_id=workspace_id,
-                **actor,
-                idempotency_key=key + ":begin",
-                base_version_id=base_version_id,
-                base_content_hash=base_content_hash,
-                # The fix replaces the whole body with the published text, so
-                # it starts its own draft rather than joining a shared one.
-                from_version_id=base_version_id,
-                new_draft_key=key + ":draft",
+            # Lint repairs the published body in a separate draft.
+            opened = service._start_draft_from_commit(
+                session,
+                page,
+                base,
+                actor_kind=actor["actor_kind"],
+                actor_id=actor["actor_id"],
             )
             saved = service._save_prepared_context_edit_in_session(
                 session=session,
@@ -238,7 +234,7 @@ class LintFixWriter:
                 prepared=prepared,
                 base_content_hash=opened.content_hash,
                 expected_editing_revision=opened.editing_revision,
-                editing_version_id=opened.version_id,
+                editing_version_id=opened.id,
             )
             saved_version = get_in_workspace(
                 session,

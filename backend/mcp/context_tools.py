@@ -76,6 +76,7 @@ def cite(payload: dict, ctx: ToolCallContext) -> CiteToolOutput:
                 workspace_id=ctx.workspace_id,
                 request=cite_request,
                 actor=actor,
+                page_service=_context_edit_page_service(ctx),
             )
     except ValidationError as exc:
         return CiteToolOutput(
@@ -85,8 +86,7 @@ def cite(payload: dict, ctx: ToolCallContext) -> CiteToolOutput:
         )
     except (PageServiceError, ReadServiceError) as exc:
         return CiteToolOutput(envelope=_service_error_envelope(actor, exc))
-    # The service returns the shared REST result. Project the narrower MCP
-    # reference-metadata response explicitly.
+    # Keep the MCP receipt schema separate from the REST reference projection.
     return CiteToolOutput(
         envelope=ok_envelope(actor),
         data=CiteResult.model_validate(data.model_dump()),

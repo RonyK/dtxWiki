@@ -10,6 +10,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.indexing.edge_registry import _wikilink_rows
+from backend.tests.utils.context_git import save_then_publish
 
 
 def _write_page(
@@ -21,7 +22,8 @@ def _write_page(
     base_version_id: UUID | None = None,
     base_content_hash: str | None = None,
 ):
-    return page_service.write_page(
+    return save_then_publish(
+        page_service.write_page,
         workspace_slug=workspace_slug,
         slug=slug,
         title=slug.replace("-", " ").title(),
@@ -1069,7 +1071,8 @@ def test_published_title_and_metadata_saves_preserve_semantic_graph(
     assert len(before_edges) == 1
     revision_before = _workspace_edge_version(page_service, workspace_id)
 
-    title_only = page_service.write_page(
+    title_only = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug=source.slug,
         title="Published Metadata Source Renamed",
@@ -1091,7 +1094,8 @@ def test_published_title_and_metadata_saves_preserve_semantic_graph(
     assert edge_snapshot() == before_edges
     assert _workspace_edge_version(page_service, workspace_id) == revision_before
 
-    metadata_only = page_service.write_page(
+    metadata_only = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug=source.slug,
         title=title_only.title,

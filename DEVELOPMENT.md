@@ -1162,6 +1162,12 @@ and [MCP schemas](https://github.com/dtxSuite/dtxWiki/tree/main/shared/schemas/m
 MCP clients first call `list_my_workspaces`, then `guide` with the chosen
 `workspace_id`. Subsequent calls specify that workspace explicitly.
 
+REST `PATCH`, MCP `update_context_edit` and `patch_context_edit` only save to
+a draft. To publish, explicitly request review, or preview the merge and then
+publish. For REST, use `submit-for-review` or `merge-preview` followed by
+`versions/{version_id}/publish`. PATCH requires `expected_editing_revision`
+when the base is an open draft.
+
 Context page inputs accept UUIDs and stable `/p/<workspace_id>/<page_id>` links.
 Short `/p/<page_id>` locators resolve only inside the supplied workspace and
 are not browser permalinks. Use a read result's `link_markdown` in responses.
@@ -1247,7 +1253,8 @@ Context drafts are shared mutable rows. Browser and MCP saves address the exact
 `version_id` and its `expected_editing_revision`. Browser autosave also sends
 `base_snapshot`; a clean three-way merge returns the saved server result and
 `autosave_merged`. MCP stale revisions return a conflict and require rereading
-that same draft. Saving does not request review.
+that same draft. PATCH and the MCP update and patch commands only save.
+Explicitly request review, or preview the merge and then publish.
 
 Review requests remain attached to an editable draft. Publication and approval
 bind the preview's draft revision, published version and result hash, then

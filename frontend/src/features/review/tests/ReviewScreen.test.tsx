@@ -3815,7 +3815,7 @@ function exactPage(workspaceId: string, pageId: string, versionId: string): Awai
     backlink_count: 0, children_count: 0, is_alternative: false, is_discarded: false,
     can_submit_for_review: false,
     is_draft_head: true, is_public: false, is_published_head: false, is_visible_head: false,
-    preserved_as_alternative: false, reconciliation_available: false,
+    reconciliation_available: false,
     reconciliation_pending_count: 0, reconciliation_pending_count_truncated: false,
     superseded_review_count: 0,
   };
