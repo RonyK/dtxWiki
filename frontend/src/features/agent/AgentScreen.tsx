@@ -48,8 +48,6 @@ import {
   createTreeFolder,
   deleteTreeNode,
   fetchTreeNodeIndexPreview,
-  listTreeData,
-  readTreeNode,
   updateTreeNode,
 } from "../../shared/api/workspace";
 import {
@@ -59,10 +57,7 @@ import {
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { ApiError, apiErrorMessage } from "../../shared/api/client";
-import type {
-  TreeNodePayload,
-  TreeSectionPolicy,
-} from "../../shared/api/workspace";
+import type { TreeNodePayload } from "../../shared/api/workspace";
 import { isEditorRole } from "../../shared/workspace/permissions";
 import { useOptionalAuth } from "../../shared/auth/AuthContext";
 import { useOptionalWorkspaceContext } from "../../shared/workspace/WorkspaceContext";
@@ -109,19 +104,19 @@ import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import {
   deletedSubtree,
   treeNodeActions,
-  withoutDeletedTargets,
 } from "../../shared/components/treeNodeActions";
-import { useTreeRefresh } from "../../shared/components/useTreeRefresh";
+import { useFolderRouteCheck } from "../../shared/components/useFolderRouteCheck";
+import { useTreeScreenData } from "../../shared/components/useTreeScreenData";
 import {
   resolveExpandedNodeIds,
   TREE_EXPANDED_PARAM,
   TREE_VERSION_PARAM,
   updateTreeSearchParams,
-  nextExpandedNodeIds,
   writeExpandedNodeIdsToStorage,
 } from "../../shared/components/treeRouteState";
 import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
 import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
+import { useStillOnRoute } from "../../shared/hooks/useStillOnRoute";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { domainLabel, humanizeEnum } from "../../shared/lib/domainLabel";
 import { normalizeSlugInput, slugify } from "../../shared/text/slug";
@@ -142,7 +137,6 @@ import {
 
 const VISIBLE_CATEGORIES = ["agent_guide", "persona", "skill", "memory"];
 const ADVANCED_CATEGORIES: string[] = [];
-class AgentRouteTargetNotFoundError extends Error {}
 const SENSITIVE_CATEGORIES = new Set(["agent_guide", "memory"]);
 const AGENT_PAGE_CATEGORIES = [...VISIBLE_CATEGORIES, ...ADVANCED_CATEGORIES];
 const SENSITIVITY_OPTIONS: AgentPageDraftPayload["sensitivity"][] = [
@@ -170,12 +164,7 @@ async function readAgentPageForDisplay(
 
 type AgentState = {
   workspaceId: string;
-  pages: AgentPageSummary[];
-  pagesCursor: string | null;
-  pagesHasMore: boolean;
   categories: AgentCategoryEntry[];
-  tree: TreeNodePayload[];
-  treePolicies: Record<string, TreeSectionPolicy>;
   selectedNodeId: string | null;
   detail: AgentPageDetail | null;
   history: AgentChangeHistory | null;
@@ -214,14 +203,9 @@ export function AgentScreen() {
   const requestedTargetId = workspaceRoute?.targetId ?? null;
   const routedPageId = workspaceRoute?.targetKind === "page" ? workspaceRoute.targetId : null;
   const selectedVersionId = searchParams.get(TREE_VERSION_PARAM);
-  const routeIdentity = `${routeWorkspaceId}:${location.pathname}`;
-  const routeIdentityRef = useRef(routeIdentity);
-  useLayoutEffect(() => {
-    routeIdentityRef.current = routeIdentity;
-    return () => {
-      if (routeIdentityRef.current === routeIdentity) routeIdentityRef.current = "";
-    };
-  }, [routeIdentity]);
+  // A version picked on the same page is another route for what it shows.
+  const routeIdentity = JSON.stringify([routeWorkspaceId, location.pathname, selectedVersionId]);
+  const stillOnRoute = useStillOnRoute(routeIdentity);
   const previousSearchRef = useRef(location.search);
   const searchChangedRef = useRef(false);
   const suppressRouteSyncRef = useRef(false);
@@ -233,209 +217,135 @@ export function AgentScreen() {
   // re-clicking the same tree node would never re-run the route-sync effect.
   // Record the failed target and bump a retry token from selectPage instead.
   const failedDetailTargetRef = useRef<string | null>(null);
+  const routeReadRef = useRef<string | null>(null);
+  // The page route left after its page was found unavailable: the route stays
+  // until the navigation away commits, and must not read the page again.
   const unavailablePageIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (unavailablePageIdRef.current !== routedPageId) unavailablePageIdRef.current = null;
+  }, [routedPageId]);
   useEffect(() => {
     setRouteNotFoundKey(null);
   }, [routeWorkspaceId, workspaceRoute?.suffix, workspaceRoute?.targetId]);
   const [detailRetryToken, setDetailRetryToken] = useState(0);
-  const [loadingMoreAgentPages, setLoadingMoreAgentPages] = useState(false);
   const [activatingAgentPageId, setActivatingAgentPageId] = useState<
     string | null
   >(null);
   const {
     data: state,
-    revision: overviewRevision,
     error,
     reload,
     setData: setState,
     setError,
   } = useAsyncLoad<AgentState>(
     async (): Promise<AgentState> => {
-      // In order with the tree's other reads; see useTreeRefresh.
-      treeRefresh.fullLoad.start();
       const workspaceId = routeWorkspaceId;
-      const [categories, pagesResult, treeData] = await Promise.all([
-        listAgentCategories(workspaceId),
-        listAgentPages(workspaceId),
-        listTreeData(workspaceId, "agent"),
-      ]);
-      const unavailablePageId = unavailablePageIdRef.current;
-      const pages = unavailablePageId
-        ? pagesResult.data.filter((page) => page.id !== unavailablePageId)
-        : pagesResult.data;
-      const tree = unavailablePageId
-        ? treeData.nodes.filter((node) => node.target_id !== unavailablePageId)
-        : treeData.nodes;
-      if (workspaceRoute?.targetKind === "folder" && workspaceRoute.targetId) {
-        let folder = tree.find((node) => node.id === workspaceRoute.targetId);
-        if (!folder) {
-          try {
-            folder = await readTreeNode(workspaceId, workspaceRoute.targetId);
-          } catch (exc) {
-            if (exc instanceof ApiError && exc.status === 404) {
-              throw new AgentRouteTargetNotFoundError();
-            }
-            throw exc;
-          }
-        }
-        if (folder.section !== "agent" || folder.node_kind !== "folder") {
-          throw new AgentRouteTargetNotFoundError();
-        }
-      }
-      const selectedNodeId = resolveRequestedNodeId(
-        tree,
-        pages,
-        requestedTargetId,
-      );
-      const selectedPageId = routedPageId ?? selectedPageIdForNode(tree, pages, selectedNodeId);
-      let detail: AgentPageDetail | null = null;
-      let history: AgentChangeHistory | null = null;
-      let detailRestricted = false;
-      if (selectedPageId) {
-        // The page may be past the flat-list cap; readAgentPage defaults to
-        // "active" and the version hint is only a refinement, so look up the
-        // cached summary when present but do not gate the fetch on membership.
-        const cached = pages.find((page) => page.id === selectedPageId);
-        const version =
-          cached && !cached.current_active_version_id ? "draft" : "active";
-        [detail, history] = await Promise.all([
-          // A sensitive AgentPage body (agent_guide/memory) is owner-only:
-          // the fetch 403s for non-owners. Degrade to a restricted notice
-          // instead of failing the whole screen.
-          readAgentPageForDisplay(workspaceId, selectedPageId, version).catch(
-            (exc) => {
-              if (exc instanceof ApiError && exc.status === 404) {
-                return null;
-              }
-              if (exc instanceof ApiError && exc.status === 403) {
-                detailRestricted = true;
-                return null;
-              }
-              throw exc;
-            },
-          ),
-          listAgentChanges(workspaceId, selectedPageId),
-        ]);
-      }
+      const categories = await listAgentCategories(workspaceId);
+      // The route's page opens through the route effect once the tree is in.
       return {
         workspaceId,
-        pages,
-        pagesCursor: pagesResult.next_cursor,
-        pagesHasMore: pagesResult.has_more,
         categories,
-        tree,
-        treePolicies: treeData.policies,
-        selectedNodeId,
-        detail,
-        history,
-        detailRestricted,
+        selectedNodeId: null,
+        detail: null,
+        history: null,
+        detailRestricted: false,
       };
     },
     [routeWorkspaceId],
     {
-      current: (): boolean => treeRefresh.fullLoad.current(),
       errorMessage: "Failed to load Agent",
-      formatError: (exc, fallback) => {
-        if (exc instanceof AgentRouteTargetNotFoundError) {
-          setRouteNotFoundKey(`${routeWorkspaceId}:${workspaceRoute?.suffix ?? "agent"}`);
-          return "Agent target not found";
-        }
-        return apiErrorMessage(exc, fallback);
-      },
+      formatError: (exc, fallback) => apiErrorMessage(exc, fallback),
       fallbackData: {
         workspaceId: routeWorkspaceId,
-        pages: [],
-        pagesCursor: null,
-        pagesHasMore: false,
         categories: [],
-        tree: [],
-        treePolicies: {},
         selectedNodeId: null,
         detail: null,
         history: null,
         detailRestricted: false,
       },
-      onSuccess: (nextState) => {
-        treeRefresh.fullLoad.shown();
-        revealedRouteTargetRef.current = nextState.selectedNodeId
-          ? `${nextState.workspaceId}:${nextState.selectedNodeId}`
-          : null;
-        const workspaceChanged = expansionWorkspaceRef.current !== nextState.workspaceId;
-        expansionWorkspaceRef.current = nextState.workspaceId;
-        const validNodeIds = new Set(nextState.tree.map((node) => node.id));
-        setExpandedNodeIds((current) =>
-          workspaceChanged
-            ? resolveExpandedNodeIds(
-                nextState.tree,
-                searchParams.get(TREE_EXPANDED_PARAM),
-                nextState.selectedNodeId ?? nextState.detail?.id ?? null,
-                { defaultMode: "none", storageKey: "agent", workspaceId: nextState.workspaceId },
-              )
-            : current.filter((nodeId) => validNodeIds.has(nodeId)),
-        );
-      },
     },
   );
 
-  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "agent"), reload, {
-    isHome:
-      requestedTargetId === null &&
-      !workspaceRoute?.create &&
-      !workspaceRoute?.edit,
-    queryDeps: [routeWorkspaceId],
+  // The tree and the page list: every read of them, and what the screen
+  // removes or adds before the server answers, goes through this one owner.
+  const collection = useTreeScreenData<AgentPageSummary>({
+    section: "agent",
+    workspaceId: routeWorkspaceId,
+    listKey: "",
+    listTargetKind: "agent_page",
+    fetchPage: async (workspaceId, cursor) => {
+      const page = await listAgentPages(workspaceId, cursor ? { cursor } : undefined);
+      return {
+        items: page.data,
+        nextCursor: page.has_more ? page.next_cursor : null,
+        total: null,
+      };
+    },
+    updateExpandedNodeIds: setStoredExpandedNodeIds,
+    onError: (exc, read) =>
+      setError(
+        apiErrorMessage(
+          exc,
+          read === "loadMore"
+            ? t("errors.loadMore")
+            : read === "refresh"
+              ? t("errors.refreshTree")
+              : "Failed to load Agent",
+        ),
+      ),
+  });
+  const { removeLocally } = collection;
+  const tree = collection.tree;
+  const pages = collection.items;
+  // The route opens once the tree and the list have answered, or failed.
+  const collectionSettled =
+    collection.status.tree !== "loading" &&
+    (pages !== null || collection.status.list === "failed");
+  useFolderRouteCheck({
+    workspaceId: routeWorkspaceId,
+    section: "agent",
+    folderId: workspaceRoute?.targetKind === "folder" ? workspaceRoute.targetId : null,
+    tree,
+    onNotFound: () =>
+      setRouteNotFoundKey(`${routeWorkspaceId}:${workspaceRoute?.suffix ?? "agent"}`),
+    onError: (exc) => setError(apiErrorMessage(exc, "Failed to load Agent")),
   });
 
-  const paginationGenerationRef = useRef(0);
-  useEffect(() => {
-    paginationGenerationRef.current += 1;
-    setLoadingMoreAgentPages(false);
-  }, [overviewRevision]);
+  // Entering the home refreshes the screen's route data and the tree and
+  // the list, when its own query did not just load them.
+  useScreenEntryRefresh(
+    workspacePath(routeWorkspaceId, "agent"),
+    () => {
+      reload();
+      void collection.read({ tree: true, list: true });
+    },
+    {
+      isHome:
+        requestedTargetId === null &&
+        !workspaceRoute?.create &&
+        !workspaceRoute?.edit,
+      queryDeps: [routeWorkspaceId],
+    },
+  );
 
-  // A8: append the next keyset page of agent pages to the overview. Guarded so a
-  // reload (create/draft/restore) that replaced the list mid-flight discards the
-  // stale page (mirrors the Ask/overview cursor guards).
-  async function loadMoreAgentPages() {
-    if (
-      !state ||
-      !state.pagesHasMore ||
-      state.pagesCursor === null ||
-      loadingMoreAgentPages
-    ) {
-      return;
-    }
-    const { workspaceId, pagesCursor, pages } = state;
-    const requestGeneration = paginationGenerationRef.current;
-    setLoadingMoreAgentPages(true);
-    setError(null);
-    try {
-      const next = await listAgentPages(workspaceId, { cursor: pagesCursor });
-      setState((current) => {
-        if (
-          !current ||
-          requestGeneration !== paginationGenerationRef.current ||
-          current.workspaceId !== workspaceId ||
-          current.pages !== pages ||
-          current.pagesCursor !== pagesCursor
-        ) {
-          return current;
-        }
-        return {
-          ...current,
-          pages: [...current.pages, ...next.data],
-          pagesCursor: next.next_cursor,
-          pagesHasMore: next.has_more,
-        };
-      });
-    } catch (exc) {
-      if (requestGeneration === paginationGenerationRef.current) {
-        setError(apiErrorMessage(exc, t("errors.loadMore")));
-      }
-    } finally {
-      if (requestGeneration === paginationGenerationRef.current) {
-        setLoadingMoreAgentPages(false);
-      }
-    }
-  }
+  // A workspace's first tree opens from the stored or linked expansion and
+  // the path to the route's target, before paint; the route effect reveals
+  // later targets and every read keeps an intentional collapse.
+  const treeReady = tree !== null;
+  useLayoutEffect(() => {
+    if (!tree || expansionWorkspaceRef.current === routeWorkspaceId) return;
+    expansionWorkspaceRef.current = routeWorkspaceId;
+    setExpandedNodeIds(
+      resolveExpandedNodeIds(
+        tree,
+        searchParams.get(TREE_EXPANDED_PARAM),
+        requestedTargetId,
+        { defaultMode: "none", storageKey: "agent", workspaceId: routeWorkspaceId },
+      ),
+    );
+    // Once per workspace, from the tree and route as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [treeReady, routeWorkspaceId]);
 
   function selectPage(pageId: string) {
     if (!state) {
@@ -466,7 +376,7 @@ export function AgentScreen() {
       return;
     }
     const originRouteIdentity = routeIdentity;
-    if (input.parentNodeId && !state.tree.some(
+    if (input.parentNodeId && !tree?.some(
       (node) => node.id === input.parentNodeId && node.section === "agent" && node.can_have_children,
     )) {
       setError(t("errors.folderParentUnavailable", { defaultValue: "The selected folder is unavailable" }));
@@ -479,23 +389,15 @@ export function AgentScreen() {
       slug: input.slug,
       title: input.title,
     });
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    // The rail shows the new folder from a tree read taken after it exists,
-    // so no read started earlier can put the tree back without it.
-    await treeRefresh.refresh({ revealNodeIds: [folder.parent_id] });
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    setStoredExpandedNodeIds((current) =>
-      nextExpandedNodeIds(current, { revealIds: [folder.parent_id] }),
-    );
+    // Shown at once, and kept until a tree read taken after it is shown.
+    collection.addLocally(folder);
+    await collection.read({ reveal: [folder.parent_id] });
+    if (!stillOnRoute(originRouteIdentity)) return;
     navigate(withWorkspaceQuery(workspaceTargetHref(routeWorkspaceId, "agent", folder.id, "folder"), searchParams), { replace: true });
     setState((current) =>
       current
         ? {
             ...current,
-            // Still shown when the read above failed.
-            tree: current.tree.some((node) => node.id === folder.id)
-              ? current.tree
-              : [...current.tree, folder],
             selectedNodeId: folder.id,
             detail: null,
             history: null,
@@ -504,36 +406,6 @@ export function AgentScreen() {
         : current,
     );
   }
-
-  const treeRefresh = useTreeRefresh({
-    section: "agent",
-    workspaceId: state?.workspaceId,
-    routeIdentity,
-    routeIdentityRef,
-    loadOverview: (id) => listAgentPages(id),
-    updateExpandedNodeIds: setStoredExpandedNodeIds,
-    apply: (treeData, pagesResult) =>
-      setState((current) =>
-        current
-          ? {
-              ...current,
-              ...(treeData
-                ? { tree: treeData.nodes, treePolicies: treeData.policies }
-                : {}),
-              ...(pagesResult
-                ? {
-                    pages: pagesResult.data,
-                    pagesCursor: pagesResult.next_cursor,
-                    pagesHasMore: pagesResult.has_more,
-                  }
-                : {}),
-            }
-          : current,
-      ),
-    clearError: () => setError(null),
-    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
-    failureMessage: t("errors.refreshTree"),
-  });
 
   async function saveNavSummary(
     node: TreeNodePayload,
@@ -547,15 +419,15 @@ export function AgentScreen() {
       // The card renders the relabelled category node, so echo the stored title
       // back instead of the displayed one — a nav-summary save must not rename.
       display_name:
-        state.tree.find((stored) => stored.id === node.id)?.title ?? node.title,
+        tree?.find((stored) => stored.id === node.id)?.title ?? node.title,
       nav_summary: navSummary,
     });
-    await treeRefresh.refresh();
+    await collection.read();
   }
 
   const folderChildMeta = (child: TreeNodePayload) => {
     const listedPage = child.target_id
-      ? state?.pages.find((candidate) => candidate.id === child.target_id)
+      ? pages?.find((candidate) => candidate.id === child.target_id)
       : null;
     const category = child.target_meta?.category ?? listedPage?.category;
     const injectionPolicy =
@@ -580,8 +452,8 @@ export function AgentScreen() {
     },
     clearError: () => setError(null),
     showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
-    refresh: async ({ renamed, ...options }) => {
-      await treeRefresh.refresh(options);
+    refresh: async ({ renamed, ...change }) => {
+      await collection.read(change);
       // Renaming the open page renames what it shows: re-read the version on
       // screen for its title and modified time.
       if (renamed?.target_id) {
@@ -594,16 +466,21 @@ export function AgentScreen() {
     if (!state || state.detail?.id !== pageId) return;
     const shownVersionId = state.detail.version_info?.version_id;
     const shownVersionNo = state.detail.version_info?.version_no;
-    const read = await treeRefresh.followUp(
-      () =>
-        readAgentPageForDisplay(
-          state.workspaceId,
-          pageId,
-          shownVersionNo === undefined ? "active" : String(shownVersionNo),
-        ),
-      t("errors.loadDetail"),
-    );
-    if (!read) return;
+    const originRouteIdentity = routeIdentity;
+    let read: AgentPageDetail;
+    try {
+      read = await readAgentPageForDisplay(
+        state.workspaceId,
+        pageId,
+        shownVersionNo === undefined ? "active" : String(shownVersionNo),
+      );
+    } catch (exc) {
+      if (stillOnRoute(originRouteIdentity)) {
+        setError(apiErrorMessage(exc, t("errors.loadDetail")));
+      }
+      return;
+    }
+    if (!stillOnRoute(originRouteIdentity)) return;
     // Only the renamed fields: the version on screen may have changed meanwhile.
     setState((current) =>
       current?.detail?.id === pageId &&
@@ -621,49 +498,37 @@ export function AgentScreen() {
       return;
     }
     setError(null);
-    const deleted = deletedSubtree(state.tree, node.id);
-    const clearsSelection = state.selectedNodeId
-      ? deleted.nodeIds.has(state.selectedNodeId)
-      : false;
+    const deleted = deletedSubtree(tree ?? [], node.id);
+    // The open node is the route's, whether or not its page has loaded.
+    const clearsSelection =
+      requestedTargetId !== null &&
+      (deleted.nodeIds.has(requestedTargetId) || deleted.targetIds.has(requestedTargetId));
     const originRouteIdentity = routeIdentity;
     await deleteTreeNode(state.workspaceId, node.id);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    // The deleted nodes and their archived pages leave the screen now, so
-    // they stay gone even if the re-read below fails; nothing already on its
-    // way may bring them back.
-    treeRefresh.dropPending();
-    // A Load more still on its way was read before the delete.
-    paginationGenerationRef.current += 1;
-    setLoadingMoreAgentPages(false);
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            tree: current.tree.filter((treeNode) => !deleted.nodeIds.has(treeNode.id)),
-            pages: withoutDeletedTargets(current.pages, deleted.targetIds),
-          }
-        : current,
-    );
-    try {
-      await treeRefresh.refresh({ refreshOverview: true });
-    } finally {
-      // Deleting the open node returns to the root, after the refresh so its
-      // answer still belongs to the route it was asked on.
-      if (clearsSelection && routeIdentityRef.current === originRouteIdentity) {
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: null,
-                detail: null,
-                history: null,
-                detailRestricted: false,
-              }
-            : current,
-        );
-        navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "agent"), searchParams), { replace: true });
-      }
+    // The route stays until the navigation below commits: it must not open
+    // the page it deleted meanwhile.
+    if (routedPageId && deleted.targetIds.has(routedPageId) && stillOnRoute(originRouteIdentity)) {
+      unavailablePageIdRef.current = routedPageId;
     }
+    // The deleted nodes and their archived pages leave the screen now and
+    // stay gone, whatever answer already on its way lands later. Deleting
+    // the open node returns to the root with them.
+    removeLocally({ nodeIds: deleted.nodeIds });
+    if (clearsSelection && stillOnRoute(originRouteIdentity)) {
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              selectedNodeId: null,
+              detail: null,
+              history: null,
+              detailRestricted: false,
+            }
+          : current,
+      );
+      navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "agent"), searchParams), { replace: true });
+    }
+    await collection.read({ tree: true, list: true });
   }
 
   function copyTreeNodeLink(node: TreeNodePayload) {
@@ -686,24 +551,24 @@ export function AgentScreen() {
   }
 
   useEffect(() => {
-    unavailablePageIdRef.current = null;
-  }, [routeWorkspaceId]);
-
-  useEffect(() => {
     searchChangedRef.current = previousSearchRef.current !== location.search;
     previousSearchRef.current = location.search;
   }, [location.search]);
 
   useEffect(() => {
-    if (!state?.workspaceId) {
+    if (!state?.workspaceId || !collectionSettled) {
       return;
     }
+    const nodes = tree ?? [];
+    const listed = pages ?? [];
     const targetNodeId = resolveRequestedNodeId(
-      state.tree,
-      state.pages,
+      nodes,
+      listed,
       requestedTargetId,
     );
-    if (!targetNodeId) {
+    // A page route opens its page even when neither collection lists it,
+    // unless that page was just found unavailable on this route.
+    if (!targetNodeId && (!routedPageId || unavailablePageIdRef.current === routedPageId)) {
       revealedRouteTargetRef.current = null;
       if (suppressRouteSyncRef.current) {
         return;
@@ -728,12 +593,12 @@ export function AgentScreen() {
     }
     suppressRouteSyncRef.current = false;
 
-    const revealKey = `${state.workspaceId}:${targetNodeId}`;
-    if (revealedRouteTargetRef.current !== revealKey) {
+    const revealKey = targetNodeId ? `${state.workspaceId}:${targetNodeId}` : null;
+    if (revealKey && revealedRouteTargetRef.current !== revealKey) {
       revealedRouteTargetRef.current = revealKey;
       setExpandedNodeIds((current) => {
         const next = resolveExpandedNodeIds(
-          state.tree,
+          nodes,
           current.join(","),
           targetNodeId,
           { defaultMode: "none", workspaceId: routeWorkspaceId },
@@ -749,9 +614,9 @@ export function AgentScreen() {
       });
     }
 
-    const selectedPageId = selectedPageIdForNode(
-      state.tree,
-      state.pages,
+    const selectedPageId = routedPageId ?? selectedPageIdForNode(
+      nodes,
+      listed,
       targetNodeId,
     );
     if (!selectedPageId) {
@@ -777,17 +642,21 @@ export function AgentScreen() {
     // The page may be past the flat-list cap; key the fetch off the node's
     // target_id, not flat-list membership, and use the cached summary only to
     // refine the version selector (defaulting to "active" when absent).
-    const cached = state.pages.find((page) => page.id === selectedPageId);
+    const cached = listed.find((page) => page.id === selectedPageId);
     const defaultVersionId =
       cached?.current_active_version_id ??
       cached?.latest_draft_version_id ??
       null;
     const desiredVersionId = selectedVersionId ?? defaultVersionId;
+    // A listed version the server no longer serves (the list is older than
+    // an activation) is read once, not again on every answer.
+    const readKey = JSON.stringify([state.workspaceId, selectedPageId, selectedVersionId, defaultVersionId]);
     if (
       state.selectedNodeId === targetNodeId &&
       state.detail?.id === selectedPageId &&
       (!desiredVersionId ||
-        state.detail.version_info?.version_id === desiredVersionId)
+        state.detail.version_info?.version_id === desiredVersionId ||
+        routeReadRef.current === readKey)
     ) {
       return;
     }
@@ -832,6 +701,7 @@ export function AgentScreen() {
           return;
         }
         failedDetailTargetRef.current = null;
+        routeReadRef.current = readKey;
         setState((current) =>
           current
             ? {
@@ -849,18 +719,13 @@ export function AgentScreen() {
           return;
         }
         if (exc instanceof ApiError && exc.status === 404) {
-          unavailablePageIdRef.current = selectedPageId;
           failedDetailTargetRef.current = null;
+          unavailablePageIdRef.current = selectedPageId;
+          removeLocally({ targetIds: [selectedPageId] });
           setState((current) =>
             current
               ? {
                   ...current,
-                  pages: current.pages.filter(
-                    (page) => page.id !== selectedPageId,
-                  ),
-                  tree: current.tree.filter(
-                    (node) => node.target_id !== selectedPageId,
-                  ),
                   selectedNodeId: null,
                   detail: null,
                   history: null,
@@ -891,8 +756,11 @@ export function AgentScreen() {
       cancelled = true;
     };
   }, [
+    collectionSettled,
     detailRetryToken,
     navigate,
+    pages,
+    removeLocally,
     requestedTargetId,
     routedPageId,
     routeWorkspaceId,
@@ -902,6 +770,7 @@ export function AgentScreen() {
     setState,
     state,
     t,
+    tree,
   ]);
 
   const folderCreateRoute = Boolean(workspaceRoute?.create && workspaceRoute.section === "agent" && workspaceRoute.suffix.endsWith("folders/new"));
@@ -973,34 +842,40 @@ export function AgentScreen() {
   // Single relabelling seam for the category folders: the tree rail, the
   // breadcrumb and the folder card all read from here, so they agree with the
   // cards, table and dialogs instead of echoing the seeded Title Case name.
-  const loadedTree = state?.tree;
   const treeNodes = useMemo(
-    () => (loadedTree ? withCategoryLabels(loadedTree, t) : []),
-    [loadedTree, t],
+    () => (tree ? withCategoryLabels(tree, t) : []),
+    [tree, t],
   );
 
   if (routeNotFoundKey === `${routeWorkspaceId}:${workspaceRoute?.suffix ?? "agent"}`) {
     return <NotFoundScreen />;
   }
-  if (!state || state.workspaceId !== routeWorkspaceId) {
+  if (
+    !state ||
+    state.workspaceId !== routeWorkspaceId ||
+    collection.status.tree === "loading" ||
+    (collection.items === null && collection.status.list === "loading")
+  ) {
     return (
       <RouteLoading label={t("loading", { defaultValue: "Loading Agent" })} />
     );
   }
 
+  const agentTree = tree ?? [];
+  const agentPages = pages ?? [];
   const categoryMap = new Map(
     state.categories.map((category) => [category.category, category]),
   );
   const selectedNode = state.selectedNodeId
     ? (treeNodes.find((node) => node.id === state.selectedNodeId) ?? null)
     : null;
-  const visiblePages = state.pages.filter((page) =>
+  const visiblePages = agentPages.filter((page) =>
     VISIBLE_CATEGORIES.includes(page.category),
   );
-  const advancedPages = state.pages.filter((page) =>
+  const advancedPages = agentPages.filter((page) =>
     ADVANCED_CATEGORIES.includes(page.category),
   );
-  const agentPolicy = state.treePolicies.agent;
+  const agentPolicy = collection.policies.agent;
   const agentRoot = treeNodes.find((node) =>
     node.section === "agent" && isSemanticSectionRoot(node, "Agent"),
   );
@@ -1021,13 +896,13 @@ export function AgentScreen() {
     ? selectableMoveTargets(treeNodes, moveNode)
     : [];
   const routeNodeId = resolveRequestedNodeId(
-    state.tree,
-    state.pages,
+    agentTree,
+    agentPages,
     requestedTargetId,
   );
   const routePageId =
     routedPageId ??
-    selectedPageIdForNode(state.tree, state.pages, routeNodeId);
+    selectedPageIdForNode(agentTree, agentPages, routeNodeId);
   const visibleDetail =
     state.selectedNodeId === routeNodeId &&
     state.detail?.id === routePageId &&
@@ -1099,23 +974,18 @@ export function AgentScreen() {
     setError(null);
     setNotice(null);
     const result = await createAgentPageDraft(state.workspaceId, input);
-    const request = treeRefresh.begin();
-    const [pagesResult, treeData, detail, history] = await Promise.all([
-      listAgentPages(state.workspaceId),
-      listTreeData(state.workspaceId, "agent"),
+    const [refreshed, detail, history] = await Promise.all([
+      collection.read({ tree: true, list: true }),
       readAgentPage(state.workspaceId, result.agent_page_id, "draft"),
       listAgentChanges(state.workspaceId, result.agent_page_id),
     ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    // A part older than what a newer read already showed keeps that part.
-    const freshTree = treeRefresh.claim(request, { overview: false });
-    const freshPages = treeRefresh.claim(request, { tree: false });
-    const pages = pagesResult.data;
+    if (!stillOnRoute(originRouteIdentity)) return;
+    const answeredTree = refreshed.tree ?? agentTree;
     const targetNodeId =
-      nodeIdForPage(treeData.nodes, result.agent_page_id) ??
+      nodeIdForPage(answeredTree, result.agent_page_id) ??
       result.agent_page_id;
     const expanded = resolveExpandedNodeIds(
-      treeData.nodes,
+      answeredTree,
       searchParams.get(TREE_EXPANDED_PARAM),
       result.agent_page_id,
       { defaultMode: "active-path", storageKey: "agent", workspaceId: routeWorkspaceId },
@@ -1126,14 +996,6 @@ export function AgentScreen() {
       current
         ? {
             ...current,
-            ...(freshPages
-              ? {
-                  pages,
-                  pagesCursor: pagesResult.next_cursor,
-                  pagesHasMore: pagesResult.has_more,
-                }
-              : {}),
-            ...(freshTree ? { tree: treeData.nodes, treePolicies: treeData.policies } : {}),
             selectedNodeId: targetNodeId,
             detail,
             history,
@@ -1155,23 +1017,18 @@ export function AgentScreen() {
       editDetail.id,
       input,
     );
-    const request = treeRefresh.begin();
-    const [pagesResult, treeData, detail, history] = await Promise.all([
-      listAgentPages(state.workspaceId),
-      listTreeData(state.workspaceId, "agent"),
+    const [refreshed, detail, history] = await Promise.all([
+      collection.read({ tree: true, list: true }),
       readAgentPage(state.workspaceId, result.agent_page_id, "draft"),
       listAgentChanges(state.workspaceId, result.agent_page_id),
     ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    // A part older than what a newer read already showed keeps that part.
-    const freshTree = treeRefresh.claim(request, { overview: false });
-    const freshPages = treeRefresh.claim(request, { tree: false });
-    const pages = pagesResult.data;
+    if (!stillOnRoute(originRouteIdentity)) return;
+    const answeredTree = refreshed.tree ?? agentTree;
     const targetNodeId =
-      nodeIdForPage(treeData.nodes, result.agent_page_id) ??
+      nodeIdForPage(answeredTree, result.agent_page_id) ??
       result.agent_page_id;
     const expanded = resolveExpandedNodeIds(
-      treeData.nodes,
+      answeredTree,
       searchParams.get(TREE_EXPANDED_PARAM),
       result.agent_page_id,
       { defaultMode: "active-path", storageKey: "agent", workspaceId: routeWorkspaceId },
@@ -1182,14 +1039,6 @@ export function AgentScreen() {
       current
         ? {
             ...current,
-            ...(freshPages
-              ? {
-                  pages,
-                  pagesCursor: pagesResult.next_cursor,
-                  pagesHasMore: pagesResult.has_more,
-                }
-              : {}),
-            ...(freshTree ? { tree: treeData.nodes, treePolicies: treeData.policies } : {}),
             selectedNodeId: targetNodeId,
             detail,
             history,
@@ -1208,22 +1057,17 @@ export function AgentScreen() {
     }
     const originRouteIdentity = routeIdentity;
     setError(null);
-    const request = treeRefresh.begin();
-    const [pagesResult, treeData, detail, history] = await Promise.all([
-      listAgentPages(state.workspaceId),
-      listTreeData(state.workspaceId, "agent"),
+    const [refreshed, detail, history] = await Promise.all([
+      collection.read({ tree: true, list: true }),
       readAgentPage(state.workspaceId, agentPageId, "draft"),
       listAgentChanges(state.workspaceId, agentPageId),
     ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    // A part older than what a newer read already showed keeps that part.
-    const freshTree = treeRefresh.claim(request, { overview: false });
-    const freshPages = treeRefresh.claim(request, { tree: false });
-    const pages = pagesResult.data;
+    if (!stillOnRoute(originRouteIdentity)) return;
+    const answeredTree = refreshed.tree ?? agentTree;
     const targetNodeId =
-      nodeIdForPage(treeData.nodes, agentPageId) ?? agentPageId;
+      nodeIdForPage(answeredTree, agentPageId) ?? agentPageId;
     const expanded = resolveExpandedNodeIds(
-      treeData.nodes,
+      answeredTree,
       searchParams.get(TREE_EXPANDED_PARAM),
       agentPageId,
       { defaultMode: "none", storageKey: "agent", workspaceId: routeWorkspaceId },
@@ -1233,14 +1077,6 @@ export function AgentScreen() {
       current
         ? {
             ...current,
-            ...(freshPages
-              ? {
-                  pages,
-                  pagesCursor: pagesResult.next_cursor,
-                  pagesHasMore: pagesResult.has_more,
-                }
-              : {}),
-            ...(freshTree ? { tree: treeData.nodes, treePolicies: treeData.policies } : {}),
             selectedNodeId: targetNodeId,
             detail,
             history,
@@ -1276,32 +1112,19 @@ export function AgentScreen() {
           defaultValue: "Activate Agent draft from the Agent reader",
         }),
       );
-      const request = treeRefresh.begin();
-      const [pagesResult, treeData, history] = await Promise.all([
-        listAgentPages(state.workspaceId),
-        listTreeData(state.workspaceId, "agent"),
+      const [refreshed, history] = await Promise.all([
+        collection.read({ tree: true, list: true }),
         listAgentChanges(state.workspaceId, detail.id),
       ]);
-      if (routeIdentityRef.current !== originRouteIdentity) return;
-      // A part older than what a newer read already showed keeps that part.
-      const freshTree = treeRefresh.claim(request, { overview: false });
-      const freshPages = treeRefresh.claim(request, { tree: false });
+      if (!stillOnRoute(originRouteIdentity)) return;
       const targetNodeId =
-        nodeIdForPage(treeData.nodes, detail.id) ??
+        nodeIdForPage(refreshed.tree ?? agentTree, detail.id) ??
         state.selectedNodeId ??
         detail.id;
       setState((current) =>
         current
           ? {
               ...current,
-              ...(freshPages
-                ? {
-                    pages: pagesResult.data,
-                    pagesCursor: pagesResult.next_cursor,
-                    pagesHasMore: pagesResult.has_more,
-                  }
-                : {}),
-              ...(freshTree ? { tree: treeData.nodes, treePolicies: treeData.policies } : {}),
               selectedNodeId: targetNodeId,
               detail: activeDetail,
               history,
@@ -1369,8 +1192,8 @@ export function AgentScreen() {
             expandWidthAtMax={expandWidthAtMax}
             creation={canEdit ? {
               page: (input) => {
-                const parent = state.tree.find((node) => node.id === input.parentNodeId);
-                openCreateAgentPage(categoryForTreeParent(parent ?? null, state.pages), input.parentNodeId, input.title);
+                const parent = agentTree.find((node) => node.id === input.parentNodeId);
+                openCreateAgentPage(categoryForTreeParent(parent ?? null, agentPages), input.parentNodeId, input.title);
               },
               folder: agentPolicy?.allow_user_folder_create === true ? createFolder : undefined,
             } : undefined}
@@ -1384,8 +1207,11 @@ export function AgentScreen() {
             }}
             onMoveNode={canEdit ? setMoveNode : undefined}
             onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
-            onRefresh={treeRefresh.refreshFromRail}
-            refreshing={treeRefresh.refreshing}
+            onRefresh={() => {
+              setError(null);
+              void collection.refreshFromRail();
+            }}
+            refreshing={collection.refreshing}
             onRenameNode={canEdit ? setRenameNode : undefined}
             onSelectTarget={(node) => {
               selectNode(node);
@@ -1422,11 +1248,11 @@ export function AgentScreen() {
                   </p>
                 </div>
                 <div className="feature-header-actions">
-                  {state.pages.length > 0 ? (
+                  {agentPages.length > 0 ? (
                     <CountChip
-                      value={state.pages.length}
+                      value={agentPages.length}
                       label={t("header.configuredUnit", {
-                        count: state.pages.length,
+                        count: agentPages.length,
                         defaultValue: "configured",
                       })}
                       compact
@@ -1530,7 +1356,7 @@ export function AgentScreen() {
                     workspaceId={state.workspaceId}
                   />
                 ) : null}
-                {state.pages.length > 0 ? <SelectAgentPageHint /> : null}
+                {agentPages.length > 0 ? <SelectAgentPageHint /> : null}
                 <CategoryGrid
                   title={t("categories.visible", { defaultValue: "Visible" })}
                   categories={VISIBLE_CATEGORIES}
@@ -1560,25 +1386,28 @@ export function AgentScreen() {
                     />
                   </details>
                 ) : null}
-                {state.pages.length > 0 ? (
+                {agentPages.length > 0 ? (
                   // M-20 (260908 UI audit): the CategoryGrid header/cards above
                   // already say "0 pages" in five places once this list is
                   // empty -- a sixth "No Agent pages yet" line added nothing.
                   <AgentTable
                     activeId={null}
                     onSelect={selectPage}
-                    pages={state.pages}
+                    pages={agentPages}
                   />
                 ) : null}
-                {state.pagesHasMore ? (
+                {collection.hasMore ? (
                   <div className="load-more-row">
                     <button
                       className="icon-button text-button"
-                      disabled={loadingMoreAgentPages}
+                      disabled={collection.loadingMore}
                       type="button"
-                      onClick={() => void loadMoreAgentPages()}
+                      onClick={() => {
+                        setError(null);
+                        void collection.loadMore();
+                      }}
                     >
-                      {loadingMoreAgentPages ? t("loadingMore") : t("loadMore")}
+                      {collection.loadingMore ? t("loadingMore") : t("loadMore")}
                     </button>
                   </div>
                 ) : null}
