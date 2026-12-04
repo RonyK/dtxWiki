@@ -2566,8 +2566,10 @@ button.history-card {
 
 /* The composer: one rounded box holding the message field and a toolbar with
    the model choice and the actions. Queued questions wait above it. */
-/* Never taller than 60% of the Ask column: the queue gives way first, then
-   the message field, so the toolbar always stays on screen. */
+/* At most 60% of the Ask column: the queue gives way first, then the message
+   field. The cap never goes below the measured floor (AskScreen sets it: one
+   queued row, one line of the field and the whole toolbar), so the buttons
+   stay on screen even on a landscape phone with a model help line. */
 .ask-composer {
   position: sticky;
   z-index: 20;
@@ -2575,12 +2577,31 @@ button.history-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 60%;
+  max-height: max(60%, var(--ask-composer-floor, 0px));
   min-width: 0;
   margin-top: auto;
   /* The transcript fades out above the box instead of ending at a rule. */
   background: linear-gradient(to bottom, transparent, var(--surface) 18px);
   padding: 18px 0 16px;
+}
+
+/* Where that floor would cover the whole column (a phone in split screen),
+   AskScreen marks the composer tight and sets the cap to leave a strip of the
+   conversation in view. The composer then scrolls inside itself: the box
+   keeps its content's height, so the toolbar stays inside its border, and
+   the inline padding keeps the box's focus ring clear of the scroll edge
+   (phones already have it). A scroll container's least flex height is 0, so
+   it must not shrink with the column's content. */
+.ask-composer[data-tight] {
+  flex-shrink: 0;
+  max-height: var(--ask-composer-floor);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 4px;
+}
+
+.ask-composer[data-tight] .ask-composer-box {
+  min-height: auto;
 }
 
 .ask-content-region {
@@ -2636,6 +2657,11 @@ button.history-card {
   outline: 0;
 }
 
+/* While a request is in flight the field is read-only and dimmed. */
+.ask-composer textarea[readonly] {
+  color: var(--ink-muted);
+}
+
 /* The model selects and the actions share the first row; a help line about
    the model list (load failure, no connection) takes the row below. */
 .ask-composer-toolbar {
@@ -2652,6 +2678,10 @@ button.history-card {
 
 .ask-model-controls .field-stack {
   min-width: 0;
+  /* A long connection or model name is cut (its tooltip and the open list
+     show it whole), so both selects and the actions share one row wherever
+     the composer is wide enough. */
+  max-width: min(100%, 12rem);
 }
 
 .ask-model-controls > .field-stack:first-child {
@@ -2755,8 +2785,8 @@ button.history-card {
   font-weight: 600;
 }
 
-/* A queued question keeps its line breaks; two lines show, the rest is in
-   its tooltip. */
+/* A queued question shows in full with its line breaks; a long queue
+   scrolls inside its band. */
 .ask-queue-text {
   flex: 1 1 auto;
   min-width: 0;

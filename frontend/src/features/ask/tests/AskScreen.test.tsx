@@ -107,7 +107,7 @@ describe("AskScreen", () => {
       </MemoryRouter>,
     );
     const composer = await screen.findByRole("textbox", { name: "Message" });
-    await waitFor(() => expect(composer).toBeEnabled());
+    await waitFor(() => expect(composer).not.toHaveAttribute("readonly"));
     await userEvent.type(composer, "Unsent local question");
     await userEvent.click(screen.getByRole("link", { name: "Main menu Ask" }));
     await screen.findByText("New Ask Probe");
@@ -571,7 +571,7 @@ describe("AskScreen", () => {
     await userEvent.type(composer, "Second{Shift>}{Enter}{/Shift}question");
     fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
     expect(composer).toHaveValue("Second\nquestion");
-    expect(composer).toBeEnabled();
+    expect(composer).not.toHaveAttribute("readonly");
     await userEvent.type(composer, "{Enter}");
 
     expect(
@@ -663,9 +663,16 @@ describe("AskScreen", () => {
     expect(queueButton).toBeEnabled();
     const localOption = await screen.findByRole("option", { name: "Search without AI" });
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "LLM connection" }), localOption);
-    await userEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    // From the keyboard (Tab past the connection select): the button goes
+    // away once the field is cleared, and focus stays in the message field.
+    composer.focus();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Add instruction" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(await screen.findByText("Waiting to apply")).toBeInTheDocument();
     expect(steeringBody).toEqual({ user_message: instruction.user_message, request_id: expect.any(String) });
+    expect(composer).toHaveFocus();
 
     const steered = { ...pending, steering_messages: [{ ...instruction, status: "applied" }] };
     stream.enqueue(encoder.encode(`event: state\ndata: ${JSON.stringify(steered)}\n\n`));
@@ -839,9 +846,12 @@ describe("AskScreen", () => {
     // A new question waits for the model picker; an instruction keeps the
     // running turn's model.
     expect(screen.getByRole("button", { name: "Queue next question" })).toBeDisabled();
+    const activeStatus = within(screen.getByRole("article", { name: "Turn 1" })).getByRole("status");
     await userEvent.click(screen.getByRole("button", { name: "Add instruction" }));
 
     expect(await screen.findByText("Stopped. The answer was not saved.")).toBeInTheDocument();
+    // The stop is announced by the same live region that said it was running.
+    expect(within(screen.getByRole("article", { name: "Turn 1" })).getByRole("status")).toBe(activeStatus);
     expect(replacementBody).toEqual({
       user_message: "Change the answer",
       request_id: expect.any(String),
@@ -1609,7 +1619,7 @@ describe("AskScreen", () => {
       }),
     );
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+      expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
     });
   });
 
@@ -1838,7 +1848,8 @@ describe("AskScreen", () => {
 
     expect(newButton).toBeDisabled();
     expect(screen.getByRole("button", { name: /Second Ask/ })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    // Read-only rather than disabled, so the field keeps focus.
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: /Second Ask/ }));
     expect(secondDetailRequests).toBe(0);
@@ -1846,7 +1857,7 @@ describe("AskScreen", () => {
     resolveCreate(jsonResponse({ data: createdSession }));
     expect(await screen.findAllByText("Created Ask")).not.toHaveLength(0);
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+      expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveAttribute("readonly");
     });
   });
 

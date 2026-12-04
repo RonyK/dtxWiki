@@ -862,13 +862,19 @@ export function AskScreen() {
   const canCompose = canEdit && Boolean(state?.workspaceId);
   const [message, setMessage] = useState("");
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerHadFocusRef = useRef(false);
   // The message field grows with its lines up to its CSS max-height, then
   // scrolls. It refits whenever a field mounts (loading another session
   // replaces the screen while the draft stays), when the text changes and
   // when the field's width changes.
+  // A send from the overview opens the new session behind a loading screen,
+  // which unmounts the message field. If it had focus then and nothing has
+  // taken focus since, the new field takes it back.
   const attachComposer = useCallback((field: HTMLTextAreaElement | null) => {
     if (!field) return;
     composerRef.current = field;
+    if (composerHadFocusRef.current) field.focus();
+    composerHadFocusRef.current = false;
     fitComposerHeight(field);
     let width = field.clientWidth;
     const observer = typeof ResizeObserver === "undefined"
@@ -880,6 +886,10 @@ export function AskScreen() {
       });
     observer?.observe(field);
     return () => {
+      if (document.activeElement === field) {
+        composerHadFocusRef.current = true;
+        document.addEventListener("focusin", () => { composerHadFocusRef.current = false; }, { once: true });
+      }
       observer?.disconnect();
       if (composerRef.current === field) composerRef.current = null;
     };
@@ -887,7 +897,75 @@ export function AskScreen() {
   useLayoutEffect(() => {
     if (composerRef.current) fitComposerHeight(composerRef.current);
   }, [message]);
-  const [refocusComposer, setRefocusComposer] = useState(false);
+  // The composer's height cap never squeezes out its buttons or the last
+  // line of the message field (CSS reads the measured floor). Where that
+  // floor would cover the whole column, the composer is marked tight: it
+  // leaves a strip of the conversation in view and scrolls inside itself.
+  // The floor is measured after every render, before paint; a resize the
+  // observer reports is measured in the next frame, outside the observer's
+  // delivery, so the write cannot start a resize loop.
+  // A control that takes focus under the floating composer, by keyboard or
+  // by a script, scrolls up into view before the next paint; WebKit's focus
+  // scrolling ignores scroll-padding, so this is done here for every browser.
+  // Focus from a pointer press is left alone: scrolling under a pressed
+  // button would move it away from the pointer and lose the click.
+  const fitComposerFormRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => fitComposerFormRef.current?.());
+  const attachComposerForm = useCallback((form: HTMLFormElement | null) => {
+    const column = form?.parentElement;
+    const box = form?.querySelector<HTMLElement>(".ask-composer-box");
+    const toolbar = form?.querySelector<HTMLElement>(".ask-composer-toolbar");
+    if (!form || !column || !box || !toolbar) return;
+    const fit = () => {
+      const floor = composerFloor(form, box, toolbar);
+      const room = column.clientHeight - COMPOSER_THREAD_ROOM;
+      const tight = floor > room;
+      const cap = `${tight ? Math.max(room, 0) : floor}px`;
+      if (form.style.getPropertyValue("--ask-composer-floor") !== cap) {
+        form.style.setProperty("--ask-composer-floor", cap);
+      }
+      form.toggleAttribute("data-tight", tight);
+    };
+    fit();
+    fitComposerFormRef.current = fit;
+    let fitFrame = 0;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      window.cancelAnimationFrame(fitFrame);
+      fitFrame = window.requestAnimationFrame(fit);
+    });
+    for (const element of [column, form, box, toolbar]) observer?.observe(element);
+    let pressing = false;
+    const press = () => { pressing = true; };
+    const release = () => { pressing = false; };
+    let revealFrame = 0;
+    const reveal = (event: FocusEvent) => {
+      const target = event.target;
+      if (pressing || !(target instanceof HTMLElement) || form.contains(target)) return;
+      window.cancelAnimationFrame(revealFrame);
+      revealFrame = window.requestAnimationFrame(() => {
+        if (document.activeElement !== target || getComputedStyle(form).position !== "sticky") return;
+        const rect = target.getBoundingClientRect();
+        const covered = rect.bottom + COMPOSER_FOCUS_GAP - form.getBoundingClientRect().top;
+        // A control taller than the space above the composer shows its top.
+        const room = rect.top - column.getBoundingClientRect().top;
+        if (covered > 0) column.scrollTop += Math.min(covered, room);
+      });
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+    column.addEventListener("focusin", reveal);
+    return () => {
+      if (fitComposerFormRef.current === fit) fitComposerFormRef.current = null;
+      observer?.disconnect();
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      column.removeEventListener("focusin", reveal);
+      window.cancelAnimationFrame(fitFrame);
+      window.cancelAnimationFrame(revealFrame);
+    };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [savingTurn, setSavingTurn] = useState<AskTurnDetail | null>(null);
   const [savedLabel, setSavedLabel] = useState<string | null>(null);
@@ -895,7 +973,8 @@ export function AskScreen() {
   const [startingSession, setStartingSession] = useState(false);
   const [routeRetryKey, setRouteRetryKey] = useState(0);
   const [selectingSessionId, setSelectingSessionId] = useState<string | null>(null);
-  const [sendingTurn, setSendingTurn] = useState(false);
+  // The composer action whose request is in flight, so its button says so.
+  const [sendingTurn, setSendingTurn] = useState<"queue" | "steer" | null>(null);
   const [turnActionId, setTurnActionId] = useState<string | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog | null>(null);
   const [modelRetry, setModelRetry] = useState(0);
@@ -1255,7 +1334,7 @@ export function AskScreen() {
     }
     setError(null);
     setLastTurnWarnings([]);
-    setSendingTurn(true);
+    setSendingTurn(action);
     // The route this submission belongs to. A new session moves it to that
     // session's URL; any other navigation means the user went elsewhere.
     const startRoute = routeIdentity;
@@ -1378,7 +1457,7 @@ export function AskScreen() {
       }
     } finally {
       if (mountedRef.current) {
-        setSendingTurn(false);
+        setSendingTurn(null);
       }
     }
   }
@@ -1652,14 +1731,15 @@ export function AskScreen() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [requestedSessionId, routeIdentity, routeWorkspaceId, streamAttempt, watchedTurnId]);
-  // A cancelled queue row disappears; focus returns to the message field once
-  // it is enabled again.
-  const composerBusy = startingSession || sendingTurn || Boolean(selectingSessionId) || Boolean(turnActionId);
-  useEffect(() => {
-    if (!refocusComposer || composerBusy) return;
-    composerRef.current?.focus();
-    setRefocusComposer(false);
-  }, [composerBusy, refocusComposer]);
+  const composerBusy = startingSession || Boolean(sendingTurn) || Boolean(selectingSessionId) || Boolean(turnActionId);
+  // A composer button that its own action removes (Add instruction, Queue,
+  // Send, Stop, a queued row's cancel) first hands keyboard focus to the
+  // message field. A keyboard press clicks the focused button with detail 0;
+  // a pointer press keeps the default, so a tap does not raise the on-screen
+  // keyboard, and a script's click on an unfocused button moves nothing.
+  function keepKeyboardFocus(click: { detail: number; currentTarget: EventTarget }) {
+    if (click.detail === 0 && click.currentTarget === document.activeElement) composerRef.current?.focus();
+  }
   if (notFound) return <NotFoundScreen />;
   if (requestedSessionId && !detailMatchesRoute) {
     if (error) {
@@ -1743,7 +1823,7 @@ export function AskScreen() {
           onExpandWidth={onExpandWidth}
           onLoadMore={loadMoreSessions}
           onSelect={requestSession}
-          sending={sendingTurn || startingSession}
+          sending={Boolean(sendingTurn) || startingSession}
           sessions={state.sessions}
         />
       )}
@@ -1801,7 +1881,7 @@ export function AskScreen() {
               locale={uiLanguage}
               onSave={canCompose ? setSavingTurn : undefined}
               onRestore={canCompose ? copyToMessage : undefined}
-              mutationsBusy={sendingTurn || Boolean(turnActionId)}
+              mutationsBusy={Boolean(sendingTurn) || Boolean(turnActionId)}
               preview={preview}
               reconnectingTurnId={reconnectingTurnId}
               turns={displayedTurns.filter((turn) => turn.status !== "queued" || turn.id === watchedTurnId)}
@@ -1809,7 +1889,7 @@ export function AskScreen() {
           )}
         </div>
         {canCompose ? (
-            <form className="ask-composer" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+            <form className="ask-composer" ref={attachComposerForm} onSubmit={(event: FormEvent<HTMLFormElement>) => {
               event.preventDefault();
               void sendTurn("queue");
             }}>
@@ -1826,10 +1906,9 @@ export function AskScreen() {
                         aria-label={copy.generation.cancelQueued}
                         aria-describedby={`ask-queue-text-${turn.id}`}
                         title={copy.generation.cancelQueued}
-                        disabled={sendingTurn || Boolean(turnActionId)}
-                        onClick={() => {
-                          // The row goes away; the message field takes focus.
-                          setRefocusComposer(true);
+                        disabled={Boolean(sendingTurn) || Boolean(turnActionId)}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
                           void stopTurn(turn);
                         }}
                       >
@@ -1840,9 +1919,11 @@ export function AskScreen() {
                 </ul>
               ) : null}
               <div className="ask-composer-box">
+                {/* Read-only, not disabled, while a request is in flight, so
+                    the field keeps focus across a send. */}
                 <textarea
                   aria-label={copy.composerLabel}
-                  disabled={composerBusy}
+                  readOnly={composerBusy}
                   placeholder={copy.composerPlaceholder}
                   ref={attachComposer}
                   rows={1}
@@ -1888,25 +1969,30 @@ export function AskScreen() {
                       <button
                         type="button"
                         className="icon-button ask-pill-button"
+                        aria-busy={sendingTurn === "steer"}
                         title={copy.generation.steerTitle}
                         disabled={composerBusy}
-                        onClick={() => void sendTurn("steer")}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
+                          void sendTurn("steer");
+                        }}
                       >
                         <CornerDownRight size={15} aria-hidden="true" />
-                        <span>{copy.generation.steer}</span>
+                        <span>{sendingTurn === "steer" ? copy.sending : copy.generation.steer}</span>
                       </button>
                     ) : null}
                     {watchedTurn && !composerEmpty ? (
                       <button
-                        aria-busy={sendingTurn}
-                        aria-label={copy.generation.queue}
+                        aria-busy={sendingTurn === "queue"}
+                        aria-label={sendingTurn === "queue" ? copy.sending : copy.generation.queue}
                         className="icon-button ask-pill-button primary"
                         title={copy.generation.queueTitle}
                         disabled={composerBusy || modelChoicePending}
                         type="submit"
+                        onClick={(event) => keepKeyboardFocus(event)}
                       >
                         <Clock size={15} aria-hidden="true" />
-                        <span>{copy.generation.queueShort}</span>
+                        <span>{sendingTurn === "queue" ? copy.sending : copy.generation.queueShort}</span>
                       </button>
                     ) : null}
                     {watchedTurn ? (
@@ -1915,21 +2001,27 @@ export function AskScreen() {
                         className="icon-button ask-round-button stop"
                         aria-label={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
                         title={watchedTurn.status === "queued" ? copy.generation.cancelQueued : copy.generation.stop}
-                        disabled={sendingTurn || Boolean(turnActionId)}
-                        onClick={() => void stopTurn(watchedTurn)}
+                        disabled={Boolean(sendingTurn) || Boolean(turnActionId)}
+                        onClick={(event) => {
+                          keepKeyboardFocus(event);
+                          void stopTurn(watchedTurn);
+                        }}
                       >
                         <Square size={12} fill="currentColor" aria-hidden="true" />
                       </button>
                     ) : (
                       <button
-                        aria-busy={sendingTurn}
-                        aria-label={sendingTurn ? copy.sending : copy.send}
+                        aria-busy={sendingTurn === "queue"}
+                        aria-label={sendingTurn === "queue" ? copy.sending : copy.send}
                         className="icon-button ask-round-button primary"
-                        title={copy.send}
+                        title={sendingTurn === "queue" ? copy.sending : copy.send}
                         disabled={composerBusy || composerEmpty || modelChoicePending}
                         type="submit"
+                        onClick={(event) => keepKeyboardFocus(event)}
                       >
-                        <ArrowUp size={17} aria-hidden="true" />
+                        {sendingTurn === "queue"
+                          ? <span className="spinner-glyph" aria-hidden="true" />
+                          : <ArrowUp size={17} aria-hidden="true" />}
                       </button>
                     )}
                   </div>
@@ -2312,6 +2404,7 @@ function TurnCard({
   const workspaceId = useRouteWorkspaceId();
   const recoveryDescriptionId = `no-evidence-recovery-${turn.id}`;
   const failed = turn.status === "failed";
+  const unfinished = isUnfinishedTurn(turn);
   const canSave = Boolean(onSave) && turn.id === latestTurnId;
   const hasTrace = turn.retrieval_trace.length > 0 || (turn.tried_lanes ?? []).length > 0;
   const promoted = turn.promotion_state !== "not_promoted";
@@ -2348,28 +2441,40 @@ function TurnCard({
       ) : null}
       <div className="ask-answer">
         {turn.status === "pending" && preview ? (
-          // The partial answer renders like the final one; it stays on screen
-          // while the stream reconnects.
+          // The partial answer renders like the final one. A reconnect clears
+          // it until the server sends the text again, so it never shows words
+          // the answer no longer has.
           <div className="ask-answer-body ask-stream-preview" aria-busy="true">
             <MarkdownView body={preview} renderPolicy="confirmed-links" workspaceId={workspaceId} wikilinkMode="plain" />
           </div>
         ) : null}
-        {isUnfinishedTurn(turn) && (!preview || reconnecting) ? (
-          <p className={`ask-progress${reconnecting ? " reconnecting" : ""}`} role="status">
-            <span className="ask-progress-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span>{reconnecting ? copy.generation.reconnecting : unansweredTurnLabel(turn, copy)}</span>
+        {/* One status line from queued to stopped or failed, so assistive
+            technology hears each change of the same live region; its role
+            never changes, since a role change can go unannounced. While the
+            answer streams in, the line is read but not shown. */}
+        {turn.status !== "completed" ? (
+          <p
+            className={!unfinished
+              ? `ask-turn-note${failed ? " failed" : ""}`
+              : preview && !reconnecting
+                ? "visually-hidden"
+                : `ask-progress${reconnecting ? " reconnecting" : ""}`}
+            role="status"
+          >
+            {unfinished
+              ? <span className="ask-progress-dots" aria-hidden="true"><i /><i /><i /></span>
+              : failed
+                ? <CircleAlert size={15} aria-hidden="true" />
+                : <CircleStop size={15} aria-hidden="true" />}
+            <span>{unfinished && reconnecting ? copy.generation.reconnecting : unansweredTurnLabel(turn, copy)}</span>
           </p>
         ) : null}
-        {turn.status === "stopped" || failed ? (
+        {failed ? (
           <>
-            <p className={`ask-turn-note${failed ? " failed" : ""}`} role={failed ? "alert" : "status"}>
-              {failed ? <CircleAlert size={15} aria-hidden="true" /> : <CircleStop size={15} aria-hidden="true" />}
-              {unansweredTurnLabel(turn, copy)}
-            </p>
-            {failed && turn.can_search && workspaceId ? (
+            {turn.can_search && workspaceId ? (
               <AskSearchPreview copy={copy} workspaceId={workspaceId} turnId={turn.id} locale={locale} />
             ) : null}
-            {failed && turn.error_code === "server_restarted" && turn.user_message && onRestore ? (
+            {turn.error_code === "server_restarted" && turn.user_message && onRestore ? (
               <div className="ask-answer-actions">
                 <button
                   type="button"
@@ -3107,6 +3212,31 @@ function AskWorkflowActions({
 
 function isNoEvidenceTurn(turn: AskTurnDetail) {
   return turn.status === "completed" && !hasCitations(turn);
+}
+
+// Space kept between a focused control and the composer above which it
+// scrolls into view.
+const COMPOSER_FOCUS_GAP = 8;
+// The strip of the conversation a tight composer leaves in view: one
+// touch-size control and that gap.
+const COMPOSER_THREAD_ROOM = 44 + COMPOSER_FOCUS_GAP;
+
+// The least height the composer needs: its own padding, one queued row, the
+// box's padding and border, one line of the message field and the toolbar.
+function composerFloor(form: HTMLElement, box: HTMLElement, toolbar: HTMLElement) {
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  const formStyle = getComputedStyle(form);
+  const boxStyle = getComputedStyle(box);
+  const field = box.querySelector("textarea");
+  const queue = form.querySelector(".ask-queue");
+  return Math.ceil(
+    px(formStyle.paddingTop) + px(formStyle.paddingBottom)
+    + (queue ? px(getComputedStyle(queue).minHeight) + px(formStyle.rowGap) : 0)
+    + px(boxStyle.paddingTop) + px(boxStyle.paddingBottom)
+    + px(boxStyle.borderTopWidth) + px(boxStyle.borderBottomWidth)
+    + (field ? px(getComputedStyle(field).minHeight) + px(boxStyle.rowGap) : 0)
+    + toolbar.offsetHeight,
+  );
 }
 
 function fitComposerHeight(field: HTMLTextAreaElement) {

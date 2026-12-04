@@ -78,10 +78,12 @@
   answer follows as plain text, with no box per turn. Stop, Add instruction
   and queued questions live in the composer, whose message field takes
   several lines (Shift+Enter starts a new line; on touch keyboards Enter does;
-  Ctrl/Cmd+Enter sends on any device). The composer never takes more than
-  60% of the column, so the answer stays visible on short screens. On tablets
-  and phones History and Details sit in the header row instead of over the
-  composer.
+  Ctrl/Cmd+Enter sends on any device). The composer takes at most 60% of the
+  column, so the answer stays visible on short screens, unless its buttons and
+  one line of the message field need more; where even that would cover the
+  whole column, it leaves a strip of the conversation in view and scrolls
+  inside itself. On tablets and phones History and Details sit in the header
+  row instead of over the composer.
 - `POST …/ask/sessions/{ask_session_id}/turns` takes an optional
   `after_turn_id`, the latest turn the asker saw (`null` for an empty session),
   and answers `409 ask_session_changed` when it is not the latest. It waits
