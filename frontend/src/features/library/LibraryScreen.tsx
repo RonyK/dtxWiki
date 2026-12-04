@@ -12,6 +12,7 @@ import type { TFunction } from "i18next";
 import {
   type ChangeEvent,
   type DragEvent,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -131,7 +132,6 @@ import {
 type LibraryState = {
   workspaceId: string;
   capabilities: LibraryCapabilities;
-  detail: LibraryItemDetail | null;
   selectedArtifactId: string | null;
   selectedArtifact: LibraryArtifactPayload | null;
   selectedArtifactVersion: LibraryItemVersionPayload | null;
@@ -227,12 +227,30 @@ export function LibraryScreen() {
   }, [routeWorkspaceId]);
   const [searchParams] = useSearchParams();
   const requestedTargetId = route?.targetId ?? null;
+  // The open item's detail: read by the item effect alone, apart from the
+  // screen's load, so a reload never replaces an open reader. It belongs to
+  // the route visit that read it; another visit reads its own.
+  const [itemDetail, setItemDetail] = useState<{
+    workspaceId: string;
+    route: string;
+    detail: LibraryItemDetail;
+  } | null>(null);
+  // Changes the open detail, if it is that item's in that workspace.
+  const updateItemDetail = useCallback(
+    (workspaceId: string, itemId: string, update: (detail: LibraryItemDetail) => LibraryItemDetail | null) => {
+      setItemDetail((current) => {
+        if (current?.workspaceId !== workspaceId || current.detail.id !== itemId) return current;
+        const detail = update(current.detail);
+        return detail ? { ...current, detail } : null;
+      });
+    },
+    [],
+  );
   const {
     data: state,
     revision: loadRevision,
     error,
     reload,
-    setData: setState,
     setError,
   } = useAsyncLoad<LibraryState>(
     async (): Promise<LibraryState> => {
@@ -240,9 +258,9 @@ export function LibraryScreen() {
       const capabilities = getLibraryCapabilities(workspaceId).catch(
         () => UNAVAILABLE_LIBRARY_CAPABILITIES,
       );
+      // The route's item detail is read by the item effect below.
       let selectedArtifact: LibraryArtifactPayload | null = null;
       let selectedArtifactVersion: LibraryItemVersionPayload | null = null;
-      let selectedItemId: string | null = null;
       if (route?.targetKind === "artifact" && route.targetId) {
         try {
           selectedArtifact = await readLibraryArtifact(workspaceId, route.targetId);
@@ -256,25 +274,10 @@ export function LibraryScreen() {
           }
           throw exc;
         }
-        selectedItemId = selectedArtifactVersion.library_item_id;
-      } else if (route?.targetKind === "item" && route.targetId) {
-        selectedItemId = route.targetId;
-      }
-      const detail = selectedItemId
-        ? await readLibraryItem(workspaceId, selectedItemId).catch((exc) => {
-            if (exc instanceof ApiError && exc.status === 404) {
-              throw new LibraryRouteTargetNotFoundError();
-            }
-            throw exc;
-          })
-        : null;
-      if (detail && detail.id !== selectedItemId) {
-        throw new LibraryRouteTargetNotFoundError();
       }
       return {
         workspaceId,
         capabilities: await capabilities,
-        detail,
         selectedArtifactId: selectedArtifact?.id ?? null,
         selectedArtifact,
         selectedArtifactVersion,
@@ -293,7 +296,6 @@ export function LibraryScreen() {
       fallbackData: {
         workspaceId: routeWorkspaceId,
         capabilities: UNAVAILABLE_LIBRARY_CAPABILITIES,
-        detail: null,
         selectedArtifactId: null,
         selectedArtifact: null,
         selectedArtifactVersion: null,
@@ -396,40 +398,44 @@ export function LibraryScreen() {
         ? state.selectedArtifactVersion?.library_item_id ?? null
         : null
       : null;
-  const selectedDetail = routedItemId && state?.detail?.id === routedItemId
-    ? state.detail
-    : null;
-  // The route's item is read here once the screen is in, unless the load
-  // already found the route missing.
-  const routeNotFound = routeNotFoundKey === `${routeWorkspaceId}:${route?.suffix ?? "library"}`;
+  const itemRouteKey = `${routeWorkspaceId}:${route?.suffix ?? "library"}`;
+  const selectedDetail =
+    routedItemId &&
+    itemDetail?.route === itemRouteKey &&
+    itemDetail.detail.id === routedItemId
+      ? itemDetail.detail
+      : null;
+  // The route's item, of an item route or of the artifact loaded, is read
+  // here and only here, on every route that names it, and shown once this
+  // route has read it. Unless the route is already found missing. An item the screen lists that is gone was deleted
+  // elsewhere: it leaves the screen with a notice. One the screen does not
+  // know is Not Found.
+  const routeNotFound = routeNotFoundKey === itemRouteKey;
+  const { lists: collectionLists } = collection;
   useEffect(() => {
-    if (
-      !state?.workspaceId ||
-      routeNotFound ||
-      route?.targetKind !== "item" ||
-      !route.targetId ||
-      state.detail?.id === route.targetId
-    ) {
+    if (!routeWorkspaceId || routeNotFound || !routedItemId) {
       return;
     }
-    const workspaceId = state.workspaceId;
-    const itemId = route.targetId;
+    const workspaceId = routeWorkspaceId;
+    const itemId = routedItemId;
+    const routeKey = itemRouteKey;
     let cancelled = false;
     void readLibraryItem(workspaceId, itemId)
       .then((detail) => {
         if (cancelled) return;
         if (detail.id !== itemId) {
-          throw new LibraryRouteTargetNotFoundError();
+          setRouteNotFoundKey(routeKey);
+          return;
         }
-        setState((current) =>
-          current?.workspaceId === workspaceId
-            ? { ...current, detail }
-            : current,
-        );
+        setItemDetail({ workspaceId, route: routeKey, detail });
       })
       .catch((exc) => {
         if (cancelled) return;
         if (exc instanceof ApiError && exc.status === 404) {
+          if (!collectionLists(itemId)) {
+            setRouteNotFoundKey(routeKey);
+            return;
+          }
           removeUnavailableItem(itemId);
           setItemUnavailableNotice(
             t("errors.itemUnavailable", {
@@ -442,10 +448,14 @@ export function LibraryScreen() {
       });
     return () => {
       cancelled = true;
+      // Leaving the route leaves its detail: a later visit reads its own.
+      setItemDetail((current) => (current?.route === routeKey ? null : current));
     };
-    // removeUnavailableItem reads the screen as it is when the item answers.
+    // One read per route visit: removeUnavailableItem reads the screen as it
+    // is when the item answers, and a language change is no reason to read
+    // (or blank) the open item again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route?.targetId, route?.targetKind, routeNotFound, setError, setState, state?.detail?.id, state?.workspaceId, t]);
+  }, [collectionLists, itemRouteKey, routedItemId, routeNotFound, routeWorkspaceId, setError]);
   const readerDetail = selectedDetail && route?.targetKind === "artifact" && state?.selectedArtifactVersion
     ? libraryDetailAtArtifactVersion(
         selectedDetail,
@@ -506,12 +516,8 @@ export function LibraryScreen() {
       try {
         const detail = await readLibraryItem(workspaceId, itemId);
         if (cancelled) return;
-        setState((current) =>
-          current?.workspaceId === workspaceId &&
-          current.detail?.id === itemId &&
-          (current.detail.current_version?.id ?? null) === currentVersionId
-            ? { ...current, detail }
-            : current,
+        updateItemDetail(workspaceId, itemId, (current) =>
+          (current.current_version?.id ?? null) === currentVersionId ? detail : current,
         );
         if (isPollingStatus(libraryProcessingStatus(detail))) {
           delayMs = Math.min(delayMs * 2, 10_000);
@@ -539,7 +545,7 @@ export function LibraryScreen() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [
-    setState,
+    updateItemDetail,
     shouldPollSelectedItem,
     route?.targetKind,
     selectedDetail?.current_version?.id,
@@ -577,7 +583,6 @@ export function LibraryScreen() {
       workspaceTargetHref(routeWorkspaceId, "library", folder.id, "folder"),
       searchParams,
     ), { replace: true });
-    setState((current) => (current ? { ...current, detail: null } : current));
   }
 
   const treeEdits = treeNodeActions({
@@ -621,7 +626,6 @@ export function LibraryScreen() {
     // route never looks for what it deleted.
     collection.removeLocally({ nodeIds: deleted.nodeIds });
     if (opensDeleted && stillOnRoute(originRouteIdentity)) {
-      setState((current) => (current ? { ...current, detail: null } : current));
       navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
     }
     await collection.read({ tree: true, list: true });
@@ -631,9 +635,7 @@ export function LibraryScreen() {
   // leaves the screen at once and stays out of every answer on its way.
   function removeUnavailableItem(itemId: string) {
     collection.removeLocally({ targetIds: [itemId] });
-    setState((current) =>
-      current?.detail?.id === itemId ? { ...current, detail: null } : current,
-    );
+    updateItemDetail(routeWorkspaceId, itemId, () => null);
     navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
   }
 
@@ -1198,7 +1200,8 @@ export function LibraryScreen() {
                 workspaceId={state.workspaceId}
               />
             ) : null}
-            {!selectedDetail ? (
+            {/* A route naming an item shows its reader, once read; never the overview. */}
+            {!selectedDetail && route?.targetKind !== "item" && route?.targetKind !== "artifact" ? (
               overviewItems.length === 0 ? (
                 <LibraryList
                   activeId={null}
@@ -1285,16 +1288,9 @@ export function LibraryScreen() {
               workspaceId={state.workspaceId}
               previewKind={detailFormatCapability?.preview_kind ?? null}
               onConversionRetried={(retriedDetail) => {
-                const retryWorkspaceId = state.workspaceId;
-                setState((current) =>
-                  current?.workspaceId === retryWorkspaceId &&
-                  current.detail?.id === retriedDetail.id &&
-                  current.detail.current_version?.id ===
-                    retriedDetail.current_version?.id
-                    ? {
-                        ...current,
-                        detail: retriedDetail,
-                      }
+                updateItemDetail(state.workspaceId, retriedDetail.id, (current) =>
+                  current.current_version?.id === retriedDetail.current_version?.id
+                    ? retriedDetail
                     : current,
                 );
               }}
@@ -1304,13 +1300,7 @@ export function LibraryScreen() {
                 }
               }}
               onVersionAdded={(updatedDetail) => {
-                const uploadWorkspaceId = state.workspaceId;
-                setState((current) =>
-                  current?.workspaceId === uploadWorkspaceId &&
-                  current.detail?.id === updatedDetail.id
-                    ? { ...current, detail: updatedDetail }
-                    : current,
-                );
+                updateItemDetail(state.workspaceId, updatedDetail.id, () => updatedDetail);
               }}
             />
           </section>
