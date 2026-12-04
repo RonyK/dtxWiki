@@ -496,6 +496,133 @@ describe("LibraryScreen", () => {
     expect(screen.getByText("1 item")).toBeInTheDocument();
   });
 
+  it("refreshes only the tree after a tree edit, ordered with a full load, and drops a deleted item from the loaded rows even when the list read fails", async () => {
+    const user = userEvent.setup();
+    let folderTitle = "References";
+    let deleted = false;
+    let holdTree: Promise<void> | null = null;
+    let releaseTree = () => {};
+    const tree = () =>
+      treeResponse("library", [
+        folderNode(LIBRARY_FOLDER_ID, folderTitle),
+        ...(deleted
+          ? []
+          : [{ ...treeNode("node-1", LIBRARY_ITEM_ID, "Base item"), sort_key: "0001" }]),
+        { ...treeNode("node-2", SECOND_LIBRARY_ITEM_ID, "Appendix"), sort_key: "0002" },
+      ]);
+    mockFetch({
+      [`${BASE}/api/v1/workspaces`]: {
+        data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: () =>
+        deleted
+          ? jsonResponse(
+              {
+                error_code: "unavailable",
+                message: "List unavailable",
+                request_id: "test-request",
+                warnings: [],
+              },
+              503,
+            )
+          : {
+              data: [
+                libraryItemSummary(LIBRARY_ITEM_ID, "Base item", "https://example.com/base"),
+              ],
+              next_cursor: "cursor-2",
+              total: 5,
+              has_more: true,
+            },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10&cursor=cursor-2`]: {
+        data: [
+          libraryItemSummary(
+            SECOND_LIBRARY_ITEM_ID,
+            "Appendix",
+            "https://example.com/appendix",
+          ),
+        ],
+        next_cursor: "cursor-3",
+        total: 5,
+        has_more: true,
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: async () => {
+        // A held read answers with the tree as it was when it was asked.
+        const answer = { data: tree() };
+        const held = holdTree;
+        holdTree = null;
+        if (held) await held;
+        return answer;
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${LIBRARY_FOLDER_ID}`]: () => {
+        folderTitle = "Sources";
+        return { data: folderNode(LIBRARY_FOLDER_ID, folderTitle) };
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/node-1`]: () => {
+        deleted = true;
+        return { data: treeNode("node-1", LIBRARY_ITEM_ID, "Base item") };
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library`]}>
+        <Link to={`/workspaces/${WORKSPACE_ID}/library`}>Main menu library</Link>
+        <LibraryScreen />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("treeitem", { name: "References" })).toBeInTheDocument();
+
+    // Entering the Library again starts a full load whose tree read is held;
+    // a folder rename lands meanwhile. The older full load must not put the
+    // old name back when it lands last.
+    holdTree = new Promise((resolve) => {
+      releaseTree = resolve;
+    });
+    await user.click(screen.getByRole("link", { name: "Main menu library" }));
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: "References" }), {
+      clientX: 40,
+      clientY: 40,
+    });
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const displayName = await screen.findByRole("textbox", { name: "Display name" });
+    await user.clear(displayName);
+    await user.type(displayName, "Sources");
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    expect(await screen.findByRole("treeitem", { name: "Sources" })).toBeInTheDocument();
+    await act(async () => {
+      releaseTree();
+    });
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    expect(screen.getByRole("treeitem", { name: "Sources" })).toBeInTheDocument();
+    expect(screen.queryByRole("treeitem", { name: "References" })).toBeNull();
+
+    // A tree edit re-reads the tree only: the Load-more rows stay.
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(
+      await screen.findByText("Appendix", { selector: "strong" }),
+    ).toBeInTheDocument();
+
+    // The delete succeeds but the list read after it fails: the archived item
+    // leaves the list and the tree, the Load-more rows stay, and the count of
+    // what the delete archived is unknown, so the chip shows the loaded rows.
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: "Base item" }), {
+      clientX: 40,
+      clientY: 40,
+    });
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Base item" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Delete Base item" })).toBeNull();
+    });
+    expect(screen.queryByRole("treeitem", { name: "Base item" })).toBeNull();
+    expect(
+      await screen.findByRole("alert"),
+    ).toHaveTextContent("Request failed. Please try again.");
+    expect(screen.queryByText("Base item", { selector: "strong" })).toBeNull();
+    expect(screen.getByText("Appendix", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("1+ item")).toBeInTheDocument();
+  });
+
   it("removes a recently deleted item when its detail returns 404", async () => {
     const user = userEvent.setup();
     mockFetch({
