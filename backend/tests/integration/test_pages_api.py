@@ -33,6 +33,7 @@ from backend.tests.conftest import (
 from backend.tests.utils.context_git import (
     merge_preview_binding,
     review_preview_binding,
+    save_then_publish,
 )
 from backend.tests.utils.prepared_body import prepare_context_body
 from backend.utils.content_hash import content_hash as calculate_content_hash
@@ -126,17 +127,10 @@ def create_published_page(
     aliases: list[str] | None = None,
     slug: str | None = None,
 ) -> dict:
-    """P9.1: `POST context/pages` always lands in the private "editing"
-    state (never indexed for wikilinks/FTS -- see
-    ``test_editing_row_is_excluded_from_fts_doc_sources``), so a test that
-    wants a page whose links/backlinks are actually live needs a second step
-    that moves it past "editing". `PATCH` (`update_page`) does that in one
-    call: it targets the page's own shared head regardless of state and
-    publishes immediately for an ordinary browser actor. `create_page_first`
-    never derives a slug from title (always `p-{page_id}`), so an optional
-    ``slug`` writes a human-readable one directly onto the row afterward,
-    exactly like ``test_percent_encoded_korean_slug_path_is_decoded_once``
-    does, for tests that assert on it."""
+    """Create a fixture and explicitly publish it so its links and search are live.
+
+    A human-readable slug is assigned after publication when a test needs one.
+    """
 
     created = client.post(pages_url(page_service), json={"title": title}).json()["data"]
     patch_body: dict = {
@@ -145,14 +139,15 @@ def create_published_page(
         "base_version_id": created["version_id"],
         "base_content_hash": created["content_hash"],
     }
+    patch_body["expected_editing_revision"] = created["editing_revision"]
     if page_type is not None:
         patch_body["page_type"] = page_type
     if tags is not None:
         patch_body["tags"] = tags
     if aliases is not None:
         patch_body["aliases"] = aliases
-    response = client.patch(
-        f"{pages_url(page_service)}/{created['id']}", json=patch_body
+    response = save_then_publish(
+        client.patch, f"{pages_url(page_service)}/{created['id']}", json=patch_body
     )
     assert response.status_code == 200, response.text
     page = response.json()["data"]
@@ -641,6 +636,7 @@ def test_pages_api_update_and_autosave_reject_unsafe_media_without_mutation(
             "body_md": unsafe_body,
             "base_version_id": draft["version_id"],
             "base_content_hash": draft["content_hash"],
+            "expected_editing_revision": draft["editing_revision"],
         },
     )
     assert_media_markdown_policy_error(update_response)
@@ -720,13 +716,15 @@ def test_pages_api_restore_rejects_unsafe_legacy_version_without_mutation(
             "body_md": "# Safe historical body",
         },
     ).json()["data"]
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": created["title"],
             "body_md": "# Safe current body",
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     ).json()["data"]
     page_id = UUID(created["id"])
@@ -1502,7 +1500,8 @@ def test_pages_api_create_list_read_update(page_service):
     published = _publish_created_version(client, page_service, created)
     assert published.status_code == 200, published.text
     created = published.json()["data"]
-    update_response = client.patch(
+    update_response = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Hello v2",
@@ -1796,6 +1795,10 @@ def test_pages_api_rejects_tree_cycle_destinations(page_service):
     )
     assert created_response.status_code == 201
     created = created_response.json()["data"]
+    published = _publish_created_version(client, page_service, created)
+    assert published.status_code == 200, published.text
+    created = published.json()["data"]
+    page_url = f"{pages_url(page_service)}/{created['id']}"
 
     with page_service.session_factory.begin() as session:
         workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
@@ -1856,6 +1859,39 @@ def test_pages_api_rejects_tree_cycle_destinations(page_service):
     assert unknown_response.json()["error_code"] == "validation_failed"
     assert "tree node not found" in unknown_response.json()["message"]
 
+    with page_service.session_factory.begin() as session:
+        child = session.get(WorkspaceTreeNode, child_destination_id)
+        placement = session.get(WorkspaceTreeNode, self_destination_id)
+        child.parent_id = placement.parent_id
+
+    staged = client.patch(
+        page_url,
+        json={
+            "title": "Cycle Guard v2",
+            "body_md": "# Cycle Guard v2",
+            "base_version_id": created["version_id"],
+            "base_content_hash": created["content_hash"],
+            "destination_node_id": str(child_destination_id),
+        },
+    )
+    assert staged.status_code == 200, staged.text
+    staged = staged.json()["data"]
+    assert staged["current_published_version_id"] == created["version_id"]
+    assert staged["page_metadata"]["placement_parent_node_id"] == str(
+        child_destination_id
+    )
+    with page_service.session_factory.begin() as session:
+        session.get(
+            WorkspaceTreeNode, child_destination_id
+        ).parent_id = self_destination_id
+
+    refused = _publish_created_version(client, page_service, staged)
+    assert refused.status_code == 422, refused.text
+    assert "tree cycle detected" in refused.json()["message"]
+    with page_service.session_factory() as session:
+        stored = session.get(ContextPage, UUID(created["id"]))
+        assert str(stored.current_published_version_id) == created["version_id"]
+
 
 def test_pages_api_returns_401_404_and_409(page_service):
     client = make_client(page_service, authenticated=False)
@@ -1884,29 +1920,35 @@ def test_pages_api_returns_401_404_and_409(page_service):
             "body_md": "# Hello",
         },
     ).json()["data"]
-    current = client.patch(
-        f"{pages_url(page_service)}/{created['id']}",
-        json={
-            "title": "Hello v2",
-            "body_md": "# Hello v2",
-            "base_version_id": created["version_id"],
-            "base_content_hash": created["content_hash"],
-        },
-    ).json()["data"]
-
-    stale = client.patch(
-        f"{pages_url(page_service)}/{created['id']}",
-        json={
-            "title": "Stale",
-            "body_md": "# Stale",
-            "base_version_id": created["version_id"],
-            "base_content_hash": created["content_hash"],
-        },
-    )
-    assert stale.status_code == 409
-    assert stale.json()["error_code"] == "stale_base_version"
+    page_url = f"{pages_url(page_service)}/{created['id']}"
+    edit = {
+        "title": "Hello v2",
+        "body_md": "# Hello v2",
+        "base_version_id": created["version_id"],
+        "base_content_hash": created["content_hash"],
+    }
+    assert client.patch(page_url, json=edit).status_code == 422
+    edit["expected_editing_revision"] = created["editing_revision"]
+    saved = client.patch(page_url, json=edit)
+    assert saved.status_code == 200, saved.text
+    current = saved.json()["data"]
+    stale = client.patch(page_url, json={**edit, "body_md": "# Stale"})
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error_code"] == "editing_revision_conflict"
     assert stale.json()["envelope"]["result_status"] == "conflict"
     assert stale.json()["server_version_id"] == current["version_id"]
+    assert stale.json()["server_editing_revision"] == current["editing_revision"]
+
+    discarded = client.post(
+        f"{page_url}/discard-edit",
+        json={"version_id": current["version_id"], "idempotency_key": str(uuid4())},
+    )
+    assert discarded.status_code == 204, discarded.text
+    edit.pop("expected_editing_revision")
+    closed = client.patch(page_url, json=edit)
+    assert closed.status_code == 409, closed.text
+    assert closed.json()["error_code"] == "context_draft_closed"
+    assert closed.json()["closed_reason"] == "discarded"
 
 
 def test_autosave_updates_title_on_never_published_page(page_service):
@@ -2019,6 +2061,7 @@ def test_pages_api_metadata_only_update_writes_frontmatter_version(page_service)
             "tags": ["policy", "release"],
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     )
 
@@ -2054,6 +2097,7 @@ def test_pages_api_partial_metadata_update_preserves_existing_tags(page_service)
             "page_type": "decision",
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     )
 
@@ -2085,6 +2129,7 @@ def test_pages_api_update_without_metadata_syncs_existing_non_default_frontmatte
             "body_md": "# Rewritten without frontmatter",
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     )
 
@@ -2224,7 +2269,8 @@ def test_pages_api_lists_wikilink_backlinks(page_service):
     assert response.status_code == 200
     assert [item["slug"] for item in response.json()["data"]] == ["source-page"]
 
-    updated_source = client.patch(
+    updated_source = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{source['id']}",
         json={
             "title": "Source Page",
@@ -2460,7 +2506,8 @@ def test_pages_api_lists_versions_and_diff(page_service):
         page_type="concept",
         tags=["history"],
     )
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "History Page",
@@ -2569,7 +2616,8 @@ def test_pages_api_version_cursor_is_stable_newest_first(page_service):
         client, page_service, title="Cursor history", body_md="# Cursor history\n\nv1"
     )
     for version_no in range(2, 6):
-        current = client.patch(
+        current = save_then_publish(
+            client.patch,
             f"{pages_url(page_service)}/{current['id']}",
             json={
                 "title": "Cursor history",
@@ -2585,7 +2633,8 @@ def test_pages_api_version_cursor_is_stable_newest_first(page_service):
     assert [row["version_no"] for row in first["data"]] == [5, 4]
     assert first["next_cursor"]
 
-    current = client.patch(
+    current = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{current['id']}",
         json={
             "title": "Cursor history",
@@ -2711,7 +2760,8 @@ def test_pages_api_backfills_missing_actor_display_names(page_service):
         title="Legacy Actor History",
         body_md="# Legacy Actor History\n\nOriginal",
     )
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Legacy Actor History",
@@ -2747,13 +2797,15 @@ def test_version_metadata_is_actor_aware_and_batched(page_service):
             "body_md": "# Version metadata\n\nv1",
         },
     ).json()["data"]
-    published = client.patch(
+    published = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Version metadata",
             "body_md": "# Version metadata\n\nv2",
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     ).json()["data"]
 
@@ -2927,7 +2979,8 @@ def test_pages_api_restores_historical_version_and_repairs_its_draft_copy(page_s
         page_type="decision",
         tags=["restore"],
     )
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Restore Page v2",
@@ -3089,13 +3142,15 @@ def test_pages_api_rejects_oversized_version_diff(page_service):
             "body_md": body_a,
         },
     ).json()["data"]
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Large Diff Page",
             "body_md": body_b,
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     ).json()["data"]
 
@@ -3252,13 +3307,15 @@ def test_pages_api_caches_stale_inline_comment_resolution(page_service, monkeypa
             },
         },
     ).json()["data"]
-    updated = client.patch(
+    updated = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Cached Stale Comment Page",
             "body_md": "Intro\n\nNeeds one source.\n\nOutro",
             "base_version_id": created["version_id"],
             "base_content_hash": created["content_hash"],
+            "expected_editing_revision": created["editing_revision"],
         },
     )
     assert updated.status_code == 200
@@ -3296,7 +3353,8 @@ def test_pages_api_caches_stale_inline_comment_resolution(page_service, monkeypa
 
     # A body change invalidates the cached resolution.
     updated = updated.json()["data"]
-    changed = client.patch(
+    changed = save_then_publish(
+        client.patch,
         f"{pages_url(page_service)}/{created['id']}",
         json={
             "title": "Cached Stale Comment Page",

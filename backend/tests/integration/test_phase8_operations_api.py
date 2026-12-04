@@ -21,6 +21,7 @@ from backend.tests.conftest import (
     authenticate_test_client,
     authenticate_test_client_in_workspace,
 )
+from backend.tests.utils.context_git import save_then_publish
 
 
 def make_client(page_service) -> TestClient:
@@ -968,13 +969,15 @@ def test_ask_session_turn_uses_context_first_search(page_service):
     # P9.1: page-first creation never publishes -- search only indexes
     # published/non-"editing" content, so publish it directly with a
     # follow-up PATCH (mirrors the retired `write_page` single-shot create).
-    published_needle = client.patch(
+    published_needle = save_then_publish(
+        client.patch,
         f"{pages_url}/{needle_created['id']}",
         json={
             "title": "Needle Context",
             "body_md": "# Needle Context\n\nNeedle evidence body.",
             "base_version_id": needle_created["version_id"],
             "base_content_hash": needle_created["content_hash"],
+            "expected_editing_revision": needle_created["editing_revision"],
         },
     )
     assert published_needle.status_code == 200, published_needle.text

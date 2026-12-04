@@ -11,7 +11,7 @@ from backend.mcp.context_tools import _begin_edit_result, _edit_result
 from backend.mcp.envelope import error_envelope, ok_envelope, validation_error_envelope
 from backend.mcp.protocol.wire_defaults import omit_declared_defaults
 from backend.schemas.agent import AgentPageDraftResult
-from backend.schemas.context_write import CiteResult
+from backend.schemas.context_write import ReferenceCommandResult
 from backend.schemas.mcp.context_tools import CiteResult as MCPCiteResult
 from backend.schemas.mcp.operation_tools import (
     GetOperationStatusInput,
@@ -32,7 +32,7 @@ class KeyedTool:
     serve: Callable[[Any], BaseModel] | None = None
 
 
-def _mcp_cite_result(result: CiteResult) -> MCPCiteResult:
+def _mcp_cite_result(result: ReferenceCommandResult) -> MCPCiteResult:
     return MCPCiteResult.model_validate(result.model_dump())
 
 
@@ -55,7 +55,7 @@ KEYED_TOOLS: dict[str, KeyedTool] = {
         "submit_context_edit_for_review", PagePayload, _edit_result
     ),
     "discard_context_edit": KeyedTool("discard_context_edit", DiscardContextEditResult),
-    "cite": KeyedTool("cite", CiteResult, _mcp_cite_result),
+    "cite": KeyedTool("cite", ReferenceCommandResult, _mcp_cite_result),
     "write_agent_page_draft": KeyedTool("write_agent_page_draft", AgentPageDraftResult),
 }
 KEYED_TOOL_COMMANDS = {name: tool.command for name, tool in KEYED_TOOLS.items()}

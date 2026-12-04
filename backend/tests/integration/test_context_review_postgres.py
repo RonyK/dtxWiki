@@ -37,7 +37,6 @@ def _postgres_url() -> str | None:
 
 def test_review_item_entity_queries_do_not_use_sql_distinct():
     affected_queries = (
-        PageService._supersede_unresolved_context_reviews_for_version,
         PageService._context_reviews_for_version,
         ReviewService._approval_supersession_context,
         find_ghost_reviews,

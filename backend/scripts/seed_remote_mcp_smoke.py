@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import secrets
 import shlex
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -19,6 +21,7 @@ from backend.app.bootstrap import ensure_app_version_synced
 from backend.app.container import assemble
 from backend.app.db import make_session_factory_from_settings
 from backend.app.settings import Settings
+from backend.context_versions.domain import PageMetadata
 from backend.models.api_token import ApiToken
 from backend.models.base import utc_now
 from backend.models.user import User
@@ -26,11 +29,23 @@ from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership, remove_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
+from backend.services.context_draft_workflow import snapshot
+from backend.services.context_drafts import load_draft_slots
 from backend.services.credential_hashing import CredentialHasher
+from backend.services.document_references import document_references_hash
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
-from backend.services.page_service import PageNotFoundError, PageService
+from backend.services.page_service import (
+    PageConflictError,
+    PageNotFoundError,
+    PageService,
+)
 from backend.services.personal_workspace_service import create_personal_workspace
+from backend.services.read_errors import (
+    ReadNotFoundError,
+    RejectedByPolicyError,
+    StaleBaseVersionError,
+)
 from backend.services.session_service import (
     normalize_display_name,
     normalize_email,
@@ -44,6 +59,7 @@ DEFAULT_WORKSPACE_B = "wsb"
 DEFAULT_PAGE_SLUG = "phase5-remote-page"
 READ_PAT_NAME = "Phase 5 Remote Smoke Read"
 AGENT_PAT_NAME = "Phase 5 Remote Smoke Agent"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -256,29 +272,116 @@ def _upsert_page(
     title: str,
     body_md: str,
 ):
+    actor = {
+        "actor_kind": "system",
+        "actor_id": "phase5-remote-seed",
+        "actor_provenance": "internal",
+    }
     try:
         current = page_service.read_page(workspace_slug=workspace_slug, slug=slug)
     except PageNotFoundError:
-        return page_service.write_page(
+        current = None
+    try:
+        saved = page_service.write_page(
             workspace_slug=workspace_slug,
             slug=slug,
             title=title,
             body_md=body_md,
-            actor_kind="system",
-            actor_id="phase5-remote-seed",
-            actor_provenance="internal",
+            base_version_id=current.version_id if current else None,
+            base_content_hash=current.content_hash if current else None,
+            **actor,
         )
-    return page_service.write_page(
-        workspace_slug=workspace_slug,
-        slug=slug,
-        title=title,
-        body_md=body_md,
-        actor_kind="system",
-        actor_id="phase5-remote-seed",
-        actor_provenance="internal",
-        base_version_id=current.version_id,
-        base_content_hash=current.content_hash,
+    except PageConflictError as exc:
+        logger.warning("Seed skipped %s/%s: %s", workspace_slug, slug, exc)
+        return page_service.read_page(workspace_slug=workspace_slug, slug=slug)
+    if saved.version_status != "draft" or saved.draft_placement is None:
+        return saved
+
+    published_id = (
+        current.current_published_version_id
+        if current
+        else saved.current_published_version_id
     )
+    with page_service.session_factory() as session:
+        page = page_service._resolve_page(session, saved.id, None, None)
+        expected_base = page_service._require_page_version(
+            session, page, published_id or saved.version_id
+        )
+        baseline = None
+        if published_id is None:
+            # A never-published slot has no published metadata to inherit.
+            baseline = replace(
+                snapshot(page, expected_base),
+                metadata=PageMetadata(
+                    title, "overview", (), (), page.placement_parent_node_id
+                ),
+            )
+        expected, metadata = page_service._prepare_slot_edit(
+            session,
+            page,
+            expected_base,
+            title=title,
+            body_md=body_md,
+            page_type=None,
+            tags=None,
+            aliases=None,
+            destination_node_id=None,
+            baseline=baseline,
+            **actor,
+        )
+        slot_id = (
+            load_draft_slots(session, page).slot_of(published_id)
+            if published_id
+            else None
+        )
+        slot_commit = (
+            page_service._require_page_version(session, page, slot_id)
+            if slot_id is not None
+            else None
+        )
+        references_hash = document_references_hash(session, slot_commit)
+    try:
+        preview = page_service.preview_context_merge(
+            saved.id, saved.version_id, saved.workspace_id, rest=True, **actor
+        )
+    except (PageNotFoundError, ReadNotFoundError) as exc:
+        logger.warning("Seed left %s/%s unpublished: %s", workspace_slug, slug, exc)
+        return saved
+    result = preview["result"]
+    if (
+        preview["kind"] != "fast_forward"
+        or result is None
+        or preview["published_version_id"]
+        != (str(published_id) if published_id else None)
+        or result["body_md"] != expected.body
+        or result["page_metadata"] != metadata
+        or preview["references_hash"] != references_hash
+    ):
+        logger.warning(
+            "Seed left %s/%s unpublished because the shared result differs",
+            workspace_slug,
+            slug,
+        )
+        return saved
+    try:
+        return page_service.publish_draft(
+            page_id=saved.id,
+            version_id=saved.version_id,
+            reason="Update the remote MCP smoke fixture",
+            publish_despite_findings=False,
+            expected_editing_revision=preview["editing_revision"],
+            expected_published_version_id=(
+                UUID(preview["published_version_id"])
+                if preview["published_version_id"]
+                else None
+            ),
+            expected_references_hash=references_hash,
+            result_hash=result["result_hash"],
+            **actor,
+        ).page
+    except (PageConflictError, StaleBaseVersionError, RejectedByPolicyError) as exc:
+        logger.warning("Seed left %s/%s unpublished: %s", workspace_slug, slug, exc)
+        return saved
 
 
 def _upsert_user(

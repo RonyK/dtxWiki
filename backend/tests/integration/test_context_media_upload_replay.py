@@ -42,6 +42,7 @@ from backend.services.context_image_ingest import (
 )
 from backend.services.context_image_validation import validate_context_image
 from backend.services.context_media_upload import ContextMediaUploadService
+from backend.services.page_service import PageService
 from backend.tests.integration.test_context_media_api import PNG_BYTES
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
@@ -78,14 +79,25 @@ def _build_service(session_factory, tmp_path):
             select(Workspace.id).where(Workspace.slug == "default")
         )
         assert workspace_id is not None
-        page = ContextPage(workspace_id=workspace_id, slug=f"replay-{uuid4().hex}",
-            title="Replay", page_type="overview")
+        page = ContextPage(
+            workspace_id=workspace_id,
+            slug=f"replay-{uuid4().hex}",
+            title="Replay",
+            page_type="overview",
+        )
         session.add(page)
         session.flush()
-        version = ContextPageVersion(workspace_id=workspace_id, page_id=page.id,
-            version_no=1, body_md="", content_hash="0" * 64, actor_type="human",
-            created_by_actor_kind="human", created_by_actor_id=ACTOR_ID,
-            version_status="draft")
+        version = ContextPageVersion(
+            workspace_id=workspace_id,
+            page_id=page.id,
+            version_no=1,
+            body_md="",
+            content_hash="0" * 64,
+            actor_type="human",
+            created_by_actor_kind="human",
+            created_by_actor_id=ACTOR_ID,
+            version_status="draft",
+        )
         session.add(version)
         session.flush()
     return services, service, workspace_id, page.id, version.id
@@ -528,7 +540,9 @@ def test_context_upload_replay_fingerprint_mismatch_rejects_without_residue(
 
 @pytest.mark.parametrize("missing", ["page_id", "editing_version_id"])
 def test_upload_requires_explicit_page_and_editing_version_even_on_replay(
-    session_factory, tmp_path, missing,
+    session_factory,
+    tmp_path,
+    missing,
 ) -> None:
     # Implicit media-session allocation is gone. Neither first call nor
     # replay may omit either component of the explicit upload target.
@@ -550,11 +564,14 @@ def test_upload_requires_explicit_page_and_editing_version_even_on_replay(
     )
     with pytest.raises(TypeError, match=missing):
         service.register(**incomplete)
-    assert _residue_snapshot(
-        session_factory,
-        workspace_id=workspace_id,
-        storage_root=tmp_path / "library",
-    ) == before
+    assert (
+        _residue_snapshot(
+            session_factory,
+            workspace_id=workspace_id,
+            storage_root=tmp_path / "library",
+        )
+        == before
+    )
     first = service.register(**arguments)
     before = _residue_snapshot(
         session_factory,
@@ -563,11 +580,14 @@ def test_upload_requires_explicit_page_and_editing_version_even_on_replay(
     )
     with pytest.raises(TypeError, match=missing):
         service.register(**incomplete)
-    assert _residue_snapshot(
-        session_factory,
-        workspace_id=workspace_id,
-        storage_root=tmp_path / "library",
-    ) == before
+    assert (
+        _residue_snapshot(
+            session_factory,
+            workspace_id=workspace_id,
+            storage_root=tmp_path / "library",
+        )
+        == before
+    )
     replay = service.register(**arguments)
     assert replay.asset == first.asset
     assert replay.reused is True
@@ -618,82 +638,140 @@ def test_missing_operation_binding_does_not_adopt_another_editing_target(
     )
 
 
-def test_editing_submitted_during_install_rejects_without_association(
+def _create_upload_draft(page_service):
+    return page_service.create_page_first(
+        "default",
+        "human",
+        ACTOR_ID,
+        "browser_session",
+        title="Image Upload",
+        body_md=(
+            "# Image Upload\n\nA page for an attachment.\n\n"
+            "The body stays readable.\n\nAn image can go here.\n"
+        ),
+    )
+
+
+def _publish_upload_draft(page_service, draft):
+    preview = page_service.preview_context_merge(
+        draft.id, draft.version_id, draft.workspace_id, actor_id=ACTOR_ID
+    )
+    return page_service.publish_draft(
+        page_id=draft.id,
+        version_id=draft.version_id,
+        workspace_id=draft.workspace_id,
+        reason="Publish while testing an upload",
+        publish_despite_findings=False,
+        actor_kind="human",
+        actor_id=ACTOR_ID,
+        actor_provenance="browser_session",
+        expected_content_hash=draft.content_hash,
+        expected_editing_revision=preview["editing_revision"],
+        expected_published_version_id=preview["published_version_id"],
+        result_hash=preview["result"]["result_hash"],
+    ).page
+
+
+def test_editing_submitted_during_install_attaches_to_current_slot(
     session_factory,
     tmp_path,
 ) -> None:
-    services, _service, workspace_id, page_id, editing_version_id = _build_service(
-        session_factory, tmp_path
+    services, _service, workspace_id, _, _ = _build_service(session_factory, tmp_path)
+    page_service = PageService(
+        session_factory,
+        context_media_repository_factory=services.context_media_repository_factory,
     )
+    original = _publish_upload_draft(page_service, _create_upload_draft(page_service))
+
+    def begin(*sources):
+        return page_service.begin_context_edit(
+            original.id,
+            workspace_id,
+            "human",
+            ACTOR_ID,
+            "browser_session",
+            str(uuid4()),
+            from_version_id=list(sources) or None,
+        )
+
+    def save(draft, body):
+        return page_service.autosave_page(
+            page_id=draft.id,
+            workspace_id=workspace_id,
+            actor_kind="human",
+            actor_id=ACTOR_ID,
+            actor_provenance="browser_session",
+            idempotency_key=str(uuid4()),
+            version_id=draft.version_id,
+            base_version_id=draft.version_id,
+            base_content_hash=draft.content_hash,
+            expected_editing_revision=draft.editing_revision,
+            title=draft.title,
+            body_md=body,
+        )
+
+    seed = begin()
+    head = _publish_upload_draft(
+        page_service, save(seed, seed.body_md.replace("stays readable", "is published"))
+    )
+    draft = begin(head.version_id, original.version_id)
+    draft = save(draft, draft.body_md.replace("can go here", "will go here"))
+    competing = begin(head.version_id, original.version_id)
+    competing = save(competing, competing.body_md.replace("A page", "A note"))
     marker_uuid = uuid4()
     arguments = _upload_arguments(
         session_factory=session_factory,
         workspace_id=workspace_id,
-        page_id=page_id,
-        editing_version_id=editing_version_id,
+        page_id=draft.id,
+        editing_version_id=draft.version_id,
         marker_uuid=marker_uuid,
     )
     inner_factory = services.durable_media_installer_factory
 
-    class SubmitDuringInstall:
+    class PublishDuringInstall:
         def __init__(self, inner) -> None:
             self._inner = inner
 
         def execute(self, **kwargs):
             available = self._inner.execute(**kwargs)
-            with session_factory.begin() as session:
-                session.get(
-                    ContextPageVersion, editing_version_id
-                ).version_status = "closed"
+            _publish_upload_draft(page_service, competing)
+            published = _publish_upload_draft(page_service, draft)
+            assert published.version_id != draft.version_id
             return available
 
-    race_upload = ContextMediaUploadService(
-        media_installer_factory=lambda factory, wid: SubmitDuringInstall(
-            inner_factory(factory, wid)
-        ),
-        logical_quota_factory=services.context_logical_quota_factory,
-        context_media_repository_factory=services.context_media_repository_factory,
-    )
-    ingest = ContextImageIngestService(race_upload)
-    logical_quota_before = _quota_snapshot(session_factory, workspace_id)[0]
-    blob_count_before = _ledger_counts(session_factory)[StoredBlobRow.__tablename__]
-
-    with pytest.raises(ContextImageIngestError) as closed:
-        ingest.ingest(
-            session_factory=session_factory,
-            command=_current_ingest_command(arguments),
+    ingest = ContextImageIngestService(
+        ContextMediaUploadService(
+            media_installer_factory=lambda factory, wid: PublishDuringInstall(
+                inner_factory(factory, wid)
+            ),
+            logical_quota_factory=services.context_logical_quota_factory,
+            context_media_repository_factory=services.context_media_repository_factory,
         )
-
-    assert closed.value.error_code == "media_editing_not_open"
+    )
+    result = ingest.ingest(
+        session_factory=session_factory,
+        command=_current_ingest_command(arguments),
+    )
+    assert result.asset_id == marker_uuid
+    assert result.page_id == draft.id
+    assert result.version_id != draft.version_id
+    assert str(result.version_id) in result.content_url
     with session_factory() as session:
-        assert (
-            session.get(
-                ContextMediaAsset,
-                {"workspace_id": workspace_id, "id": marker_uuid},
-            )
-            is None
-        )
-        assert (
-            session.get(
-                ContextMediaUploadRequest,
-                {"workspace_id": workspace_id, "marker_uuid": marker_uuid},
-            )
-            is None
-        )
-        assert (
-            session.scalar(
-                select(ContextMediaLogicalCharge).where(
-                    ContextMediaLogicalCharge.workspace_id == workspace_id,
-                    ContextMediaLogicalCharge.asset_id == marker_uuid,
-                )
-            )
-            is None
-        )
-    assert _quota_snapshot(session_factory, workspace_id)[0] == logical_quota_before
-    assert (
-        _ledger_counts(session_factory)[StoredBlobRow.__tablename__]
-        == blob_count_before + 1
-    )
+        asset = session.get(ContextMediaAsset, (workspace_id, marker_uuid))
+        request = session.get(ContextMediaUploadRequest, (workspace_id, marker_uuid))
+        destination = session.get(ContextPageVersion, result.version_id)
+        page = session.get(ContextPage, draft.id)
+        baseline = session.get(ContextPageVersion, draft.version_id)
+        assert baseline.version_status == "closed"
+        published = session.get(ContextPageVersion, page.current_published_version_id)
+        assert "A note for an attachment." in published.body_md
+        assert "An image will go here." in published.body_md
+        assert destination.version_status == "draft"
+        assert destination.parent_version_id == page.current_published_version_id
+        assert destination.editing_revision == result.editing_revision
+        assert destination.content_hash == result.content_hash
+        assert asset.created_for_version_id == result.version_id
+        assert request.editing_version_id == draft.version_id
 
 
 def test_completed_old_revision_exact_marker_replay_converges_after_transition(
@@ -895,9 +973,12 @@ def test_association_failure_keeps_full_context_fingerprint_bound_before_retry(
     session_factory,
     tmp_path,
 ) -> None:
-    services, _service, workspace_id, page_id, editing_version_id = _build_service(
-        session_factory, tmp_path
+    services, _service, workspace_id, _, _ = _build_service(session_factory, tmp_path)
+    page_service = PageService(
+        session_factory,
+        context_media_repository_factory=services.context_media_repository_factory,
     )
+    published = _publish_upload_draft(page_service, _create_upload_draft(page_service))
     state = {"fail": True}
     repository_factory = services.context_media_repository_factory
 
@@ -913,15 +994,20 @@ def test_association_failure_keeps_full_context_fingerprint_bound_before_retry(
     arguments = _upload_arguments(
         session_factory=session_factory,
         workspace_id=workspace_id,
-        page_id=page_id,
-        editing_version_id=editing_version_id,
+        page_id=published.id,
+        editing_version_id=published.version_id,
         marker_uuid=marker_uuid,
     )
 
+    before_failure = _ledger_counts(session_factory)
     with pytest.raises(RuntimeError, match="association failure"):
         service.register(**arguments)
 
     counts_after_failure = _ledger_counts(session_factory)
+    assert (
+        counts_after_failure[ContextPageVersion.__tablename__]
+        == before_failure[ContextPageVersion.__tablename__]
+    )
     files_after_failure = _stored_files(tmp_path / "library")
     with pytest.raises(IdempotencyConflictError):
         service.register(**{**arguments, "original_filename": "changed.png"})
@@ -943,6 +1029,32 @@ def test_association_failure_keeps_full_context_fingerprint_bound_before_retry(
             )
             is None
         )
+
+    attached = service.register(**arguments)
+    assert attached.asset.created_for_version_id != published.version_id
+    assert (
+        _stored_binding(session_factory, workspace_id, marker_uuid)[1]
+        == published.version_id
+    )
+    assert service.register(**arguments).asset == attached.asset
+
+    # Recover an association whose Context request row is absent using its
+    # immutable install proof, which records the original published baseline.
+    with session_factory.begin() as session:
+        request = session.get(ContextMediaUploadRequest, (workspace_id, marker_uuid))
+        session.delete(request)
+        destination = session.get(
+            ContextPageVersion, attached.asset.created_for_version_id
+        )
+        destination.editing_revision += 1
+    replay = service.register(**arguments)
+    assert replay.reused is True
+    assert replay.asset == attached.asset
+    assert replay.editing_revision == attached.editing_revision + 1
+    assert (
+        _stored_binding(session_factory, workspace_id, marker_uuid)[1]
+        == published.version_id
+    )
 
 
 def test_old_revision_new_marker_rejects_without_any_residue_after_transition(
@@ -1110,8 +1222,9 @@ def test_partial_install_old_revision_exact_marker_replay_converges_after_transi
     assert recovered.asset.legacy_upload_asset_id is None
     assert recovered.asset.created_for_version_id is not None
     assert recovered.reused is False
-    assert counts_after_replay[ContextPageVersion.__tablename__] == (
-        counts_before[ContextPageVersion.__tablename__]
+    assert (
+        counts_after_replay[ContextPageVersion.__tablename__]
+        == (counts_before[ContextPageVersion.__tablename__])
     )
     assert (
         counts_after_replay[StoredBlobRow.__tablename__]

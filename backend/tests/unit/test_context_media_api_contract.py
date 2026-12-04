@@ -18,8 +18,7 @@ from backend.schemas.context_media import (
 def test_context_image_ingest_status_code_contract_reports_both_directions() -> None:
     original_error_codes = context_image_ingest.CONTEXT_IMAGE_INGEST_ERROR_CODES
     mismatched_error_codes = frozenset(
-        (set(original_error_codes) - {"media_state_changed"})
-        | {"only_in_error_codes"}
+        (set(original_error_codes) - {"media_state_changed"}) | {"only_in_error_codes"}
     )
     try:
         context_image_ingest.CONTEXT_IMAGE_INGEST_ERROR_CODES = mismatched_error_codes
@@ -125,6 +124,10 @@ def test_context_media_rest_payloads_accept_the_canonical_format_matrix() -> Non
         upload = ContextMediaUploadPayload.model_validate(
             {
                 "asset_id": "00000000-0000-4000-8000-000000000001",
+                "page_id": "00000000-0000-4000-8000-000000000002",
+                "version_id": "00000000-0000-4000-8000-000000000003",
+                "editing_revision": 1,
+                "content_hash": "a" * 64,
                 "logical_ref": (
                     "dtx-media://asset/00000000-0000-4000-8000-000000000001"
                 ),

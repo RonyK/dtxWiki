@@ -315,6 +315,8 @@ def update_context_references(
                 workspace_id=workspace_id,
                 request=CiteRequest(page_id=page_id, **request_body.model_dump()),
                 actor=actor,
+                page_service=page_service,
+                include_references=True,
             )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -339,12 +341,15 @@ def get_context_page(
         bool,
         Query(
             description=(
-                "Without version_id, read the version Edit opens: the most "
-                "recently saved open draft that contains the published "
-                "version, else the published version."
+                "Read the shared draft in the current published version's "
+                "slot, or the published version when the slot is empty."
             )
         ),
     ] = False,
+    start_from: Annotated[
+        UUID | None,
+        Query(description="With for_edit, select the slot of this commit instead."),
+    ] = None,
 ):
     services = get_container_from_app(request).get_services()
     try:
@@ -358,6 +363,7 @@ def get_context_page(
                 version_id=version_id,
                 actor=actor,
                 for_edit=for_edit,
+                start_from=start_from,
             )
             enrichment = services.domain_read.context_page_read_enrichment(
                 session,
@@ -410,7 +416,7 @@ def get_context_page_inspector(
             request, actor, workspace_id, required_role="viewer"
         )
         with page_service.session_factory() as session:
-            page, version = page_service.resolve_page_version_for_read(
+            page, version, _ = page_service.resolve_page_version_for_read(
                 session, page_id=page_id, version_id=version_id, actor=actor
             )
             data = services.domain_read.context_page_inspector(
@@ -683,7 +689,6 @@ def begin_context_edit(
             base_version_id=request_body.base_version_id,
             base_content_hash=request_body.base_content_hash,
             retry_only=request_body.retry_only,
-            new_draft_key=request_body.new_draft_key,
         )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -846,6 +851,11 @@ def set_page_public(
     "/{page_id}",
     response_model=ContextPageWriteResponse,
     responses=REST_WRITE_ERROR_RESPONSES,
+    description=(
+        "PATCH, update_context_edit and patch_context_edit only save to a draft. "
+        "To publish, explicitly request review, or preview the merge and then publish. "
+        "PATCH requires expected_editing_revision when the base is an open draft."
+    ),
 )
 def update_page(
     request: Request,
@@ -871,7 +881,6 @@ def update_page(
             base_version_id=request_body.base_version_id,
             base_content_hash=request_body.base_content_hash,
             expected_editing_revision=request_body.expected_editing_revision,
-            on_stale=request_body.on_stale,
             destination_node_id=request_body.destination_node_id,
         )
     except PageServiceError as exc:
@@ -926,7 +935,7 @@ def autosave_page(
             on_stale=request_body.on_stale,
             destination_node_id=request_body.destination_node_id,
             retry_only=request_body.retry_only,
-            new_draft_key=request_body.new_draft_key,
+            start_from_version_id=request_body.start_from_version_id,
         )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -1130,13 +1139,13 @@ def service_error_response(exc: PageServiceError) -> JSONResponse:
         extra = {
             "server_version_id": exc.server_version_id,
             "server_content_hash": exc.server_content_hash,
+            "server_editing_revision": exc.server_editing_revision,
         }
         if exc.error_code == "context_draft_closed":
             extra["closed_reason"] = exc.closed_reason
         if exc.merge_preview is not None:
             body_model = ContextMergeConflictBody
             extra.update(
-                server_editing_revision=exc.server_editing_revision,
                 server_snapshot=exc.server_snapshot,
                 merge_preview=exc.merge_preview,
             )

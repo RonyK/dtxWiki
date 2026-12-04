@@ -56,10 +56,16 @@ class TimelineEvent:
     change_set_id: UUID
     reason: str | None
 
+    @property
+    def is_publish(self) -> bool:
+        return self.version_id is not None and self.operation in _PUBLISH_OPERATIONS
+
 
 def _draft_write_version_ids(
     session: Session,
     rows: list,
+    *,
+    published_status_ids: set[UUID] | None = None,
 ) -> set[UUID]:
     """Version ids whose create/update operations are draft writes, not
     publish instants.
@@ -83,13 +89,14 @@ def _draft_write_version_ids(
             referenced.add(version_id)
     if not referenced:
         return set()
-    published_status_ids = set(
-        session.scalars(
-            select(ContextPageVersion.id)
-            .where(ContextPageVersion.id.in_(referenced))
-            .where(ContextPageVersion.version_status.in_(_PUBLISHED_STATUSES))
-        ).all()
-    )
+    if published_status_ids is None:
+        published_status_ids = set(
+            session.scalars(
+                select(ContextPageVersion.id)
+                .where(ContextPageVersion.id.in_(referenced))
+                .where(ContextPageVersion.version_status.in_(_PUBLISHED_STATUSES))
+            ).all()
+        )
     return {
         version_id
         for version_id in referenced
@@ -215,6 +222,8 @@ def _published_heads_at(
 def publish_timeline(
     session: Session,
     page_id: UUID,
+    *,
+    published_status_ids: set[UUID] | None = None,
 ) -> list[TimelineEvent]:
     """Ascending publish/archive events for one page.
 
@@ -222,7 +231,8 @@ def publish_timeline(
     later create/update naming the same (already-published) version is a
     metadata re-touch, not a second publish, and is dropped. A ``publish`` op
     is always an instant: the same version publishes again only after an
-    undone approval reverted it.
+    undone approval reverted it. A caller that already read the page's
+    published version ids passes them to skip re-reading their statuses.
     """
     rows = session.execute(
         select(ChangeOperation, ChangeSet)
@@ -236,7 +246,9 @@ def publish_timeline(
             ChangeOperation.id.asc(),
         )
     ).all()
-    draft_writes = _draft_write_version_ids(session, rows)
+    draft_writes = _draft_write_version_ids(
+        session, rows, published_status_ids=published_status_ids
+    )
     events: list[TimelineEvent] = []
     published_versions: set[UUID] = set()
     for operation, change_set in rows:

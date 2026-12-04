@@ -20,6 +20,7 @@ from backend.services.public_page_exposure import (
 )
 from backend.services.tree_service import TreeService
 from backend.tests.conftest import authenticate_test_client
+from backend.tests.utils.context_git import save_then_publish
 
 PUBLIC_FIELDS = {
     "references",
@@ -136,7 +137,8 @@ def test_public_read_returns_published_head_without_auth(page_service):
     )
     public_href = f"/p/{created.workspace_id}/{public_target.id}#details"
     private_href = f"/p/{created.workspace_id}/{private_target.id}"
-    created = page_service.write_page(
+    created = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="public-intro",
         title="Public Intro",
@@ -284,7 +286,8 @@ def test_tree_archive_revokes_public_exposure_and_unarchive_keeps_it_private(
         == 404
     )
 
-    page_service.write_page(
+    save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="public-tree-archived",
         title="Public Tree Archived",
@@ -583,7 +586,8 @@ def test_unpublish_revokes_public_access(page_service):
 
 def test_indexed_public_grant_advances_with_new_published_snapshot(page_service):
     created = _make_page(page_service, "indexed-advance", published=True, public=True)
-    updated = page_service.update_page(
+    updated = save_then_publish(
+        page_service.update_page,
         page_id=created.id,
         title="Indexed Advance",
         body_md="# Indexed Advance\n\nNew indexed body.",

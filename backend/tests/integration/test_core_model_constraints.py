@@ -39,7 +39,10 @@ from backend.scripts.seed_dev import (
 )
 from backend.services.context_version_storage import ContextStorageServiceError
 from backend.services.page_service import PageService
-from backend.tests.utils.context_git import configure_test_context_storage
+from backend.tests.utils.context_git import (
+    configure_test_context_storage,
+    save_then_publish,
+)
 from backend.tests.utils.migrated_sqlite_templates import shared_templates
 from backend.tests.utils.migration_paths import configure_test_repositories
 
@@ -637,7 +640,8 @@ def test_page_service_populates_design_context_version_fields(tmp_path):
         actor_id="dev-local-user",
         actor_provenance="browser_session",
     )
-    updated = service.write_page(
+    updated = save_then_publish(
+        service.write_page,
         workspace_slug="default",
         slug="context-page",
         title="Context Page",

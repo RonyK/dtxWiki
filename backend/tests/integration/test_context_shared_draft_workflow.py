@@ -555,6 +555,98 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     assert "Last moved by owner." in again["body_md"]
     assert "First rewritten by peer." in again["body_md"]
 
+    published = page_service.publish_draft(
+        page_id=UUID(draft["id"]),
+        version_id=UUID(draft["version_id"]),
+        reason="Set the published base for the Keep changes flow",
+        publish_despite_findings=False,
+        expected_content_hash=again["content_hash"],
+        actor_kind="human",
+        actor_id=owner_id,
+        actor_provenance="browser_session",
+    ).page.model_dump(mode="json")
+    page_url = url.removesuffix("/autosave")
+
+    def save(client, source, body, **changes):
+        return client.post(
+            url,
+            json={
+                "version_id": source["version_id"],
+                "expected_editing_revision": source["editing_revision"],
+                "base_snapshot": {
+                    "body_md": source["body_md"],
+                    "page_metadata": source["page_metadata"],
+                },
+                "body_md": body,
+                "idempotency_key": str(uuid4()),
+                **changes,
+            },
+        )
+
+    before_close = save(owner, published, published["body_md"] + "\nSaved in C.\n")
+    assert before_close.status_code == 200, before_close.text
+    before_close = before_close.json()["data"]
+    late = save(
+        peer,
+        before_close,
+        before_close["body_md"].replace("Last moved by owner.", "Late peer save."),
+    )
+    assert late.status_code == 200, late.text
+    closed = owner.post(
+        f"{page_url}/discard-edit",
+        json={
+            "version_id": before_close["version_id"],
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert closed.status_code == 204, closed.text
+    independent = save(
+        owner,
+        published,
+        published["body_md"].replace("First rewritten by peer.", "Independent D edit."),
+    )
+    assert independent.status_code == 200, independent.text
+    independent = independent.json()["data"]
+    unsaved = before_close["body_md"].replace("Saved in C.", "Unsaved owner changes.")
+    keep = save(
+        owner, before_close, unsaved, start_from_version_id=before_close["version_id"]
+    )
+    assert keep.status_code == 409, keep.text
+    assert keep.json()["error_code"] == "context_start_has_shared_draft"
+    merge_target = {
+        "version_id": keep.json()["server_version_id"],
+        "commit_version_id": before_close["version_id"],
+    }
+    assert merge_target["version_id"] == independent["version_id"]
+    preview = owner.post(f"{page_url}/merge-preview", json=merge_target)
+    assert preview.status_code == 200, preview.text
+    preview = preview.json()["data"]
+    assert preview["result"] is not None
+    brought = owner.post(
+        f"{page_url}/bring-in",
+        json={
+            **merge_target,
+            "expected_editing_revision": preview["editing_revision"],
+            "result_hash": preview["result"]["result_hash"],
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert brought.status_code == 200, brought.text
+    brought = brought.json()["data"]
+    kept = save(
+        owner,
+        before_close,
+        unsaved,
+        version_id=brought["version_id"],
+        expected_editing_revision=brought["editing_revision"],
+    )
+    assert kept.status_code == 200, kept.text
+    kept = kept.json()["data"]
+    assert kept["version_id"] == independent["version_id"]
+    assert "Late peer save." in kept["body_md"]
+    assert "Unsaved owner changes." in kept["body_md"]
+    assert "Independent D edit." in kept["body_md"]
+
 
 def test_finished_version_saves_continue_the_latest_shared_draft(
     page_service, mcp_default_actor
@@ -659,7 +751,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         "ended_reason": "published",
     }
 
-    begun = post("begin-edit", new_draft_key="unused-begin-key")
+    begun = post("begin-edit")
     assert begun["version_id"] == draft_id
     assert begun["draft_placement"] == {
         "outcome": "joined",
@@ -768,7 +860,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     restarted = save(
         continued,
         continued["body_md"].replace("Last continued.", "Last restarted."),
-        new_draft_key="keep-discarded",
+        start_from_version_id=latest_id,
         client=peer,
     )
     assert restarted["parent_version_id"] == latest_id
@@ -778,8 +870,8 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     assert "agent edit" in restarted["tags"]
 
     fork_body = original.replace("First paragraph.", "Forked from history.")
-    fork = save(initial, fork_body, new_draft_key="history-fork")
-    repeated = save(initial, fork_body, new_draft_key="history-fork")
+    fork = save(initial, fork_body, start_from_version_id=initial["version_id"])
+    repeated = save(initial, fork_body, start_from_version_id=initial["version_id"])
     assert repeated["version_id"] == fork["version_id"]
     assert fork["parent_version_id"] == initial["version_id"]
     assert "Last paragraph." in repeated["body_md"]
@@ -787,3 +879,69 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         fork["version_id"],
         restarted["version_id"],
     }
+
+    def open_from(source):
+        response = owner.get(
+            page_url, params={"for_edit": "true", "start_from": source["version_id"]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    # X still has a shared draft even though the current publication has
+    # a newer slot and a draft of its own.
+    historical = open_from(initial)
+    assert historical["version_id"] == fork["version_id"]
+    assert historical["start_offer"] is None
+    historical = save(
+        initial,
+        original.replace("Last paragraph.", "Saved from the old publication."),
+        start_from_version_id=initial["version_id"],
+    )
+    assert historical["version_id"] == fork["version_id"]
+    assert "Forked from history." in historical["body_md"]
+    assert "Saved from the old publication." in historical["body_md"]
+    post("discard-edit", version_id=fork["version_id"], status=204)
+    empty_slot = open_from(historical)
+    assert empty_slot["version_id"] == historical["version_id"]
+    assert empty_slot["start_offer"] is None
+    before = versions()
+    no_change = save(
+        empty_slot,
+        empty_slot["body_md"],
+        start_from_version_id=historical["version_id"],
+    )
+    assert no_change["version_id"] == historical["version_id"]
+    assert versions() == before
+
+    arrived = save(
+        initial,
+        original.replace("First paragraph.", "A new shared draft arrived."),
+        start_from_version_id=initial["version_id"],
+        client=peer,
+    )
+    assert arrived["parent_version_id"] == initial["version_id"]
+    offered = open_from(historical)
+    assert offered["version_id"] == arrived["version_id"]
+    assert offered["start_offer"] == {
+        "commit_version_id": historical["version_id"],
+        "version_no": before[historical["version_id"]][1],
+    }
+    refused = save(
+        empty_slot,
+        empty_slot["body_md"] + "\nAn unsaved edit.\n",
+        start_from_version_id=historical["version_id"],
+        status=409,
+    )
+    assert refused["error_code"] == "context_start_has_shared_draft"
+    assert refused["envelope"]["result_status"] == "conflict"
+    assert refused["server_version_id"] == arrived["version_id"]
+    assert refused["server_content_hash"] == arrived["content_hash"]
+    assert refused["server_editing_revision"] == arrived["editing_revision"]
+    save(initial, original, start_from_version_id=historical["version_id"], status=422)
+    save(
+        initial,
+        original,
+        start_from_version_id=initial["version_id"],
+        new_draft_key="removed-key",
+        status=422,
+    )

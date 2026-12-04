@@ -16,6 +16,7 @@ from backend.media.domain import (
     Sha256Digest,
 )
 from backend.models import Base
+from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.context_media import ContextMediaUploadRequest
 from backend.models.media import MediaStagingLease, WorkspaceMediaWriteIntent
 from backend.models.workspace import Workspace
@@ -130,6 +131,22 @@ class _ServiceTransaction:
         entity = statement.column_descriptions[0]["entity"]
         if entity is WorkspaceMediaWriteIntent:
             return SimpleNamespace(state="open")
+        if entity in (ContextPage, ContextPageVersion):
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert sql.rstrip().endswith("FOR UPDATE"), (
+                f"{entity.__name__} lookup must acquire FOR UPDATE"
+            )
+        if entity is ContextPage:
+            self.events.append("page_lock")
+            return SimpleNamespace(lifecycle_status="active")
+        if entity is ContextPageVersion:
+            self.events.append("version_lock")
+            return SimpleNamespace(
+                id=uuid4(),
+                version_status="draft",
+                editing_revision=1,
+                content_hash="0" * 64,
+            )
         if entity is MediaStagingLease:
             return None
         raise AssertionError(f"unexpected scalar entity: {entity}")
@@ -250,6 +267,8 @@ def test_legacy_anchor_is_read_after_quota_and_before_binding_reads() -> None:
         "legacy_anchor_read",
         "request_read",
         "asset_read",
+        "page_lock",
+        "version_lock",
         "quota_reserve",
         "asset_add",
     ]

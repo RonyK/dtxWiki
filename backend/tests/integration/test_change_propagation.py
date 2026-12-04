@@ -21,7 +21,7 @@ from backend.services.change_propagation import (
 )
 from backend.services.context_write_service import ContextWriteService
 from backend.services.lint_service import LintService
-from backend.tests.utils.context_git import seed_published_snapshot
+from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
 from backend.tests.utils.prepared_body import prepare_context_body
 
 
@@ -102,9 +102,7 @@ def test_publish_propagation_marks_only_direct_dependents_and_stages_review(
             reason="policy changed",
         )
         finding = session.scalar(
-            select(LintFinding).where(
-                LintFinding.rule_id == "kb.dependent_maybe_stale"
-            )
+            select(LintFinding).where(LintFinding.rule_id == "kb.dependent_maybe_stale")
         )
         task = session.scalar(
             select(ClientDelegatedTask).where(
@@ -138,13 +136,16 @@ def test_publish_propagation_marks_only_direct_dependents_and_stages_review(
             )
         ).all()
         assert created_again == 0
-        assert len(
-            session.scalars(
-                select(LintFinding).where(
-                    LintFinding.rule_id == "kb.dependent_maybe_stale"
-                )
-            ).all()
-        ) == 1
+        assert (
+            len(
+                session.scalars(
+                    select(LintFinding).where(
+                        LintFinding.rule_id == "kb.dependent_maybe_stale"
+                    )
+                ).all()
+            )
+            == 1
+        )
         assert action["reason"] == "newer policy text"
         assert "client_llm_verdict" not in action
         assert len(live_tasks) == 1
@@ -229,9 +230,7 @@ def test_direct_publish_paths_share_propagation_and_dependent_publish_resolves(
             select(Workspace.id).where(Workspace.slug == "default")
         )
         source, source_version = _page(session, workspace_id, "rest-source")
-        dependent, dependent_version = _page(
-            session, workspace_id, "rest-dependent"
-        )
+        dependent, dependent_version = _page(session, workspace_id, "rest-dependent")
         _edge(session, workspace_id, dependent, source)
         session.add(
             PageLink(
@@ -251,7 +250,8 @@ def test_direct_publish_paths_share_propagation_and_dependent_publish_resolves(
         dependent_hash = dependent_version.content_hash
         dependent_version_id = dependent_version.id
 
-    first = page_service.write_page(
+    first = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="rest-source",
         title="Rest-Source",
@@ -262,7 +262,8 @@ def test_direct_publish_paths_share_propagation_and_dependent_publish_resolves(
         base_content_hash=source_hash,
         actor_provenance="browser_session",
     )
-    second = page_service.update_page(
+    second = save_then_publish(
+        page_service.update_page,
         page_id=source_id,
         title="Rest-Source",
         body_md="# Rest source\n\nChanged through update_page.",
@@ -287,7 +288,8 @@ def test_direct_publish_paths_share_propagation_and_dependent_publish_resolves(
         dependent = session.get(ContextPage, dependent_id)
         assert dependent.stale_candidate is True
 
-    page_service.update_page(
+    save_then_publish(
+        page_service.update_page,
         page_id=dependent_id,
         title="Rest-Dependent",
         body_md="# Rest dependent\n\nReviewed after the source change.",

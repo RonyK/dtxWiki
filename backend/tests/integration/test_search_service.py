@@ -31,7 +31,10 @@ from backend.services.read_errors import UnsupportedRetrievalModeError
 from backend.services.search_result_metadata import enrich_search_result_metadata
 from backend.services.search_service import SearchService, ranked_result_types
 from backend.services.tree_service import TreeService
-from backend.tests.utils.context_git import configure_test_context_storage
+from backend.tests.utils.context_git import (
+    configure_test_context_storage,
+    save_then_publish,
+)
 from backend.utils.content_hash import content_hash as calculate_content_hash
 
 
@@ -1497,7 +1500,8 @@ def test_name_index_resyncs_on_rename_and_title_only_update():
     created = page_service.read_page(page_id=created.id)
 
     # BS-2: title-only PATCH with an unchanged body (same-hash branch).
-    updated = page_service.update_page(
+    updated = save_then_publish(
+        page_service.update_page,
         page_id=created.id,
         title="Patched Title",
         body_md=created.body_md,
@@ -2126,7 +2130,8 @@ def test_search_service_entity_lane_refreshes_metadata_only_alias_change():
         actor_id="00000000-0000-0000-0000-000000000010",
         actor_provenance="browser_session",
     )
-    page_service.write_page(
+    save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="metadata-projection",
         title="Metadata Projection",

@@ -62,7 +62,7 @@
         "type": "string"
       },
       "version_id": {
-        "description": "The open draft of this page the image is uploaded into. The image is registered against it; uploading requires an open draft, not merely page access.",
+        "description": "The version of this page you read. A published or merged version continues the shared draft for the current publication.",
         "format": "uuid",
         "title": "Version Id",
         "type": "string"
@@ -571,6 +571,12 @@
             "title": "Content Url",
             "type": "string"
           },
+          "editing_revision": {
+            "description": "Destination editing revision observed at registration or, on replay, when the result is read.",
+            "minimum": 1,
+            "title": "Editing Revision",
+            "type": "integer"
+          },
           "logical_ref": {
             "pattern": "^dtx-media://asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "title": "Logical Ref",
@@ -588,6 +594,11 @@
           "mime_type": {
             "$ref": "#/$defs/ContextImageMediaType"
           },
+          "page_id": {
+            "format": "uuid",
+            "title": "Page Id",
+            "type": "string"
+          },
           "reused": {
             "title": "Reused",
             "type": "boolean"
@@ -596,10 +607,19 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Sha256",
             "type": "string"
+          },
+          "version_id": {
+            "description": "The version where the image was registered.",
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
           }
         },
         "required": [
           "asset_id",
+          "page_id",
+          "version_id",
+          "editing_revision",
           "logical_ref",
           "content_url",
           "markdown",

@@ -15,7 +15,7 @@ from backend.schemas.context_write import (
 from backend.services.context_write_service import ContextWriteService
 from backend.services.domain_read import DomainReadService
 from backend.services.review_service import ReviewService
-from backend.tests.utils.context_git import seed_published_snapshot
+from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
 from backend.tests.utils.prepared_body import prepare_context_body
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
@@ -105,7 +105,8 @@ def test_direct_publication_supersedes_v1_and_normalizes_all_published_rows(
     page_service,
 ):
     v1 = _published_page(page_service, slug="direct-lifecycle")
-    v2 = page_service.write_page(
+    v2 = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="direct-lifecycle",
         title="Direct Lifecycle",
@@ -154,7 +155,8 @@ def test_direct_publication_supersedes_v1_and_normalizes_all_published_rows(
             page.workspace_id, page.id, current.commit_oid
         )
 
-    v3 = page_service.write_page(
+    v3 = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="direct-lifecycle",
         title="Direct Lifecycle",
@@ -191,7 +193,8 @@ def test_core_schema_migration_normalizes_only_same_page_published_pointer_linea
     page_service,
 ):
     first = _published_page(page_service, slug="migration-lifecycle")
-    current = page_service.write_page(
+    current = save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="migration-lifecycle",
         title="Migration Lifecycle",

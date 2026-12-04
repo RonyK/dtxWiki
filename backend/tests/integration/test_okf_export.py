@@ -120,9 +120,9 @@ def test_import_okf_bundle_is_liberal(session_factory):
     assert weird.page_type == "concept"
 
 
-def test_import_okf_bundle_skips_existing_slugs(session_factory):
-    """M2: re-importing must not crash on an existing slug (write_page's update
-    path needs a base hash); existing pages are skipped, non-destructively."""
+def test_import_okf_bundle_skips_existing_slugs(session_factory, monkeypatch):
+    from backend.repositories import context_page_repo
+    from backend.services import okf
     from backend.services.okf import import_okf_bundle
     from backend.services.page_service import PageService
 
@@ -141,16 +141,47 @@ def test_import_okf_bundle_skips_existing_slugs(session_factory):
     )
     assert first == ["dup"]
 
-    # Re-import the same bundle: the existing slug is skipped (no crash, no
-    # partial import), so nothing new is reported.
+    current = page_service.read_page(workspace_slug="default", slug="dup")
+    lookup = context_page_repo.get_page_by_slug_for_update
+    insert = context_page_repo.insert_page_or_get_locked
+    locked_calls = 0
+    outcomes = []
+
+    def miss_once(*args):
+        nonlocal locked_calls
+        locked_calls += 1
+        return None if locked_calls == 1 else lookup(*args)
+
+    def observe_insert(*args, **kwargs):
+        page, created = insert(*args, **kwargs)
+        outcomes.append(created)
+        return page, created
+
+    # Force a real ON CONFLICT loser after both reads saw an empty slug.
+    monkeypatch.setattr(okf, "_page_exists", lambda *_: False)
+    monkeypatch.setattr(context_page_repo, "get_page_by_slug_for_update", miss_once)
+    monkeypatch.setattr(context_page_repo, "insert_page_or_get_locked", observe_insert)
+    changed = {
+        path: value.replace("Body one.", "A competing write.")
+        for path, value in bundle.items()
+    }
     second = import_okf_bundle(
         page_service,
         workspace_slug="default",
-        bundle=bundle,
+        bundle=changed,
         actor_id="00000000-0000-0000-0000-000000000010",
         actor_provenance="browser_session",
     )
     assert second == []
+    assert outcomes == [False]
+    with session_factory() as session:
+        page = session.get(ContextPage, current.id)
+        versions = session.scalars(
+            select(ContextPageVersion).where(ContextPageVersion.page_id == page.id)
+        ).all()
+        assert len(versions) == 1
+        assert page.current_published_version_id == current.version_id
+        assert versions[0].body_md == current.body_md
 
 
 def test_rendered_concept_has_exactly_one_frontmatter_block(page_service):

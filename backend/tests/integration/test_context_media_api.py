@@ -48,6 +48,7 @@ from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_commands import merge_binding, review_binding
+from backend.tests.utils.context_git import save_then_publish
 
 # 1x1 transparent PNG accepted by both Library and Context validators.
 # Route-shape parameters only need a well-formed id that no row carries: the
@@ -159,7 +160,8 @@ def test_public_media_scope_advances_with_new_unlisted_publication(
     assert scope.page_version_id == created.version_id
     assert scope.exposure_scope == "unlisted_web"
 
-    updated = page_service.update_page(
+    updated = save_then_publish(
+        page_service.update_page,
         page_id=created.id,
         title="Unlisted Media Grant",
         body_md="# Unlisted Media Grant\n\nNew snapshot.",
@@ -440,6 +442,10 @@ def test_canonical_context_media_editing_upload_is_idempotent_and_format_complet
     payload = first.json()["data"]
     assert payload == {
         "asset_id": str(marker),
+        "page_id": editing_page["id"],
+        "version_id": editing_page["version_id"],
+        "editing_revision": editing_page["editing_revision"],
+        "content_hash": editing_page["content_hash"],
         "logical_ref": f"dtx-media://asset/{marker}",
         "content_url": (
             f"/api/v1/workspaces/{workspace_id}/context/pages/{editing_page['id']}"
@@ -1291,7 +1297,7 @@ def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
     assert withdrawn.content == b""
     closed = _upload_editing_png(client, page=page, marker_uuid=uuid4())
     assert closed.status_code == 409, closed.text
-    assert closed.json()["error_code"] == "media_editing_not_open"
+    assert closed.json()["error_code"] == "context_draft_closed"
     with session_factory() as session:
         assert session.scalar(select(func.count()).select_from(ContextMediaAsset)) == 1
         untouched = session.get(ContextPageVersion, UUID(other_page["version_id"]))

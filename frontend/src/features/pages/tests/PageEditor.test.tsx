@@ -72,7 +72,6 @@ const page = {
   is_public: false,
   is_published_head: false,
   is_visible_head: false,
-  preserved_as_alternative: false,
   reconciliation_available: false,
   reconciliation_pending_count: 0,
   reconciliation_pending_count_truncated: false,
@@ -120,7 +119,6 @@ function installLogicalPerformanceClock() {
 function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "fast_forward" | "automatic_merge" = "fast_forward") {
   const fetchMock = vi.mocked(globalThis.fetch);
   const fetchImplementation = fetchMock.getMockImplementation();
-  const readSnapshots = new Map<string, Record<string, unknown>>();
   if (fetchImplementation) fetchMock.mockImplementation(async (input, init) => {
     let url = String(input);
     if (url.endsWith("?for_edit=true")) {
@@ -135,30 +133,15 @@ function renderWithRouter(initialEntry: string, routes: ReactNode, mergeKind: "f
       else return current;
       input = url;
     }
-    if (url.endsWith("/begin-edit")) {
-      const from = JSON.parse(String(init?.body)).from;
-      const readUrl = url.slice(0, -"/begin-edit".length) + (from ? `?version_id=${encodeURIComponent(from)}` : "");
-      const selected = readSnapshots.get(readUrl);
-      if (selected) return jsonResponse({ data: { ...selected, version_status: "draft" } });
-      const response = await fetchImplementation(readUrl);
-      if (!response.ok) return response;
-      const fallback = await response.json();
-      return jsonResponse({ data: { ...fallback.data, version_status: "draft" } });
-    }
     if (url.endsWith("/merge-preview")) {
       const request = JSON.parse(String(init?.body));
       return jsonResponse({ data: { version_id: request.version_id, editing_revision: 1,
-        published_version_id: null, target_version_id: null, parent_version_ids: [], kind: mergeKind,
+        published_version_id: null, target_version_id: request.commit_version_id ?? null, parent_version_ids: [], kind: mergeKind,
         result: { body_md: mergeKind === "automatic_merge" ? "Exact combined publication content." : page.body_md,
           page_metadata: mergeKind === "automatic_merge" ? { title: "Merged publication", tags: ["release"], aliases: ["combined"], page_type: "guide" } : {},
           block_map: [], result_hash: "c".repeat(64) } } });
     }
-    const response = await fetchImplementation(input, init);
-    if ((!init?.method || init.method === "GET") && response.ok && /\/context\/pages\/[^/?]+(?:\?|$)/.test(url)) {
-      const payload = await response.clone().json();
-      if (payload.data?.id) readSnapshots.set(url, payload.data);
-    }
-    return response;
+    return fetchImplementation(input, init);
   });
   const router = createMemoryRouter(createRoutesFromElements(
     <>
@@ -421,7 +404,7 @@ describe("PageEditor", () => {
       .toHaveStyle({ "--workspace-left-w": "560px" });
   });
 
-  it("retries a reference command exactly and reconciles ambiguous results without losing newer writing", async () => {
+  it("sends a reference command on the shown version, retries it exactly and reconciles without losing newer writing", async () => {
     const fetchMock = mockPublicationFlow();
     const baseFetch = fetchMock.getMockImplementation()!;
     const targetId = "33333333-3333-4333-8333-333333333333";
@@ -441,13 +424,14 @@ describe("PageEditor", () => {
           }]], has_more: !cursor, next_cursor: cursor ? null : "next-page",
         } });
       }
-      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 2 } });
+      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4 } });
       if (url.endsWith("/references")) return new Promise<Response>((_resolve, reject) => {
         referenceAttempts += 1;
         finishReference = () => reject(new TypeError("Connection lost after the server committed"));
       });
-      // Another editor saved a line to v2 after this editor's save.
-      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, body_md: "# Hello\n\nPeer line.", version_id: "v2", version_status: "draft", editing_revision: 3, references_hash: "c".repeat(64), references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
+      // The command landed in the shared draft v2, where another editor
+      // also saved a line; the shown version itself is unchanged.
+      if (url.endsWith(`?version_id=${page.version_id}`)) return jsonResponse({ data: { ...page, references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
       return baseFetch(input, init);
     });
     renderWithRouter("/pages/hello/edit", <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
@@ -473,10 +457,13 @@ describe("PageEditor", () => {
     await act(async () => { finishReference!(); });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a reference" })).not.toBeInTheDocument());
     const call = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/references"));
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ version_id: "v2", add: [{ target_kind: "context_page", target_id: targetId, note: "Background" }], remove: [] });
+    // The command names the version the editor shows; the server chooses the
+    // draft. No save or begin-edit runs first.
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ version_id: page.version_id, expected_editing_revision: page.editing_revision,
+      add: [{ target_kind: "context_page", target_id: targetId, note: "Background" }], remove: [] });
     const attempts = fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/references"));
     expect(attempts[1][1]?.body).toBe(attempts[0][1]?.body);
-    expect(autosaveCalls(fetchMock)).toHaveLength(1);
+    expect(autosaveCalls(fetchMock)).toHaveLength(0);
     expect(codeMirrorView().state.doc.toString()).toBe("# Hello");
     const newerBody = "# Hello\n\nWriting after the lost reference response";
     replaceEditorSelection(codeMirrorView(), newerBody);
@@ -485,14 +472,12 @@ describe("PageEditor", () => {
     expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
     await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
     await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
-    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
-    const saved = JSON.parse(String(autosaveCalls(fetchMock)[1][1]?.body));
-    expect(saved.expected_editing_revision).toBe(3);
-    expect(saved.version_id).toBe("v2");
-    // Still based on what this editor saved, so the server keeps the peer's line.
-    expect(saved.base_snapshot.body_md).not.toContain("Peer line.");
-    // The reference save named the opened version; the server placed it in a draft.
-    expect(JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body)).version_id).toBe(page.version_id);
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
+    // Saved from the shown version, based on what the editor showed: the
+    // server merges it into the shared draft and keeps the other line there.
+    expect(saved).toMatchObject({ version_id: page.version_id, expected_editing_revision: page.editing_revision });
+    expect(saved.base_snapshot.body_md).toBe(page.body_md);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
     expect(parsePageDocument(saved.body_md).body).toBe(newerBody);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/publish"))).toBe(false);
@@ -503,17 +488,25 @@ describe("PageEditor", () => {
     const baseFetch = fetchMock.getMockImplementation()!;
     const publishedReferenceId = "44444444-4444-4444-8444-444444444444";
     let reviewAttempts = 0;
+    let sharedRevision = 3;
     const hidden = { target_kind: "context_page", target_id: null, metadata_id: publishedReferenceId, number: 1, state: "unavailable", inline_count: 0, metadata_present: false, occurrences: [] };
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/autosave")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 2, can_submit_for_review: true, references: [hidden] } });
-      if (url.endsWith("/references")) return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64), publication_state: "draft" } });
+      if (url.endsWith("/references")) {
+        return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64),
+          publication_state: "draft", draft_placement: { outcome: "started", version_no: 2 } } });
+      }
       if (url.endsWith("/submit-for-review")) {
         reviewAttempts += 1;
-        if (reviewAttempts === 1) throw new TypeError("Review response lost");
-        return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, review_item_id: "review-references", can_submit_for_review: false, references: [] } });
+        if (reviewAttempts === 1) {
+          // Someone saved to the draft after this editor read it.
+          sharedRevision = 4;
+          return jsonResponse({ error_code: "editing_revision_conflict", message: "The draft changed.", request_id: "r-review",
+            warnings: [], server_version_id: "v2", server_editing_revision: 4 }, 409);
+        }
+        return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4, review_item_id: "review-references", can_submit_for_review: false, references: [] } });
       }
-      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3, can_submit_for_review: true, references: [] } });
+      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: sharedRevision, can_submit_for_review: true, references: [] } });
       if (url.endsWith(`/context/pages/${page.id}`)) return jsonResponse({ data: { ...page, current_published_version_id: page.version_id, version_status: "published_snapshot", references: [hidden] } });
       return baseFetch(input, init);
     });
@@ -523,24 +516,24 @@ describe("PageEditor", () => {
     await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove reference/ })).not.toBeInTheDocument());
     const calls = fetchMock.mock.calls;
-    const save = calls.findIndex(([input]) => String(input).endsWith("/autosave"));
     const remove = calls.findIndex(([input]) => String(input).endsWith("/references"));
-    expect(save).toBeGreaterThanOrEqual(0);
-    expect(remove).toBeGreaterThan(save);
-    expect(JSON.parse(String(calls[save][1]?.body)).version_id).toBe(page.version_id);
-    // The save itself placed the text in a draft: no separate begin-edit.
+    // The command names the published version shown, with no save or
+    // begin-edit first; the server starts the draft it writes to.
+    expect(calls.some(([input]) => String(input).endsWith("/autosave"))).toBe(false);
     expect(calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
-    expect(JSON.parse(String(calls[remove][1]?.body))).toMatchObject({ version_id: "v2", add: [], remove: [{ reference_id: publishedReferenceId }] });
+    expect(JSON.parse(String(calls[remove][1]?.body))).toMatchObject({ version_id: page.version_id, add: [], remove: [{ reference_id: publishedReferenceId }] });
     const request = publicationActions().getByRole("button", { name: "Request review" });
     await waitFor(() => expect(request).toBeEnabled());
     await typist().click(request);
-    await screen.findByText("Could not request review. Try again.");
+    // The draft moved on and nothing was typed since: it is read again.
+    await screen.findByText("The draft changed meanwhile, so its latest content was loaded. Check it, then request review again.");
+    await waitFor(() => expect(request).toBeEnabled());
     await typist().click(request);
     await screen.findByText("Review requested.");
     const submissions = calls.filter(([input]) => String(input).endsWith("/submit-for-review"));
-    expect(submissions).toHaveLength(2);
-    expect(submissions[1][1]?.body).toBe(submissions[0][1]?.body);
-    expect(JSON.parse(String(submissions[0][1]?.body))).toMatchObject({ version_id: "v2", expected_editing_revision: 3 });
+    expect(submissions.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
+      { version_id: "v2", expected_editing_revision: 3 }, { version_id: "v2", expected_editing_revision: 4 },
+    ]);
     expect(request).toBeDisabled();
   });
 
@@ -2706,10 +2699,11 @@ describe("PageEditor", () => {
     );
   });
 
-  it("keeps everything the editor shows as a new draft after its draft was discarded", async () => {
+  it("keeps everything the editor shows after its draft was discarded, merged into the slot's shared draft", async () => {
     const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1",
       body_md: "# Hello\n\nDraft text." };
     const published = { ...page, version_status: "published_snapshot", current_published_version_id: "v1" };
+    const shared = { ...draft, version_id: "v5", editing_revision: 4, body_md: "# Hello\n\nShared text.\n\nDraft text." };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
@@ -2722,14 +2716,22 @@ describe("PageEditor", () => {
       if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
         return jsonResponse({ data: [page], next_cursor: null });
       }
+      if (init?.method === "POST" && url.endsWith("/bring-in")) {
+        return jsonResponse({ data: shared });
+      }
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         const payload = JSON.parse(String(init.body));
-        if (!payload.new_draft_key) {
+        if (payload.version_id === "v2" && !payload.start_from_version_id) {
           return jsonResponse({ error_code: "context_draft_closed", message: "This draft was discarded.",
             request_id: "r-closed", warnings: [], server_version_id: "v2", closed_reason: "discarded" }, 409);
         }
-        return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v9", parent_version_id: "v2",
-          editing_revision: 1, draft_placement: { outcome: "started", version_no: 9 } } });
+        if (payload.version_id === "v2") {
+          // Someone started the slot's shared draft meanwhile, without v2 in it.
+          return jsonResponse({ error_code: "context_start_has_shared_draft", message: "The slot has a shared draft.",
+            request_id: "r-slot", warnings: [], server_version_id: "v5", server_editing_revision: 4 }, 409);
+        }
+        return jsonResponse({ data: { ...shared, title: payload.title, editing_revision: 5,
+          draft_placement: { outcome: "joined", version_no: 5 } } });
       }
       if (url.endsWith("?version_id=v2")) return jsonResponse({ data: draft });
       return jsonResponse({ data: published });
@@ -2742,21 +2744,63 @@ describe("PageEditor", () => {
     expect(screen.getByRole("button", { name: "Discard changes" })).toBeEnabled();
     await typist().click(screen.getByRole("button", { name: "Keep changes" }));
 
-    expect(await screen.findByText(
-      "Started a new draft with the earlier draft's content and your unsaved changes.",
-    )).toBeInTheDocument();
-    const [refused, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(await screen.findByText("Merged into the shared draft.")).toBeInTheDocument();
+    const [refused, slotTaken, kept] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
     expect(refused).toMatchObject({ version_id: "v2", title: "Kept change" });
-    expect(refused.new_draft_key).toBeUndefined();
-    // A separate draft starts from the discarded one with the editor's whole
-    // text, based on what the editor last saved to it.
-    expect(kept).toMatchObject({ version_id: "v2", title: "Kept change", base_snapshot: { body_md: draft.body_md } });
-    expect(kept.new_draft_key).toEqual(expect.any(String));
+    expect(refused.start_from_version_id).toBeUndefined();
+    // Keeping names the discarded draft as the start.
+    expect(slotTaken).toMatchObject({ version_id: "v2", start_from_version_id: "v2", base_snapshot: { body_md: draft.body_md } });
+    // The slot's shared draft takes the discarded draft through the ordinary
+    // bring-in, then the editor's own changes are saved onto it, based on
+    // what the editor last saved.
+    const bringIn = fetchMock.mock.calls.find(([request, init]) => init?.method === "POST" && String(request).endsWith("/bring-in"));
+    expect(JSON.parse(String(bringIn?.[1]?.body))).toMatchObject({ version_id: "v5", commit_version_id: "v2", expected_editing_revision: 1 });
+    expect(kept).toMatchObject({ version_id: "v5", title: "Kept change", expected_editing_revision: 4,
+      base_snapshot: { body_md: draft.body_md } });
+    expect(kept.start_from_version_id).toBeUndefined();
     await expectEditorTitle("Kept change");
     await setEditorTitle(getTitleEditor(), "After keeping");
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
-    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(3));
-    expect(JSON.parse(String(autosaveCalls(fetchMock)[2][1]?.body))).toMatchObject({ version_id: "v9" });
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(4));
+    expect(JSON.parse(String(autosaveCalls(fetchMock)[3][1]?.body))).toMatchObject({ version_id: "v5" });
+  });
+
+  it("shows the merge of a History start before merging it, and merges what it showed", async () => {
+    const shared = { ...page, version_id: "v5", version_status: "draft", current_published_version_id: "v4",
+      editing_revision: 4, body_md: "# Hello\n\nShared text.", start_offer: { commit_version_id: "v3", version_no: 3 } };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        return jsonResponse({ data: contextTreeNodes() });
+      }
+      if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
+        return jsonResponse({ data: [] });
+      }
+      if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
+        return jsonResponse({ data: [page], next_cursor: null });
+      }
+      if (init?.method === "POST" && url.endsWith("/bring-in")) {
+        return jsonResponse({ data: { ...shared, start_offer: null, editing_revision: 5,
+          body_md: "Exact combined publication content." } });
+      }
+      return jsonResponse({ data: shared });
+    });
+    renderWithRouter("/pages/hello/edit?start_from=v3", <></>, "automatic_merge");
+
+    const offer = within((await screen.findByText(/does not have the content of v3 you chose/)).closest("[role=status]") as HTMLElement);
+    // The merged result can be read before merging.
+    await typist().click(await offer.findByText("Show merged result"));
+    expect(offer.getByText("Exact combined publication content.")).toBeInTheDocument();
+    await typist().click(offer.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("Merged into the shared draft.")).toBeInTheDocument();
+    const bodies = (suffix: string) => fetchMock.mock.calls.filter(([request, init]) =>
+      init?.method === "POST" && String(request).endsWith(suffix)).map(([, init]) => JSON.parse(String(init?.body)));
+    // What is written is the merge that was shown, not one read again at the click.
+    expect(bodies("/merge-preview").filter((body) => body.commit_version_id === "v3")).toEqual([
+      expect.objectContaining({ version_id: "v5", commit_version_id: "v3" })]);
+    expect(bodies("/bring-in")).toEqual([expect.objectContaining({ version_id: "v5", commit_version_id: "v3",
+      expected_editing_revision: 1, result_hash: "c".repeat(64) })]);
   });
 
   it("treats a stale publish target as a publish-eligibility failure, not a base conflict", async () => {
@@ -3781,7 +3825,6 @@ describe("PageEditor", () => {
     const backstop = JSON.parse(await readBlobText(sendBeacon.mock.calls[0][1] as Blob));
     expect(saved).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
     expect(backstop).toMatchObject({ version_id: page.version_id, title: "One in-flight save" });
-    expect([saved.new_draft_key, backstop.new_draft_key]).toEqual([undefined, undefined]);
 
     await act(async () => {
       resolveAutosave(jsonResponse({
@@ -3797,7 +3840,7 @@ describe("PageEditor", () => {
     });
   });
 
-  it("continues on the page's latest after its draft was published and says where", async () => {
+  it("continues on the page's latest after its draft was published, says where, and holds a publish until others' text and references are shown", async () => {
     const draft = { ...page, version_id: "v2", version_status: "draft", current_published_version_id: "v1" };
     let autosaves = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -3815,10 +3858,32 @@ describe("PageEditor", () => {
       if (init?.method === "POST" && url.endsWith("/autosave")) {
         autosaves += 1;
         const payload = JSON.parse(String(init.body));
+        if (autosaves === 3) {
+          // v3 ended meanwhile: the save joined someone's shared draft v4 and
+          // was merged with their text.
+          return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 7,
+            current_published_version_id: "v2", autosave_merged: true,
+            draft_placement: { outcome: "joined", version_no: 4 } } });
+        }
+        if (autosaves === 4) {
+          // Only the references changed meanwhile: the text is as sent.
+          return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v4", editing_revision: 9,
+            current_published_version_id: "v2", references_hash: "d".repeat(64) } });
+        }
         // v2 was published meanwhile: the server saved onto the page's latest.
         return jsonResponse({ data: { ...draft, title: payload.title, version_id: "v3", editing_revision: autosaves,
           current_published_version_id: "v2",
           draft_placement: autosaves === 1 ? { outcome: "started", version_no: 3, ended_reason: "published" } : null } });
+      }
+      if (url.endsWith("/merge-preview")) {
+        const request = JSON.parse(String(init?.body));
+        return jsonResponse({ data: { version_id: request.version_id, editing_revision: 7,
+          published_version_id: "v2", target_version_id: null, parent_version_ids: [], kind: "fast_forward",
+          result: { body_md: draft.body_md, page_metadata: {}, block_map: [], result_hash: "c".repeat(64) } } });
+      }
+      if (init?.method === "POST" && url.endsWith("/publish")) {
+        return jsonResponse({ data: { ...draft, version_id: "v4", version_status: "published_snapshot",
+          current_published_version_id: "v4" } });
       }
       return jsonResponse({ data: draft });
     });
@@ -3831,8 +3896,29 @@ describe("PageEditor", () => {
     await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
     const [first, next] = autosaveCalls(fetchMock).map(([, init]) => JSON.parse(String(init?.body)));
     expect(first).toMatchObject({ version_id: "v2", title: "After publication" });
-    expect(first.new_draft_key).toBeUndefined();
     expect(next).toMatchObject({ version_id: "v3", expected_editing_revision: 1, title: "Next change" });
+
+    // Publishing a save that landed in another shared draft waits for one
+    // more click: the joined result is shown first.
+    await setEditorTitle(getTitleEditor(), "Publish me");
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText(i18n.t("pages:editor.publishHeldShared"))).toBeInTheDocument();
+    const publishCalls = () => fetchMock.mock.calls.filter(([request, init]) =>
+      init?.method === "POST" && String(request).endsWith("/publish"));
+    expect(publishCalls()).toHaveLength(0);
+    // So does a save whose draft gained references the editor did not show.
+    await setEditorTitle(getTitleEditor(), "Publish me now");
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(4));
+    expect(await screen.findByText(i18n.t("pages:editor.publishHeldShared"))).toBeInTheDocument();
+    expect(publishCalls()).toHaveLength(0);
+    // Others' references are shown in the list, not as a count alone.
+    expect(screen.getByRole("dialog", { name: i18n.t("pages:references.title") })).toBeInTheDocument();
+    await typist().click(publicationActions().getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(publishCalls()).toHaveLength(1));
+    expect(String(publishCalls()[0][0])).toContain("/versions/v4/publish");
+    expect(JSON.parse(String(publishCalls()[0][1]?.body))).toMatchObject({ expected_references_hash: "d".repeat(64) });
+    expect(autosaveCalls(fetchMock)).toHaveLength(4);
   });
 
   it("does not send an unload autosave after a save error", async () => {
@@ -7260,11 +7346,14 @@ describe("PageEditor", () => {
     })).toBeInTheDocument();
   });
 
-  it("cancels and retries an image upload from the accessible queue", async () => {
+  it("cancels and retries an image upload from the accessible queue, keeping it while a reference moves the editor to a draft", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "00000000-0000-4000-8000-000000000789",
     );
     let uploadAttempts = 0;
+    let finishRetry: (() => void) | undefined;
+    const legacyReferenceId = "44444444-4444-4444-8444-444444444444";
+    const hidden = { target_kind: "context_page", target_id: null, metadata_id: legacyReferenceId, number: 1, state: "unavailable", inline_count: 0, metadata_present: false, occurrences: [] };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
       async (input, init) => {
         const url = String(input);
@@ -7283,6 +7372,19 @@ describe("PageEditor", () => {
         if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
           return jsonResponse({ data: [page], next_cursor: null });
         }
+        if (url.endsWith("/references")) {
+          // The reference started draft v2 from the published version.
+          return jsonResponse({ data: { page_id: page.id, version_id: "v2", editing_revision: 3, references_hash: "c".repeat(64),
+            publication_state: "draft", draft_placement: { outcome: "started", version_no: 2 }, references: [] } });
+        }
+        if (url.endsWith("?version_id=v2")) {
+          // Someone else's text is in v2 too.
+          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 3,
+            body_md: `${page.body_md}\n\nAnother person's text.`, references: [] } });
+        }
+        if (url.endsWith("/autosave")) {
+          return jsonResponse({ data: { ...page, version_id: "v2", version_status: "draft", editing_revision: 4, references: [] } });
+        }
         if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222/media` && init?.method === "POST") {
           uploadAttempts += 1;
           if (uploadAttempts === 1) {
@@ -7297,8 +7399,10 @@ describe("PageEditor", () => {
               init.signal?.addEventListener("abort", rejectAbort, { once: true });
             });
           }
+          await new Promise<void>((resolve) => { finishRetry = resolve; });
           return jsonResponse({
             data: {
+              page_id: page.id, version_id: "v2", editing_revision: 3,
               asset_id: "00000000-0000-4000-8000-000000000789",
               logical_ref:
                 "dtx-media://asset/00000000-0000-4000-8000-000000000789",
@@ -7310,7 +7414,7 @@ describe("PageEditor", () => {
             },
           });
         }
-        return jsonResponse({ data: page });
+        return jsonResponse({ data: { ...page, references: [hidden] } });
       },
     );
 
@@ -7358,6 +7462,15 @@ describe("PageEditor", () => {
     });
     await waitFor(() => expect(retry).toBeEnabled());
     await typist().click(retry);
+    await waitFor(() => expect(finishRetry).toBeTypeOf("function"));
+
+    // A reference change answers first and moves the editor to draft v2:
+    // the upload stays valid for the same document and keeps its slot, and
+    // v2's other text does not replace the editor's while the image uploads.
+    await typist().click(screen.getByRole("button", { name: /^References \(1\)/ }));
+    await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove reference/ })).not.toBeInTheDocument());
+    await act(async () => { finishRetry!(); });
 
     await waitFor(() => {
       expect(editor.textContent).toContain(
@@ -7371,6 +7484,20 @@ describe("PageEditor", () => {
         ([input]) => String(input) === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/22222222-2222-4222-8222-222222222222/media`,
       ),
     ).toHaveLength(2);
+    const uploads = fetchMock.mock.calls.filter(
+      ([input, init]) => init?.method === "POST" && String(input).endsWith("/media"),
+    );
+    // Each attempt names the version shown when the image was pasted.
+    expect(uploads.map(([, init]) => (init?.body as FormData).get("editing_version_id"))).toEqual([page.version_id, page.version_id]);
+    await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
+    await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
+    // The save carries the image on the text it was typed on, so the server
+    // merges it with v2's other text.
+    expect(saved).toMatchObject({ version_id: "v2", expected_editing_revision: 3, base_snapshot: { body_md: page.body_md } });
+    expect(saved.body_md).toContain("![retry.png](dtx-media://asset/00000000-0000-4000-8000-000000000789)");
+    expect(saved.body_md).not.toContain("Another person's text.");
   });
 
   it("aborts and fences a late image upload when the editor route changes", async () => {

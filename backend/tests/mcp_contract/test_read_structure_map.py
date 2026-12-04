@@ -3,6 +3,7 @@ from sqlalchemy import select
 
 from backend.mcp.router import dispatch
 from backend.models.workspace import Workspace
+from backend.tests.utils.context_git import save_then_publish
 
 
 @pytest.fixture
@@ -19,10 +20,7 @@ def test_read_structure_map_covers_every_block_kind_with_ids_and_hashes(
     page_service, actor
 ):
     workspace_id = _workspace_id(page_service)
-    body = (
-        "# Title\n\nIntro paragraph.\n\n"
-        "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
-    )
+    body = "# Title\n\nIntro paragraph.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
     page = page_service.write_page(
         workspace_slug="default",
         slug="structure-map-basic",
@@ -121,7 +119,8 @@ def test_read_structure_map_carries_ids_forward_across_an_unrelated_edit(
     )
 
     edited_body = "# A\n\nfirst\n\n# B\n\nsecond, now edited with much more text\n"
-    page_service.write_page(
+    save_then_publish(
+        page_service.write_page,
         workspace_slug="default",
         slug="structure-map-carry-forward",
         title="Structure Map Carry Forward",

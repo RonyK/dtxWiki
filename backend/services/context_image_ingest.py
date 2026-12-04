@@ -23,6 +23,11 @@ from backend.services.context_image_validation import (
 )
 from backend.services.context_media_upload import ContextMediaUploadService
 from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.page_service import (
+    PageContextMediaError,
+    PageNotFoundError,
+    PageValidationError,
+)
 
 CONTEXT_IMAGE_INGEST_ERROR_CODES = frozenset(
     {
@@ -84,6 +89,7 @@ class ContextImageIngestCommand:
     actor_id: str
     policy_revision: str
     legacy_upload_asset_id: UUID | None = None
+    start_from_version_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +106,10 @@ class PreparedContextImageIngest:
 @dataclass(frozen=True, slots=True)
 class ContextImageIngestResult:
     asset_id: UUID
+    page_id: UUID
+    version_id: UUID
+    editing_revision: int
+    content_hash: str
     logical_ref: str
     content_url: str
     canonical_media_type: str
@@ -251,13 +261,14 @@ class ContextImageIngestService:
                 policy_revision=command.policy_revision,
                 validated_image=prepared.validated_image,
                 legacy_upload_asset_id=command.legacy_upload_asset_id,
+                start_from_version_id=command.start_from_version_id,
             )
         except ContextLogicalQuotaExceededError as exc:
             raise _downstream_error(
                 "media_quota_exceeded",
                 "The Workspace media quota has been reached.",
             ) from exc
-        except ContextMediaError as exc:
+        except (ContextMediaError, PageContextMediaError, PageNotFoundError) as exc:
             error_code = (
                 exc.error_code
                 if exc.error_code in _CONTEXT_MEDIA_UPLOAD_ERROR_CODES
@@ -267,6 +278,8 @@ class ContextImageIngestService:
                 error_code,
                 _safe_downstream_message(error_code),
             ) from exc
+        except PageValidationError as exc:
+            raise _downstream_error("validation_failed", str(exc)) from exc
         except MediaStagingError as exc:
             error_code = exc.error_code
             if error_code not in CONTEXT_IMAGE_INGEST_ERROR_CODES:
@@ -297,6 +310,10 @@ class ContextImageIngestService:
             ) from exc
         return ContextImageIngestResult(
             asset_id=registered.asset.asset_id,
+            page_id=registered.asset.page_id,
+            version_id=registered.asset.created_for_version_id,
+            editing_revision=registered.editing_revision,
+            content_hash=registered.content_hash,
             logical_ref=registered.logical_ref,
             content_url=registered.content_url,
             canonical_media_type=registered.asset.canonical_media_type,

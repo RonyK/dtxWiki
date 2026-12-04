@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from backend.app.container import ToolCallContext
 from backend.context_media.domain.policy import CONTEXT_MEDIA_POLICY_REVISION
+from backend.mcp.context_tools import _stale_base_envelope
 from backend.mcp.envelope import error_envelope, ok_envelope, validation_error_envelope
 from backend.schemas.mcp.upload_tools import (
     UploadImageInput,
@@ -19,6 +20,7 @@ from backend.services.context_media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )
+from backend.services.page_service import PageConflictError
 
 
 def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
@@ -86,6 +88,8 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
                 message=str(exc),
             )
         )
+    except PageConflictError as exc:
+        return UploadImageToolOutput(envelope=_stale_base_envelope(actor, exc))
     except ValueError as exc:
         return UploadImageToolOutput(
             envelope=error_envelope(
@@ -100,6 +104,9 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
         envelope=ok_envelope(actor),
         data=UploadImageResult(
             asset_id=result.asset_id,
+            page_id=result.page_id,
+            version_id=result.version_id,
+            editing_revision=result.editing_revision,
             logical_ref=result.logical_ref,
             content_url=result.content_url,
             markdown=(f"![{_escape_alt_text(request.alt_text)}]({result.logical_ref})"),

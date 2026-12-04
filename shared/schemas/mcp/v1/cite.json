@@ -169,6 +169,7 @@
     "$defs": {
       "CiteResult": {
         "additionalProperties": false,
+        "description": "The saved bibliography receipt, without the REST reference projection.",
         "properties": {
           "added": {
             "items": {
@@ -190,6 +191,17 @@
             "default": null,
             "title": "Audit Event Id"
           },
+          "draft_placement": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DraftPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "editing_revision": {
             "title": "Editing Revision",
             "type": "integer"
@@ -200,8 +212,11 @@
             "type": "string"
           },
           "publication_state": {
-            "const": "draft",
             "default": "draft",
+            "enum": [
+              "draft",
+              "unchanged"
+            ],
             "title": "Publication State",
             "type": "string"
           },
@@ -350,6 +365,52 @@
           }
         },
         "title": "DocumentReferenceRemoveInput",
+        "type": "object"
+      },
+      "DraftPlacement": {
+        "properties": {
+          "ended_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "published",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ended Reason"
+          },
+          "outcome": {
+            "enum": [
+              "joined",
+              "started",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "DraftPlacement",
         "type": "object"
       },
       "EnvelopeWarning": {
