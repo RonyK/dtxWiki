@@ -29,6 +29,7 @@ from backend.schemas.graph import (
     GraphTimeQuery,
 )
 from backend.services import graph_service as graph_service_module
+from backend.services import graph_session_activity
 from backend.services.ask_service import AskService
 from backend.services.ask_types import AskEvidence
 from backend.services.graph_observation_service import GraphObservationService
@@ -1287,6 +1288,20 @@ def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
         older = _ask_session(
             session, workspace_id, title="Older Ask", started_at=occurred_at
         )
+        folder = create_tree_node(
+            session,
+            workspace_id=workspace_id,
+            section="ask",
+            node_kind="folder",
+            parent_id=None,
+            title="Ask history folder",
+            actor_kind="human",
+            actor_id="tester",
+        )
+        session.get(
+            WorkspaceTreeNode, older.placement_tree_node_id
+        ).parent_id = folder.id
+        folder_id = folder.id
         archived = _ask_session(
             session, workspace_id, title="Archived Ask", started_at=occurred_at
         )
@@ -1340,6 +1355,15 @@ def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
         )
         with pytest.raises(ReadNotFoundError):
             ask.reader.get_session(session, workspace_id, archived_id, viewer)
+
+        assert older_turn.tree_path[0].id == folder_id
+        session.get(WorkspaceTreeNode, folder_id).visibility_status = "archived"
+        session.flush()
+        # A stream that was authorized above keeps the turn without the now
+        # hidden breadcrumb.
+        reread = ask.reader.reread_turn(session, workspace_id, older_turn.id, viewer)
+        assert reread.id == older_turn.id
+        assert reread.tree_path == []
 
     assert [item.id for item in listed.items] == [older_id]
     assert listed.total == 1
@@ -1443,6 +1467,7 @@ def test_domain_action_path_is_seed_relative_inbound_including_session_context(
 
 def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
     session_factory,
+    monkeypatch,
 ):
     # MCP history selects whole recorded conversations, including activities
     # outside the window. Ask retains its citation-time policy. One scene
@@ -1589,14 +1614,18 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         edge_kinds=[],
         budget=GraphBudget(nodes=20, edges=20),
     )
-    loaded_turn_ids = set()
+    checked_turn_ids = []
+    hidden_ask_turn_ids = graph_session_activity.hidden_ask_turn_ids
 
-    def record_turn_load(_session, instance):
-        if isinstance(instance, AskTurn):
-            loaded_turn_ids.add(instance.id)
+    def record_evidence_check(session, workspace_id, turn_ids, actor, *, cache):
+        ids = list(turn_ids)
+        checked_turn_ids.extend(ids)
+        return hidden_ask_turn_ids(session, workspace_id, ids, actor, cache=cache)
 
+    monkeypatch.setattr(
+        graph_session_activity, "hidden_ask_turn_ids", record_evidence_check
+    )
     with session_factory() as session:
-        event.listen(session, "loaded_as_persistent", record_turn_load)
         payload = GraphQueryService().query(
             session,
             workspace_id,
@@ -1606,7 +1635,8 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
             ask_sessions_visible=True,
         )
 
-    assert older_turn_id not in loaded_turn_ids
+    assert older_turn_id not in checked_turn_ids
+    assert len(checked_turn_ids) == len(set(checked_turn_ids)) == 2
     sessions = {
         node.entity_id
         for node in payload.nodes

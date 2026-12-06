@@ -678,8 +678,10 @@ class AskSessionActivitySource:
             .select_from(seed_citations)
             .join(seed_turns, seed_turns.c.id == seed_citations.c.ask_turn_id)
         ).all()
+        seed_turn_ids = {row.ask_turn_id for row in seed_rows}
+        evidence_cache: dict[tuple[str, UUID, UUID | None], bool] = {}
         hidden = hidden_ask_turn_ids(
-            session, workspace_id, (row.ask_turn_id for row in seed_rows), actor
+            session, workspace_id, seed_turn_ids, actor, cache=evidence_cache
         )
         touched: dict[tuple[UUID, UUID], tuple[datetime, datetime]] = {}
         for seed_id, turn_id, created_at, session_id in seed_rows:
@@ -740,8 +742,15 @@ class AskSessionActivitySource:
                     )
                 )
             )
-        hidden = hidden_ask_turn_ids(
-            session, workspace_id, (row.ask_turn_id for row in cited_rows), actor
+        # Reuse the visibility decisions for turns that also cited a seed.
+        hidden.update(
+            hidden_ask_turn_ids(
+                session,
+                workspace_id,
+                {row.ask_turn_id for row in cited_rows} - seed_turn_ids,
+                actor,
+                cache=evidence_cache,
+            )
         )
         cited: dict[tuple[UUID, str, UUID], list] = {}
         for turn_id, kind, target_id, created_at, session_id in cited_rows:

@@ -21,7 +21,7 @@ from backend.schemas.ask import (
     AskSessionRef,
     AskTurnDetail,
 )
-from backend.schemas.read import GraphNeighborEntry
+from backend.schemas.read import GraphNeighborEntry, TreePathEntry
 from backend.services.ask_composer import AskComposer
 from backend.services.ask_retrieval import AskRetriever
 from backend.services.ask_types import (
@@ -214,17 +214,7 @@ class AskTurnReader:
             .where(AskTurn.ask_session_id == ask_session.id)
             .order_by(AskTurn.turn_no)
         ).all()
-        node = get_in_workspace(
-            session,
-            WorkspaceTreeNode,
-            workspace_id=ask_session.workspace_id,
-            resource_id=ask_session.placement_tree_node_id,
-        )
-        tree_path = (
-            self.tree_read_service.path_for_node(session=session, node=node)
-            if node is not None
-            else []
-        )
+        tree_path = self._session_tree_path(session, ask_session, actor)
         # One citation/proposal query for the whole session (no per-turn N+1).
         citations_by_turn = _turn_citations_by_turn(
             session, [turn.id for turn in turns]
@@ -266,10 +256,27 @@ class AskTurnReader:
                         else []
                     ),
                     visibility_cache=visibility_cache,
+                    tree_path=tree_path,
                 )
                 for turn in turns
             ],
         )
+
+    def _session_tree_path(
+        self,
+        session: Session,
+        ask_session: AskSession,
+        actor: ActorContext | None,
+    ) -> list[TreePathEntry]:
+        node = get_in_workspace(
+            session,
+            WorkspaceTreeNode,
+            workspace_id=ask_session.workspace_id,
+            resource_id=ask_session.placement_tree_node_id,
+        )
+        if node is None:
+            return []
+        return self.tree_read_service.path_for_node(session, node, actor=actor)
 
     def _turn_detail(
         self,
@@ -281,18 +288,10 @@ class AskTurnReader:
         actor: ActorContext | None = None,
         graph_context: list[GraphNeighborEntry] | None = None,
         visibility_cache: dict[tuple[str, UUID, UUID | None], bool] | None = None,
+        tree_path: list[TreePathEntry] | None = None,
     ) -> AskTurnDetail:
-        node = get_in_workspace(
-            session,
-            WorkspaceTreeNode,
-            workspace_id=ask_session.workspace_id,
-            resource_id=ask_session.placement_tree_node_id,
-        )
-        tree_path = (
-            self.tree_read_service.path_for_node(session=session, node=node)
-            if node is not None
-            else []
-        )
+        if tree_path is None:
+            tree_path = self._session_tree_path(session, ask_session, actor)
         if citations is None:
             citations = _turn_citations_by_turn(session, [turn.id]).get(
                 turn.id, ([], [])

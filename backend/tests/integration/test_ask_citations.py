@@ -544,8 +544,9 @@ def test_ask_session_read_redacts_evidence_for_actor_without_visibility(
             ("assistant", "The plan [1]."),
         ]
         # Saving it is refused where reading it is: at the promotion entry.
+        ingress = ContextIngressService()
         with pytest.raises(ReadNotFoundError):
-            ContextIngressService().promote_ask_turn(
+            ingress.promote_ask_turn(
                 session=session,
                 workspace_id=workspace.id,
                 ask_turn_id=follow_up.id,
@@ -556,6 +557,31 @@ def test_ask_session_read_redacts_evidence_for_actor_without_visibility(
                 actor_id=ACTOR_ID,
                 actor=_actor("viewer"),
             )
+        proposal = ingress.promote_ask_turn(
+            session=session,
+            workspace_id=workspace.id,
+            ask_turn_id=follow_up.id,
+            request=AskTurnPromoteRequest(
+                save_mode="create_page",
+                page_type="concept",
+                alternatives=[{"body_markdown": "Draft rollback note"}],
+            ),
+            actor_kind="human",
+            actor_id=ACTOR_ID,
+            actor=actor,
+        )
+        assert proposal.source_ref.id == follow_up.id
+        assert proposal.proposed_title == follow_up.user_message
+        assert proposal.placement_reason
+        assert len(proposal.alternatives) == 2
+        restricted = ingress.get_proposal(
+            session, workspace.id, proposal.id, _actor("viewer")
+        )
+        assert restricted.id == proposal.id
+        assert restricted.source_ref.id is None
+        assert restricted.proposed_title == "Ask proposal"
+        assert restricted.placement_reason is None
+        assert restricted.alternatives == []
         editor_detail = service.reader.get_session(
             session=session,
             workspace_id=workspace.id,
