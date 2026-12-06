@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import event, select
@@ -320,7 +320,18 @@ def effect_still_current(
     return True
 
 
-def publication_has_dependent_version(session, workspace_id, effect, *, decision_id):
+def decision_audit_query(workspace_id: UUID, *, decided_at: datetime):
+    """Find audits written with a decision using the workspace and time index."""
+    window = timedelta(minutes=10)
+    return select(AuditEvent).where(
+        AuditEvent.workspace_id == workspace_id,
+        AuditEvent.created_at.between(decided_at - window, decided_at + window),
+    )
+
+
+def publication_has_dependent_version(
+    session, workspace_id, effect, *, decision_id, decided_at: datetime
+):
     """Detect older drafts that took the approval's publication as a parent."""
     from backend.services.context_draft_workflow import history_for
 
@@ -333,9 +344,9 @@ def publication_has_dependent_version(session, workspace_id, effect, *, decision
         return False
     page_id = UUID(page_key)
     publication = session.scalar(
-        select(AuditEvent.payload["version_id"].as_string())
+        decision_audit_query(workspace_id, decided_at=decided_at)
+        .with_only_columns(AuditEvent.payload["version_id"].as_string())
         .where(
-            AuditEvent.workspace_id == workspace_id,
             AuditEvent.target_kind == "context_page",
             AuditEvent.target_id == page_id,
             AuditEvent.action == "context_page.draft.publish",

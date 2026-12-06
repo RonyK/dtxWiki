@@ -101,6 +101,7 @@ from backend.services.review_approval import (
 from backend.services.review_decision_effect import (
     EFFECT_FORMAT,
     DecisionEffectRecorder,
+    decision_audit_query,
     effect_still_current,
     publication_has_dependent_version,
     record_decision_effect,
@@ -3211,12 +3212,10 @@ class ReviewService:
         created_at) index.
         """
 
-        window = timedelta(minutes=10)
         events = session.scalars(
-            select(AuditEvent).where(
-                AuditEvent.workspace_id == review.workspace_id,
-                AuditEvent.created_at >= decision.created_at - window,
-                AuditEvent.created_at <= decision.created_at + window,
+            decision_audit_query(
+                review.workspace_id, decided_at=decision.created_at
+            ).where(
                 AuditEvent.target_kind == "review_item",
                 AuditEvent.target_id == review.id,
                 AuditEvent.action == "review.decision",
@@ -3300,6 +3299,7 @@ class ReviewService:
                     review.workspace_id,
                     effect,
                     decision_id=decision.id,
+                    decided_at=decision.created_at,
                 )
             ),
         )
