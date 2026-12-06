@@ -335,6 +335,7 @@ export function LibraryScreen() {
     section: "library",
     folderId: route?.targetKind === "folder" ? route.targetId : null,
     tree: collection.tree,
+    refreshToken: collection.openTargetToken,
     onNotFound: () => setRouteNotFoundKey(`${routeWorkspaceId}:${route?.suffix ?? "library"}`),
     onError: (exc) => setError(libraryErrorMessage(exc, t("errors.load"))),
   });
@@ -636,7 +637,7 @@ export function LibraryScreen() {
       return;
     }
     clearError();
-    const deleted = deletedSubtree(collection.tree ?? [], node.id);
+    const deleted = deletedSubtree(collection.tree ?? [], node.id, "library_item");
     // The open folder or item, read from the route; an artifact route opens
     // its item once that artifact is the one loaded.
     const openTargetId =
@@ -654,7 +655,7 @@ export function LibraryScreen() {
     // stay gone, whatever answer already on its way lands later. Deleting
     // the open item or folder returns to the Library home with them, so the
     // route never looks for what it deleted.
-    collection.removeLocally({ nodeIds: deleted.nodeIds });
+    collection.removeLocally(deleted);
     if (opensDeleted && stillOnRoute(originRouteIdentity)) {
       navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
     }

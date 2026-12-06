@@ -496,6 +496,79 @@ describe("LibraryScreen", () => {
     expect(screen.getByText("1 item")).toBeInTheDocument();
   });
 
+  it("removes a deleted item from the overview when Refresh drops its tree row before the delete answers", async () => {
+    const title = "Deleted Library item";
+    const item = treeNode("node-1", LIBRARY_ITEM_ID, title);
+    const summary = libraryItemSummary(LIBRARY_ITEM_ID, title, "https://example.com/base");
+    let deletedOnServer = false;
+    let holdNextTree = false;
+    let refreshRequested = false;
+    let finishRefresh!: (response: unknown) => void;
+    let finishDelete!: (response: unknown) => void;
+    const pendingRefresh = new Promise((resolve) => {
+      finishRefresh = resolve;
+    });
+    const pendingDelete = new Promise((resolve) => {
+      finishDelete = resolve;
+    });
+    mockFetch({
+      [`${BASE}/api/v1/workspaces`]: {
+        data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: () =>
+        deletedOnServer
+          ? jsonResponse(
+              { error_code: "unavailable", message: "List unavailable", request_id: "r", warnings: [] },
+              503,
+            )
+          : { data: [summary] },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: () => {
+        if (holdNextTree) {
+          holdNextTree = false;
+          refreshRequested = true;
+          return pendingRefresh;
+        }
+        return { data: treeResponse("library", deletedOnServer ? [] : [item]) };
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${item.id}`]: (
+        _input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        expect(init?.method).toBe("DELETE");
+        deletedOnServer = true;
+        return pendingDelete;
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library`]}>
+        <LibraryScreen />
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByRole("treeitem", { name: title });
+    expect(screen.getByText(title, { selector: "strong" })).toBeInTheDocument();
+    holdNextTree = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+    await waitFor(() => expect(refreshRequested).toBe(true));
+
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 40 });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: `Delete ${title}` });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(deletedOnServer).toBe(true);
+
+    // The tree sees the committed delete before the delete response arrives.
+    await act(async () => finishRefresh({ data: treeResponse("library", []) }));
+    expect(row).not.toBeInTheDocument();
+    expect(screen.getByText(title, { selector: "strong" })).toBeInTheDocument();
+
+    await act(async () => finishDelete({ data: item }));
+    await screen.findByRole("alert");
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.queryByText(title, { selector: "strong" })).not.toBeInTheDocument();
+  });
+
   it("refreshes only the tree after a tree edit, ordered with a full load, and drops a deleted item from the loaded rows even when the list read fails", async () => {
     const user = userEvent.setup();
     let folderTitle = "References";
@@ -887,8 +960,10 @@ describe("LibraryScreen", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows Not Found when Refresh drops the open folder", async () => {
+  it("retries a failed folder recheck on the next Refresh and shows Not Found for the deleted folder", async () => {
+    libWorkspace.current = { selectedWorkspace: { id: WORKSPACE_ID, role: "viewer" } };
     let folderDeleted = false;
+    let folderReads = 0;
     mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
@@ -898,10 +973,15 @@ describe("LibraryScreen", () => {
         data: treeResponse("library", folderDeleted ? [] : [folderNode(LIBRARY_FOLDER_ID, "References")]),
       }),
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${LIBRARY_FOLDER_ID}`]: () =>
-        jsonResponse(
-          { error_code: "not_found", message: "tree node not found", request_id: "r", warnings: [] },
-          404,
-        ),
+        ++folderReads === 1
+          ? jsonResponse(
+              { error_code: "unavailable", message: "Temporary failure", request_id: "r", warnings: [] },
+              503,
+            )
+          : jsonResponse(
+              { error_code: "not_found", message: "Tree node not found", request_id: "r", warnings: [] },
+              404,
+            ),
     });
 
     render(
@@ -913,10 +993,14 @@ describe("LibraryScreen", () => {
     expect(await screen.findByRole("treeitem", { name: "References" })).toBeInTheDocument();
     folderDeleted = true;
     await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+    await screen.findByRole("alert");
+    expect(folderReads).toBe(1);
 
+    await userEvent.click(await screen.findByRole("button", { name: "Refresh Library tree" }));
     expect(
       await screen.findByRole("heading", { name: "This item can't be opened" }),
     ).toBeInTheDocument();
+    expect(folderReads).toBe(2);
   });
 
   it("hides extracted artifact nodes from the Library explorer", async () => {

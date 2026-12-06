@@ -429,6 +429,7 @@ function ScopedContextScreen() {
       ? workspaceRoute.targetId
       : null,
     tree,
+    refreshToken: openTargetToken,
     onNotFound: () => setRouteNotFoundKey(routeIdentity),
     onError: (exc) =>
       setError(apiErrorMessage(exc, t("errors.load", { defaultValue: "Failed to load Context" }))),
@@ -680,7 +681,7 @@ function ScopedContextScreen() {
       return;
     }
     setError(null);
-    const deleted = deletedSubtree(tree ?? [], node.id);
+    const deleted = deletedSubtree(tree ?? [], node.id, "context_page");
     // The open node is the route's, whether or not its page has loaded.
     const clearsSelection =
       requestedTargetId !== null &&
@@ -694,7 +695,7 @@ function ScopedContextScreen() {
     // stay gone, whatever answer already on its way lands later. Deleting
     // the open node returns to the home with them, so the route never looks
     // for the page it deleted.
-    removeLocally({ nodeIds: deleted.nodeIds });
+    removeLocally(deleted);
     if (clearsSelection && stillOnRoute(originRouteIdentity)) {
       setState((current) =>
         current

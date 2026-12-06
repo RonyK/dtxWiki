@@ -5,15 +5,15 @@ import { readTreeNode, type TreeNodePayload } from "../api/workspace";
 
 /**
  * A folder route names a visible folder of this section, as the tree lists
- * them. Checked once the tree is in, and again whenever a tree read drops
- * the folder: against the tree, or against the node itself when the tree
- * does not list it; a tree still loading proves nothing.
+ * them. Check once the tree is in, when the folder disappears, and on
+ * Refresh. If the tree omits the folder, check the node directly.
  */
 export function useFolderRouteCheck({
   workspaceId,
   section,
   folderId,
   tree,
+  refreshToken,
   onNotFound,
   onError,
 }: {
@@ -22,6 +22,7 @@ export function useFolderRouteCheck({
   /** The routed folder, or null on another route. */
   folderId: string | null;
   tree: TreeNodePayload[] | null;
+  refreshToken: number;
   onNotFound: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -60,5 +61,5 @@ export function useFolderRouteCheck({
     return () => {
       cancelled = true;
     };
-  }, [folderId, listed, section, treeReady, workspaceId]);
+  }, [folderId, listed, refreshToken, section, treeReady, workspaceId]);
 }

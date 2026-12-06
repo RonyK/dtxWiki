@@ -330,6 +330,7 @@ export function AgentScreen() {
     section: "agent",
     folderId: workspaceRoute?.targetKind === "folder" ? workspaceRoute.targetId : null,
     tree,
+    refreshToken: openTargetToken,
     onNotFound: () =>
       setRouteNotFoundKey(`${routeWorkspaceId}:${workspaceRoute?.suffix ?? "agent"}`),
     onError: (exc) => setError(apiErrorMessage(exc, "Failed to load Agent")),
@@ -490,7 +491,7 @@ export function AgentScreen() {
       return;
     }
     setError(null);
-    const deleted = deletedSubtree(tree ?? [], node.id);
+    const deleted = deletedSubtree(tree ?? [], node.id, "agent_page");
     // The open node is the route's, whether or not its page has loaded.
     const clearsSelection =
       requestedTargetId !== null &&
@@ -505,7 +506,7 @@ export function AgentScreen() {
     // The deleted nodes and their archived pages leave the screen now and
     // stay gone, whatever answer already on its way lands later. Deleting
     // the open node returns to the root with them.
-    removeLocally({ nodeIds: deleted.nodeIds });
+    removeLocally(deleted);
     if (clearsSelection && stillOnRoute(originRouteIdentity)) {
       setState((current) =>
         current

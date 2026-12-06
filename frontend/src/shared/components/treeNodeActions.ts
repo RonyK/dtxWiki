@@ -22,10 +22,14 @@ export type TreeEditRefresh = Pick<TreeScreenRead, "reveal" | "list" | "openTarg
 const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
 
 /**
- * The nodes a delete removes: the node and everything below it, plus the
- * pages and items they point at, which the server archives with them.
+ * Snapshot the nodes and overview targets removed by a delete. A refresh
+ * can remove the nodes from the tree before the delete response arrives.
  */
-export function deletedSubtree(nodes: TreeNodePayload[], rootNodeId: string) {
+export function deletedSubtree(
+  nodes: TreeNodePayload[],
+  rootNodeId: string,
+  listTargetKind: string,
+) {
   const nodeIds = new Set([rootNodeId]);
   let changed = true;
   while (changed) {
@@ -39,7 +43,9 @@ export function deletedSubtree(nodes: TreeNodePayload[], rootNodeId: string) {
   }
   const targetIds = new Set(
     nodes.flatMap((node) =>
-      nodeIds.has(node.id) && node.target_id ? [node.target_id] : [],
+      nodeIds.has(node.id) && node.target_kind === listTargetKind && node.target_id
+        ? [node.target_id]
+        : [],
     ),
   );
   return { nodeIds, targetIds };
