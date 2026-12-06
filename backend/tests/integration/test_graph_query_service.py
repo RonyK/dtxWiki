@@ -29,6 +29,8 @@ from backend.schemas.graph import (
     GraphTimeQuery,
 )
 from backend.services import graph_service as graph_service_module
+from backend.services.ask_service import AskService
+from backend.services.ask_types import AskEvidence
 from backend.services.graph_observation_service import GraphObservationService
 from backend.services.graph_query_service import (
     GRAPH_OBSERVATION_PAGE_LIMIT,
@@ -38,6 +40,7 @@ from backend.services.graph_query_service import (
 from backend.services.graph_semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
 from backend.services.graph_service import VISIBLE_PROJECTION_PAGE_LIMIT
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
+from backend.services.tree_service import create_tree_node
 
 pytestmark = pytest.mark.integration
 
@@ -97,6 +100,44 @@ def _page(session, workspace_id, *, slug, title, published=True):
     else:
         page.latest_draft_version_id = version.id
     return page
+
+
+def _ask_session(session, workspace_id, *, title, started_at) -> AskSession:
+    """An Ask session with its node in the Ask tree, as Ask creates one."""
+
+    ask_session_id = uuid4()
+    node = create_tree_node(
+        session,
+        workspace_id=workspace_id,
+        section="ask",
+        node_kind="ask_session_ref",
+        parent_id=None,
+        title=title,
+        actor_kind="human",
+        actor_id="tester",
+        target_kind="ask_session",
+        target_id=ask_session_id,
+        primary_placement=True,
+    )
+    ask_session = AskSession(
+        id=ask_session_id,
+        workspace_id=workspace_id,
+        title=title,
+        started_at=started_at,
+        actor_kind="human",
+        placement_tree_node_id=node.id,
+    )
+    session.add(ask_session)
+    session.flush()
+    return ask_session
+
+
+def _answered_from(page: ContextPage) -> dict:
+    """A turn's evidence record: the answer read ``page``'s current version."""
+
+    return AskEvidence(
+        context=frozenset({(page.id, page.current_version_id)})
+    ).to_record()
 
 
 def _edge(session, workspace_id, source, target, kind="wikilink", weight=1.0):
@@ -790,21 +831,19 @@ def test_action_scene_uses_included_not_cited_and_never_returns_raw_inputs(
             slug="action-seed",
             title="Action Seed",
         )
-        ask_session = AskSession(
-            workspace_id=workspace_id,
+        ask_session = _ask_session(
+            session,
+            workspace_id,
             title="Safe Ask",
             started_at=occurred_at,
-            actor_kind="human",
-            placement_tree_node_id=uuid4(),
         )
-        session.add(ask_session)
-        session.flush()
         turn = AskTurn(
             workspace_id=ask_session.workspace_id,
             ask_session_id=ask_session.id,
             turn_no=1,
             user_message="SECRET_PROMPT_DO_NOT_RETURN",
             assistant_message="SECRET_ANSWER_DO_NOT_RETURN",
+            input_evidence=_answered_from(seed),
         )
         session.add(turn)
         session.flush()
@@ -1234,6 +1273,95 @@ def test_each_chat_is_one_node_with_one_relation_per_document(session_factory):
             assert chat_edge_ids.isdisjoint(entry.edge_ids)
 
 
+def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
+    session_factory,
+):
+    # Ask detail, the session list and the Graph apply one reading of Ask.
+    # An older turn names its page without the version its answer read, which
+    # may have been a draft: only draft readers see it. An archived session is
+    # an editor affordance, like any archived tree node.
+    occurred_at = datetime(2026, 8, 4, 2, 30, tzinfo=UTC)
+    with session_factory.begin() as session:
+        workspace_id = _workspace_id(session)
+        seed = _page(session, workspace_id, slug="ask-reading", title="Ask Reading")
+        older = _ask_session(
+            session, workspace_id, title="Older Ask", started_at=occurred_at
+        )
+        archived = _ask_session(
+            session, workspace_id, title="Archived Ask", started_at=occurred_at
+        )
+        session.get(
+            WorkspaceTreeNode, archived.placement_tree_node_id
+        ).visibility_status = "archived"
+        for ask_session, evidence in ((older, None), (archived, _answered_from(seed))):
+            turn = AskTurn(
+                workspace_id=workspace_id,
+                ask_session_id=ask_session.id,
+                turn_no=1,
+                user_message="What changed?",
+                assistant_message="ANSWER_FROM_A_DRAFT",
+                input_evidence=evidence,
+            )
+            session.add(turn)
+            session.flush()
+            session.add(
+                AskTurnCitation(
+                    workspace_id=workspace_id,
+                    ask_turn_id=turn.id,
+                    target_kind="context_page",
+                    target_id=seed.id,
+                    rank=1,
+                    created_at=occurred_at,
+                )
+            )
+        seed_id, older_id, archived_id = seed.id, older.id, archived.id
+
+    ask = AskService()
+    request = _current_request(
+        seed_id,
+        time=GraphTimeQuery(mode="action"),
+        layers=["action"],
+        edge_kinds=[],
+        budget=GraphBudget(nodes=10, edges=10),
+    )
+    seen = {}
+    with session_factory() as session:
+        for role in ("viewer", "editor"):
+            actor = _actor(role)
+            listed = ask.sessions.list_sessions(session, workspace_id, actor=actor)
+            older_turn = ask.reader.get_session(
+                session, workspace_id, older_id, actor
+            ).turns[0]
+            scene = GraphQueryService().query(
+                session,
+                workspace_id,
+                request=request,
+                actor=actor,
+                usage_signals_enabled=True,
+                ask_sessions_visible=True,
+            )
+            seen[role] = (
+                {item.id for item in listed.items},
+                listed.total,
+                older_turn.assistant_message,
+                older_turn.cited_context_page_ids,
+                {node.entity_id for node in scene.nodes if node.family == "ask"},
+            )
+        with pytest.raises(ReadNotFoundError):
+            ask.reader.get_session(session, workspace_id, archived_id, _actor())
+
+    assert seen["viewer"][:2] == ({older_id}, 1)
+    assert seen["viewer"][2] != "ANSWER_FROM_A_DRAFT"
+    assert seen["viewer"][3:] == ([], set())
+    assert seen["editor"] == (
+        {older_id, archived_id},
+        2,
+        "ANSWER_FROM_A_DRAFT",
+        [seed_id],
+        {older_id, archived_id},
+    )
+
+
 def test_domain_action_path_is_seed_relative_inbound_including_session_context(
     session_factory,
 ):
@@ -1246,21 +1374,19 @@ def test_domain_action_path_is_seed_relative_inbound_including_session_context(
             slug="domain-direction-seed",
             title="Domain Direction Seed",
         )
-        ask_session = AskSession(
-            workspace_id=workspace_id,
+        ask_session = _ask_session(
+            session,
+            workspace_id,
             title="Direction Ask",
             started_at=occurred_at,
-            actor_kind="human",
-            placement_tree_node_id=uuid4(),
         )
-        session.add(ask_session)
-        session.flush()
         turn = AskTurn(
             workspace_id=ask_session.workspace_id,
             ask_session_id=ask_session.id,
             turn_no=1,
             user_message="Direction question",
             assistant_message="Direction answer",
+            input_evidence=_answered_from(seed),
         )
         session.add(turn)
         session.flush()
@@ -1355,21 +1481,19 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         )
         ask_ids = {}
         for name, cited_at in (("inside", occurred_at), ("outside", old_at)):
-            ask_session = AskSession(
-                workspace_id=workspace_id,
+            ask_session = _ask_session(
+                session,
+                workspace_id,
                 title=f"Ask {name}",
                 started_at=old_at,
-                actor_kind="human",
-                placement_tree_node_id=uuid4(),
             )
-            session.add(ask_session)
-            session.flush()
             turn = AskTurn(
                 workspace_id=ask_session.workspace_id,
                 ask_session_id=ask_session.id,
                 turn_no=1,
                 user_message="Window question",
                 assistant_message="Window answer",
+                input_evidence=_answered_from(seed),
             )
             session.add(turn)
             session.flush()

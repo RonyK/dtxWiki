@@ -17,7 +17,10 @@ from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVers
 from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import actor_can_read_drafts
-from backend.repositories.workspace_scoped import get_in_workspace
+from backend.repositories.workspace_scoped import (
+    get_in_workspace,
+    select_in_workspace_by_ids,
+)
 from backend.services.actor_visible_read import (
     actor_can_read_library_trust_level,
     context_page_visible,
@@ -82,6 +85,40 @@ def visible_ask_placements(
         )
         .visible_ids
     )
+
+
+def hidden_ask_turn_ids(
+    session: Session,
+    workspace_id: UUID,
+    turn_ids: Iterable[UUID],
+    actor: ActorContext | None,
+) -> set[UUID]:
+    """The given turns whose answers ``actor`` may not see."""
+
+    ids = list(dict.fromkeys(turn_ids))
+    hidden: set[UUID] = set()
+    cache: dict[tuple[str, UUID, UUID | None], bool] = {}
+    for start in range(0, len(ids), _VISIBILITY_BATCH):
+        batch = ids[start : start + _VISIBILITY_BATCH]
+        turns = session.scalars(
+            select_in_workspace_by_ids(
+                AskTurn, workspace_id=workspace_id, resource_ids=batch
+            )
+        ).all()
+        citations = _turn_citations_by_turn(session, batch)
+        hidden.update(
+            turn.id
+            for turn in turns
+            if not ask_turn_visible(
+                session,
+                turn,
+                citations.get(turn.id, ([], [])),
+                actor,
+                workspace_id,
+                cache,
+            )
+        )
+    return hidden
 
 
 def ask_turn_visible(
