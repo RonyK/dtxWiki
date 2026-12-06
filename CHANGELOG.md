@@ -72,25 +72,27 @@
   ask with their existing read permissions, including with a Workspace-scoped
   API key that has only read scope. Saving answers to Context requires editor
   access. Managing folders and sessions in the Ask tree requires owner access.
-- A follow-up question sees the session's earlier answers (up to four, from
-  the same answer model) when the new question's own search finds citable
-  evidence; without it no model is asked. Evidence is still searched for the
-  new question only, and only its own evidence is cited. When an earlier answer drew on
-  evidence a reader cannot see, that reader sees the follow-up's question but
-  not its answer, citations or search path, and cannot save it.
+- When a follow-up question finds citable evidence and uses a model, that
+  model can receive up to four earlier question-and-answer pairs from the same
+  session. The current asker must be able to read the evidence for each pair.
+  Switching providers can send these earlier pairs to the new provider. Ask
+  searches for the new question and cites those results. Reading the follow-up
+  answer, citations or search path, or saving the answer, requires access to
+  the evidence carried over from earlier answers.
 - A question is stored as soon as it is accepted. Questions in a session are
   answered one at a time, in order; one sent meanwhile waits with `status`
   `queued`. The default model (`DTXWIKI_LLM_PROVIDER`) and every LLM
   connection answer the same way: streamed, stoppable, and a failure is the
-  model's failure. Without a usable default model a question that names no
-  model is answered with the evidence summary (with `llm_provider_unavailable`
-  when the setting is wrong). If the turn cannot be finished, it stays with
-  `status` `failed` and an `error_code`: `internal_error`, `server_restarted`,
-  or the model's failure, which can be searched again without a model. Access is checked when a question is asked
-  and its evidence is searched; a running answer is not re-checked. Only
-  `completed` turns can be saved to Context.
+  model's failure. With no server default model configured, a question that
+  omits model selection gets the evidence summary. A configured default that
+  cannot be built fails with `llm_provider_unavailable`. A turn that cannot
+  finish stays at `status` `failed` with an `error_code` such as `internal_error`,
+  `server_restarted`, or the model's failure. A model failure lets the asker
+  search again without a model. Ask checks access when a question is accepted
+  and its evidence is searched. The running answer relies on those checks.
+  Only `completed` turns can be saved to Context.
 - The Ask screen streams the answer while it is written. Each question can use
-  the workspace's default model, any enabled LLM connection — the asker's own
+  the server's default model, any enabled LLM connection — the asker's own
   connections whatever their address and with or without a key — or search
   only; the browser remembers the last choice. The asker can stop a queued or
   running question, or add an instruction to a running answer

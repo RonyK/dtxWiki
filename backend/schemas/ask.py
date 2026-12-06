@@ -53,8 +53,8 @@ class AskQuestion(InputRequest):
 
     user_message: str
     ttl_override_seconds: int | None = None
-    # Leave it out for the workspace's default Ask; null searches without a
-    # model; a value asks that model.
+    # Omit for the server's default model. Null runs search only, and an
+    # explicit selection picks that connection's model.
     selection: AskModelSelection | None = None
     # A resubmission with the same id returns the stored turn.
     request_id: UUID | None = None

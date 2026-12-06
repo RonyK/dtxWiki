@@ -78,8 +78,7 @@ def build_default_binding(
     )
     return ModelBinding(
         port=port,
-        # An earlier answer is shown only to the same adapter, model and
-        # endpoint, so changing the default model starts a new history.
+        # Recorded with each answer to name the model that wrote it.
         target={
             "kind": "server",
             "adapter_id": answer_model.adapter_id,
