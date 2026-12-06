@@ -1496,6 +1496,33 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
             )
             ask_ids[name] = ask_session.id
 
+        # A retained session can also include older answers and citations to
+        # documents other than the seed. Read answers with in-window citations.
+        older_turn_id = uuid4()
+        for turn_no, (turn_id, page, cited_at) in enumerate(
+            ((older_turn_id, seed, old_at), (uuid4(), other, occurred_at)), start=2
+        ):
+            turn = AskTurn(
+                id=turn_id,
+                workspace_id=workspace_id,
+                ask_session_id=ask_ids["inside"],
+                turn_no=turn_no,
+                user_message="Another question",
+                assistant_message="Another answer",
+                input_evidence=_answered_from(page),
+            )
+            session.add(turn)
+            session.flush()
+            session.add(
+                AskTurnCitation(
+                    workspace_id=workspace_id,
+                    ask_turn_id=turn.id,
+                    target_kind="context_page",
+                    target_id=page.id,
+                    rank=1,
+                    created_at=cited_at,
+                )
+            )
         chats = {}
         client_id = uuid4()
         chat_intervals = (
@@ -1562,7 +1589,14 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         edge_kinds=[],
         budget=GraphBudget(nodes=20, edges=20),
     )
+    loaded_turn_ids = set()
+
+    def record_turn_load(_session, instance):
+        if isinstance(instance, AskTurn):
+            loaded_turn_ids.add(instance.id)
+
     with session_factory() as session:
+        event.listen(session, "loaded_as_persistent", record_turn_load)
         payload = GraphQueryService().query(
             session,
             workspace_id,
@@ -1572,6 +1606,7 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
             ask_sessions_visible=True,
         )
 
+    assert older_turn_id not in loaded_turn_ids
     sessions = {
         node.entity_id
         for node in payload.nodes
@@ -1584,6 +1619,14 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         chat_ids["starts_at_to"],
     }
     by_entity = {node.entity_id: node for node in payload.nodes}
+    ask_node_id = by_entity[ask_ids["inside"]].id
+    ask_edges = {
+        edge.target: edge for edge in payload.edges if edge.source == ask_node_id
+    }
+    assert set(ask_edges) == {by_entity[seed_id].id, by_entity[other_id].id}
+    for edge in ask_edges.values():
+        assert edge.count == 1
+        assert (edge.window_from, edge.window_to) == (occurred_at, occurred_at)
     spanning_id = by_entity[chat_ids["spanning"]].id
     spanning_edges = {
         edge.target: edge for edge in payload.edges if edge.source == spanning_id

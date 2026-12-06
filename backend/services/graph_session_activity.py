@@ -657,7 +657,7 @@ class AskSessionActivitySource:
             )
         ).all()
         turn_sessions = _ask_turn_sessions(
-            session, workspace_id, AskTurn.id, {row.ask_turn_id for row in seed_rows}
+            session, workspace_id, {row.ask_turn_id for row in seed_rows}
         )
         hidden = self._hidden_turns(session, workspace_id, turn_sessions, actor)
         touched: dict[tuple[UUID, UUID], tuple[datetime, datetime]] = {}
@@ -680,41 +680,52 @@ class AskSessionActivitySource:
         if not kept:
             return SessionActivityBatch(groups=tuple(groups))
         kept_seeds = _kept_by_session(kept)
+        kept_session_ids = list(kept_seeds)
         ask_sessions = session.scalars(
             select_in_workspace(
                 AskSession,
                 workspace_id=workspace_id,
-                conditions=(AskSession.id.in_(list(kept_seeds)),),
+                conditions=(AskSession.id.in_(kept_session_ids),),
             ).order_by(AskSession.started_at.desc(), AskSession.id)
         ).all()
-        turn_sessions = _ask_turn_sessions(
-            session, workspace_id, AskTurn.ask_session_id, set(kept_seeds)
-        )
-        hidden = self._hidden_turns(session, workspace_id, turn_sessions, actor)
-        turn_ids = [turn_id for turn_id in turn_sessions if turn_id not in hidden]
-        cited_rows = [
-            row
-            for start in range(0, len(turn_ids), _ID_BATCH)
-            for row in session.execute(
-                select_projection_in_workspace(
-                    citation,
-                    workspace_id=workspace_id,
-                    columns=(
-                        citation.ask_turn_id,
-                        citation.target_kind,
-                        citation.target_id,
-                        citation.created_at,
-                    ),
-                    predicates=(
-                        citation.ask_turn_id.in_(turn_ids[start : start + _ID_BATCH]),
-                        *_window(citation.created_at, request),
-                    ),
+        # The window selects candidate turns. Each candidate's full evidence
+        # still determines whether its answer can contribute to the graph.
+        cited_rows = []
+        for start in range(0, len(kept_session_ids), _ID_BATCH):
+            session_ids = kept_session_ids[start : start + _ID_BATCH]
+            session_turns = select_projection_in_workspace(
+                AskTurn,
+                workspace_id=workspace_id,
+                columns=(AskTurn.id, AskTurn.ask_session_id),
+                predicates=(AskTurn.ask_session_id.in_(session_ids),),
+            ).subquery()
+            session_citations = select_projection_in_workspace(
+                citation,
+                workspace_id=workspace_id,
+                columns=(
+                    citation.ask_turn_id,
+                    citation.target_kind,
+                    citation.target_id,
+                    citation.created_at,
+                ),
+                predicates=_window(citation.created_at, request),
+            ).subquery()
+            cited_rows.extend(
+                session.execute(
+                    select(session_citations, session_turns.c.ask_session_id)
+                    .select_from(session_citations)
+                    .join(
+                        session_turns,
+                        session_turns.c.id == session_citations.c.ask_turn_id,
+                    )
                 )
             )
-        ]
+        turn_sessions = {row.ask_turn_id: row.ask_session_id for row in cited_rows}
+        hidden = self._hidden_turns(session, workspace_id, turn_sessions, actor)
         cited: dict[tuple[UUID, str, UUID], list] = {}
-        for turn_id, kind, target_id, created_at in cited_rows:
-            session_id = turn_sessions[turn_id]
+        for turn_id, kind, target_id, created_at, session_id in cited_rows:
+            if turn_id in hidden:
+                continue
             entry = cited.setdefault(
                 (session_id, kind, target_id), [0, created_at, created_at]
             )
@@ -804,11 +815,11 @@ class AskSessionActivitySource:
 
 
 def _ask_turn_sessions(
-    session: Session, workspace_id: UUID, column, values: set[UUID]
+    session: Session, workspace_id: UUID, turn_ids: set[UUID]
 ) -> dict[UUID, UUID]:
-    """Turn id -> session id for the turns whose ``column`` is in ``values``."""
+    """Turn id -> session id for the requested turns."""
 
-    ids = list(values)
+    ids = list(turn_ids)
     return {
         turn_id: session_id
         for start in range(0, len(ids), _ID_BATCH)
@@ -817,7 +828,7 @@ def _ask_turn_sessions(
                 AskTurn,
                 workspace_id=workspace_id,
                 columns=(AskTurn.id, AskTurn.ask_session_id),
-                predicates=(column.in_(ids[start : start + _ID_BATCH]),),
+                predicates=(AskTurn.id.in_(ids[start : start + _ID_BATCH]),),
             )
         )
     }
