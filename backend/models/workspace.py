@@ -198,11 +198,10 @@ class Workspace(UuidPrimaryKeyMixin, CreatedAtMixin, Base):
     labs_policy: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict, server_default="{}"
     )
-    # Whether this Workspace's shared LLM connections may use a URL their
-    # owner enters, and whether members' personal connections with one may be
-    # used here. Allowed unless the owner turns it off. The database fills
-    # the default and the ORM loads it only when read, so loading or adding
-    # a Workspace does not need the column (as against an older schema).
+    # Controls custom URLs on Workspace-owned LLM connections. Personal
+    # connections follow the account owner's configuration. The database fills
+    # the default and the ORM loads it only when read, so loading or adding a
+    # Workspace works with an older schema that lacks this column.
     llm_custom_endpoints_enabled: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

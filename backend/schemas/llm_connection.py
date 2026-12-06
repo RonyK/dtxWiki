@@ -25,6 +25,7 @@ ConnectionLabel = Annotated[
     ),
 ]
 PositiveInt = Annotated[int, Field(strict=True, ge=1)]
+WorkspaceIds = Annotated[list[UUID], Field(min_length=1)]
 
 
 class LLMModelProfile(BaseModel):
@@ -64,8 +65,8 @@ def _one_endpoint(request):
 class LLMConnectionCreate(BaseModel):
     name: ConnectionLabel
     adapter_id: ConnectionLabel
-    # An operator endpoint profile, or a URL entered here (where the Workspace
-    # allows that); neither means the adapter's own endpoint.
+    # An operator endpoint profile, or an entered URL. Neither means the
+    # adapter's own endpoint.
     endpoint_profile_id: ConnectionLabel | None = None
     endpoint_url: EndpointUrl | None = None
     provider_options: dict[str, Any] = Field(default_factory=dict, repr=False)
@@ -77,6 +78,12 @@ class LLMConnectionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     _validate_endpoint = model_validator(mode="after")(_one_endpoint)
+
+
+class PersonalLLMConnectionCreate(LLMConnectionCreate):
+    workspace_ids: WorkspaceIds = Field(
+        description="Workspaces selected by the personal connection owner."
+    )
 
 
 class LLMConnectionUpdate(BaseModel):
@@ -95,6 +102,11 @@ class LLMConnectionUpdate(BaseModel):
         if not changes or any(getattr(self, field) is None for field in changes):
             raise ValueError("provide at least one non-null change")
         return self
+
+
+class PersonalLLMConnectionUpdate(LLMConnectionUpdate):
+    # The service uses model_fields_set to distinguish an omitted selection.
+    workspace_ids: WorkspaceIds = Field(default_factory=list)
 
 
 class LLMCredentialReplace(BaseModel):
@@ -148,6 +160,7 @@ class LLMVerificationResult(BaseModel):
 class LLMConnectionView(BaseModel):
     id: UUID
     name: str
+    workspace_ids: list[UUID]
     adapter_id: str
     adapter_implementation_version: str
     config_schema_version: int

@@ -1160,7 +1160,7 @@
     "llm": {
       "customEndpointsEnabled": {
         "label": "직접 입력한 엔드포인트 주소",
-        "hint": "공용 연결이 설정에 직접 입력한 주소를 쓸 수 있게 합니다. 끄면 공용 연결은 서비스 기본 엔드포인트와 서버 운영자가 지정한 엔드포인트만 쓸 수 있습니다. 직접 입력한 주소의 개인 연결은 Ask가 LLM 연결을 쓰게 되면 이 워크스페이스에서 쓸 수 없습니다."
+        "hint": "공용 연결에 직접 입력한 주소를 허용합니다. 끄면 공용 연결은 제공자의 기본 엔드포인트와 서버 운영자가 지정한 엔드포인트를 사용합니다."
       }
     }
   },
@@ -2223,7 +2223,7 @@
     "deleteTitle": "{{name}}을(를) 삭제할까요?",
     "deleteBody": "저장한 키를 여기서 파기합니다. 키가 유출되었을 수 있다면 제공자 콘솔에서도 키를 폐기하세요.",
     "endpointDefault": "제공자 기본 엔드포인트",
-    "endpointHint": "dtxWiki 서버가 접속하는 주소입니다. 서비스 기본 주소, 서버 운영자가 지정한 주소, 또는 허용된 곳에서는 직접 입력한 주소를 쓸 수 있습니다.",
+    "endpointHint": "dtxWiki 서버가 접속할 주소를 선택하세요.",
     "needsOperatorEndpoint": "운영자 엔드포인트 필요",
     "unsupportedConfig": "이 서비스의 일부 설정은 여기서 편집할 수 없습니다.",
     "keyHint": "키는 서버에서 암호화해 보관하며 다시 표시하지 않습니다.",
@@ -2233,6 +2233,8 @@
     "addModel": "모델 추가",
     "removeModel": "{{model}} 모델 제거",
     "transferNotice": "이 서비스를 사용하면 질문과 근거 일부가 이 서비스로 전송되고, 요금은 키를 가진 제공자 계정에 청구됩니다.",
+    "personalWorkspaceHint": "이 연결을 Ask에서 사용할 워크스페이스를 선택하세요. 본인이 등록한 연결은 워크스페이스 관리자의 별도 승인이 필요 없습니다.",
+    "askReadAccess": "Ask는 사용자의 기존 읽기 권한에 따라 답변을 생성합니다.",
     "conflict": "다른 곳에서 이 연결이 바뀌었습니다.",
     "reloadLatest": "최신 내용 불러오기",
     "status": {
@@ -2271,6 +2273,7 @@
     "fields": {
       "name": "이름",
       "provider": "서비스 유형",
+      "workspaces": "Ask에서 사용할 워크스페이스",
       "endpoint": "엔드포인트",
       "credential": "자격 증명",
       "models": "모델",
@@ -2295,6 +2298,8 @@
       "adapter_version_unavailable": "이 서비스 유형의 버전을 서버에서 사용할 수 없습니다.",
       "llm_vault_unavailable": "지금은 서버가 키를 보관할 수 없습니다. 서버 운영자에게 문의하세요.",
       "validation_failed": "입력한 내용을 확인한 뒤 다시 시도하세요.",
+      "llm_connection_workspace_required": "워크스페이스를 하나 이상 선택하세요.",
+      "llm_connection_workspace_access_denied": "가입한 워크스페이스를 선택하세요.",
       "custom_endpoint_disabled": "이 워크스페이스는 직접 입력한 엔드포인트 주소를 허용하지 않습니다. 목록의 엔드포인트를 고르세요.",
       "endpoint_url_invalid": "사용자 이름, 쿼리, #, `.`·`..` 경로, 키 값이 없는 http 또는 https 주소를 입력하세요."
     },
@@ -2308,6 +2313,6 @@
     "customEndpointOff": "직접 입력한 주소(이 워크스페이스에서 허용 안 함)",
     "endpointCustom": "직접 입력한 주소",
     "endpointUrlHint": "dtxWiki 서버가 이 주소로 요청과 키를 보냅니다. http와 https를 쓸 수 있습니다.",
-    "policySummary": "이 워크스페이스에서 공용·개인 LLM 연결이 쓸 수 있는 엔드포인트 주소를 정합니다."
+    "policySummary": "이 워크스페이스의 공용 LLM 연결에 사용할 엔드포인트 주소를 정합니다."
   }
 }

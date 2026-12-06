@@ -30,6 +30,8 @@ from backend.schemas.llm_connection import (
     LLMCredentialReplace,
     LLMVerificationRequest,
     LLMVerificationResponse,
+    PersonalLLMConnectionCreate,
+    PersonalLLMConnectionUpdate,
 )
 from backend.services.llm_connection_service import LLMConnectionError
 from backend.services.settings_service import llm_custom_endpoints_enabled
@@ -43,13 +45,25 @@ class LLMConnectionRoute(APIRoute):
         async def handle(request: Request) -> Response:
             try:
                 response = await handler(request)
-            except RequestValidationError:
+            except RequestValidationError as exc:
                 # Fields can contain write-only input, even in error locations.
-                response = build_rest_error_response(
-                    error_code="validation_failed",
-                    message="Invalid LLM connection request.",
-                    status_code=422,
-                )
+                errors = exc.errors()
+                if (
+                    len(errors) == 1
+                    and errors[0]["loc"] == ("body", "workspace_ids")
+                    and errors[0]["type"] in {"missing", "too_short"}
+                ):
+                    response = build_rest_error_response(
+                        error_code="llm_connection_workspace_required",
+                        message="Select at least one Workspace.",
+                        status_code=422,
+                    )
+                else:
+                    response = build_rest_error_response(
+                        error_code="validation_failed",
+                        message="Invalid LLM connection request.",
+                        status_code=422,
+                    )
             except LLMConnectionError as exc:
                 response = build_rest_error_response(
                     error_code=exc.error_code,
@@ -136,7 +150,12 @@ def list_llm_adapters(_actor: RestActorDep, services: ServicesDep):
 
 
 def add_connection_routes(
-    path: str, resolve_owner: Callable[..., ConnectionOwner], *, name: str
+    path: str,
+    resolve_owner: Callable[..., ConnectionOwner],
+    *,
+    name: str,
+    create_request: type[LLMConnectionCreate],
+    update_request: type[LLMConnectionUpdate],
 ) -> None:
     OwnerDep = Annotated[ConnectionOwner, Depends(resolve_owner)]
 
@@ -185,7 +204,7 @@ def add_connection_routes(
         return {"data": record}
 
     def create_connection(
-        request: LLMConnectionCreate,
+        request: create_request,
         owner: OwnerDep,
         services: ServicesDep,
     ):
@@ -203,7 +222,7 @@ def add_connection_routes(
 
     def update_connection(
         connection_id: UUID,
-        request: LLMConnectionUpdate,
+        request: update_request,
         owner: OwnerDep,
         services: ServicesDep,
     ):
@@ -320,7 +339,17 @@ def add_connection_routes(
         )
 
 
-add_connection_routes("/me/llm-connections", account_owner, name="personal")
 add_connection_routes(
-    "/workspaces/{workspace_id}/llm-connections", workspace_owner, name="workspace"
+    "/me/llm-connections",
+    account_owner,
+    name="personal",
+    create_request=PersonalLLMConnectionCreate,
+    update_request=PersonalLLMConnectionUpdate,
+)
+add_connection_routes(
+    "/workspaces/{workspace_id}/llm-connections",
+    workspace_owner,
+    name="workspace",
+    create_request=LLMConnectionCreate,
+    update_request=LLMConnectionUpdate,
 )

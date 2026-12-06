@@ -1,4 +1,8 @@
-"""Resolve a registered LLM connection for one authorized Ask execution."""
+"""List and resolve registered LLM connections for authorized Ask requests.
+
+Once a Workspace owner enables Ask, eligible users can use their own registered
+connections without separate approval from that owner.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from backend.llm.credential_vault import (
     CredentialVaultError,
 )
 from backend.llm.transport import HttpxLLMTransport
+from backend.models.llm_connection import UserLLMConnection
 from backend.services.llm_connection_service import (
     LLMConnectionError,
     LLMConnectionService,
@@ -75,6 +80,7 @@ class AskConnectionService:
                         view["status"] != "enabled"
                         or view["verification_status"] != "ready"
                         or view["unavailable_reason"] is not None
+                        or str(workspace_id) not in view["workspace_ids"]
                     ):
                         continue
                     for profile in view["model_profiles"]:
@@ -117,6 +123,10 @@ class AskConnectionService:
             if (
                 connection.status != "enabled"
                 or connection.verification_status != "ready"
+                or (
+                    isinstance(connection, UserLLMConnection)
+                    and str(workspace_id) not in connection.workspace_ids
+                )
             ):
                 raise _unavailable()
             endpoint = connection.endpoint_profile
@@ -191,8 +201,7 @@ class AskConnectionService:
 def _custom_endpoints_allowed(
     control_factory: sessionmaker[Session], workspace_id: UUID, scope: ConnectionScope
 ) -> bool:
-    """A person's own connections may use any address; the Workspace's switch
-    governs only the Workspace's connections."""
+    """Apply the Workspace owner's custom endpoint switch to shared connections."""
 
     if scope == "user":
         return True

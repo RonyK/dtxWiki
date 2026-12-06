@@ -72,6 +72,7 @@ def upgrade() -> None:
             sa.ForeignKey("users.id", ondelete="CASCADE"),
             nullable=False,
         ),
+        sa.Column("workspace_ids", sa.JSON(), nullable=False),
         *_connection_fields(_PERSONAL),
     )
     op.create_index("ix_user_llm_connection_user_id", _PERSONAL, ["user_id"])
