@@ -59,7 +59,7 @@ from backend.services.ask_types import (
     PreparedTurn,
     _validate_user_message,
 )
-from backend.services.ask_visibility import ask_evidence_visible
+from backend.services.ask_visibility import ask_evidence_visible, ask_session_visible
 from backend.services.db_write_intent import acquire_workspace_write_intent
 from backend.services.llm_connection_service import LLMConnectionError
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
@@ -187,8 +187,9 @@ class AskRuntime:
         await job.done.wait()
         if job.error is not None:
             raise job.error
+        # Access was checked when the question was accepted.
         return await run_in_threadpool(
-            self.get_turn, factory, workspace_id, detail.id, actor
+            self._reread_turn, factory, workspace_id, detail.id, actor
         )
 
     async def stop(
@@ -233,6 +234,30 @@ class AskRuntime:
         with factory() as session:
             return self.service.reader.get_turn(session, workspace_id, turn_id, actor)
 
+    def _require_visible_turn(
+        self,
+        factory: SessionFactory,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext,
+    ) -> None:
+        with factory() as session:
+            self.service.reader.require_visible_turn(
+                session, workspace_id, turn_id, actor
+            )
+
+    def _reread_turn(
+        self,
+        factory: SessionFactory,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext,
+    ) -> AskTurnDetail:
+        with factory() as session:
+            return self.service.reader.reread_turn(
+                session, workspace_id, turn_id, actor
+            )
+
     async def events(
         self,
         factory: SessionFactory,
@@ -250,8 +275,9 @@ class AskRuntime:
         # Taken before the first read, so a change after it is not missed.
         job = self._jobs.get(turn_id)
         seen_version = job.state_version if job is not None else 0
+        # The route checked access with ``get_turn`` before the stream opened.
         detail = await run_in_threadpool(
-            self.get_turn, factory, workspace_id, turn_id, actor
+            self._reread_turn, factory, workspace_id, turn_id, actor
         )
         yield AskTurnState(detail)
         if job is None or detail.status not in _LIVE:
@@ -265,7 +291,7 @@ class AskRuntime:
             if finished or job.state_version != seen_version:
                 seen_version = job.state_version
                 detail = await run_in_threadpool(
-                    self.get_turn, factory, workspace_id, turn_id, actor
+                    self._reread_turn, factory, workspace_id, turn_id, actor
                 )
                 yield AskTurnState(detail)
                 if finished or detail.status not in _LIVE:
@@ -358,7 +384,9 @@ class AskRuntime:
             ask_session = session.scalar(
                 ask_session_for_turn_insert_statement(session_id, workspace_id)
             )
-            if ask_session is None:
+            if ask_session is None or not ask_session_visible(
+                session, ask_session, actor
+            ):
                 raise ReadNotFoundError("ask session not found")
             if request.request_id is not None:
                 existing = session.scalar(
@@ -398,6 +426,10 @@ class AskRuntime:
         actor: ActorContext,
     ) -> AskTurnDetail:
         async with self._write:
+            # A session the actor cannot open says nothing about its turns.
+            await run_in_threadpool(
+                self._require_visible_turn, factory, workspace_id, turn_id, actor
+            )
             job = _controllable(self._jobs.get(turn_id), workspace_id, actor)
             detail = await run_in_threadpool(
                 self._store_stop, factory, workspace_id, turn_id, actor
@@ -429,6 +461,9 @@ class AskRuntime:
         actor: ActorContext,
     ) -> AskTurnDetail:
         async with self._write:
+            await run_in_threadpool(
+                self._require_visible_turn, factory, workspace_id, turn_id, actor
+            )
             job = self._jobs.get(turn_id)
             detail, outcome = await run_in_threadpool(
                 self._store_steer, factory, workspace_id, turn_id, request, actor, job

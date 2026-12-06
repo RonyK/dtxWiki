@@ -34,6 +34,7 @@ from backend.schemas.ask import AskSessionCreate, AskTurnCreate
 from backend.schemas.context_ingress import AskTurnPromoteRequest
 from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.ask_service import AskService
+from backend.services.ask_types import AskEvidence
 from backend.services.ask_visibility import ask_evidence_visible
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.graph_service import GraphService
@@ -1011,6 +1012,9 @@ def test_session_detail_batches_graph_context_for_all_turns(session_factory):
                     )
                 ),
                 placement_confidence="medium",
+                input_evidence=AskEvidence(
+                    context=frozenset({(seed.id, version.id)})
+                ).to_record(),
             )
             session.add(turn)
             session.flush()

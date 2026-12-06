@@ -99,6 +99,11 @@
   whole column, it leaves a strip of the conversation in view and scrolls
   inside itself. On tablets and phones History and Details sit in the header
   row instead of over the composer.
+- A member sees an Ask session where they can see its node in the tree, so an
+  archived session is shown to editors and owners only, in the session list
+  and detail. An answer saved before Ask recorded the version of each source
+  it read (0.2.4 and earlier) is shown only to editors and owners because it
+  may have read a draft; others see the question.
 - `POST …/ask/sessions/{ask_session_id}/turns` takes an optional
   `after_turn_id`, the latest turn the asker saw (`null` for an empty session),
   and answers `409 ask_session_changed` when it is not the latest. It waits

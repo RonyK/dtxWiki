@@ -32,6 +32,7 @@ from backend.services.ask_types import (
 )
 from backend.services.ask_visibility import (
     _turn_citations_by_turn,
+    ask_session_visible,
     ask_turn_visible,
 )
 from backend.services.context_link_targets import ask_context_link_targets
@@ -62,7 +63,9 @@ class AskTurnReader:
     ) -> AskSessionDetail:
         return self.session_detail(
             session=session,
-            ask_session=self._require_session(session, workspace_id, ask_session_id),
+            ask_session=self._require_session(
+                session, workspace_id, ask_session_id, actor
+            ),
             actor=actor,
         )
 
@@ -73,11 +76,39 @@ class AskTurnReader:
         turn_id: UUID,
         actor: ActorContext | None = None,
     ) -> AskTurnDetail:
-        turn = get_in_workspace(
-            session, AskTurn, workspace_id=workspace_id, resource_id=turn_id
+        turn, ask_session = self.require_visible_turn(
+            session, workspace_id, turn_id, actor
         )
-        if turn is None:
-            raise ReadNotFoundError("ask turn not found")
+        return self._turn_detail(session, ask_session, turn, actor=actor)
+
+    def require_visible_turn(
+        self,
+        session: Session,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext | None,
+    ) -> tuple[AskTurn, AskSession]:
+        """The turn and its session, if ``actor`` may open that session."""
+
+        turn = self._require_turn(session, workspace_id, turn_id)
+        return turn, self._require_session(
+            session, workspace_id, turn.ask_session_id, actor
+        )
+
+    def reread_turn(
+        self,
+        session: Session,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext,
+    ) -> AskTurnDetail:
+        """A turn ``get_turn`` already showed ``actor`` in this request.
+
+        Access is checked once, when the request starts; a stream reading the
+        turn again as it changes does not check the session again.
+        """
+
+        turn = self._require_turn(session, workspace_id, turn_id)
         ask_session = self._require_session(session, workspace_id, turn.ask_session_id)
         return self._turn_detail(session, ask_session, turn, actor=actor)
 
@@ -127,18 +158,32 @@ class AskTurnReader:
         )
 
     @staticmethod
+    def _require_turn(session: Session, workspace_id: UUID, turn_id: UUID) -> AskTurn:
+        turn = get_in_workspace(
+            session, AskTurn, workspace_id=workspace_id, resource_id=turn_id
+        )
+        if turn is None:
+            raise ReadNotFoundError("ask turn not found")
+        return turn
+
+    @staticmethod
     def _require_session(
         session: Session,
         workspace_id: UUID,
         ask_session_id: UUID,
+        actor: ActorContext | None = None,
     ) -> AskSession:
+        """The session; with ``actor``, only one that actor may open."""
+
         ask_session = get_in_workspace(
             session,
             AskSession,
             workspace_id=workspace_id,
             resource_id=ask_session_id,
         )
-        if ask_session is None:
+        if ask_session is None or (
+            actor is not None and not ask_session_visible(session, ask_session, actor)
+        ):
             raise ReadNotFoundError("ask session not found")
         return ask_session
 

@@ -3031,7 +3031,7 @@ def get_bundle(
 )
 def list_ask_sessions(
     workspace_id: UUID,
-    _actor: RestActorDep,
+    actor: RestActorDep,
     _access: WorkspaceAskAccessDep,
     session_factory: WorkspaceSessionFactoryDep,
     ask_service: AskServiceDep,
@@ -3045,6 +3045,7 @@ def list_ask_sessions(
                 workspace_id=workspace_id,
                 limit=limit,
                 cursor=cursor,
+                actor=actor,
             )
         }
 

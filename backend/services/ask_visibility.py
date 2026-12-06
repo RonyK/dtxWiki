@@ -7,12 +7,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models.ask import (
+    ASK_TURN_COMPLETED,
+    AskSession,
     AskTurn,
     AskTurnCitation,
 )
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVersion
+from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
+from backend.policy.trust_boundaries import actor_can_read_drafts
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.actor_visible_read import (
     actor_can_read_library_trust_level,
@@ -24,9 +28,60 @@ from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
 )
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.tree_projection import TreeProjectionService
+from backend.services.tree_read import TreeReadService
 
 # Library sources checked per query, well under any database's bind limit.
 _VISIBILITY_BATCH = 500
+
+
+def ask_session_visible(
+    session: Session,
+    ask_session: AskSession,
+    actor: ActorContext | None,
+) -> bool:
+    """Whether ``actor`` may open ``ask_session``: its tree node is visible."""
+
+    if actor is None:
+        return True
+    node = (
+        get_in_workspace(
+            session,
+            WorkspaceTreeNode,
+            workspace_id=ask_session.workspace_id,
+            resource_id=ask_session.placement_tree_node_id,
+        )
+        if ask_session.placement_tree_node_id is not None
+        else None
+    )
+    return node is not None and TreeReadService.node_visible_to_actor(
+        session, node, actor
+    )
+
+
+def visible_ask_placements(
+    session: Session,
+    workspace_id: UUID,
+    actor: ActorContext | None,
+) -> set[UUID] | None:
+    """The Ask tree nodes ``actor`` can see; None when every one is visible.
+
+    The same rule as ``ask_session_visible``, for many sessions at once.
+    """
+
+    if actor is None:
+        return None
+    return (
+        TreeProjectionService()
+        .load(
+            session,
+            workspace_id,
+            actor,
+            sections=("ask",),
+            include_archived=actor_can_read_drafts(actor),
+        )
+        .visible_ids
+    )
 
 
 def ask_turn_visible(
@@ -42,7 +97,10 @@ def ask_turn_visible(
     A turn with ``input_evidence`` is checked against everything its model was
     given, earlier turns' evidence included: an answer that drew on a
     restricted source through the conversation is hidden with it. A malformed
-    record is hidden. Older turns are checked against their citations.
+    record is hidden. An answer stored before evidence was recorded (0.2.4
+    and earlier) may have read a draft or an uncited source, which nobody can
+    confirm any more: only draft readers see it, checked against its
+    citations.
     """
 
     if turn.input_evidence is not None:
@@ -55,6 +113,8 @@ def ask_turn_visible(
             workspace_id=workspace_id,
             cache=cache,
         )
+    if turn.status == ASK_TURN_COMPLETED and not actor_can_read_drafts(actor):
+        return False
     cited_page_ids, cited_artifact_ids = citations
     return ask_evidence_visible(
         session,

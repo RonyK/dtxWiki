@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.domain.input_policy import fit_generated_title
@@ -18,7 +18,11 @@ from backend.models.context import ContextPage
 from backend.models.tree import TreePolicy, WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.repositories.workspace_scoped import get_in_workspace
+from backend.repositories.workspace_scoped import (
+    get_in_workspace,
+    select_in_workspace_by_ids,
+    select_projection_in_workspace,
+)
 from backend.schemas.ask import (
     AskSessionCreate,
     AskSessionDetail,
@@ -27,6 +31,7 @@ from backend.schemas.ask import (
 from backend.schemas.input_policy import validate_request_inputs
 from backend.services.ask_reader import AskTurnReader
 from backend.services.ask_types import ASK_TITLE_MAX_WORDS
+from backend.services.ask_visibility import visible_ask_placements
 from backend.services.audit_service import AuditService
 from backend.services.list_pagination import (
     _decode_keyset_cursor,
@@ -38,6 +43,12 @@ from backend.services.tree_service import (
     resolve_tree_parent,
 )
 from backend.utils.uuid import parse_uuid_or_none
+
+
+def _utc(value: datetime) -> datetime:
+    """Compare stored and cursor times whether or not they carry a zone."""
+
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 def derive_title_snippet(message: str, max_words: int = ASK_TITLE_MAX_WORDS) -> str:
@@ -62,29 +73,50 @@ class AskSessionService:
         workspace_id: UUID,
         limit: int = 50,
         cursor: str | None = None,
+        actor: ActorContext | None = None,
     ) -> AskSessionListData:
-        base = select(AskSession).where(AskSession.workspace_id == workspace_id)
-        total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
         # Keyset requires the ORDER BY columns to match the cursor WHERE columns.
         # The cursor compares (updated_at, id), so the ordering must be exactly
         # (updated_at desc, id desc) — id (a UUID) is already a unique tiebreak,
         # so a started_at term here would only break the cursor (skip/duplicate
         # rows when updated_at ties and started_at order != id order).
-        stmt = base.order_by(
-            AskSession.updated_at.desc(),
-            AskSession.id.desc(),
-        )
+        rows = session.execute(
+            select_projection_in_workspace(
+                AskSession,
+                workspace_id=workspace_id,
+                columns=(
+                    AskSession.id,
+                    AskSession.updated_at,
+                    AskSession.placement_tree_node_id,
+                ),
+            ).order_by(AskSession.updated_at.desc(), AskSession.id.desc())
+        ).all()
+        # A session is listed where its tree node is visible, before counting.
+        placements = visible_ask_placements(session, workspace_id, actor)
+        if placements is not None:
+            rows = [row for row in rows if row.placement_tree_node_id in placements]
+        total = len(rows)
         decoded = _decode_keyset_cursor(cursor)
         if decoded is not None:
-            cur_ts, cur_id = decoded
-            stmt = stmt.where(
-                tuple_(AskSession.updated_at, AskSession.id) < (cur_ts, cur_id)
+            after = (_utc(decoded[0]), decoded[1])
+            rows = [row for row in rows if (_utc(row.updated_at), row.id) < after]
+        page_rows, has_more = rows[:limit], len(rows) > limit
+        by_id = {
+            ask_session.id: ask_session
+            for ask_session in session.scalars(
+                select_in_workspace_by_ids(
+                    AskSession,
+                    workspace_id=workspace_id,
+                    resource_ids=[row.id for row in page_rows],
+                )
             )
-        sessions = session.scalars(stmt.limit(limit + 1)).all()
-        page, has_more = sessions[:limit], len(sessions) > limit
+        }
+        page = [by_id[row.id] for row in page_rows if row.id in by_id]
+        # From the rows the page was cut from, so a session updated meanwhile
+        # does not move the cursor.
         next_cursor = (
-            _encode_keyset_cursor(page[-1].updated_at, page[-1].id)
-            if has_more and page
+            _encode_keyset_cursor(page_rows[-1].updated_at, page_rows[-1].id)
+            if has_more and page_rows
             else None
         )
         return AskSessionListData(

@@ -43,6 +43,7 @@ from backend.schemas.context_ingress import (
 from backend.schemas.input_policy import validate_request_inputs
 from backend.services.ask_visibility import (
     _turn_citations_by_turn,
+    ask_session_visible,
     ask_turn_visible,
 )
 from backend.services.audit_service import AuditService
@@ -151,7 +152,7 @@ class ContextIngressService:
                 "parent_node_id": str(parent.id),
             },
         )
-        return self._detail(session, workspace_id, proposal)
+        return self._detail(session, workspace_id, proposal, actor)
 
     def list_proposals(
         self,
@@ -708,7 +709,11 @@ def _proposal_evidence_visible(
     citations = _turn_citations_by_turn(session, [source_ask_turn_id]).get(
         source_ask_turn_id, ([], [])
     )
-    return ask_turn_visible(session, turn, citations, actor, ask_session.workspace_id)
+    # The answer is shown where Ask would show it: in a session the actor may
+    # open, with evidence the actor may read.
+    return ask_session_visible(session, ask_session, actor) and ask_turn_visible(
+        session, turn, citations, actor, ask_session.workspace_id
+    )
 
 
 def require_ask_turn(
