@@ -50,7 +50,7 @@ from backend.schemas.mcp_chat import McpChatPresentationDescriptor
 from backend.services.actor_visible_read import actor_can_read_audit_records
 from backend.services.ask_visibility import (
     hidden_ask_turn_ids,
-    visible_ask_placements,
+    visible_ask_placement_ids,
 )
 from backend.services.graph_semantics import (
     NODE_FAMILY_BY_KIND,
@@ -644,26 +644,46 @@ class AskSessionActivitySource:
         action_rank = session_action_rank(self._ACTION)
         # Which turns count is decided per turn in Python (the reading Ask
         # gives each answer), so touches are folded here rather than in SQL.
-        seed_rows = session.execute(
-            select_projection_in_workspace(
-                citation,
+        seed_citations = select_projection_in_workspace(
+            citation,
+            workspace_id=workspace_id,
+            columns=(citation.target_id, citation.ask_turn_id, citation.created_at),
+            predicates=(
+                citation.target_kind == "context_page",
+                citation.target_id.in_(seed_ids),
+                *_window(citation.created_at, request),
+            ),
+        ).subquery()
+        turn_conditions = []
+        if actor is not None:
+            visible_sessions = select_projection_in_workspace(
+                AskSession,
                 workspace_id=workspace_id,
-                columns=(citation.target_id, citation.ask_turn_id, citation.created_at),
+                columns=(AskSession.id,),
                 predicates=(
-                    citation.target_kind == "context_page",
-                    citation.target_id.in_(seed_ids),
-                    *_window(citation.created_at, request),
+                    AskSession.placement_tree_node_id.in_(
+                        visible_ask_placement_ids(workspace_id, actor)
+                    ),
                 ),
             )
+            turn_conditions.append(AskTurn.ask_session_id.in_(visible_sessions))
+        seed_turns = select_projection_in_workspace(
+            AskTurn,
+            workspace_id=workspace_id,
+            columns=(AskTurn.id, AskTurn.ask_session_id),
+            predicates=turn_conditions,
+        ).subquery()
+        seed_rows = session.execute(
+            select(seed_citations, seed_turns.c.ask_session_id)
+            .select_from(seed_citations)
+            .join(seed_turns, seed_turns.c.id == seed_citations.c.ask_turn_id)
         ).all()
-        turn_sessions = _ask_turn_sessions(
-            session, workspace_id, {row.ask_turn_id for row in seed_rows}
+        hidden = hidden_ask_turn_ids(
+            session, workspace_id, (row.ask_turn_id for row in seed_rows), actor
         )
-        hidden = self._hidden_turns(session, workspace_id, turn_sessions, actor)
         touched: dict[tuple[UUID, UUID], tuple[datetime, datetime]] = {}
-        for seed_id, turn_id, created_at in seed_rows:
-            session_id = turn_sessions.get(turn_id)
-            if session_id is None or turn_id in hidden:
+        for seed_id, turn_id, created_at, session_id in seed_rows:
+            if turn_id in hidden:
                 continue
             first, last = touched.get((seed_id, session_id), (created_at, created_at))
             touched[(seed_id, session_id)] = (
@@ -688,8 +708,8 @@ class AskSessionActivitySource:
                 conditions=(AskSession.id.in_(kept_session_ids),),
             ).order_by(AskSession.started_at.desc(), AskSession.id)
         ).all()
-        # The window selects candidate turns. Each candidate's full evidence
-        # still determines whether its answer can contribute to the graph.
+        # Kept sessions already passed the placement check. The window picks
+        # candidate turns, whose full evidence still determines visibility.
         cited_rows = []
         for start in range(0, len(kept_session_ids), _ID_BATCH):
             session_ids = kept_session_ids[start : start + _ID_BATCH]
@@ -720,8 +740,9 @@ class AskSessionActivitySource:
                     )
                 )
             )
-        turn_sessions = {row.ask_turn_id: row.ask_session_id for row in cited_rows}
-        hidden = self._hidden_turns(session, workspace_id, turn_sessions, actor)
+        hidden = hidden_ask_turn_ids(
+            session, workspace_id, (row.ask_turn_id for row in cited_rows), actor
+        )
         cited: dict[tuple[UUID, str, UUID], list] = {}
         for turn_id, kind, target_id, created_at, session_id in cited_rows:
             if turn_id in hidden:
@@ -766,72 +787,6 @@ class AskSessionActivitySource:
                 )
             )
         return SessionActivityBatch(sessions=tuple(sessions), groups=tuple(groups))
-
-    @staticmethod
-    def _hidden_turns(
-        session: Session,
-        workspace_id: UUID,
-        turns: dict[UUID, UUID],
-        actor: ActorContext | None,
-    ) -> set[UUID]:
-        """Of the turns (id -> session id), the turns Ask hides from
-        ``actor``: in a session it cannot open, or with an answer it cannot
-        see."""
-
-        if not turns:
-            return set()
-        placements = visible_ask_placements(session, workspace_id, actor)
-        hidden_sessions: set[UUID] = set()
-        if placements is not None:
-            session_ids = list(set(turns.values()))
-            for start in range(0, len(session_ids), _ID_BATCH):
-                hidden_sessions.update(
-                    session_id
-                    for session_id, placement_id in session.execute(
-                        select_projection_in_workspace(
-                            AskSession,
-                            workspace_id=workspace_id,
-                            columns=(AskSession.id, AskSession.placement_tree_node_id),
-                            predicates=(
-                                AskSession.id.in_(
-                                    session_ids[start : start + _ID_BATCH]
-                                ),
-                            ),
-                        )
-                    )
-                    if placement_id not in placements
-                )
-        hidden = {
-            turn_id
-            for turn_id, session_id in turns.items()
-            if session_id in hidden_sessions
-        }
-        return hidden | hidden_ask_turn_ids(
-            session,
-            workspace_id,
-            (turn_id for turn_id in turns if turn_id not in hidden),
-            actor,
-        )
-
-
-def _ask_turn_sessions(
-    session: Session, workspace_id: UUID, turn_ids: set[UUID]
-) -> dict[UUID, UUID]:
-    """Turn id -> session id for the requested turns."""
-
-    ids = list(turn_ids)
-    return {
-        turn_id: session_id
-        for start in range(0, len(ids), _ID_BATCH)
-        for turn_id, session_id in session.execute(
-            select_projection_in_workspace(
-                AskTurn,
-                workspace_id=workspace_id,
-                columns=(AskTurn.id, AskTurn.ask_session_id),
-                predicates=(AskTurn.id.in_(ids[start : start + _ID_BATCH]),),
-            )
-        )
-    }
 
 
 def _uuid_or_none(value: object) -> UUID | None:

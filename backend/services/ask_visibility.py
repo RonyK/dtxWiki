@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, load_only
+from sqlalchemy.sql import Select
 
 from backend.models.ask import (
     ASK_TURN_COMPLETED,
@@ -20,6 +21,7 @@ from backend.policy.trust_boundaries import actor_can_read_drafts
 from backend.repositories.workspace_scoped import (
     get_in_workspace,
     select_in_workspace_by_ids,
+    select_projection_in_workspace,
 )
 from backend.services.actor_visible_read import (
     actor_can_read_library_trust_level,
@@ -31,7 +33,6 @@ from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
 )
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
-from backend.services.tree_projection import TreeProjectionService
 from backend.services.tree_read import TreeReadService
 
 # Library sources checked per query, well under any database's bind limit.
@@ -62,29 +63,40 @@ def ask_session_visible(
     )
 
 
-def visible_ask_placements(
-    session: Session,
-    workspace_id: UUID,
-    actor: ActorContext | None,
-) -> set[UUID] | None:
-    """The Ask tree nodes ``actor`` can see; None when every one is visible.
+def visible_ask_placement_ids(workspace_id: UUID, actor: ActorContext) -> Select:
+    """Select Ask nodes reachable from a visible root in the actor's tree."""
 
-    The same rule as ``ask_session_visible``, for many sessions at once.
-    """
-
-    if actor is None:
-        return None
-    return (
-        TreeProjectionService()
-        .load(
-            session,
-            workspace_id,
-            actor,
-            sections=("ask",),
-            include_archived=actor_can_read_drafts(actor),
+    node = WorkspaceTreeNode
+    predicates = [
+        node.section == "ask",
+        # The Ask tree contains structural nodes and Ask session references.
+        or_(node.target_id.is_(None), node.target_kind == "ask_session"),
+    ]
+    if not actor_can_read_drafts(actor):
+        predicates.append(node.visibility_status == "visible")
+    # Materializing the eligible nodes lets SQLite index parent_id for the
+    # recursive join instead of rescanning the section for each parent.
+    nodes = (
+        select_projection_in_workspace(
+            node,
+            workspace_id=workspace_id,
+            columns=(node.id, node.parent_id),
+            predicates=predicates,
         )
-        .visible_ids
+        .cte("eligible_ask_nodes")
+        .prefix_with("MATERIALIZED", dialect="sqlite")
     )
+    # A root-down walk includes a node only when its complete parent chain
+    # is visible. An orphan, cycle or parent from another section is unreachable.
+    visible = (
+        select(nodes.c.id)
+        .where(nodes.c.parent_id.is_(None))
+        .cte("visible_ask_placements", recursive=True)
+    )
+    visible = visible.union_all(
+        select(nodes.c.id).join(visible, nodes.c.parent_id == visible.c.id)
+    )
+    return select(visible.c.id)
 
 
 def hidden_ask_turn_ids(
@@ -103,9 +115,11 @@ def hidden_ask_turn_ids(
         turns = session.scalars(
             select_in_workspace_by_ids(
                 AskTurn, workspace_id=workspace_id, resource_ids=batch
-            )
+            ).options(load_only(AskTurn.status, AskTurn.input_evidence))
         ).all()
-        citations = _turn_citations_by_turn(session, batch)
+        citations = _turn_citations_by_turn(
+            session, [turn.id for turn in turns if turn.input_evidence is None]
+        )
         hidden.update(
             turn.id
             for turn in turns

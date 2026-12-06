@@ -2,11 +2,13 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 
 from backend.models.ask import AskSession
 from backend.models.lint import LintFinding, LintRun
+from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
+from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskSessionCreate
 from backend.services.ask_service import AskService
 from backend.services.lint_service import LintService
@@ -14,6 +16,7 @@ from backend.services.list_pagination import (
     _decode_keyset_cursor,
     _encode_keyset_cursor,
 )
+from backend.services.tree_service import create_tree_node
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 
@@ -49,9 +52,7 @@ def test_ask_list_sessions_keyset_paginates_to_older_rows(session_factory):
                 actor_id=ACTOR_ID,
             )
         # Spread updated_at so the keyset order is deterministic.
-        for offset, ask_session in enumerate(
-            session.scalars(select(AskSession)).all()
-        ):
+        for offset, ask_session in enumerate(session.scalars(select(AskSession)).all()):
             ask_session.updated_at = base + timedelta(minutes=offset)
 
     with session_factory() as session:
@@ -96,31 +97,90 @@ def test_ask_list_sessions_keyset_handles_tied_updated_at(session_factory):
                 actor_kind="human",
                 actor_id=ACTOR_ID,
             )
-        seeded = session.scalars(select(AskSession)).all()
+        seeded = sorted(
+            session.scalars(select(AskSession)), key=lambda row: row.id, reverse=True
+        )
         # Same updated_at for every row; started_at ordered opposite to the id
         # sort so a started_at-based ORDER BY would diverge from the cursor.
-        for rank, ask_session in enumerate(
-            sorted(seeded, key=lambda row: row.id)
-        ):
+        for rank, ask_session in enumerate(seeded):
             ask_session.updated_at = base
-            ask_session.started_at = base + timedelta(minutes=len(seeded) - rank)
-        all_ids = {ask_session.id for ask_session in seeded}
+            ask_session.started_at = base + timedelta(minutes=rank)
 
+        # A visible placement below an archived folder must not spend a page
+        # slot or contribute to the visible total.
+        hidden = seeded[1]
+        archived = create_tree_node(
+            session,
+            workspace_id=workspace.id,
+            section="ask",
+            node_kind="folder",
+            parent_id=None,
+            title="Archived sessions",
+            actor_kind="human",
+            actor_id=ACTOR_ID,
+        )
+        archived.visibility_status = "archived"
+        hidden_node = session.get(WorkspaceTreeNode, hidden.placement_tree_node_id)
+        assert hidden_node is not None
+        hidden_node.parent_id = archived.id
+
+        # A legacy seconds-only SQLite timestamp ties with the ORM's fractional
+        # representation of the same instant, including at the page boundary.
+        session.flush()
+        legacy_timestamp = base.strftime("%Y-%m-%d %H:%M:%S")
+        session.execute(
+            text("UPDATE ask_session SET updated_at = :updated_at WHERE id = :id"),
+            {"updated_at": legacy_timestamp, "id": seeded[2].id.hex},
+        )
+        expected_ids = [row.id for row in seeded if row.id != hidden.id]
+
+    viewer = ActorContext(
+        actor_kind="human",
+        actor_id=ACTOR_ID,
+        token_kind="session",
+        workspace_role="viewer",
+    )
+    rows_returned: list[int] = []
+    loaded_nodes: list[UUID] = []
+
+    def measure_session_rows(execution):
+        mapper = execution.bind_mapper
+        if mapper is not None and mapper.class_ is AskSession:
+            frozen = execution.invoke_statement().freeze()
+            rows_returned.append(len(frozen.data))
+            return frozen()
+        return None
+
+    def record_tree_load(_session, instance):
+        if isinstance(instance, WorkspaceTreeNode):
+            loaded_nodes.append(instance.id)
+
+    limit = 2
     collected: list[UUID] = []
     cursor: str | None = None
     with session_factory() as session:
+        event.listen(session, "do_orm_execute", measure_session_rows)
+        event.listen(session, "loaded_as_persistent", record_tree_load)
         for _ in range(10):  # generous page cap; loop ends via has_more
+            rows_returned.clear()
             page = service.sessions.list_sessions(
-                session=session, workspace_id=workspace.id, limit=2, cursor=cursor
+                session=session,
+                workspace_id=workspace.id,
+                limit=limit,
+                cursor=cursor,
+                actor=viewer,
             )
+            # The page transfers at most limit + 1 sessions and a scalar count.
+            assert rows_returned and sum(rows_returned) <= limit + 2
+            assert len(page.items) <= limit
+            assert page.total == len(expected_ids)
             collected.extend(item.id for item in page.items)
             if not page.has_more:
                 break
             cursor = page.next_cursor
 
-    assert len(collected) == len(all_ids)  # no rows skipped
-    assert len(set(collected)) == len(collected)  # no duplicates
-    assert set(collected) == all_ids
+    assert not loaded_nodes
+    assert collected == expected_ids
 
 
 def test_ask_list_sessions_garbled_cursor_restarts(session_factory):
