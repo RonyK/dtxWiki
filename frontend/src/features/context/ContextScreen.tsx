@@ -95,6 +95,8 @@ import {
   createTreeFolder,
   deleteTreeNode,
   fetchTreeNodeIndexPreview,
+  listTreeData,
+  readTreeNode,
   updateTreeNode,
 } from "../../shared/api/workspace";
 import {
@@ -104,6 +106,7 @@ import {
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import type {
   TreeNodePayload,
+  TreeSectionPolicy,
 } from "../../shared/api/workspace";
 import { AvatarWithTimestamp } from "../../shared/components/Avatar";
 import { Breadcrumbs } from "../../shared/components/Breadcrumbs";
@@ -139,14 +142,9 @@ import {
   RenameTreeNodeDialog,
 } from "../../shared/components/TreeNodeActionDialogs";
 import { TreeRail } from "../../shared/components/TreeRail";
+import { treeNodeActions } from "../../shared/components/treeNodeActions";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
-import {
-  deletedSubtree,
-  treeNodeActions,
-} from "../../shared/components/treeNodeActions";
-import { useFolderRouteCheck } from "../../shared/components/useFolderRouteCheck";
-import { useTreeScreenData } from "../../shared/components/useTreeScreenData";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { readContextPublishNotice } from "../../shared/lib/contextPublishNavigation";
 import {
@@ -167,7 +165,6 @@ import {
 } from "../../shared/components/treeRouteState";
 import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
 import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
-import { useStillOnRoute } from "../../shared/hooks/useStillOnRoute";
 import { useDocumentTitle } from "../../shared/hooks/useDocumentTitle";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import {
@@ -210,13 +207,19 @@ type ContextDetailWithPublishedVersion = ContextPageDetail & {
 
 type ContextState = {
   workspaceId: string;
+  routeTargetId: string | null;
+  pages: ContextPageSummary[];
+  pagesCursor: string | null;
+  pagesTotal: number | null;
+  pagesHasMore: boolean;
+  tree: TreeNodePayload[];
+  treePolicies: Record<string, TreeSectionPolicy>;
   selectedNodeId: string | null;
   detail: ContextPageDetail | null;
   detailReadVersionId?: string | null;
   history: ContextChangeHistory | null;
+  tombstones: LibraryItemTombstone[];
 };
-
-const NO_TOMBSTONES: LibraryItemTombstone[] = [];
 
 export function ContextScreen() {
   const actorId = useOptionalAuth()?.user?.user_id ?? null;
@@ -250,6 +253,7 @@ function ScopedContextScreen() {
   const [renameNode, setRenameNode] = useState<TreeNodePayload | null>(null);
   const [moveNode, setMoveNode] = useState<TreeNodePayload | null>(null);
   const [deleteNode, setDeleteNode] = useState<TreeNodePayload | null>(null);
+  const [treeRefreshing, setTreeRefreshing] = useState(false);
   const [detailUnavailableNotice, setDetailUnavailableNotice] = useState<string | null>(null);
   const [treeCopyFeedback, setTreeCopyFeedback] =
     useState<CopyTextDetailedResult | null>(null);
@@ -289,8 +293,25 @@ function ScopedContextScreen() {
   );
   const routeFolderParentId = searchParams.get("parent");
   const routeIdentity = JSON.stringify([routeWorkspaceId, location.pathname, selectedReadVersionId]);
-  const stillOnRoute = useStillOnRoute(routeIdentity);
+  const routeIdentityRef = useRef(routeIdentity);
+  // Pages renamed from the explorer: the server gave each a new version or
+  // draft title. A rename counts up `token` and records it for its page; the
+  // page shown is read again when it was renamed after it was read
+  // (`detailReadTokenRef` holds the token the page on screen was read at).
+  const [renames, setRenames] = useState<{
+    token: number;
+    byPage: Record<string, number>;
+  }>({ token: 0, byPage: {} });
+  const detailReadTokenRef = useRef(0);
   const [routeNotFoundKey, setRouteNotFoundKey] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    routeIdentityRef.current = routeIdentity;
+    return () => {
+      if (routeIdentityRef.current === routeIdentity) {
+        routeIdentityRef.current = "";
+      }
+    };
+  }, [routeIdentity]);
   useEffect(() => {
     setRouteNotFoundKey(null);
   }, [routeIdentity]);
@@ -307,15 +328,15 @@ function ScopedContextScreen() {
     }
     void navigate(publishArrivalPath, { replace: true, state: null });
   }, [contextPublishNotice, navigate, publishArrivalPath]);
-  // The open page's read failure, apart from the screen's other failures.
-  const [detailError, setDetailError] = useState<string | null>(null);
   const {
     data: state,
+    revision: overviewRevision,
     error,
+    reload,
     setData: setState,
-    setError: setScreenError,
+    setError,
   } = useAsyncLoad<ContextState>(
-    async (): Promise<ContextState> => {
+    async () => {
       const workspaceId = routeWorkspaceId;
       if (!workspaceId) {
         throw new Error(
@@ -324,22 +345,61 @@ function ScopedContextScreen() {
           }),
         );
       }
-      // The workspace's own data: the route's node and page open through the
-      // route effect, on every route, once the tree and the list are in. The
-      // deleted Library sources come with the tree's reads.
+      const [pageData, treeData, tombstones] = await Promise.all([
+        listContextPages(workspaceId, { has_draft: hasDraft, limit: pageSize }),
+        listTreeData(workspaceId, "context"),
+        listLibraryTombstones(workspaceId).catch(() => []),
+      ]);
+      const pages = pageData.data;
+      const tree = treeData.nodes;
+      if (workspaceRoute?.targetKind === "folder" && workspaceRoute.targetId) {
+        const folder = tree.find((node) => node.id === workspaceRoute.targetId) ??
+          await readTreeNode(workspaceId, workspaceRoute.targetId);
+        if (folder.section !== "context" || folder.node_kind !== "folder") {
+          throw new ApiError(404, {
+            error_code: "not_found",
+            message: "Folder not found.",
+            request_id: "",
+            warnings: [],
+          });
+        }
+      }
+      const selectedNodeId = resolveRequestedNodeId(
+        tree,
+        pages,
+        requestedTargetId,
+      );
       return {
         workspaceId,
-        selectedNodeId: null,
+        routeTargetId: requestedTargetId,
+        pages,
+        pagesCursor: pageData.next_cursor,
+        pagesTotal: pageData.total,
+        pagesHasMore: pageData.has_more,
+        tree,
+        treePolicies: treeData.policies,
+        selectedNodeId,
         detail: null,
         history: null,
+        tombstones,
       };
     },
-    [routeWorkspaceId],
+    [pageSize, draftFilter, routeWorkspaceId, routedPageId, requestedTargetId, workspaceRoute?.targetKind],
     {
       errorMessage: t("errors.load", {
         defaultValue: "Failed to load Context",
       }),
       formatError: (caught, fallback) => {
+        if (
+          caught instanceof ApiError &&
+          caught.status === 404 &&
+          workspaceRoute?.targetKind === "folder"
+        ) {
+          setRouteNotFoundKey(routeIdentity);
+          return t("errors.itemUnavailable", {
+            defaultValue: "That Context page is no longer available.",
+          });
+        }
         const workspaceNotFound = t("errors.workspaceNotFound", {
           defaultValue: "Workspace not found",
         });
@@ -349,141 +409,55 @@ function ScopedContextScreen() {
       },
       fallbackData: {
         workspaceId: routeWorkspaceId,
+        routeTargetId: requestedTargetId,
+        pages: [],
+        pagesCursor: null,
+        pagesTotal: null,
+        pagesHasMore: false,
+        tree: [],
+        treePolicies: {},
         selectedNodeId: null,
         detail: null,
         history: null,
+        tombstones: [],
+      },
+      onSuccess: (nextState) => {
+        setExpandedNodeIds((current) => {
+          const workspaceChanged =
+            expansionWorkspaceRef.current !== nextState.workspaceId;
+          expansionWorkspaceRef.current = nextState.workspaceId;
+          if (workspaceChanged) {
+            routeRevealKeyRef.current = null;
+          }
+          const next = resolveExpandedNodeIds(
+            nextState.tree,
+            workspaceChanged
+              ? searchParams.get(TREE_EXPANDED_PARAM)
+              : current.join(","),
+            workspaceChanged
+              ? (nextState.selectedNodeId ?? nextState.detail?.id ?? null)
+              : null,
+            { defaultMode: "none", storageKey: "context", workspaceId: nextState.workspaceId },
+          );
+          writeExpandedNodeIdsToStorage("context", next, nextState.workspaceId);
+          return next;
+        });
       },
     },
   );
-  // What the screen reports, or clears, replaces the open page's read
-  // failure; the detail read reports only through setDetailError.
-  const setError = useCallback((message: string | null) => {
-    setDetailError(null);
-    setScreenError(message);
-  }, [setScreenError]);
-  const screenError = error ?? detailError;
-  useEffect(() => {
-    setDetailError(null);
-  }, [routeWorkspaceId]);
-  // The workspace's deleted Library sources, read as the screen's route data.
-  const [tombstoneData, setTombstoneData] = useState<{
-    workspaceId: string;
-    tombstones: LibraryItemTombstone[];
-  } | null>(null);
-  const tombstones =
-    tombstoneData?.workspaceId === routeWorkspaceId ? tombstoneData.tombstones : NO_TOMBSTONES;
+
+  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "context"), reload, {
+    isHome: requestedTargetId === null && !workspaceRoute?.create,
+    queryDeps: [pageSize, draftFilter, routeWorkspaceId, routedPageId, requestedTargetId, workspaceRoute?.targetKind],
+    readArrivalNotice: readContextPublishNotice,
+  });
 
   const workspaceId = state?.workspaceId === routeWorkspaceId
     ? state.workspaceId
     : routeWorkspaceId;
-  // The tree and the page list: every read of them, and what the screen
-  // removes or adds before the server answers, goes through this one owner.
-  const collection = useTreeScreenData<ContextPageSummary>({
-    section: "context",
-    workspaceId: routeWorkspaceId,
-    listKey: `${draftFilter}:${pageSize}`,
-    listTargetKind: "context_page",
-    routeTargetId: requestedTargetId,
-    // The deleted Library sources: read with the tree on its first read and
-    // on Refresh. They are optional: a failed read keeps the marks shown.
-    readRouteData: async (workspaceId) => {
-      const tombstones = await listLibraryTombstones(workspaceId).catch(() => null);
-      if (!tombstones) return;
-      return () => setTombstoneData({ workspaceId, tombstones });
-    },
-    fetchPage: async (id, cursor) => {
-      const page = await listContextPages(id, {
-        has_draft: hasDraft,
-        limit: pageSize,
-        ...(cursor ? { cursor } : {}),
-      });
-      return { items: page.data, nextCursor: page.next_cursor, total: page.total };
-    },
-    updateExpandedNodeIds: setStoredExpandedNodeIds,
-    onError: (exc, read) =>
-      setError(
-        apiErrorMessage(
-          exc,
-          read === "refresh"
-            ? t("errors.refreshTree", {
-                defaultValue: "Could not refresh the Context tree. Try again.",
-              })
-            : t("errors.load", { defaultValue: "Failed to load Context" }),
-        ),
-      ),
-  });
-  const { openTargetToken, removeLocally } = collection;
-  // The open-target token the detail on screen was read at.
-  const readTokenRef = useRef(0);
-  const tree = collection.tree;
-  const pages = collection.items;
-  // The route opens once the tree and the list have answered, or failed.
-  const collectionSettled =
-    collection.status.tree !== "loading" &&
-    (pages !== null || collection.status.list === "failed") &&
-    collection.status.routeData;
-  useFolderRouteCheck({
-    workspaceId: routeWorkspaceId,
-    section: "context",
-    folderId: workspaceRoute?.targetKind === "folder" && !workspaceRoute.create
-      ? workspaceRoute.targetId
-      : null,
-    tree,
-    refreshToken: openTargetToken,
-    onNotFound: () => setRouteNotFoundKey(routeIdentity),
-    onError: (exc) =>
-      setError(apiErrorMessage(exc, t("errors.load", { defaultValue: "Failed to load Context" }))),
-  });
-
-  // Entering the home leaves the open page and refreshes what its own query
-  // did not just load: the screen's route data and, separately, the tree
-  // and the list.
-  const homeEntry = {
-    isHome: requestedTargetId === null && !workspaceRoute?.create,
-    readArrivalNotice: readContextPublishNotice,
-  };
-  useScreenEntryRefresh(
-    workspacePath(routeWorkspaceId, "context"),
-    () => {
-      setError(null);
-      setState((current) =>
-        current
-          ? { ...current, selectedNodeId: null, detail: null, detailReadVersionId: undefined, history: null }
-          : current,
-      );
-      void collection.read({ tree: false, routeData: true });
-    },
-    { ...homeEntry, queryDeps: [routeWorkspaceId] },
-  );
-  useScreenEntryRefresh(
-    workspacePath(routeWorkspaceId, "context"),
-    () => void collection.read({ tree: true, list: true }),
-    { ...homeEntry, queryDeps: [routeWorkspaceId, draftFilter, pageSize] },
-  );
-
-  // A workspace's first tree opens from the stored or linked expansion and
-  // the path to the route's target, before paint; the route effect reveals
-  // later targets and every read keeps an intentional collapse.
-  const treeReady = tree !== null;
-  useLayoutEffect(() => {
-    if (!tree || expansionWorkspaceRef.current === routeWorkspaceId) return;
-    expansionWorkspaceRef.current = routeWorkspaceId;
-    routeRevealKeyRef.current = null;
-    const next = resolveExpandedNodeIds(
-      tree,
-      searchParams.get(TREE_EXPANDED_PARAM),
-      requestedTargetId,
-      { defaultMode: "none", storageKey: "context", workspaceId: routeWorkspaceId },
-    );
-    writeExpandedNodeIdsToStorage("context", next, routeWorkspaceId);
-    setExpandedNodeIds(next);
-    // Once per workspace, from the tree and route as they are then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [treeReady, routeWorkspaceId]);
-
   const replaceContextRouteTarget = useCallback(
-    (targetId: string | null, nodes = tree ?? []) => {
-      const pageId = selectedPageIdForNode(nodes, pages ?? [], targetId);
+    (targetId: string | null, nodes = state?.tree ?? []) => {
+      const pageId = selectedPageIdForNode(nodes, state?.pages ?? [], targetId);
       const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
       nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
       nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
@@ -497,11 +471,46 @@ function ScopedContextScreen() {
         search: query ? `?${query}` : "",
       }, { replace: true });
     },
-    [navigate, searchParams, pages, tree, workspaceId],
+    [navigate, searchParams, state?.pages, state?.tree, workspaceId],
   );
-  const overviewItems = pages ?? [];
-  const overviewHasMore = collection.hasMore;
-  const overviewTotal = collection.total;
+  // The loader fetches page 1 (state.pages); these accumulate the appended
+  // pages on top of it. Keyed on the base page so a fresh first page (page-size
+  // change / reload) drops the appended tail. Derived synchronously so Load
+  // more always reads the live cursor rather than a one-render-stale one.
+  const overviewBaseKey = `${workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${
+    state?.pages.length ?? 0
+  }:${state?.pages[0]?.id ?? ""}`;
+  const [appended, setAppended] = useState<{
+    key: string;
+    items: ContextPageSummary[];
+    cursor: string | null;
+  }>({ key: overviewBaseKey, items: [], cursor: state?.pagesCursor ?? null });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const overviewGenerationRef = useRef(0);
+  useEffect(() => {
+    overviewGenerationRef.current += 1;
+    setLoadingMore(false);
+    setAppended({
+      key: overviewBaseKey,
+      items: [],
+      cursor: state?.pagesCursor ?? null,
+    });
+  }, [overviewBaseKey, state?.pages, state?.pagesCursor]);
+
+  // When the accumulator key matches the current base its cursor is
+  // authoritative (it starts at the base cursor and advances/exhausts to null);
+  // only fall back to the base cursor during the one render before the reset
+  // effect re-keys the accumulator to a fresh first page.
+  const appendedForBase = appended.key === overviewBaseKey ? appended : null;
+  const overviewItems = [
+    ...(state?.pages ?? []),
+    ...(appendedForBase?.items ?? []),
+  ];
+  const overviewCursor = appendedForBase
+    ? appendedForBase.cursor
+    : (state?.pagesCursor ?? null);
+  const overviewHasMore = overviewCursor !== null;
+  const overviewTotal = state?.pagesTotal ?? null;
   const draftStateLabel = t("filters.draftState", {
     defaultValue: "Draft state",
   });
@@ -536,14 +545,49 @@ function ScopedContextScreen() {
     </div>
   ) : null;
 
+  async function loadMoreOverview() {
+    if (!overviewCursor || loadingMore) {
+      return;
+    }
+    const requestCursor = overviewCursor;
+    const requestGeneration = overviewGenerationRef.current;
+    setLoadingMore(true);
+    try {
+      const next = await listContextPages(workspaceId, {
+        has_draft: hasDraft,
+        limit: pageSize,
+        cursor: requestCursor,
+      });
+      setAppended((current) =>
+        // The successful-load revision distinguishes refreshes even when the
+        // first item and cursor are unchanged. Older requests belong to that
+        // prior first page and must not append to the refreshed overview.
+        overviewGenerationRef.current === requestGeneration &&
+        current.key === overviewBaseKey && current.cursor === requestCursor
+          ? {
+              key: current.key,
+              items: [...current.items, ...next.data],
+              cursor: next.next_cursor,
+            }
+          : current,
+      );
+    } catch (exc) {
+      if (requestGeneration === overviewGenerationRef.current) {
+        setError(apiErrorMessage(exc, t("errors.load")));
+      }
+    } finally {
+      if (requestGeneration === overviewGenerationRef.current) {
+        setLoadingMore(false);
+      }
+    }
+  }
+
   function selectPage(pageId: string) {
     if (!state) {
       return;
     }
     setError(null);
     setDetailUnavailableNotice(null);
-    // Choosing a page reads it again, the open one too.
-    collection.reloadOpenTarget();
     const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
     nextParams.delete("tab");
     nextParams.delete("compareFrom");
@@ -592,10 +636,12 @@ function ScopedContextScreen() {
       slug: input.slug,
       title: input.title,
     });
-    // Shown at once, and kept until a tree read taken after it is shown.
-    collection.addLocally(folder);
-    await collection.read({ reveal: [folder.parent_id] });
-    if (!stillOnRoute(originRouteIdentity)) return;
+    if (routeIdentityRef.current !== originRouteIdentity) return;
+    const nextExpandedNodeIds = expandNodeIds(
+      expandedNodeIds,
+      folder.parent_id,
+    );
+    setStoredExpandedNodeIds(nextExpandedNodeIds);
     const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
     nextParams.delete("tab");
     nextParams.delete("compareFrom");
@@ -611,6 +657,7 @@ function ScopedContextScreen() {
       current
         ? {
             ...current,
+            tree: [...current.tree, folder],
             selectedNodeId: folder.id,
             detail: null,
             history: null,
@@ -627,6 +674,101 @@ function ScopedContextScreen() {
     navigate(`${href}${titleQuery}`);
   }
 
+  async function refreshTree(
+    options: {
+      clearSelection?: boolean;
+      /** Folders to open, so a moved node stays in view. */
+      reveal?: string[];
+      refreshOverview?: boolean;
+      targetNodeId?: string | null;
+    } = {},
+  ) {
+    if (!state) {
+      return;
+    }
+    const originRouteIdentity = routeIdentity;
+    const [treeData, pageData] = await Promise.all([
+      listTreeData(state.workspaceId, "context"),
+      options.refreshOverview
+        ? listContextPages(state.workspaceId, {
+            has_draft: hasDraft,
+            limit: pageSize,
+          })
+        : Promise.resolve(null),
+    ]);
+    if (routeIdentityRef.current !== originRouteIdentity) return;
+    if (pageData) {
+      const pages = pageData.data;
+      setAppended({
+        key: `${state.workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${pages.length}:${pages[0]?.id ?? ""}`,
+        items: [],
+        cursor: pageData.next_cursor,
+      });
+    }
+    const selectedNodeId = options.clearSelection
+      ? null
+      : (options.targetNodeId ?? state.selectedNodeId);
+    setStoredExpandedNodeIds((current) =>
+      (options.reveal ?? []).reduce(
+        expandNodeIds,
+        resolveExpandedNodeIds(treeData.nodes, current.join(","), null, {
+          defaultMode: "none",
+        }),
+      ),
+    );
+    setState((current) =>
+      current
+        ? {
+            ...current,
+            pages: pageData ? pageData.data : current.pages,
+            pagesCursor: pageData
+              ? pageData.next_cursor
+              : current.pagesCursor,
+            pagesTotal: pageData ? pageData.total : current.pagesTotal,
+            pagesHasMore: pageData ? pageData.has_more : current.pagesHasMore,
+            tree: treeData.nodes,
+            treePolicies: treeData.policies,
+            selectedNodeId:
+              options.clearSelection || options.targetNodeId !== undefined
+                ? selectedNodeId
+                : current.selectedNodeId,
+            detail: options.clearSelection ? null : current.detail,
+            history: options.clearSelection ? null : current.history,
+          }
+        : current,
+    );
+    // A plain rail refresh must preserve the URL's existing target form. A
+    // page id and its tree-node id resolve to the same selection, but rewriting
+    // between them changes the route-reveal key and would reopen a folder that
+    // the actor deliberately collapsed. Selection-changing operations pass an
+    // explicit target (or clearSelection) and still update the route.
+    if (options.clearSelection === true || options.targetNodeId !== undefined) {
+      replaceContextRouteTarget(selectedNodeId);
+    }
+  }
+
+  async function refreshTreeFromRail() {
+    if (treeRefreshing) {
+      return;
+    }
+    setTreeRefreshing(true);
+    setError(null);
+    try {
+      await refreshTree({ refreshOverview: true });
+    } catch (exc) {
+      setError(
+        apiErrorMessage(
+          exc,
+          t("errors.refreshTree", {
+            defaultValue: "Could not refresh the Context tree. Try again.",
+          }),
+        ),
+      );
+    } finally {
+      setTreeRefreshing(false);
+    }
+  }
+
   async function saveNavSummary(
     node: TreeNodePayload,
     navSummary: string | null,
@@ -639,12 +781,12 @@ function ScopedContextScreen() {
       display_name: node.title,
       nav_summary: navSummary,
     });
-    await collection.read();
+    await refreshTree({ targetNodeId: node.id });
   }
 
   const folderChildMeta = (child: TreeNodePayload) => {
     const listedPage = child.target_id
-      ? pages?.find((candidate) => candidate.id === child.target_id)
+      ? state?.pages.find((candidate) => candidate.id === child.target_id)
       : null;
     const pageType = child.target_meta?.page_type ?? listedPage?.page_type;
     const lifecycleStatus =
@@ -662,17 +804,30 @@ function ScopedContextScreen() {
     };
   };
 
+  // Tree edits change the tree only: the screen keeps what it shows. A
+  // rename of the open page reads it again, renamed by the server too.
   const treeEdits = treeNodeActions({
     workspaceId: state?.workspaceId,
     dropReason: "Drag-and-drop move in Context explorer",
     failureMessages: {
-      move: t("errors.moveTreeNode"),
-      reorder: t("errors.reorderTreeNode"),
+      move: t("errors.moveTreeNode", {
+        defaultValue: "Could not move the Context item. Try again.",
+      }),
+      reorder: t("errors.reorderTreeNode", {
+        defaultValue: "Could not reorder the Context item. Try again.",
+      }),
     },
     clearError: () => setError(null),
     showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
     refresh: async (change) => {
-      await collection.read(change);
+      const renamed = change.renamed;
+      if (renamed) {
+        setRenames((current) => {
+          const token = current.token + 1;
+          return { token, byPage: { ...current.byPage, [renamed.targetId]: token } };
+        });
+      }
+      await refreshTree({ reveal: change.reveal });
     },
   });
 
@@ -681,43 +836,31 @@ function ScopedContextScreen() {
       return;
     }
     setError(null);
-    const deleted = deletedSubtree(tree ?? [], node.id, "context_page");
-    // The open node is the route's, whether or not its page has loaded.
-    const clearsSelection =
-      requestedTargetId !== null &&
-      (deleted.nodeIds.has(requestedTargetId) || deleted.targetIds.has(requestedTargetId));
-    const originRouteIdentity = routeIdentity;
+    const deletedNodeIds = collectSubtreeNodeIds(state.tree, node.id);
+    const clearsSelection = state.selectedNodeId
+      ? deletedNodeIds.has(state.selectedNodeId)
+      : false;
     await deleteTreeNode(state.workspaceId, node.id);
-    if (clearsSelection && requestedTargetId && stillOnRoute(originRouteIdentity)) {
+    if (clearsSelection && requestedTargetId) {
       unavailableTargetIdRef.current = requestedTargetId;
     }
-    // The deleted nodes and their archived pages leave the screen now and
-    // stay gone, whatever answer already on its way lands later. Deleting
-    // the open node returns to the home with them, so the route never looks
-    // for the page it deleted.
-    removeLocally(deleted);
-    if (clearsSelection && stillOnRoute(originRouteIdentity)) {
-      setState((current) =>
-        current
-          ? { ...current, selectedNodeId: null, detail: null, history: null }
-          : current,
-      );
-      replaceContextRouteTarget(null);
-    }
-    await collection.read({ tree: true, list: true });
+    await refreshTree({
+      clearSelection: clearsSelection,
+      refreshOverview: true,
+    });
   }
 
   // Re-reads the version on screen (a draft keeps its ?version), for a write
   // that was refused because the draft or the published version moved.
   async function reloadDisplayedVersion(pageId: string) {
-    if (!state || state.detail?.id !== pageId) return;
+    if (!state || requestedTargetId !== pageId) return;
     const versionId = selectedReadVersionId;
     const originRouteIdentity = routeIdentity;
     const [detail, history] = await Promise.all([
       readContextPage(state.workspaceId, pageId, versionId),
       listContextChanges(state.workspaceId, pageId),
     ]);
-    if (!stillOnRoute(originRouteIdentity)) return;
+    if (routeIdentityRef.current !== originRouteIdentity) return;
     setState((current) =>
       current && current.detail?.id === pageId
         ? { ...current, detail, detailReadVersionId: versionId, history }
@@ -731,19 +874,34 @@ function ScopedContextScreen() {
     }
     const originRouteIdentity = routeIdentity;
     setError(null);
-    const [refreshed, detail, history] =
+    const [pageData, treeData, detail, history] =
       await Promise.all([
-        collection.read({ tree: true, list: true }),
+        listContextPages(state.workspaceId, { has_draft: hasDraft, limit: pageSize }),
+        listTreeData(state.workspaceId, "context"),
         readContextPage(state.workspaceId, pageId),
         listContextChanges(state.workspaceId, pageId),
       ]);
-    if (!stillOnRoute(originRouteIdentity)) return;
+    if (routeIdentityRef.current !== originRouteIdentity) return;
     if (requestedTargetId !== pageId) return;
-    const targetNodeId = nodeIdForPage(refreshed.tree ?? tree ?? [], pageId) ?? pageId;
+    const pages = pageData.data;
+    const targetNodeId = nodeIdForPage(treeData.nodes, pageId) ?? pageId;
+    const nextExpandedNodeIds = resolveExpandedNodeIds(
+      treeData.nodes,
+      expandedNodeIds.join(","),
+      null,
+      { defaultMode: "none", storageKey: "context" },
+    );
+    setStoredExpandedNodeIds(nextExpandedNodeIds);
     setState((current) =>
       current
         ? {
             ...current,
+            pages,
+            pagesCursor: pageData.next_cursor,
+            pagesTotal: pageData.total,
+            pagesHasMore: pageData.has_more,
+            tree: treeData.nodes,
+            treePolicies: treeData.policies,
             selectedNodeId: targetNodeId,
             detail,
             detailReadVersionId: null,
@@ -773,15 +931,15 @@ function ScopedContextScreen() {
     return copyTextWithReason(href);
   }
 
-  // Applied to the latest expansion so a folder toggled while a request was
-  // pending stays as the actor left it; storage is written only on a change.
-  function setStoredExpandedNodeIds(update: (current: string[]) => string[]) {
+  // Takes the next expansion, or a step from the expansion at the time it
+  // applies: an answer that lands later keeps folders opened meanwhile.
+  function setStoredExpandedNodeIds(
+    next: string[] | ((current: string[]) => string[]),
+  ) {
     setExpandedNodeIds((current) => {
-      const next = update(current);
-      if (next !== current) {
-        writeExpandedNodeIdsToStorage("context", next, workspaceId);
-      }
-      return next;
+      const nodeIds = typeof next === "function" ? next(current) : next;
+      writeExpandedNodeIdsToStorage("context", nodeIds, workspaceId);
+      return nodeIds;
     });
   }
 
@@ -798,25 +956,20 @@ function ScopedContextScreen() {
     if (
       !state?.workspaceId ||
       state.workspaceId !== routeWorkspaceId ||
-      !collectionSettled
+      state.routeTargetId !== requestedTargetId
     ) {
       return;
     }
     if (unavailableTargetIdRef.current === requestedTargetId) {
       return;
     }
-    const nodes = tree ?? [];
-    const listed = pages ?? [];
     const targetNodeId = resolveRequestedNodeId(
-      nodes,
-      listed,
+      state.tree,
+      state.pages,
       requestedTargetId,
     );
     if (!targetNodeId && !routedPageId) {
-      // A folder the tree does not list yet is revealed once a tree lists it.
-      if (!requestedTargetId) {
-        routeRevealKeyRef.current = `${state.workspaceId}::${searchParams.get(TREE_EXPANDED_PARAM) ?? ""}`;
-      }
+      routeRevealKeyRef.current = `${state.workspaceId}:${requestedTargetId ?? ""}:${searchParams.get(TREE_EXPANDED_PARAM) ?? ""}`;
       if (
         (state.selectedNodeId ||
           state.detail ||
@@ -837,12 +990,11 @@ function ScopedContextScreen() {
     }
 
     const routeRevealKey = `${state.workspaceId}:${requestedTargetId ?? ""}:${searchParams.get(TREE_EXPANDED_PARAM) ?? ""}`;
-    // A target the tree does not list yet is revealed once a tree lists it.
-    if (routeRevealKeyRef.current !== routeRevealKey && (targetNodeId || !requestedTargetId)) {
+    if (routeRevealKeyRef.current !== routeRevealKey) {
       routeRevealKeyRef.current = routeRevealKey;
       setExpandedNodeIds((current) => {
         const next = resolveExpandedNodeIds(
-          nodes,
+          state.tree,
           searchParams.get(TREE_EXPANDED_PARAM) ?? current.join(","),
           targetNodeId,
           { defaultMode: "none" },
@@ -859,8 +1011,8 @@ function ScopedContextScreen() {
     }
 
     const selectedPageId = routedPageId ?? selectedPageIdForNode(
-      nodes,
-      listed,
+      state.tree,
+      state.pages,
       targetNodeId,
     );
     if (!selectedPageId) {
@@ -886,21 +1038,14 @@ function ScopedContextScreen() {
       state.selectedNodeId === targetNodeId &&
       state.detail?.id === selectedPageId &&
       (state.detailReadVersionId ?? null) === selectedReadVersionId &&
-      readTokenRef.current === openTargetToken
+      (renames.byPage[selectedPageId] ?? 0) <= detailReadTokenRef.current
     ) {
       return;
     }
 
-    const startedDetail = state.detail;
+    const readToken = renames.token;
     let cancelled = false;
-    // The detail read clears only its own failure: a tree, list or write
-    // failure reported meanwhile stays on screen. A failure it reports is
-    // the latest one, and is shown.
-    setDetailError(null);
-    const reportFailure = (message: string) => {
-      setScreenError(null);
-      setDetailError(message);
-    };
+    setError(null);
     void (async () => {
       const detail = await readContextPage(state.workspaceId, selectedPageId, selectedReadVersionId);
       if (detail.workspace_id !== state.workspaceId || detail.id !== selectedPageId ||
@@ -919,19 +1064,18 @@ function ScopedContextScreen() {
         if (cancelled) {
           return;
         }
-        // Shown only if the detail did not change meanwhile (a write); the
-        // change runs this effect again, and it reads again.
-        setState((current) => {
-          if (!current || current.detail !== startedDetail) return current;
-          readTokenRef.current = openTargetToken;
-          return {
-            ...current,
-            selectedNodeId: targetNodeId,
-            detail,
-            detailReadVersionId: selectedReadVersionId,
-            history,
-          };
-        });
+        detailReadTokenRef.current = readToken;
+        setState((current) =>
+          current
+            ? {
+                ...current,
+                selectedNodeId: targetNodeId,
+                detail,
+                detailReadVersionId: selectedReadVersionId,
+                history,
+              }
+            : current,
+        );
       })
       .catch((exc) => {
         if (cancelled) {
@@ -947,11 +1091,26 @@ function ScopedContextScreen() {
         }
         if (exc instanceof ApiError && exc.status === 404) {
           unavailableTargetIdRef.current = requestedTargetId ?? selectedPageId;
-          removeLocally({ targetIds: [selectedPageId] });
+          setAppended((current) => ({
+            ...current,
+            items: current.items.filter(
+              (page) => page.id !== selectedPageId,
+            ),
+          }));
           setState((current) =>
             current
               ? {
                   ...current,
+                  pages: current.pages.filter(
+                    (page) => page.id !== selectedPageId,
+                  ),
+                  pagesTotal:
+                    current.pagesTotal !== null
+                      ? Math.max(0, current.pagesTotal - 1)
+                      : current.pagesTotal,
+                  tree: current.tree.filter(
+                    (node) => node.target_id !== selectedPageId,
+                  ),
                   selectedNodeId: null,
                   detail: null,
                   history: null,
@@ -964,10 +1123,10 @@ function ScopedContextScreen() {
               "That Context page is no longer available. It was removed from the list.",
           });
           setDetailUnavailableNotice(unavailableMessage);
-          reportFailure(unavailableMessage);
+          setError(unavailableMessage);
           return;
         }
-        reportFailure(
+        setError(
           apiErrorMessage(
             exc,
             t("errors.loadDetail", {
@@ -980,10 +1139,7 @@ function ScopedContextScreen() {
       cancelled = true;
     };
   }, [
-    collectionSettled,
-    openTargetToken,
-    pages,
-    removeLocally,
+    renames,
     requestedTargetId,
     routedPageId,
     replaceContextRouteTarget,
@@ -992,11 +1148,9 @@ function ScopedContextScreen() {
     searchParams,
     selectedReadVersionId,
     setError,
-    setScreenError,
     setState,
     state,
     t,
-    tree,
     workspaceId,
   ]);
 
@@ -1005,45 +1159,47 @@ function ScopedContextScreen() {
   if (routeNotFoundKey === routeIdentity) {
     return <NotFoundScreen />;
   }
-  if (
-    !state ||
-    state.workspaceId !== routeWorkspaceId ||
-    collection.status.tree === "loading" ||
-    (pages === null && collection.status.list === "loading") ||
-    !collection.status.routeData
-  ) {
+  if (!state || state.workspaceId !== routeWorkspaceId) {
     return (
       <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />
     );
   }
-  const contextTree = tree ?? [];
   const displayedDetail = (state.detailReadVersionId ?? null) === selectedReadVersionId
     ? state.detail
     : null;
-  if (routedPageId && (displayedDetail?.id !== routedPageId) && !screenError) {
+  if (routedPageId && (displayedDetail?.id !== routedPageId) && !error) {
     return <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />;
   }
+  if (
+    requestedTargetId &&
+    requestedTargetId !== unavailableTargetIdRef.current &&
+    state.workspaceId &&
+    !error &&
+    !resolveRequestedNodeId(state.tree, state.pages, requestedTargetId)
+  ) {
+    return <NotFoundScreen />;
+  }
   const selectedNode = state.selectedNodeId
-    ? (contextTree.find((node) => node.id === state.selectedNodeId) ?? null)
+    ? (state.tree.find((node) => node.id === state.selectedNodeId) ?? null)
     : null;
   const favoriteScope =
     auth?.user && state.workspaceId
       ? { actorId: auth.user.user_id, workspaceId: state.workspaceId }
       : undefined;
   const contextRoot =
-    contextTree.find((node) =>
+    state.tree.find((node) =>
       isSemanticSectionRoot(node, t("rail.title", { defaultValue: "Context" })),
     ) ?? null;
-  const contextPolicy = collection.policies.context;
+  const contextPolicy = state.treePolicies.context;
   const routeFolderParent = routeFolderParentId
-    ? contextTree.find((node) => node.id === routeFolderParentId) ?? null
+    ? state.tree.find((node) => node.id === routeFolderParentId) ?? null
     : null;
   const routeFolderParentValid = !routeFolderParentId || Boolean(
     routeFolderParent?.section === "context" && routeFolderParent.can_have_children,
   );
   const activeNewItemDialog = canEdit && folderCreateRoute && routeFolderParentValid;
   // F-5: folder destinations the new-item dialog's location picker can target.
-  const contextFolderNodes = contextTree.filter(
+  const contextFolderNodes = state.tree.filter(
     (node) => node.can_have_children,
   );
   const newItemParentNodeId = selectedNode?.can_have_children
@@ -1056,7 +1212,7 @@ function ScopedContextScreen() {
     </Link>
   ) : null;
   const moveTargetNodes = moveNode
-    ? selectableMoveTargets(contextTree, moveNode)
+    ? selectableMoveTargets(state.tree, moveNode)
     : [];
   if (folderCreateRoute && (!canEdit || !routeFolderParentValid)) {
     return <NotFoundScreen />;
@@ -1081,7 +1237,7 @@ function ScopedContextScreen() {
             favoriteScope={favoriteScope}
             title={t("rail.title", { defaultValue: "Context" })}
             accent="context"
-            nodes={contextTree}
+            nodes={state.tree}
             activeTargetId={displayedDetail?.id}
             activeNodeId={state.selectedNodeId}
             expandedNodeIds={expandedNodeIds}
@@ -1104,16 +1260,13 @@ function ScopedContextScreen() {
             onClose={onClose}
             onExpandWidth={onExpandWidth}
             onExpandedNodeIdsChange={(nodeIds) => {
-              setStoredExpandedNodeIds(() => nodeIds);
+              setStoredExpandedNodeIds(nodeIds);
             }}
             onMoveNode={canEdit ? setMoveNode : undefined}
             onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRenameNode={canEdit ? setRenameNode : undefined}
-            onRefresh={() => {
-              setError(null);
-              void collection.refreshFromRail();
-            }}
-            refreshing={collection.refreshing}
+            onRefresh={refreshTreeFromRail}
+            refreshing={treeRefreshing}
             onSelectTarget={(node) => {
               selectNode(node);
             }}
@@ -1126,7 +1279,7 @@ function ScopedContextScreen() {
                 basePath: workspacePath(workspaceId, "context"),
                 workspaceId: state.workspaceId,
                 rootLabel: t("breadcrumb.root", { defaultValue: "Context" }),
-                nodes: contextTree,
+                nodes: state.tree,
                 targetId: displayedDetail?.id,
                 targetNodeId: state.selectedNodeId,
                 fallbackLabel: displayedDetail?.title,
@@ -1168,9 +1321,9 @@ function ScopedContextScreen() {
                 })}
               </StatusBanner>
             ) : null}
-            {detailUnavailableNotice || screenError ? (
+            {detailUnavailableNotice || error ? (
               <StatusBanner tone="warning">
-                {detailUnavailableNotice ?? screenError}
+                {detailUnavailableNotice ?? error}
               </StatusBanner>
             ) : null}
             {treeCopyFeedback ? (
@@ -1196,8 +1349,8 @@ function ScopedContextScreen() {
                 favoriteScope={favoriteScope}
                 history={state.history}
                 node={selectedNode}
-                nodes={contextTree}
-                tombstones={tombstones}
+                nodes={state.tree}
+                tombstones={state.tombstones}
                 workspaceId={state.workspaceId || null}
                 onCopyNodeLink={copyTreeNodeLink}
                 onDeleteNode={setDeleteNode}
@@ -1234,7 +1387,7 @@ function ScopedContextScreen() {
                     : undefined
                 }
                 node={selectedNode}
-                nodes={contextTree}
+                nodes={state.tree}
                 onSaveNavSummary={(navSummary) =>
                   saveNavSummary(selectedNode, navSummary)
                 }
@@ -1252,7 +1405,7 @@ function ScopedContextScreen() {
                     fetchTreeNodeIndexPreview(state.workspaceId, contextRoot.id)
                   }
                   node={contextRoot}
-                  nodes={contextTree}
+                  nodes={state.tree}
                   onSelectNode={selectNode}
                   workspaceId={state.workspaceId}
                 />
@@ -1261,8 +1414,8 @@ function ScopedContextScreen() {
                   items={overviewItems}
                   total={overviewTotal}
                   hasMore={overviewHasMore}
-                  loading={collection.loadingMore}
-                  onLoadMore={() => void collection.loadMore()}
+                  loading={loadingMore}
+                  onLoadMore={loadMoreOverview}
                   onSelect={selectPage}
                   activeId={null}
                   headingLabel={t("panel.recentHeading", {
@@ -1311,8 +1464,8 @@ function ScopedContextScreen() {
                   items={overviewItems}
                   total={overviewTotal}
                   hasMore={overviewHasMore}
-                  loading={collection.loadingMore}
-                  onLoadMore={() => void collection.loadMore()}
+                  loading={loadingMore}
+                  onLoadMore={loadMoreOverview}
                   onSelect={selectPage}
                   activeId={null}
                   headingLabel={t("panel.recentHeading", {
@@ -1721,8 +1874,7 @@ function ContextReader({
   const historyLoadGenerationRef = useRef(0);
   // The URL is the tab source of truth. Keeping a second local tab state made
   // BrowserRouter popstate navigation restore the search string while the UI
-  // remained on the previously clicked tab until another render happened. A
-  // Children tab with no children left shows View and keeps the address.
+  // remained on the previously clicked tab until another render happened.
   const tab: ContextReaderTab =
     routeTab === "children" && !hasChildren ? "view" : routeTab;
   const [graphMountedPageId, setGraphMountedPageId] = useState<string | null>(
@@ -1814,6 +1966,12 @@ function ContextReader({
     setIsPublic(Boolean(detail.is_public));
   }, [detail.id, detail.is_public]);
   useEffect(() => {
+    if (tab !== routeTab) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("tab");
+      next.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
+      setSearchParams(next, { replace: true });
+    }
     if (routeTab !== "history") {
       setHistoryFocusVersionId(null);
       pendingHistoryFocusRef.current = null;
@@ -1821,7 +1979,7 @@ function ContextReader({
       setCompareStateError(null);
       appliedCompareRouteRef.current = null;
     }
-  }, [detail.id, routeTab]);
+  }, [detail.id, routeTab, searchParams, setSearchParams, tab]);
   useEffect(() => {
     if (tab === "graph") {
       setGraphMountedPageId(detail.id);
@@ -1946,8 +2104,6 @@ function ContextReader({
   useEffect(() => {
     if (!compareFromParam || !compareToParam) {
       setComparePair(null);
-      // A warning about the address's pair leaves with the pair.
-      if (appliedCompareRouteRef.current !== null) setCompareStateError(null);
       appliedCompareRouteRef.current = null;
       return;
     }
@@ -1959,10 +2115,19 @@ function ContextReader({
     const candidate: CompareCandidate = { from, to: compareToParam, origin: "deep-link" };
     const normalized = normalizeComparePair(versions, candidate);
     if (normalized) {
-      // The pair shows older first; the address keeps the order it was opened with.
-      appliedCompareRouteRef.current = routeKey;
+      // The route keeps the pair in its normalized order (older first).
+      const normalizedFrom = normalized.from ?? EMPTY_BASELINE_COMPARE_PARAM;
+      appliedCompareRouteRef.current = `${detail.id}:${normalized.from ?? ""}:${normalized.to}`;
       setComparePair(normalized);
       setCompareStateError(null);
+      if (normalizedFrom !== compareFromParam || normalized.to !== compareToParam) {
+        setSearchParams((previous) => {
+          const next = new URLSearchParams(previous);
+          next.set("compareFrom", normalizedFrom);
+          next.set("compareTo", normalized.to);
+          return next;
+        }, { replace: true });
+      }
       return;
     }
     const missing = [from, compareToParam].filter((id): id is string =>
@@ -1972,15 +2137,20 @@ function ContextReader({
       if (!historyLoadError) void loadOlderHistory(missing);
       return;
     }
-    // An invalid pair is reported where it is shown; the address stays as opened.
-    appliedCompareRouteRef.current = routeKey;
     setComparePair(null);
     setCompareStateError(
       tShell("diff.invalidComparison", {
         defaultValue: "These versions cannot be compared from this history.",
       }),
     );
-  }, [compareFromParam, compareToParam, detail.id, historyLoadError, loadOlderHistory, loadedHistory, tShell, versions]);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("tab", "history");
+      next.delete("compareFrom");
+      next.delete("compareTo");
+      return next;
+    }, { replace: true });
+  }, [compareFromParam, compareToParam, detail.id, historyLoadError, loadOlderHistory, loadedHistory, setSearchParams, tShell, versions]);
 
   const closeComparison = useCallback(() => {
     setComparePair(null);
@@ -3184,10 +3354,21 @@ function useContextChildPage(totalItems: number, pageParam: string) {
   const requestedPage = validRawPage
     ? Number.parseInt(rawPageParam ?? "1", 10)
     : 1;
-  // An unreadable or out-of-range page shows the nearest real page without
-  // rewriting the address: the children can change under it (a tree edit
-  // moves the last one away) and the address stays what the actor opened.
   const page = Math.min(requestedPage, totalPages);
+
+  useEffect(() => {
+    const canonicalPageParam = page === 1 ? null : String(page);
+    if (rawPageParam === canonicalPageParam) {
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    if (page === 1) {
+      next.delete(pageParam);
+    } else {
+      next.set(pageParam, String(page));
+    }
+    setSearchParams(next, { replace: true });
+  }, [page, pageParam, rawPageParam, searchParams, setSearchParams]);
 
   const setPage = useCallback(
     (nextPage: number) => {
@@ -4452,6 +4633,25 @@ function selectableMoveTargets(
   );
 }
 
+function collectSubtreeNodeIds(nodes: TreeNodePayload[], rootNodeId: string) {
+  const nodeIds = new Set([rootNodeId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of nodes) {
+      if (
+        node.parent_id &&
+        nodeIds.has(node.parent_id) &&
+        !nodeIds.has(node.id)
+      ) {
+        nodeIds.add(node.id);
+        changed = true;
+      }
+    }
+  }
+  return nodeIds;
+}
+
 function isTreeDescendant(
   nodes: TreeNodePayload[],
   candidateNodeId: string,
@@ -4466,4 +4666,11 @@ function isTreeDescendant(
     parentId = byId.get(parentId)?.parent_id ?? null;
   }
   return false;
+}
+
+function expandNodeIds(current: string[], nodeId: string | null) {
+  if (!nodeId || current.includes(nodeId)) {
+    return current;
+  }
+  return [...current, nodeId];
 }

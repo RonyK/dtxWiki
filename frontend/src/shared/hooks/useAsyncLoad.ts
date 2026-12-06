@@ -22,8 +22,7 @@ type UseAsyncLoadResult<T> = {
   revision: number;
   error: string | null;
   loading: boolean;
-  /** Loads again; resolves once that load, or a later one, has settled. */
-  reload: () => Promise<void>;
+  reload: () => void;
   setData: Dispatch<SetStateAction<T | null>>;
   setError: Dispatch<SetStateAction<string | null>>;
 };
@@ -44,22 +43,18 @@ export function useAsyncLoad<T>(
   // against the latest token before touching React state, ensuring that
   // stale responses from superseded loads cannot corrupt the rendered UI.
   const generationRef = useRef(0);
-  // Reloads asked, each waiting for its own load (or a later one) to settle.
-  const reloadsAskedRef = useRef(0);
-  const reloadWaitersRef = useRef<Array<{ key: number; settle: () => void }>>([]);
-  const settleReloads = (upTo: number) => {
-    const waiting = reloadWaitersRef.current;
-    reloadWaitersRef.current = waiting.filter((waiter) => waiter.key > upTo);
-    for (const waiter of waiting) if (waiter.key <= upTo) waiter.settle();
-  };
-  // A screen that goes away answers whoever waits on it.
-  useEffect(() => () => settleReloads(Number.POSITIVE_INFINITY), []);
-  // The query the data on screen was loaded for. A failed load keeps that
-  // data only when it belongs to the same query: a reload must not wipe it,
-  // but rows of another query must not stay under this one.
-  const shownDepsRef = useRef<DependencyList | null>(null);
+  const previousDepsRef = useRef<DependencyList | null>(null);
 
   useEffect(() => {
+    // Did the QUERY change, or is this a reload of the same one? The effect
+    // cannot tell from inside the catch, and the two need opposite recovery:
+    // a superseded query must drop its rows and cursor, a reload must not.
+    const previousDeps = previousDepsRef.current;
+    const depsChanged =
+      previousDeps === null ||
+      previousDeps.length !== deps.length ||
+      previousDeps.some((value, index) => !Object.is(value, deps[index]));
+    previousDepsRef.current = deps;
     generationRef.current += 1;
     const generation = generationRef.current;
     const controller = signalAwareRef.current ? new AbortController() : undefined;
@@ -77,7 +72,6 @@ export function useAsyncLoad<T>(
         if (isStale()) {
           return;
         }
-        shownDepsRef.current = deps;
         setData(nextData);
         setRevision((current) => current + 1);
         options.onSuccess?.(nextData);
@@ -100,18 +94,12 @@ export function useAsyncLoad<T>(
           // fallbackData is the "nothing loaded yet" shape. A failed RELOAD of
           // the same query keeps what is on screen (the error banner reports
           // it) instead of wiping a loaded list to an empty state that reads as
-          // "there is nothing here". A failed load of another query must still
-          // fall back: its rows — and its keyset cursor — belong to a query the
-          // user has navigated away from, and Load more would pair that cursor
-          // with the new filters.
-          const shownDeps = shownDepsRef.current;
-          const sameQuery =
-            shownDeps !== null &&
-            shownDeps.length === deps.length &&
-            shownDeps.every((value, index) => Object.is(value, deps[index]));
-          if (!sameQuery) shownDepsRef.current = deps;
+          // "there is nothing here". A failed query CHANGE must still fall back:
+          // its rows — and its keyset cursor — belong to a query the user has
+          // navigated away from, and Load more would pair that cursor with the
+          // new filters.
           setData((current) =>
-            current === null || !sameQuery ? options.fallbackData ?? null : current,
+            current === null || depsChanged ? options.fallbackData ?? null : current,
           );
         }
       })
@@ -120,7 +108,6 @@ export function useAsyncLoad<T>(
           return;
         }
         setLoading(false);
-        settleReloads(reloadKey);
       });
 
     return () => {
@@ -138,12 +125,7 @@ export function useAsyncLoad<T>(
     revision,
     error,
     loading,
-    reload: () =>
-      new Promise<void>((settle) => {
-        const key = ++reloadsAskedRef.current;
-        reloadWaitersRef.current.push({ key, settle });
-        setReloadKey(key);
-      }),
+    reload: () => setReloadKey((current) => current + 1),
     setData,
     setError,
   };

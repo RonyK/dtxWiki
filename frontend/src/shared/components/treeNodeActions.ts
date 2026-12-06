@@ -4,7 +4,6 @@ import {
   updateTreeNode,
   type TreeNodePayload,
 } from "../api/workspace";
-import type { TreeScreenRead } from "./useTreeScreenData";
 
 export type TreeRailFailure = "move" | "reorder";
 
@@ -12,44 +11,19 @@ export type TreeRailFailure = "move" | "reorder";
  * What a tree edit changed beyond the tree itself. A move reveals the path
  * above the moved node, read from the server's answer so it holds even when
  * another actor moved the destination meanwhile. Renaming a node whose
- * target the server renames with it renames that target in the section's
- * list and, when open, in its view too: both are read again.
+ * target the server renames with it gives that target the node's new title:
+ * a screen showing the target shows the new title too.
  */
-export type TreeEditRefresh = Pick<TreeScreenRead, "reveal" | "list" | "openTarget">;
+export type TreeEditRefresh = {
+  /** Folders to open once the tree answers, so a moved node stays in view. */
+  reveal?: string[];
+  /** The target renamed with its node, and the title the server gave it. */
+  renamed?: { targetId: string; title: string };
+};
 
 // The targets the server renames with their node (backend
 // TreeService.update_node); a Library item keeps its own title.
 const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
-
-/**
- * Snapshot the nodes and overview targets removed by a delete. A refresh
- * can remove the nodes from the tree before the delete response arrives.
- */
-export function deletedSubtree(
-  nodes: TreeNodePayload[],
-  rootNodeId: string,
-  listTargetKind: string,
-) {
-  const nodeIds = new Set([rootNodeId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (node.parent_id && nodeIds.has(node.parent_id) && !nodeIds.has(node.id)) {
-        nodeIds.add(node.id);
-        changed = true;
-      }
-    }
-  }
-  const targetIds = new Set(
-    nodes.flatMap((node) =>
-      nodeIds.has(node.id) && node.target_kind === listTargetKind && node.target_id
-        ? [node.target_id]
-        : [],
-    ),
-  );
-  return { nodeIds, targetIds };
-}
 
 /**
  * The tree edits every TreeRail screen offers: rename, the Move dialog, and
@@ -103,11 +77,13 @@ export function treeNodeActions({
     return write(
       (id) => updateTreeNode(id, node.id, { display_name: displayName }),
       (renamed) => {
-        const target =
-          renamed.target_kind !== null && RENAMED_WITH_NODE.has(renamed.target_kind)
-            ? renamed.target_id
-            : null;
-        return { list: target !== null, openTarget: target };
+        const renamedWithNode =
+          renamed.target_kind !== null &&
+          RENAMED_WITH_NODE.has(renamed.target_kind) &&
+          renamed.target_id !== null;
+        return renamedWithNode
+          ? { renamed: { targetId: renamed.target_id as string, title: renamed.title } }
+          : {};
       },
     );
   }
