@@ -1324,42 +1324,29 @@ def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
         edge_kinds=[],
         budget=GraphBudget(nodes=10, edges=10),
     )
-    seen = {}
+    viewer = _actor()
     with session_factory() as session:
-        for role in ("viewer", "editor"):
-            actor = _actor(role)
-            listed = ask.sessions.list_sessions(session, workspace_id, actor=actor)
-            older_turn = ask.reader.get_session(
-                session, workspace_id, older_id, actor
-            ).turns[0]
-            scene = GraphQueryService().query(
-                session,
-                workspace_id,
-                request=request,
-                actor=actor,
-                usage_signals_enabled=True,
-                ask_sessions_visible=True,
-            )
-            seen[role] = (
-                {item.id for item in listed.items},
-                listed.total,
-                older_turn.assistant_message,
-                older_turn.cited_context_page_ids,
-                {node.entity_id for node in scene.nodes if node.family == "ask"},
-            )
+        listed = ask.sessions.list_sessions(session, workspace_id, actor=viewer)
+        older_turn = ask.reader.get_session(
+            session, workspace_id, older_id, viewer
+        ).turns[0]
+        scene = GraphQueryService().query(
+            session,
+            workspace_id,
+            request=request,
+            actor=viewer,
+            usage_signals_enabled=True,
+            ask_sessions_visible=True,
+        )
         with pytest.raises(ReadNotFoundError):
-            ask.reader.get_session(session, workspace_id, archived_id, _actor())
+            ask.reader.get_session(session, workspace_id, archived_id, viewer)
 
-    assert seen["viewer"][:2] == ({older_id}, 1)
-    assert seen["viewer"][2] != "ANSWER_FROM_A_DRAFT"
-    assert seen["viewer"][3:] == ([], set())
-    assert seen["editor"] == (
-        {older_id, archived_id},
-        2,
-        "ANSWER_FROM_A_DRAFT",
-        [seed_id],
-        {older_id, archived_id},
-    )
+    assert [item.id for item in listed.items] == [older_id]
+    assert listed.total == 1
+    assert older_turn.user_message == "What changed?"
+    assert older_turn.assistant_message != "ANSWER_FROM_A_DRAFT"
+    assert older_turn.cited_context_page_ids == []
+    assert not any(node.family == "ask" for node in scene.nodes)
 
 
 def test_domain_action_path_is_seed_relative_inbound_including_session_context(

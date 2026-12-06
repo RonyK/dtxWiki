@@ -166,15 +166,59 @@ def _rank_sessions(
     *,
     group_kind: str,
 ) -> tuple[list[_Kept], list[SessionGroup]]:
-    """``_rank_touches`` over the rows of ``touches``."""
+    """Keep each seed's newest sessions; fold the rest into one group per seed.
 
-    return _rank_touches(
-        [
-            (row.seed_id, row.session_id, row.strength, row.first_at, row.last_at)
-            for row in session.execute(touches)
-        ],
-        group_kind=group_kind,
-    )
+    ``touches`` has one row per (seed_id, session_id) with ``strength`` (a
+    ``session_action_rank``), ``first_at`` and ``last_at``.
+    """
+
+    touched = touches.cte("session_touches")
+    ranked = select(
+        touched.c.seed_id,
+        touched.c.session_id,
+        touched.c.strength,
+        touched.c.first_at,
+        touched.c.last_at,
+        func.row_number()
+        .over(
+            partition_by=touched.c.seed_id,
+            order_by=(touched.c.last_at.desc(), touched.c.session_id.desc()),
+        )
+        .label("position"),
+    ).cte("ranked_session_touches")
+    kept = [
+        _Kept(seed_id=row.seed_id, session_id=row.session_id)
+        for row in session.execute(
+            select(ranked.c.seed_id, ranked.c.session_id)
+            .where(ranked.c.position <= SESSIONS_PER_SEED)
+            .order_by(ranked.c.seed_id, ranked.c.position)
+        )
+    ]
+    groups = [
+        SessionGroup(
+            entity_kind=group_kind,
+            seed_id=row.seed_id,
+            count=row.count,
+            action_kind=SESSION_ACTION_ORDER[
+                min(row.strength, len(SESSION_ACTION_ORDER) - 1)
+            ],
+            first_at=row.first_at,
+            last_at=row.last_at,
+        )
+        for row in session.execute(
+            select(
+                ranked.c.seed_id,
+                func.count().label("count"),
+                func.min(ranked.c.strength).label("strength"),
+                func.min(ranked.c.first_at).label("first_at"),
+                func.max(ranked.c.last_at).label("last_at"),
+            )
+            .where(ranked.c.position > SESSIONS_PER_SEED)
+            .group_by(ranked.c.seed_id)
+            .order_by(ranked.c.seed_id)
+        )
+    ]
+    return kept, groups
 
 
 def _rank_touches(
