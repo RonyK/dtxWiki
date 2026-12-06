@@ -838,6 +838,81 @@ describe("LibraryScreen", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("reads the open item again on Refresh after its read failed", async () => {
+    let itemReads = 0;
+    mockFetch({
+      [`${BASE}/api/v1/workspaces`]: {
+        data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: {
+        data: [libraryItemSummary(LIBRARY_ITEM_ID, "Recovered Item", "https://example.com/recovered")],
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: {
+        data: treeResponse("library", [treeNode("node-1", LIBRARY_ITEM_ID, "Recovered Item")]),
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: () =>
+        itemReads++ === 0
+          ? jsonResponse(
+              { error_code: "internal_error", message: "boom", request_id: "r", warnings: [] },
+              500,
+            )
+          : {
+              data: libraryItemDetail(
+                LIBRARY_ITEM_ID,
+                "Recovered Item",
+                "https://example.com/recovered",
+              ),
+            },
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]}>
+        <LibraryScreen />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(itemReads).toBe(1));
+    expect(screen.queryByRole("heading", { name: "Recovered Item", level: 2 })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Recovered Item", level: 2 }),
+    ).toBeInTheDocument();
+    expect(itemReads).toBe(2);
+  });
+
+  it("shows Not Found when Refresh drops the open folder", async () => {
+    let folderDeleted = false;
+    mockFetch({
+      [`${BASE}/api/v1/workspaces`]: {
+        data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: { data: [] },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: () => ({
+        data: treeResponse("library", folderDeleted ? [] : [folderNode(LIBRARY_FOLDER_ID, "References")]),
+      }),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${LIBRARY_FOLDER_ID}`]: () =>
+        jsonResponse(
+          { error_code: "not_found", message: "tree node not found", request_id: "r", warnings: [] },
+          404,
+        ),
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/folders/${LIBRARY_FOLDER_ID}`]}>
+        <LibraryScreen />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("treeitem", { name: "References" })).toBeInTheDocument();
+    folderDeleted = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "This item can't be opened" }),
+    ).toBeInTheDocument();
+  });
+
   it("hides extracted artifact nodes from the Library explorer", async () => {
     const libraryItemNode = {
       ...treeNode("node-1", LIBRARY_ITEM_ID, "Config JSON"),

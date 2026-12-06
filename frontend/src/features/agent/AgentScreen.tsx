@@ -216,8 +216,9 @@ export function AgentScreen() {
   // After a detail load failure the route params and `state` are unchanged, so
   // re-clicking the same tree node would never re-run the route-sync effect.
   // Record the failed target and bump a retry token from selectPage instead.
-  const failedDetailTargetRef = useRef<string | null>(null);
   const routeReadRef = useRef<string | null>(null);
+  // The open-target token the detail on screen was read at.
+  const readTokenRef = useRef(0);
   // The page route left after its page was found unavailable: the route stays
   // until the navigation away commits, and must not read the page again.
   const unavailablePageIdRef = useRef<string | null>(null);
@@ -227,7 +228,6 @@ export function AgentScreen() {
   useEffect(() => {
     setRouteNotFoundKey(null);
   }, [routeWorkspaceId, workspaceRoute?.suffix, workspaceRoute?.targetId]);
-  const [detailRetryToken, setDetailRetryToken] = useState(0);
   const [activatingAgentPageId, setActivatingAgentPageId] = useState<
     string | null
   >(null);
@@ -273,6 +273,7 @@ export function AgentScreen() {
     workspaceId: routeWorkspaceId,
     listKey: "",
     listTargetKind: "agent_page",
+    routeTargetId: requestedTargetId,
     fetchPage: async (workspaceId, cursor) => {
       const page = await listAgentPages(workspaceId, cursor ? { cursor } : undefined);
       return {
@@ -294,7 +295,7 @@ export function AgentScreen() {
         ),
       ),
   });
-  const { removeLocally } = collection;
+  const { openTargetToken, refreshToken, removeLocally } = collection;
   const tree = collection.tree;
   const pages = collection.items;
   // The route opens once the tree and the list have answered, or failed.
@@ -352,10 +353,8 @@ export function AgentScreen() {
       return;
     }
     setError(null);
-    if (failedDetailTargetRef.current) {
-      failedDetailTargetRef.current = null;
-      setDetailRetryToken((token) => token + 1);
-    }
+    // Choosing a page reads it again, the open one too.
+    collection.reloadOpenTarget();
     navigate(withWorkspaceQuery(workspaceTargetHref(routeWorkspaceId, "agent", pageId, "page"), searchParams), { replace: true });
   }
 
@@ -452,46 +451,10 @@ export function AgentScreen() {
     },
     clearError: () => setError(null),
     showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
-    refresh: async ({ renamed, ...change }) => {
+    refresh: async (change) => {
       await collection.read(change);
-      // Renaming the open page renames what it shows: re-read the version on
-      // screen for its title and modified time.
-      if (renamed?.target_id) {
-        await reloadRenamedPage(renamed.target_id);
-      }
     },
   });
-
-  async function reloadRenamedPage(pageId: string) {
-    if (!state || state.detail?.id !== pageId) return;
-    const shownVersionId = state.detail.version_info?.version_id;
-    const shownVersionNo = state.detail.version_info?.version_no;
-    const originRouteIdentity = routeIdentity;
-    let read: AgentPageDetail;
-    try {
-      read = await readAgentPageForDisplay(
-        state.workspaceId,
-        pageId,
-        shownVersionNo === undefined ? "active" : String(shownVersionNo),
-      );
-    } catch (exc) {
-      if (stillOnRoute(originRouteIdentity)) {
-        setError(apiErrorMessage(exc, t("errors.loadDetail")));
-      }
-      return;
-    }
-    if (!stillOnRoute(originRouteIdentity)) return;
-    // Only the renamed fields: the version on screen may have changed meanwhile.
-    setState((current) =>
-      current?.detail?.id === pageId &&
-      current.detail.version_info?.version_id === shownVersionId
-        ? {
-            ...current,
-            detail: { ...current.detail, title: read.title, updated_at: read.updated_at },
-          }
-        : current,
-    );
-  }
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
@@ -656,7 +619,8 @@ export function AgentScreen() {
       state.detail?.id === selectedPageId &&
       (!desiredVersionId ||
         state.detail.version_info?.version_id === desiredVersionId ||
-        routeReadRef.current === readKey)
+        routeReadRef.current === readKey) &&
+      readTokenRef.current === openTargetToken
     ) {
       return;
     }
@@ -700,8 +664,8 @@ export function AgentScreen() {
         if (cancelled) {
           return;
         }
-        failedDetailTargetRef.current = null;
         routeReadRef.current = readKey;
+        readTokenRef.current = openTargetToken;
         setState((current) =>
           current
             ? {
@@ -719,7 +683,6 @@ export function AgentScreen() {
           return;
         }
         if (exc instanceof ApiError && exc.status === 404) {
-          failedDetailTargetRef.current = null;
           unavailablePageIdRef.current = selectedPageId;
           removeLocally({ targetIds: [selectedPageId] });
           setState((current) =>
@@ -742,7 +705,6 @@ export function AgentScreen() {
           );
           return;
         }
-        failedDetailTargetRef.current = targetNodeId;
         setError(
           apiErrorMessage(
             exc,
@@ -757,7 +719,8 @@ export function AgentScreen() {
     };
   }, [
     collectionSettled,
-    detailRetryToken,
+    openTargetToken,
+    refreshToken,
     navigate,
     pages,
     removeLocally,

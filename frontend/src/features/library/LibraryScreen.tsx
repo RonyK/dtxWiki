@@ -310,6 +310,7 @@ export function LibraryScreen() {
     workspaceId: routeWorkspaceId,
     listKey: String(pageSize),
     listTargetKind: "library_item",
+    routeTargetId: requestedTargetId,
     fetchPage: async (workspaceId, cursor) => {
       const page = await listLibraryItems(workspaceId, {
         limit: pageSize,
@@ -406,19 +407,33 @@ export function LibraryScreen() {
       ? itemDetail.detail
       : null;
   // The route's item, of an item route or of the artifact loaded, is read
-  // here and only here, on every route that names it, and shown once this
-  // route has read it. Unless the route is already found missing. An item the screen lists that is gone was deleted
+  // here and only here: on every route that names it, again on the screen's
+  // open-target token, and on the rail's Refresh while it is not shown. It is
+  // shown once this route has read it; a detail changed on screen meanwhile
+  // (an upload, polling) drops the read on its way. Unless the route is
+  // already found missing. An item the screen lists that is gone was deleted
   // elsewhere: it leaves the screen with a notice. One the screen does not
   // know is Not Found.
   const routeNotFound = routeNotFoundKey === itemRouteKey;
-  const { lists: collectionLists } = collection;
+  const { lists: collectionLists, openTargetToken, refreshToken } = collection;
+  // The open-target token the detail on screen was read at.
+  const readTokenRef = useRef(0);
+  // Leaving the route leaves its detail: a later visit reads its own.
+  useEffect(
+    () => () => setItemDetail((current) => (current?.route === itemRouteKey ? null : current)),
+    [itemRouteKey],
+  );
   useEffect(() => {
     if (!routeWorkspaceId || routeNotFound || !routedItemId) {
+      return;
+    }
+    if (selectedDetail && readTokenRef.current === openTargetToken) {
       return;
     }
     const workspaceId = routeWorkspaceId;
     const itemId = routedItemId;
     const routeKey = itemRouteKey;
+    const token = openTargetToken;
     let cancelled = false;
     void readLibraryItem(workspaceId, itemId)
       .then((detail) => {
@@ -427,6 +442,7 @@ export function LibraryScreen() {
           setRouteNotFoundKey(routeKey);
           return;
         }
+        readTokenRef.current = token;
         setItemDetail({ workspaceId, route: routeKey, detail });
       })
       .catch((exc) => {
@@ -448,14 +464,12 @@ export function LibraryScreen() {
       });
     return () => {
       cancelled = true;
-      // Leaving the route leaves its detail: a later visit reads its own.
-      setItemDetail((current) => (current?.route === routeKey ? null : current));
     };
     // One read per route visit: removeUnavailableItem reads the screen as it
     // is when the item answers, and a language change is no reason to read
     // (or blank) the open item again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectionLists, itemRouteKey, routedItemId, routeNotFound, routeWorkspaceId, setError]);
+  }, [collectionLists, itemRouteKey, openTargetToken, refreshToken, routedItemId, routeNotFound, routeWorkspaceId, selectedDetail, setError]);
   const readerDetail = selectedDetail && route?.targetKind === "artifact" && state?.selectedArtifactVersion
     ? libraryDetailAtArtifactVersion(
         selectedDetail,
@@ -487,6 +501,8 @@ export function LibraryScreen() {
     setErrorActionLink(null);
     setError(null);
     setItemUnavailableNotice(null);
+    // Choosing an item reads it again, the open one too.
+    collection.reloadOpenTarget();
     navigate(workspaceTargetHref(routeWorkspaceId, "library", libraryItemId, "item"), { replace: true });
   }
 
@@ -594,10 +610,8 @@ export function LibraryScreen() {
     },
     clearError,
     showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
-    // The list and the open item show the item's own title, which a tree
-    // rename leaves alone, so only the tree needs re-reading.
-    refresh: async ({ reveal }) => {
-      await collection.read({ reveal });
+    refresh: async (change) => {
+      await collection.read(change);
     },
   });
 

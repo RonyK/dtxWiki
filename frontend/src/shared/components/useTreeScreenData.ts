@@ -24,6 +24,8 @@ export type TreeScreenRead = {
   reveal?: Array<string | null>;
   /** Return a failure instead of reporting it through `onError`. */
   quiet?: boolean;
+  /** A page or item renamed: read it again too if the screen has it open. */
+  openTarget?: string | null;
 };
 
 export type TreeScreenReadResult = {
@@ -78,12 +80,20 @@ type ScreenData<Item> = {
  *   (`listKey`), not to the route: the screen may navigate meanwhile. While a
  *   new query's first page is on its way the rows of the previous one stay,
  *   without Load more or a count; if that read fails they go.
+ * - What a render hands out to change or re-read the screen acts only while
+ *   the screen still shows that render's workspace: a write that completes
+ *   after the workspace changed changes nothing on screen.
+ * - The screen's open page or item is read again on `openTargetToken`: an
+ *   explicit selection, a rename of that page or item. The rail's Refresh
+ *   (`refreshToken`) reads it again only where the screen does not show it,
+ *   as after a failed read.
  */
 export function useTreeScreenData<Item extends { id: string }>({
   section,
   workspaceId,
   listKey,
   listTargetKind,
+  routeTargetId,
   fetchPage,
   updateExpandedNodeIds,
   onError,
@@ -94,6 +104,8 @@ export function useTreeScreenData<Item extends { id: string }>({
   listKey: string;
   /** The `target_kind` of tree nodes whose targets are the list's rows. */
   listTargetKind: string;
+  /** What the route opens: a page or item id, or a node id of the tree. */
+  routeTargetId: string | null;
   fetchPage: (workspaceId: string, cursor: string | null) => Promise<TreeScreenPage<Item>>;
   updateExpandedNodeIds: (update: (current: string[]) => string[]) => void;
   /** A failed read: the first load, a refresh or Load more. */
@@ -114,11 +126,14 @@ export function useTreeScreenData<Item extends { id: string }>({
   // unavailable.
   const removedTargetsRef = useRef(new Set<string>());
   const [refreshing, setRefreshing] = useState(false);
+  const [openTargetToken, setOpenTargetToken] = useState(0);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const reloadOpenTarget = useCallback(() => setOpenTargetToken((token) => token + 1), []);
   // The latest render's screen: a read asked from an older render reads the
   // screen's current workspace and query, and reports through it.
-  const latest = useRef({ workspaceId, treeScope, listScope, fetchPage, updateExpandedNodeIds, onError });
+  const latest = useRef({ workspaceId, treeScope, listScope, routeTargetId, fetchPage, updateExpandedNodeIds, onError });
   useLayoutEffect(() => {
-    latest.current = { workspaceId, treeScope, listScope, fetchPage, updateExpandedNodeIds, onError };
+    latest.current = { workspaceId, treeScope, listScope, routeTargetId, fetchPage, updateExpandedNodeIds, onError };
   });
 
   const commit = useCallback((update: (current: ScreenData<Item>) => ScreenData<Item>) => {
@@ -156,15 +171,27 @@ export function useTreeScreenData<Item extends { id: string }>({
    * reported through `onError` (or returned when `quiet`) unless a later read
    * of that part is on its way.
    */
+  // Whether the route opens this page or item, by its id or by its node.
+  const opensTarget = useCallback((targetId: string) => {
+    const routed = latest.current.routeTargetId;
+    return (
+      routed !== null &&
+      (routed === targetId ||
+        (dataRef.current.tree?.nodes.some((node) => node.id === routed && node.target_id === targetId) ?? false))
+    );
+  }, []);
+
   const read = useCallback(async ({
     tree = true,
     list = false,
     reveal = [],
     quiet = false,
+    openTarget = null,
     first = false,
   }: TreeScreenRead & { first?: boolean } = {}): Promise<TreeScreenReadResult> => {
     const { workspaceId: id, treeScope: treeAsked, listScope: listAsked } = latest.current;
     if (!id) return { tree: null, error: null };
+    if (openTarget && opensTarget(openTarget)) reloadOpenTarget();
     const seq = ++seqRef.current;
     if (tree) askedTreeRef.current = seq;
     if (list) askedListRef.current = seq;
@@ -234,12 +261,13 @@ export function useTreeScreenData<Item extends { id: string }>({
       tree: treeAnswer.status === "fulfilled" && treeAnswer.value ? treeAnswer.value.nodes : null,
       error,
     };
-  }, [commit, section]);
+  }, [commit, opensTarget, reloadOpenTarget, section]);
 
-  // The rail's Refresh button: the tree and the list.
+  // The rail's Refresh button: everything the screen shows from the server.
   async function refreshFromRail() {
     if (refreshing) return;
     setRefreshing(true);
+    setRefreshToken((token) => token + 1);
     try {
       await read({ tree: true, list: true });
     } finally {
@@ -403,6 +431,28 @@ export function useTreeScreenData<Item extends { id: string }>({
     [listCurrent, listFailed, treeFailed, treeShown],
   );
 
+  // This render's workspace: what it hands out acts only while the screen
+  // shows it.
+  const scoped = useMemo(() => {
+    const own = () => latest.current.workspaceId === workspaceId;
+    return {
+      read: (request?: TreeScreenRead) =>
+        own() ? read(request) : Promise.resolve<TreeScreenReadResult>({ tree: null, error: null }),
+      removeLocally: (change: Parameters<typeof removeLocally>[0]) => {
+        if (own()) removeLocally(change);
+      },
+      addLocally: (node: TreeNodePayload) => {
+        if (own()) addLocally(node);
+      },
+      patchItems: (update: (items: Item[]) => Item[]) => {
+        if (own()) patchItems(update);
+      },
+      reloadOpenTarget: () => {
+        if (own()) reloadOpenTarget();
+      },
+    };
+  }, [addLocally, patchItems, read, reloadOpenTarget, removeLocally, workspaceId]);
+
   return {
     /** Null until a tree is shown. */
     tree: treeShown?.nodes ?? null,
@@ -414,14 +464,13 @@ export function useTreeScreenData<Item extends { id: string }>({
     status,
     loadingMore: sameTree && data.loadingMore,
     refreshing,
-    read,
     refreshFromRail,
     loadMore,
-    removeLocally,
-    addLocally,
     lists,
     wasRemoved,
-    patchItems,
+    openTargetToken,
+    refreshToken,
+    ...scoped,
   };
 }
 

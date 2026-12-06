@@ -11,13 +11,15 @@ export type TreeRailFailure = "move" | "reorder";
 /**
  * What a tree edit changed beyond the tree itself. A move reveals the path
  * above the moved node, read from the server's answer so it holds even when
- * another actor moved the destination meanwhile. Renaming a page renames it
- * in the section's list and in its open view too, so the screen also gets the
- * renamed node as the server answered it.
+ * another actor moved the destination meanwhile. Renaming a node whose
+ * target the server renames with it renames that target in the section's
+ * list and, when open, in its view too: both are read again.
  */
-export type TreeEditRefresh = Pick<TreeScreenRead, "reveal" | "list"> & {
-  renamed?: TreeNodePayload;
-};
+export type TreeEditRefresh = Pick<TreeScreenRead, "reveal" | "list" | "openTarget">;
+
+// The targets the server renames with their node (backend
+// TreeService.update_node); a Library item keeps its own title.
+const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
 
 /**
  * The nodes a delete removes: the node and everything below it, plus the
@@ -94,7 +96,13 @@ export function treeNodeActions({
   function rename(node: TreeNodePayload, displayName: string) {
     return write(
       (id) => updateTreeNode(id, node.id, { display_name: displayName }),
-      (renamed) => ({ list: renamed.target_id !== null, renamed }),
+      (renamed) => {
+        const target =
+          renamed.target_kind !== null && RENAMED_WITH_NODE.has(renamed.target_kind)
+            ? renamed.target_id
+            : null;
+        return { list: target !== null, openTarget: target };
+      },
     );
   }
 

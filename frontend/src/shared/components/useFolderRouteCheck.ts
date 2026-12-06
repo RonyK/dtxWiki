@@ -5,8 +5,9 @@ import { readTreeNode, type TreeNodePayload } from "../api/workspace";
 
 /**
  * A folder route names a visible folder of this section, as the tree lists
- * them. Checked once the tree is in, against the tree, or against the node
- * itself when the tree does not list it; a tree still loading proves nothing.
+ * them. Checked once the tree is in, and again whenever a tree read drops
+ * the folder: against the tree, or against the node itself when the tree
+ * does not list it; a tree still loading proves nothing.
  */
 export function useFolderRouteCheck({
   workspaceId,
@@ -29,6 +30,7 @@ export function useFolderRouteCheck({
     latest.current = { tree, onNotFound, onError };
   });
   const treeReady = tree !== null;
+  const listed = tree?.some((node) => node.id === folderId) ?? false;
   useEffect(() => {
     if (!workspaceId || !folderId || !treeReady) return;
     let cancelled = false;
@@ -58,5 +60,5 @@ export function useFolderRouteCheck({
     return () => {
       cancelled = true;
     };
-  }, [folderId, section, treeReady, workspaceId]);
+  }, [folderId, listed, section, treeReady, workspaceId]);
 }

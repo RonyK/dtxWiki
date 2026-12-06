@@ -366,6 +366,7 @@ function ScopedContextScreen() {
     workspaceId: routeWorkspaceId,
     listKey: `${draftFilter}:${pageSize}`,
     listTargetKind: "context_page",
+    routeTargetId: requestedTargetId,
     fetchPage: async (id, cursor) => {
       const page = await listContextPages(id, {
         has_draft: hasDraft,
@@ -387,7 +388,9 @@ function ScopedContextScreen() {
         ),
       ),
   });
-  const { removeLocally } = collection;
+  const { openTargetToken, refreshToken, removeLocally } = collection;
+  // The open-target token the detail on screen was read at.
+  const readTokenRef = useRef(0);
   const tree = collection.tree;
   const pages = collection.items;
   // The route opens once the tree and the list have answered, or failed.
@@ -503,6 +506,8 @@ function ScopedContextScreen() {
     }
     setError(null);
     setDetailUnavailableNotice(null);
+    // Choosing a page reads it again, the open one too.
+    collection.reloadOpenTarget();
     const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
     nextParams.delete("tab");
     nextParams.delete("compareFrom");
@@ -630,21 +635,8 @@ function ScopedContextScreen() {
     },
     clearError: () => setError(null),
     showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
-    refresh: async ({ renamed, ...change }) => {
+    refresh: async (change) => {
       await collection.read(change);
-      // Renaming the open page renames (and may republish) what it shows:
-      // re-read the version on screen, keeping any ?version.
-      const renamedPageId = renamed?.target_id;
-      if (renamedPageId && renamedPageId === state?.detail?.id) {
-        const originRouteIdentity = routeIdentity;
-        try {
-          await reloadDisplayedVersion(renamedPageId);
-        } catch (exc) {
-          if (stillOnRoute(originRouteIdentity)) {
-            setError(apiErrorMessage(exc, t("errors.loadDetail")));
-          }
-        }
-      }
     },
   });
 
@@ -857,7 +849,8 @@ function ScopedContextScreen() {
     if (
       state.selectedNodeId === targetNodeId &&
       state.detail?.id === selectedPageId &&
-      (state.detailReadVersionId ?? null) === selectedReadVersionId
+      (state.detailReadVersionId ?? null) === selectedReadVersionId &&
+      readTokenRef.current === openTargetToken
     ) {
       return;
     }
@@ -882,6 +875,7 @@ function ScopedContextScreen() {
         if (cancelled) {
           return;
         }
+        readTokenRef.current = openTargetToken;
         setState((current) =>
           current
             ? {
@@ -942,6 +936,8 @@ function ScopedContextScreen() {
     };
   }, [
     collectionSettled,
+    openTargetToken,
+    refreshToken,
     pages,
     removeLocally,
     requestedTargetId,
