@@ -306,12 +306,15 @@ function ScopedContextScreen() {
     }
     void navigate(publishArrivalPath, { replace: true, state: null });
   }, [contextPublishNotice, navigate, publishArrivalPath]);
+  // The open page's read failure, apart from the screen's other failures.
+  const [detailError, setDetailError] = useState<string | null>(null);
   const {
     data: state,
     error,
     reload,
+    revision: loadRevision,
     setData: setState,
-    setError,
+    setError: setScreenError,
   } = useAsyncLoad<ContextState>(
     async (): Promise<ContextState> => {
       const workspaceId = routeWorkspaceId;
@@ -355,6 +358,17 @@ function ScopedContextScreen() {
       },
     },
   );
+  // What the screen reports, or clears, replaces the open page's read
+  // failure; the detail read reports only through setDetailError.
+  const setError = useCallback((message: string | null) => {
+    setDetailError(null);
+    setScreenError(message);
+  }, [setScreenError]);
+  const screenError = error ?? detailError;
+  // The screen's load clears the screen's error, the open page's too.
+  useEffect(() => {
+    setDetailError(null);
+  }, [routeWorkspaceId, loadRevision]);
 
   const workspaceId = state?.workspaceId === routeWorkspaceId
     ? state.workspaceId
@@ -388,7 +402,7 @@ function ScopedContextScreen() {
         ),
       ),
   });
-  const { openTargetToken, refreshToken, removeLocally } = collection;
+  const { openTargetToken, removeLocally } = collection;
   // The open-target token the detail on screen was read at.
   const readTokenRef = useRef(0);
   const tree = collection.tree;
@@ -855,8 +869,16 @@ function ScopedContextScreen() {
       return;
     }
 
+    const startedDetail = state.detail;
     let cancelled = false;
-    setError(null);
+    // The detail read clears only its own failure: a tree, list or write
+    // failure reported meanwhile stays on screen. A failure it reports is
+    // the latest one, and is shown.
+    setDetailError(null);
+    const reportFailure = (message: string) => {
+      setScreenError(null);
+      setDetailError(message);
+    };
     void (async () => {
       const detail = await readContextPage(state.workspaceId, selectedPageId, selectedReadVersionId);
       if (detail.workspace_id !== state.workspaceId || detail.id !== selectedPageId ||
@@ -875,18 +897,19 @@ function ScopedContextScreen() {
         if (cancelled) {
           return;
         }
-        readTokenRef.current = openTargetToken;
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: targetNodeId,
-                detail,
-                detailReadVersionId: selectedReadVersionId,
-                history,
-              }
-            : current,
-        );
+        // Shown only if the detail did not change meanwhile (a write); the
+        // change runs this effect again, and it reads again.
+        setState((current) => {
+          if (!current || current.detail !== startedDetail) return current;
+          readTokenRef.current = openTargetToken;
+          return {
+            ...current,
+            selectedNodeId: targetNodeId,
+            detail,
+            detailReadVersionId: selectedReadVersionId,
+            history,
+          };
+        });
       })
       .catch((exc) => {
         if (cancelled) {
@@ -919,10 +942,10 @@ function ScopedContextScreen() {
               "That Context page is no longer available. It was removed from the list.",
           });
           setDetailUnavailableNotice(unavailableMessage);
-          setError(unavailableMessage);
+          reportFailure(unavailableMessage);
           return;
         }
-        setError(
+        reportFailure(
           apiErrorMessage(
             exc,
             t("errors.loadDetail", {
@@ -937,7 +960,6 @@ function ScopedContextScreen() {
   }, [
     collectionSettled,
     openTargetToken,
-    refreshToken,
     pages,
     removeLocally,
     requestedTargetId,
@@ -948,6 +970,7 @@ function ScopedContextScreen() {
     searchParams,
     selectedReadVersionId,
     setError,
+    setScreenError,
     setState,
     state,
     t,
@@ -974,7 +997,7 @@ function ScopedContextScreen() {
   const displayedDetail = (state.detailReadVersionId ?? null) === selectedReadVersionId
     ? state.detail
     : null;
-  if (routedPageId && (displayedDetail?.id !== routedPageId) && !error) {
+  if (routedPageId && (displayedDetail?.id !== routedPageId) && !screenError) {
     return <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />;
   }
   const selectedNode = state.selectedNodeId
@@ -1122,9 +1145,9 @@ function ScopedContextScreen() {
                 })}
               </StatusBanner>
             ) : null}
-            {detailUnavailableNotice || error ? (
+            {detailUnavailableNotice || screenError ? (
               <StatusBanner tone="warning">
-                {detailUnavailableNotice ?? error}
+                {detailUnavailableNotice ?? screenError}
               </StatusBanner>
             ) : null}
             {treeCopyFeedback ? (

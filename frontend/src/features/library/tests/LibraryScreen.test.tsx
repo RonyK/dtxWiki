@@ -838,7 +838,7 @@ describe("LibraryScreen", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("reads the open item again on Refresh after its read failed", async () => {
+  it("reads the open item again on Refresh, failed or shown", async () => {
     let itemReads = 0;
     mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
@@ -859,7 +859,7 @@ describe("LibraryScreen", () => {
           : {
               data: libraryItemDetail(
                 LIBRARY_ITEM_ID,
-                "Recovered Item",
+                itemReads > 2 ? "Changed Elsewhere" : "Recovered Item",
                 "https://example.com/recovered",
               ),
             },
@@ -879,6 +879,12 @@ describe("LibraryScreen", () => {
       await screen.findByRole("heading", { name: "Recovered Item", level: 2 }),
     ).toBeInTheDocument();
     expect(itemReads).toBe(2);
+
+    // A shown item changed elsewhere is read again too.
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+    expect(
+      await screen.findByRole("heading", { name: "Changed Elsewhere", level: 2 }),
+    ).toBeInTheDocument();
   });
 
   it("shows Not Found when Refresh drops the open folder", async () => {

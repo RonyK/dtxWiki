@@ -219,6 +219,8 @@ export function AgentScreen() {
   const routeReadRef = useRef<string | null>(null);
   // The open-target token the detail on screen was read at.
   const readTokenRef = useRef(0);
+  // The open page's read failure, apart from the screen's other failures.
+  const [detailError, setDetailError] = useState<string | null>(null);
   // The page route left after its page was found unavailable: the route stays
   // until the navigation away commits, and must not read the page again.
   const unavailablePageIdRef = useRef<string | null>(null);
@@ -235,8 +237,9 @@ export function AgentScreen() {
     data: state,
     error,
     reload,
+    revision: loadRevision,
     setData: setState,
-    setError,
+    setError: setScreenError,
   } = useAsyncLoad<AgentState>(
     async (): Promise<AgentState> => {
       const workspaceId = routeWorkspaceId;
@@ -265,6 +268,17 @@ export function AgentScreen() {
       },
     },
   );
+  // What the screen reports, or clears, replaces the open page's read
+  // failure; the detail read reports only through setDetailError.
+  const setError = useCallback((message: string | null) => {
+    setDetailError(null);
+    setScreenError(message);
+  }, [setScreenError]);
+  const screenError = error ?? detailError;
+  // The screen's load clears the screen's error, the open page's too.
+  useEffect(() => {
+    setDetailError(null);
+  }, [routeWorkspaceId, loadRevision]);
 
   // The tree and the page list: every read of them, and what the screen
   // removes or adds before the server answers, goes through this one owner.
@@ -295,7 +309,7 @@ export function AgentScreen() {
         ),
       ),
   });
-  const { openTargetToken, refreshToken, removeLocally } = collection;
+  const { openTargetToken, removeLocally } = collection;
   const tree = collection.tree;
   const pages = collection.items;
   // The route opens once the tree and the list have answered, or failed.
@@ -627,9 +641,17 @@ export function AgentScreen() {
 
     const defaultVersion =
       cached && !cached.current_active_version_id ? "draft" : "active";
+    const startedDetail = state.detail;
     let cancelled = false;
     let detailRestricted = false;
-    setError(null);
+    // The detail read clears only its own failure: a tree, list or write
+    // failure reported meanwhile stays on screen. A failure it reports is
+    // the latest one, and is shown.
+    setDetailError(null);
+    const reportFailure = (message: string) => {
+      setScreenError(null);
+      setDetailError(message);
+    };
     const historyPromise = listAgentChanges(state.workspaceId, selectedPageId);
     const detailPromise = historyPromise.then((history) => {
       const selectedVersion = selectedVersionId
@@ -664,19 +686,20 @@ export function AgentScreen() {
         if (cancelled) {
           return;
         }
-        routeReadRef.current = readKey;
-        readTokenRef.current = openTargetToken;
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: targetNodeId,
-                detail,
-                history,
-                detailRestricted,
-              }
-            : current,
-        );
+        // Shown only if the detail did not change meanwhile (a write); the
+        // change runs this effect again, and it reads again.
+        setState((current) => {
+          if (!current || current.detail !== startedDetail) return current;
+          routeReadRef.current = readKey;
+          readTokenRef.current = openTargetToken;
+          return {
+            ...current,
+            selectedNodeId: targetNodeId,
+            detail,
+            history,
+            detailRestricted,
+          };
+        });
       })
       .catch((exc) => {
         if (cancelled) {
@@ -697,7 +720,7 @@ export function AgentScreen() {
               : current,
           );
           navigate(workspacePath(routeWorkspaceId, "agent"), { replace: true });
-          setError(
+          reportFailure(
             t("errors.itemUnavailable", {
               defaultValue:
                 "That Agent page is no longer available. It was removed from the list.",
@@ -705,7 +728,7 @@ export function AgentScreen() {
           );
           return;
         }
-        setError(
+        reportFailure(
           apiErrorMessage(
             exc,
             t("errors.loadDetail", {
@@ -720,7 +743,6 @@ export function AgentScreen() {
   }, [
     collectionSettled,
     openTargetToken,
-    refreshToken,
     navigate,
     pages,
     removeLocally,
@@ -729,6 +751,7 @@ export function AgentScreen() {
     routeWorkspaceId,
     selectedVersionId,
     setError,
+    setScreenError,
     setSearchParams,
     setState,
     state,
@@ -874,7 +897,7 @@ export function AgentScreen() {
       ? state.detail
       : null;
   const detailRouteLoading = Boolean(
-    routePageId && !visibleDetail && !state.detailRestricted && !error,
+    routePageId && !visibleDetail && !state.detailRestricted && !screenError,
   );
   const creationOpen = creationRoute;
   const creationCategory = normalizeAgentCategory(searchParams.get("category"));
@@ -1235,7 +1258,7 @@ export function AgentScreen() {
                 </div>
               </div>
             ) : null}
-            {error ? <StatusBanner tone="warning">{error}</StatusBanner> : null}
+            {screenError ? <StatusBanner tone="warning">{screenError}</StatusBanner> : null}
             {notice ? <StatusBanner tone="info">{notice}</StatusBanner> : null}
             {detailRouteLoading ? (
               <RouteLoading

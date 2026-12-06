@@ -83,10 +83,12 @@ type ScreenData<Item> = {
  * - What a render hands out to change or re-read the screen acts only while
  *   the screen still shows that render's workspace: a write that completes
  *   after the workspace changed changes nothing on screen.
- * - The screen's open page or item is read again on `openTargetToken`: an
- *   explicit selection, a rename of that page or item. The rail's Refresh
- *   (`refreshToken`) reads it again only where the screen does not show it,
- *   as after a failed read.
+ * - The rail's Refresh reads again everything the screen shows from the
+ *   server: the tree, the list, the screen's route data (`reloadRouteData`)
+ *   and its open page or item.
+ * - The open page or item is read again on `openTargetToken`: the rail's
+ *   Refresh, an explicit selection, a rename of that page or item. The
+ *   screen shows such a read only if its detail did not change meanwhile.
  */
 export function useTreeScreenData<Item extends { id: string }>({
   section,
@@ -94,6 +96,7 @@ export function useTreeScreenData<Item extends { id: string }>({
   listKey,
   listTargetKind,
   routeTargetId,
+  reloadRouteData,
   fetchPage,
   updateExpandedNodeIds,
   onError,
@@ -106,6 +109,8 @@ export function useTreeScreenData<Item extends { id: string }>({
   listTargetKind: string;
   /** What the route opens: a page or item id, or a node id of the tree. */
   routeTargetId: string | null;
+  /** Reads the route data the screen loads itself again, on Refresh. */
+  reloadRouteData?: () => void;
   fetchPage: (workspaceId: string, cursor: string | null) => Promise<TreeScreenPage<Item>>;
   updateExpandedNodeIds: (update: (current: string[]) => string[]) => void;
   /** A failed read: the first load, a refresh or Load more. */
@@ -127,13 +132,12 @@ export function useTreeScreenData<Item extends { id: string }>({
   const removedTargetsRef = useRef(new Set<string>());
   const [refreshing, setRefreshing] = useState(false);
   const [openTargetToken, setOpenTargetToken] = useState(0);
-  const [refreshToken, setRefreshToken] = useState(0);
   const reloadOpenTarget = useCallback(() => setOpenTargetToken((token) => token + 1), []);
   // The latest render's screen: a read asked from an older render reads the
   // screen's current workspace and query, and reports through it.
-  const latest = useRef({ workspaceId, treeScope, listScope, routeTargetId, fetchPage, updateExpandedNodeIds, onError });
+  const latest = useRef({ workspaceId, treeScope, listScope, routeTargetId, reloadRouteData, fetchPage, updateExpandedNodeIds, onError });
   useLayoutEffect(() => {
-    latest.current = { workspaceId, treeScope, listScope, routeTargetId, fetchPage, updateExpandedNodeIds, onError };
+    latest.current = { workspaceId, treeScope, listScope, routeTargetId, reloadRouteData, fetchPage, updateExpandedNodeIds, onError };
   });
 
   const commit = useCallback((update: (current: ScreenData<Item>) => ScreenData<Item>) => {
@@ -267,7 +271,8 @@ export function useTreeScreenData<Item extends { id: string }>({
   async function refreshFromRail() {
     if (refreshing) return;
     setRefreshing(true);
-    setRefreshToken((token) => token + 1);
+    reloadOpenTarget();
+    latest.current.reloadRouteData?.();
     try {
       await read({ tree: true, list: true });
     } finally {
@@ -469,7 +474,6 @@ export function useTreeScreenData<Item extends { id: string }>({
     lists,
     wasRemoved,
     openTargetToken,
-    refreshToken,
     ...scoped,
   };
 }

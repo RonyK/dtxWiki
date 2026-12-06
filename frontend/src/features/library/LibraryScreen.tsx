@@ -311,6 +311,8 @@ export function LibraryScreen() {
     listKey: String(pageSize),
     listTargetKind: "library_item",
     routeTargetId: requestedTargetId,
+    // The routed artifact and the capabilities, as the screen's load reads them.
+    reloadRouteData: reload,
     fetchPage: async (workspaceId, cursor) => {
       const page = await listLibraryItems(workspaceId, {
         limit: pageSize,
@@ -407,15 +409,14 @@ export function LibraryScreen() {
       ? itemDetail.detail
       : null;
   // The route's item, of an item route or of the artifact loaded, is read
-  // here and only here: on every route that names it, again on the screen's
-  // open-target token, and on the rail's Refresh while it is not shown. It is
-  // shown once this route has read it; a detail changed on screen meanwhile
-  // (an upload, polling) drops the read on its way. Unless the route is
-  // already found missing. An item the screen lists that is gone was deleted
-  // elsewhere: it leaves the screen with a notice. One the screen does not
-  // know is Not Found.
+  // here and only here: on every route that names it and again on the
+  // screen's open-target token (Refresh, selection). It is shown once this
+  // route has read it, unless the detail changed on screen meanwhile (an
+  // upload, polling). Unless the route is already found missing. An item
+  // the screen lists that is gone was deleted elsewhere: it leaves the
+  // screen with a notice. One the screen does not know is Not Found.
   const routeNotFound = routeNotFoundKey === itemRouteKey;
-  const { lists: collectionLists, openTargetToken, refreshToken } = collection;
+  const { lists: collectionLists, openTargetToken } = collection;
   // The open-target token the detail on screen was read at.
   const readTokenRef = useRef(0);
   // Leaving the route leaves its detail: a later visit reads its own.
@@ -434,6 +435,7 @@ export function LibraryScreen() {
     const itemId = routedItemId;
     const routeKey = itemRouteKey;
     const token = openTargetToken;
+    const startedDetail = selectedDetail;
     let cancelled = false;
     void readLibraryItem(workspaceId, itemId)
       .then((detail) => {
@@ -442,8 +444,14 @@ export function LibraryScreen() {
           setRouteNotFoundKey(routeKey);
           return;
         }
-        readTokenRef.current = token;
-        setItemDetail({ workspaceId, route: routeKey, detail });
+        // Shown only if the detail did not change meanwhile (an upload,
+        // polling); the change runs this effect again.
+        setItemDetail((current) => {
+          const shown = current?.route === routeKey && current.detail.id === itemId ? current.detail : null;
+          if (shown !== startedDetail) return current;
+          readTokenRef.current = token;
+          return { workspaceId, route: routeKey, detail };
+        });
       })
       .catch((exc) => {
         if (cancelled) return;
@@ -469,7 +477,7 @@ export function LibraryScreen() {
     // is when the item answers, and a language change is no reason to read
     // (or blank) the open item again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectionLists, itemRouteKey, openTargetToken, refreshToken, routedItemId, routeNotFound, routeWorkspaceId, selectedDetail, setError]);
+  }, [collectionLists, itemRouteKey, openTargetToken, routedItemId, routeNotFound, routeWorkspaceId, selectedDetail, setError]);
   const readerDetail = selectedDetail && route?.targetKind === "artifact" && state?.selectedArtifactVersion
     ? libraryDetailAtArtifactVersion(
         selectedDetail,
@@ -510,10 +518,15 @@ export function LibraryScreen() {
     ? libraryProcessingStatus(selectedDetail)
     : null;
   const shouldPollSelectedItem = isPollingStatus(selectedProcessingStatus);
+  // The detail on screen when a poll starts: like every detail read, a poll
+  // is shown only if the detail did not change meanwhile (an upload, Refresh).
+  const shownDetailRef = useRef<LibraryItemDetail | null>(null);
+  useLayoutEffect(() => {
+    shownDetailRef.current = selectedDetail;
+  });
   useEffect(() => {
     const workspaceId = state?.workspaceId;
     const itemId = selectedDetail?.id;
-    const currentVersionId = selectedDetail?.current_version?.id ?? null;
     if (!workspaceId || !itemId || !shouldPollSelectedItem) {
       return;
     }
@@ -529,20 +542,20 @@ export function LibraryScreen() {
     };
     const poll = async () => {
       if (cancelled || document.visibilityState === "hidden") return;
+      const startedDetail = shownDetailRef.current;
       try {
         const detail = await readLibraryItem(workspaceId, itemId);
         if (cancelled) return;
         updateItemDetail(workspaceId, itemId, (current) =>
-          (current.current_version?.id ?? null) === currentVersionId ? detail : current,
+          current === startedDetail ? detail : current,
         );
-        if (isPollingStatus(libraryProcessingStatus(detail))) {
-          delayMs = Math.min(delayMs * 2, 10_000);
-          schedule(delayMs);
-        }
       } catch {
-        delayMs = Math.min(delayMs * 2, 10_000);
-        schedule(delayMs);
+        // The next poll reads again.
       }
+      // Polling ends when the detail shown is done processing (this
+      // effect's cleanup), not on an answer the screen may not show.
+      delayMs = Math.min(delayMs * 2, 10_000);
+      schedule(delayMs);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
