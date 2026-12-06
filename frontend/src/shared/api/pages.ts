@@ -357,6 +357,7 @@ export type ContextMergePreview = components["schemas"]["ContextMergePreviewData
 export type ContextMergeCandidate = components["schemas"]["ContextMergeCandidate"];
 export type ContextMergeChoiceValue = "keep_both" | "latest";
 export type ContextMergeMetadataInput = components["schemas"]["PageMetadataPatch"];
+type ContextMergePurpose = NonNullable<components["schemas"]["ContextMergePreviewRequest"]["purpose"]>;
 
 export type DraftBaseSnapshot = components["schemas"]["DraftBaseSnapshot"];
 
@@ -443,6 +444,7 @@ export async function previewPageMerge(workspaceId: string, id: string, versionI
   options: {
     signal?: AbortSignal;
     commitVersionId?: string | null;
+    purpose?: ContextMergePurpose;
     onConflict?: ContextMergeChoiceValue;
     bodyMd?: string;
     pageMetadata?: ContextMergeMetadataInput;
@@ -452,6 +454,7 @@ export async function previewPageMerge(workspaceId: string, id: string, versionI
     body: JSON.stringify({
       version_id: versionId,
       ...(options.commitVersionId ? { commit_version_id: options.commitVersionId } : {}),
+      ...(options.purpose ? { purpose: options.purpose } : {}),
       ...(options.onConflict ? { on_conflict: options.onConflict } : {}),
       ...(options.bodyMd !== undefined ? { body_md: options.bodyMd } : {}),
       ...(options.pageMetadata ? { page_metadata: options.pageMetadata } : {}),
@@ -474,7 +477,7 @@ export function cleanMergeChoice(preview: ContextMergePreview): PreparedMergeCho
  */
 export async function prepareMergeChoice(workspaceId: string, id: string, preview: ContextMergePreview,
   choice: { onConflict: ContextMergeChoiceValue; bodyMd?: string | null; pageMetadata?: ContextMergeMetadataInput | null },
-  options: { signal?: AbortSignal } = {}): Promise<PreparedMergeChoice> {
+  options: { purpose: ContextMergePurpose; signal?: AbortSignal }): Promise<PreparedMergeChoice> {
   const edits = {
     ...(choice.bodyMd != null ? { bodyMd: choice.bodyMd } : {}),
     ...(choice.pageMetadata != null ? { pageMetadata: choice.pageMetadata } : {}),
@@ -482,7 +485,7 @@ export async function prepareMergeChoice(workspaceId: string, id: string, previe
   const candidate = preview[choice.onConflict];
   let resultHash: string;
   if (Object.keys(edits).length > 0 || !candidate) {
-    const target = { signal: options.signal, commitVersionId: preview.target_version_id };
+    const target = { signal: options.signal, commitVersionId: preview.target_version_id, purpose: options.purpose };
     const checked = await previewPageMerge(workspaceId, id, preview.version_id, { ...target, onConflict: choice.onConflict, ...edits });
     if (checked.editing_revision !== preview.editing_revision || checked.target_version_id !== preview.target_version_id) {
       throw new ContextMergePreviewChanged();

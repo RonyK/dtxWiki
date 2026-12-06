@@ -81,6 +81,7 @@ export function useContextMerge() {
     | { preview: ContextMergePreview; loadPreview?: undefined }
     | { preview?: undefined; loadPreview: () => Promise<ContextMergePreview> }
   ) & {
+    kind: Exclude<ContextMergeDialogKind, "save">;
     write: (choice: PreparedMergeChoice) => Promise<T>;
   }) => new Promise<T>((resolve, reject) => {
     const merge: Merge = { cancel: () => reject(mergeClosed()) };
@@ -112,7 +113,7 @@ export function useContextMerge() {
               onConflict: resolution.choice,
               bodyMd: resolution.bodyMd,
               pageMetadata: resolution.pageMetadata,
-            });
+            }, { purpose: target.kind === "bring_in" ? "bring_in" : "publish" });
           } catch (error) {
             fail(error instanceof ContextMergeReferenceLimitError
               ? localizedContextMergeReferenceLimit(t, error.referenceLimit)

@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from threading import RLock
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import case, delete, func, or_, select
@@ -26,7 +26,7 @@ from backend.context_media.domain import (
 )
 from backend.context_media.ports import ContextMediaRepository
 from backend.context_versions.domain import MergeOutcome, MergeSnapshot
-from backend.domain.input_policy import validate_body, validate_text
+from backend.domain.input_policy import InputPolicyError, validate_body, validate_text
 from backend.domain.prepared_body import PreparedBody, PreparedMetadata
 from backend.models.audit import AuditEvent
 from backend.models.base import utc_now
@@ -51,6 +51,7 @@ from backend.repositories.workspace_scoped import (
 )
 from backend.schemas.common import ContextClosedReason, DraftReviewReason
 from backend.schemas.context_edit import AnchorAddress, EditOperation
+from backend.schemas.document_reference import ReferenceView
 from backend.schemas.page import (
     PAGE_LIST_CURSOR_MAX_OFFSET,
     PAGE_LIST_LIMIT_MAX,
@@ -1304,11 +1305,14 @@ class PageService:
         page_metadata: dict | None = None,
         commit_version_id: UUID | None = None,
         rest: bool = False,
+        purpose: Literal["publish", "bring_in"] | None = None,
     ) -> dict:
         """The merge of a commit into this version, without saving.
 
         The target defaults to the current published version, which is what
-        publication merges; a named commit is what bring-in would merge.
+        publication merges; a named commit can be brought into the draft.
+        The reference projection follows the requested purpose, defaulting
+        to publication for an implicit target and bring-in for a named one.
         `rest` selects the REST projection (both sides, choices only for a
         conflict); MCP keeps its own wire shape.
         """
@@ -1322,6 +1326,9 @@ class PageService:
             ReferenceLimitError,
             document_references_hash,
         )
+
+        if purpose is None:
+            purpose = "bring_in" if commit_version_id is not None else "publish"
 
         with self.session_factory() as session:
             page = context_page_repo.get_page_by_id(session, page_id)
@@ -1371,7 +1378,11 @@ class PageService:
                     else value.payload()
                 )
                 result["result_references"] = value.result_reference_views(
-                    session, actor=self.actor_context, self_origins=self_origins
+                    session,
+                    page=page,
+                    actor=self.actor_context,
+                    self_origins=self_origins,
+                    purpose=purpose,
                 )
                 return result
 
@@ -2116,6 +2127,9 @@ class PageService:
         from_version: ContextPageVersion | None,
         to_version: ContextPageVersion,
         actor: ActorContext | None,
+        *,
+        body_after: str | None = None,
+        references_after: list[ReferenceView] | None = None,
     ) -> PageVersionDiff:
         from backend.services.document_references import read_document_references
 
@@ -2129,7 +2143,9 @@ class PageService:
             )
             if from_version
             else [],
-            references_after=read_document_references(
+            references_after=references_after
+            if references_after is not None
+            else read_document_references(
                 session,
                 version=to_version,
                 actor=actor,
@@ -2151,7 +2167,9 @@ class PageService:
                 ""
                 if from_version is None
                 else parse_page_frontmatter(from_version.body_md).body,
-                parse_page_frontmatter(to_version.body_md).body,
+                parse_page_frontmatter(
+                    to_version.body_md if body_after is None else body_after
+                ).body,
                 fromfile="empty" if from_version is None else f"v{from_version_no}",
                 tofile=f"v{to_version.version_no}",
             ),
@@ -2170,13 +2188,17 @@ class PageService:
 
         Reviewing a draft that is behind against the published version alone
         would show the published changes it lacks as reverted; the publish
-        merge keeps them. A fast-forward result is the draft itself, so it is
-        the ordinary version diff. A conflict has no single result yet.
+        merge keeps them. Fast-forward keeps the draft body but may omit
+        inline-only references at publication. A conflict has no single result.
         """
         from backend.services.context_draft_workflow import (
             matches_reference_result,
             metadata_for,
             preview_merge,
+        )
+        from backend.services.document_references import (
+            ReferenceLimitError,
+            read_document_references,
         )
 
         if from_version_id is not None:
@@ -2192,6 +2214,29 @@ class PageService:
         )
         self_origins = self.body_preparer.self_origins
         preview = preview_merge(session, page, version, self_origins=self_origins)
+        if preview.clean is not None and preview.reference_error is None and actor:
+            try:
+                candidate = self._prepare_merge_candidate(
+                    session,
+                    page,
+                    version,
+                    preview.clean,
+                    actor.actor_kind,
+                    actor.actor_id,
+                    actor.provenance,
+                )
+            except (InputPolicyError, PageMediaPolicyError):
+                # A draft blocked by write policy can still be compared.
+                pass
+            else:
+                try:
+                    candidate = preview.seal_candidate(
+                        session, candidate, self_origins=self_origins
+                    )
+                except ReferenceLimitError as exc:
+                    preview = replace(preview, reference_error=exc)
+                else:
+                    preview = replace(preview, clean=candidate)
         if preview.reference_error is not None:
             raise PageConflictError(
                 server_version_id=version.id,
@@ -2213,9 +2258,22 @@ class PageService:
             "published_version_id": page.current_published_version_id,
             "editing_revision": version.editing_revision,
         }
+        references_after = preview.result_references(
+            session,
+            page=page,
+            actor=actor,
+            self_origins=self_origins,
+            purpose="publish",
+        )
         if preview.kind == "fast_forward":
             return self._version_diff(
-                session, page, published, version, actor
+                session,
+                page,
+                published,
+                version,
+                actor,
+                body_after=preview.clean.body_md,
+                references_after=references_after,
             ).model_copy(update=merge_facts)
         references_changed = not matches_reference_result(
             session,
@@ -2235,6 +2293,10 @@ class PageService:
             ("placement_parent_node_id", "placement"),
         )
         return PageVersionDiff(
+            references_before=read_document_references(
+                session, version=published, actor=actor, self_origins=self_origins
+            ),
+            references_after=references_after,
             from_version_id=published.id,
             to_version_id=version.id,
             from_version_no=published.version_no,

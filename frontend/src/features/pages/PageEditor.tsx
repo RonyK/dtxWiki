@@ -1864,7 +1864,7 @@ export function PageEditor({
     const [workspace, pageId, draftVersionId, commitVersionId] = JSON.parse(startMergeKey) as string[];
     let current = true;
     setStartMergePreview({ key: startMergeKey, status: "loading" });
-    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId }).then(
+    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId, purpose: "bring_in" }).then(
       (value) => { if (current) setStartMergePreview({ key: startMergeKey, status: "ready", value }); },
       () => { if (current) setStartMergePreview({ key: startMergeKey, status: "error" }); },
     );
@@ -4209,7 +4209,7 @@ export function PageEditor({
         ? merge.runMergeWrite({ ...target, preview, write })
         : merge.runMergeWrite({
           ...target,
-          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId }),
+          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId, purpose: "bring_in" }),
           write,
         }));
       if (!isEditorMountedRef.current || workspaceIdRef.current !== requestWorkspaceId ||

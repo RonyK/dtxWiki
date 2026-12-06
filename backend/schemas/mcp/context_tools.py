@@ -355,6 +355,13 @@ class _ContextMergeInput(InputRequest):
 
 class PreviewContextMergeInput(_ContextMergeInput):
     commit_version_id: UUID | None = _COMMIT_VERSION_ID_FIELD
+    purpose: Literal["publish", "bring_in"] | None = Field(
+        default=None,
+        description=(
+            "Selects the reference preview. Defaults to bring_in when "
+            "commit_version_id is set and publish otherwise."
+        ),
+    )
     body_md: str | None = Field(default=None, max_length=BODY_MD_MAX_LENGTH)
     page_metadata: PageMetadataPatch | None = Field(
         default=None,

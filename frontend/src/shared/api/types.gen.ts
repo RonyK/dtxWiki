@@ -6388,6 +6388,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Purpose
+             * @description Selects the reference preview. Defaults to bring_in when commit_version_id is set and publish otherwise.
+             */
+            purpose?: ("publish" | "bring_in") | null;
+            /**
              * Version Id
              * Format: uuid
              */

@@ -184,6 +184,23 @@
         "default": null,
         "description": "Edits to preview with body_md; publish both unchanged as result_body_md and result_page_metadata."
       },
+      "purpose": {
+        "anyOf": [
+          {
+            "enum": [
+              "publish",
+              "bring_in"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Selects the reference preview. Defaults to bring_in when commit_version_id is set and publish otherwise.",
+        "title": "Purpose"
+      },
       "version_id": {
         "description": "The draft to preview, merge into or publish.",
         "format": "uuid",

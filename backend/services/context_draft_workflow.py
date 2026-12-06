@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import func
@@ -423,7 +424,24 @@ class DraftMergePreview:
             ),
         )
 
-    def result_reference_views(self, session, *, actor, self_origins):
+    def reuses_publication_version(self, page, version, candidate) -> bool:
+        return (
+            self.kind == "fast_forward"
+            and version.version_status != "draft"
+            and version.commit_oid is not None
+            and result_hash(candidate.body_md, candidate.metadata, candidate.block_map)
+            == _candidate(snapshot(page, version)).result_hash
+        )
+
+    def result_references(
+        self,
+        session,
+        *,
+        page,
+        actor,
+        self_origins,
+        purpose: Literal["publish", "bring_in"],
+    ):
         from backend.services.document_references import read_document_references
 
         if (
@@ -432,17 +450,28 @@ class DraftMergePreview:
             or self.reference_owner is None
         ):
             return None
-        return [
-            view.model_dump(mode="json")
-            for view in read_document_references(
-                session,
-                version=self.reference_owner,
-                actor=actor,
-                self_origins=self_origins,
-                _prepared_body=self.clean.body_md,
-                _prepared_rows=self.reference_rows,
-            )
-        ]
+        publication = purpose == "publish"
+        return read_document_references(
+            session,
+            version=self.reference_owner,
+            actor=actor,
+            self_origins=self_origins,
+            _prepared_body=self.clean.body_md,
+            _prepared_rows=self.reference_rows,
+            _publication_preview=publication,
+            _reuse_publication=publication
+            and self.reuses_publication_version(page, self.reference_owner, self.clean),
+        )
+
+    def result_reference_views(self, session, *, page, actor, self_origins, purpose):
+        references = self.result_references(
+            session, page=page, actor=actor, self_origins=self_origins, purpose=purpose
+        )
+        return (
+            [view.model_dump(mode="json") for view in references]
+            if references is not None
+            else None
+        )
 
     def rest_payload(
         self,
@@ -949,19 +978,9 @@ def materialize_publication(
         record_context_decision,
     )
 
-    reference_merge = (
-        preview.kind != "fast_forward" and preview.reference_owner is not None
-    )
     if preview.kind == "fast_forward" and version.version_status == "draft":
         target = version
-    elif (
-        preview.kind == "fast_forward"
-        and version.commit_oid
-        and (
-            result_hash(candidate.body_md, candidate.metadata, candidate.block_map)
-            == _candidate(snapshot(page, version)).result_hash
-        )
-    ):
+    elif preview.reuses_publication_version(page, version, candidate):
         return version
     else:
         if version.version_status == "draft":
@@ -1014,7 +1033,9 @@ def materialize_publication(
 
         copy_context_version_references(session, source=version, target=target)
     target.body_md = candidate.body_md
-    if reference_merge:
+    if preview.reference_owner is not None and (
+        preview.kind != "fast_forward" or target is not version
+    ):
         from backend.services.document_references import (
             replace_authored_document_references,
         )
@@ -1023,6 +1044,7 @@ def materialize_publication(
             session,
             version=target,
             rows=preview.reference_rows,
+            inherit_deleted_from=version if target is not version else None,
             self_origins=self_origins,
         )
     target.content_hash = content_hash(candidate.body_md)

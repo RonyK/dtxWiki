@@ -917,6 +917,13 @@ class ContextMergePreviewRequest(BaseModel):
     version_id: UUID
     # Omitted: the current published version, as publication merges it.
     commit_version_id: UUID | None = None
+    purpose: Literal["publish", "bring_in"] | None = Field(
+        default=None,
+        description=(
+            "Selects the reference preview. Defaults to bring_in when "
+            "commit_version_id is set and publish otherwise."
+        ),
+    )
     on_conflict: Literal["keep_both", "latest"] | None = None
     body_md: str | None = Field(default=None, max_length=BODY_MD_MAX_LENGTH)
     page_metadata: dict[str, Any] | None = None

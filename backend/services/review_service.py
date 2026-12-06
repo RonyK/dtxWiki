@@ -1932,6 +1932,7 @@ class ReviewService:
         actor_role: str,
         lock: bool = False,
         publication_checks: bool = True,
+        include_merge_preview: bool = True,
     ) -> ReviewApprovalPreflight:
         """Snapshot an approval and its full internal same-candidate effect.
 
@@ -1939,6 +1940,7 @@ class ReviewService:
         callers compare their signed impact fingerprint before any mutation.
         Executions pass ``publication_checks=False``: the publication writer
         re-runs the body scans in the same transaction.
+        ``include_merge_preview`` controls the display response only.
         """
         actor = replace(
             actor,
@@ -2201,7 +2203,9 @@ class ReviewService:
         else:
             page_state = version_state = None
         context_metadata = None
+        merge_result = None
         merge_preview = None
+        pinned_approval = None
         if (
             reason is None
             and isinstance(page, ContextPage)
@@ -2231,12 +2235,44 @@ class ReviewService:
                 ),
                 self_origins=self.body_preparer.self_origins,
             )
-            merge_preview = preview.payload()
-            merge_preview["result_references"] = preview.result_reference_views(
-                session,
-                actor=actor,
-                self_origins=self.body_preparer.self_origins,
-            )
+            # The sealed hashes include authored references. The title, URL,
+            # and availability of a cited document can change during a batch.
+            merge_result = {
+                "version_id": str(preview.version_id),
+                "editing_revision": preview.editing_revision,
+                "target_version_id": str(preview.target_version_id)
+                if preview.target_version_id is not None
+                else None,
+                "parent_version_ids": [str(key) for key in preview.parent_version_ids],
+                "kind": preview.kind,
+                "result_hash": preview.clean.result_hash if preview.clean else None,
+                "keep_both_hash": preview.keep_both.result_hash,
+                "latest_hash": preview.latest.result_hash,
+                "reference_limits": {
+                    name: (error.count, error.limit)
+                    for name, error in (
+                        ("result", preview.reference_error),
+                        *preview.choice_reference_errors.items(),
+                    )
+                    if error is not None
+                },
+            }
+            if preview.clean is not None and preview.reference_error is None:
+                pinned_approval = ReviewDecisionRequest(
+                    decision_type="approve",
+                    expected_editing_revision=preview.editing_revision,
+                    expected_published_version_id=preview.published_version_id,
+                    result_hash=preview.clean.result_hash,
+                )
+            if include_merge_preview:
+                merge_preview = preview.payload()
+                merge_preview["result_references"] = preview.result_reference_views(
+                    session,
+                    page=page,
+                    purpose="publish",
+                    actor=actor,
+                    self_origins=self.body_preparer.self_origins,
+                )
         if isinstance(page, ContextPage):
             context_metadata = self._context_approval_metadata_fingerprint(
                 session,
@@ -2273,7 +2309,7 @@ class ReviewService:
             "page_state": page_state,
             "version_state": version_state,
             "context_metadata": context_metadata,
-            "merge_preview": merge_preview,
+            "merge_result": merge_result,
             "sibling_state": sorted(
                 [
                     [
@@ -2302,6 +2338,7 @@ class ReviewService:
             target_version_no=metadata["target_version_no"],
             fingerprint_parts=fingerprint,
             merge_preview=merge_preview if reason is None else None,
+            pinned_approval=pinned_approval,
         )
 
     def _context_approval_metadata_fingerprint(

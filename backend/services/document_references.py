@@ -421,6 +421,11 @@ def _legacy_reference_targets(session, workspace_id, rows):
     return result
 
 
+def _deleted_snapshot_order(item):
+    key, (_stone, snapshot) = item
+    return snapshot.get("sort_order") or 0, key
+
+
 def deleted_document_references(session, version):
     """Read source-version-owned deletion snapshots without exposing their target."""
     rows = session.scalars(
@@ -443,7 +448,7 @@ def deleted_document_references(session, version):
             old = result.get(key)
             if old is None or entry.get("registration_origin") == "published":
                 result[key] = (tombstone, entry)
-    return result
+    return dict(sorted(result.items(), key=_deleted_snapshot_order))
 
 
 def _reference_digest(payload) -> str:
@@ -594,16 +599,23 @@ def merged_document_references_hash(
 
 
 def replace_authored_document_references(
-    session, *, version, rows, self_origins=None
+    session, *, version, rows, self_origins=None, inherit_deleted_from=None
 ) -> None:
     """Replace one editing version's authored set after a semantic merge.
 
     Values are live metadata rows or ``(tombstone, selected_snapshot)`` pairs
     from another version in this workspace. Inline and legacy evidence retain
     their separate ownership; unchanged live registration IDs remain stable.
+    A new version can inherit deletion snapshots for its surviving inline
+    citations from its source version without copying the source's metadata.
     """
     if version.version_status != "draft":
         raise ValueError("Published bibliography metadata is immutable")
+    if inherit_deleted_from is not None and (
+        inherit_deleted_from.workspace_id,
+        inherit_deleted_from.page_id,
+    ) != (version.workspace_id, version.page_id):
+        raise ValueError("Deletion snapshots can only be copied within their page")
     desired = {}
     for value in rows:
         source = value if isinstance(value, ContextDocumentReference) else value[0]
@@ -655,7 +667,18 @@ def replace_authored_document_references(
             session.add(target)
         target.note, target.sort_order = value.note, order
 
-    snapshots = dict(deleted)
+    snapshots = (
+        {
+            key: value
+            for key, value in deleted_document_references(
+                session, inherit_deleted_from
+            ).items()
+            if key in inline
+        }
+        if inherit_deleted_from is not None and inherit_deleted_from.id != version.id
+        else {}
+    )
+    snapshots.update(deleted)
     snapshots.update(
         {key: value for key, value in desired.items() if isinstance(value, tuple)}
     )
@@ -818,7 +841,9 @@ def _input_union(
     deleted_inputs = (
         deleted_document_references(session, version) if _deleted is None else _deleted
     )
-    for key, (_stone, value) in deleted_inputs.items():
+    for key, (_stone, value) in sorted(
+        deleted_inputs.items(), key=_deleted_snapshot_order
+    ):
         reference = DocumentRef(key[0], key[1])
         if (
             not value.get(
@@ -1253,6 +1278,26 @@ def apply_reference_delta(
     }
 
 
+def _publication_reference_entries(
+    entries, resolved, deleted, *, enforce_registrations
+):
+    """Select the ordered entries that receive a slot in the publication."""
+    selected = []
+    for entry in entries:
+        key = entry["ref"].key
+        if key not in deleted and resolved[key].state == "unavailable":
+            if entry["metadata_present"]:
+                # The writer must refuse a broken explicit registration. A
+                # preview can still show it redacted so reviewers can see it.
+                if enforce_registrations:
+                    raise ReadNotFoundError("citation document not found")
+            elif entry["occurrences"]:
+                # A marker with a missing or hidden target stays as text.
+                continue
+        selected.append(entry)
+    return selected
+
+
 def publish_document_references(
     session, *, version, actor, self_origins=None, _deleted=None
 ) -> None:
@@ -1301,17 +1346,10 @@ def publish_document_references(
                 )
             ]
             del deleted[key]
-    for key, entry in list(entries.items()):
-        if key in deleted or resolved[key].state != "unavailable":
-            continue
-        if entry["metadata_present"]:
-            # An explicit registration names a document the author chose.
-            raise ReadNotFoundError("citation document not found")
-        if entry["occurrences"]:
-            # A marker alone whose document is missing or hidden from the
-            # publisher stays text, exactly as an unresolvable address does.
-            del entries[key]
-    for order, entry in enumerate(entries.values()):
+    selected = _publication_reference_entries(
+        entries.values(), resolved, deleted, enforce_registrations=True
+    )
+    for order, entry in enumerate(selected):
         key = entry["ref"].key
         if key in deleted:
             stone, previous = deleted[key]
@@ -1379,17 +1417,26 @@ def read_document_references(
     _deleted=None,
     _prepared_body=None,
     _prepared_rows=None,
+    _publication_preview: bool = False,
+    _reuse_publication: bool = False,
 ) -> list[ReferenceView]:
+    """Read stored evidence or project the chosen merge without materializing it."""
     marker = (
-        None if _prepared_rows is not None else _publication_record(session, version)
+        _publication_record(session, version)
+        if _prepared_rows is None or _reuse_publication
+        else None
     )
     deleted = (
         deleted_document_references(session, version) if _deleted is None else _deleted
     )
-    if _prepared_rows is not None:
+    if _prepared_rows is not None and marker is None:
+        # Match the registration positions assigned when the merge is written.
         prepared_deleted = {
-            ("library_item", row[0].library_item_id): row
-            for row in _prepared_rows
+            ("library_item", row[0].library_item_id): (
+                row[0],
+                {**row[1], "sort_order": position},
+            )
+            for position, row in enumerate(_prepared_rows)
             if isinstance(row, tuple)
         }
         entries = list(
@@ -1423,7 +1470,11 @@ def read_document_references(
             ).order_by(ContextPublishedCitation.sort_order)
         ).all()
         registration_ids = {}
-        if not public and any(row.metadata_present or row.legacy_count for row in rows):
+        if (
+            not public
+            and _prepared_rows is None
+            and any(row.metadata_present or row.legacy_count for row in rows)
+        ):
             registration_ids.update(
                 (reference.key, row.id)
                 for row, reference in legacy_document_references(session, version)
@@ -1501,6 +1552,10 @@ def read_document_references(
         actor,
         public=public,
     )
+    if _publication_preview and _prepared_rows is not None and marker is None:
+        entries = _publication_reference_entries(
+            entries, resolved, deleted, enforce_registrations=False
+        )
     location_warnings = reference_location_warnings(
         session,
         workspace_id=version.workspace_id,

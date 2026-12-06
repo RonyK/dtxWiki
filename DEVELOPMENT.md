@@ -1275,6 +1275,10 @@ would publish for a draft: the draft merged with the current published version.
 Its `result` follows `on_conflict` and any `body_md`/`page_metadata` edits.
 A body conflict without a choice returns the `keep_both` and `latest`
 candidates. `result_references` lists the references in the selected result.
+Use `purpose: "publish"` or `purpose: "bring_in"` to select the corresponding
+reference list. With no purpose, a named commit implies bring-in and the
+default current publication implies publish. The result hash is the same
+for either purpose when the merge target and candidate are the same.
 The merge keeps one entry per document. A change to an entry takes precedence
 over an unchanged entry, and the later save decides when both versions change
 it. The limit of 500 unique documents covers registered references, inline

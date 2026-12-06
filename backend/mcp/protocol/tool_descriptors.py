@@ -127,7 +127,8 @@ TOOL_META = {
         "Preview context merge",
         "Show what publish_context_edit would publish for this draft: the draft "
         "merged with the current published version, or with commit_version_id "
-        "what bring_in_context_version would save. Saves nothing. result "
+        "what bring_in_context_version would save. Set purpose to publish or "
+        "bring_in to select the matching reference list. Saves nothing. result "
         "carries the result_hash to publish and result_references lists the "
         "references in the selected result. A body conflict returns keep_both "
         "and latest, and result follows on_conflict once you choose. If "
