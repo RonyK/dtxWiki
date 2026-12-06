@@ -234,6 +234,14 @@ class TreeReadService:
         (``_ancestor_closure``), so evaluating that chain gives the projection's
         answer without loading every node and target in the section.
         """
+        return bool(TreeReadService._visible_node_chain(session, node, actor))
+
+    @staticmethod
+    def _visible_node_chain(
+        session: Session,
+        node: WorkspaceTreeNode,
+        actor: "ActorContext",
+    ) -> list[WorkspaceTreeNode]:
         from backend.policy.trust_boundaries import actor_can_read_drafts
         from backend.services.tree_projection import TreeProjectionService
 
@@ -248,18 +256,18 @@ class TreeReadService:
                 or current.section != node.section
                 or (not include_archived and current.visibility_status != "visible")
             ):
-                return False
+                return []
             chain.append(current)
             if current.parent_id is None:
                 visible = TreeProjectionService._visible_ids(session, chain, actor)
-                return all(member.id in visible for member in chain)
+                return chain if all(member.id in visible for member in chain) else []
             current = get_in_workspace(
                 session,
                 WorkspaceTreeNode,
                 workspace_id=node.workspace_id,
                 resource_id=current.parent_id,
             )
-        return False
+        return []
 
     @staticmethod
     def visible_node_ids(
@@ -348,7 +356,12 @@ class TreeReadService:
         self,
         session: Session,
         node: WorkspaceTreeNode,
+        *,
+        actor: "ActorContext | None" = None,
     ) -> list[TreePathEntry]:
+        if actor is not None:
+            chain = self._visible_node_chain(session, node, actor)
+            return [self._path_entry(member) for member in reversed(chain)]
         path = [self._path_entry(node)]
         current = node
         while current.parent_id is not None:

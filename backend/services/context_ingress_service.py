@@ -43,6 +43,7 @@ from backend.schemas.context_ingress import (
 from backend.schemas.input_policy import validate_request_inputs
 from backend.services.ask_visibility import (
     _turn_citations_by_turn,
+    ask_session_visible,
     ask_turn_visible,
 )
 from backend.services.audit_service import AuditService
@@ -151,7 +152,7 @@ class ContextIngressService:
                 "parent_node_id": str(parent.id),
             },
         )
-        return self._detail(session, workspace_id, proposal)
+        return self._detail(session, workspace_id, proposal, actor)
 
     def list_proposals(
         self,
@@ -622,7 +623,7 @@ class ContextIngressService:
             resource_id=proposal.proposed_parent_tree_node_id,
         )
         breadcrumb = (
-            self.tree_read_service.path_for_node(session=session, node=parent)
+            self.tree_read_service.path_for_node(session, parent, actor=actor)
             if parent is not None
             else []
         )
@@ -631,38 +632,33 @@ class ContextIngressService:
             .where(ProposalSourceItem.proposal_id == proposal.id)
             .order_by(ProposalSourceItem.rank)
         ).all()
-        # H-01: an ask_turn proposal clones the turn's answer into `alternatives`.
-        # Re-validate the source turn's evidence against the current actor; if it
-        # is no longer visible — OR the source turn is gone (source_ask_turn_id
-        # nulled on delete), leaving the clone unverifiable — drop the cloned
-        # answer body so a lower-privileged reader cannot recover restricted
-        # evidence via the proposal.
-        alternatives = proposal.alternatives
-        if proposal.source_kind == "ask_turn" and not _proposal_evidence_visible(
-            session, proposal.source_ask_turn_id, actor, proposal.workspace_id
-        ):
-            alternatives = [
-                alt
-                for alt in (proposal.alternatives or [])
-                if not (isinstance(alt, dict) and alt.get("source") == "ask_turn")
-            ]
+        # Ask proposal titles, placement reasons and alternatives can repeat
+        # parts of the source conversation. Show those fields only when the
+        # reader can open the session and read the turn's evidence.
+        source_visible = proposal.source_kind != "ask_turn" or (
+            _proposal_evidence_visible(
+                session, proposal.source_ask_turn_id, actor, proposal.workspace_id
+            )
+        )
         return ContextIngressProposalDetail(
             id=proposal.id,
             workspace_id=proposal.workspace_id,
             source_kind=proposal.source_kind,
             source_ref=ProposalSourceRef(
                 kind=proposal.source_kind,
-                id=proposal.source_ask_turn_id,
+                id=proposal.source_ask_turn_id if source_visible else None,
             ),
             source_item_ids=list(source_item_ids),
             proposed_context_page_type=proposal.proposed_context_page_type,
             proposed_parent_tree_node_id=proposal.proposed_parent_tree_node_id,
             proposed_parent_breadcrumb=breadcrumb,
-            proposed_title=proposal.proposed_title,
+            proposed_title=(
+                proposal.proposed_title if source_visible else "Ask proposal"
+            ),
             proposed_save_mode=proposal.proposed_save_mode,
-            placement_reason=proposal.placement_reason,
+            placement_reason=proposal.placement_reason if source_visible else None,
             placement_confidence=proposal.placement_confidence,
-            alternatives=alternatives,
+            alternatives=proposal.alternatives if source_visible else [],
             status=proposal.status,
             accepted_change_set_id=proposal.accepted_change_set_id,
             created_by_actor_type=proposal.created_by_actor_type,
@@ -708,7 +704,11 @@ def _proposal_evidence_visible(
     citations = _turn_citations_by_turn(session, [source_ask_turn_id]).get(
         source_ask_turn_id, ([], [])
     )
-    return ask_turn_visible(session, turn, citations, actor, ask_session.workspace_id)
+    # The answer is shown where Ask would show it: in a session the actor may
+    # open, with evidence the actor may read.
+    return ask_session_visible(session, ask_session, actor) and ask_turn_visible(
+        session, turn, citations, actor, ask_session.workspace_id
+    )
 
 
 def require_ask_turn(

@@ -14,6 +14,7 @@ from backend.schemas.context_ingress import (
 )
 from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.ask_service import AskService
+from backend.services.ask_types import AskEvidence
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.read_errors import ReadNotFoundError
 from backend.tests.utils.ask import create_turn_in_session
@@ -183,6 +184,7 @@ def test_ask_ingress_without_placement_creates_page_in_inbox(session_factory):
             turn_no=1,
             user_message="Capture this answer",
             assistant_message="# Captured Answer\n\nBody.",
+            input_evidence=AskEvidence().to_record(),
             topic_tags=[],
             recommended_placement_tree_node_id=inbox_id,
             placement_confidence="medium",

@@ -21,7 +21,7 @@ from backend.schemas.ask import (
     AskSessionRef,
     AskTurnDetail,
 )
-from backend.schemas.read import GraphNeighborEntry
+from backend.schemas.read import GraphNeighborEntry, TreePathEntry
 from backend.services.ask_composer import AskComposer
 from backend.services.ask_retrieval import AskRetriever
 from backend.services.ask_types import (
@@ -32,6 +32,7 @@ from backend.services.ask_types import (
 )
 from backend.services.ask_visibility import (
     _turn_citations_by_turn,
+    ask_session_visible,
     ask_turn_visible,
 )
 from backend.services.context_link_targets import ask_context_link_targets
@@ -62,7 +63,9 @@ class AskTurnReader:
     ) -> AskSessionDetail:
         return self.session_detail(
             session=session,
-            ask_session=self._require_session(session, workspace_id, ask_session_id),
+            ask_session=self._require_session(
+                session, workspace_id, ask_session_id, actor
+            ),
             actor=actor,
         )
 
@@ -73,11 +76,39 @@ class AskTurnReader:
         turn_id: UUID,
         actor: ActorContext | None = None,
     ) -> AskTurnDetail:
-        turn = get_in_workspace(
-            session, AskTurn, workspace_id=workspace_id, resource_id=turn_id
+        turn, ask_session = self.require_visible_turn(
+            session, workspace_id, turn_id, actor
         )
-        if turn is None:
-            raise ReadNotFoundError("ask turn not found")
+        return self._turn_detail(session, ask_session, turn, actor=actor)
+
+    def require_visible_turn(
+        self,
+        session: Session,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext | None,
+    ) -> tuple[AskTurn, AskSession]:
+        """The turn and its session, if ``actor`` may open that session."""
+
+        turn = self._require_turn(session, workspace_id, turn_id)
+        return turn, self._require_session(
+            session, workspace_id, turn.ask_session_id, actor
+        )
+
+    def reread_turn(
+        self,
+        session: Session,
+        workspace_id: UUID,
+        turn_id: UUID,
+        actor: ActorContext,
+    ) -> AskTurnDetail:
+        """A turn ``get_turn`` already showed ``actor`` in this request.
+
+        Access is checked once, when the request starts; a stream reading the
+        turn again as it changes does not check the session again.
+        """
+
+        turn = self._require_turn(session, workspace_id, turn_id)
         ask_session = self._require_session(session, workspace_id, turn.ask_session_id)
         return self._turn_detail(session, ask_session, turn, actor=actor)
 
@@ -127,18 +158,32 @@ class AskTurnReader:
         )
 
     @staticmethod
+    def _require_turn(session: Session, workspace_id: UUID, turn_id: UUID) -> AskTurn:
+        turn = get_in_workspace(
+            session, AskTurn, workspace_id=workspace_id, resource_id=turn_id
+        )
+        if turn is None:
+            raise ReadNotFoundError("ask turn not found")
+        return turn
+
+    @staticmethod
     def _require_session(
         session: Session,
         workspace_id: UUID,
         ask_session_id: UUID,
+        actor: ActorContext | None = None,
     ) -> AskSession:
+        """The session; with ``actor``, only one that actor may open."""
+
         ask_session = get_in_workspace(
             session,
             AskSession,
             workspace_id=workspace_id,
             resource_id=ask_session_id,
         )
-        if ask_session is None:
+        if ask_session is None or (
+            actor is not None and not ask_session_visible(session, ask_session, actor)
+        ):
             raise ReadNotFoundError("ask session not found")
         return ask_session
 
@@ -169,17 +214,7 @@ class AskTurnReader:
             .where(AskTurn.ask_session_id == ask_session.id)
             .order_by(AskTurn.turn_no)
         ).all()
-        node = get_in_workspace(
-            session,
-            WorkspaceTreeNode,
-            workspace_id=ask_session.workspace_id,
-            resource_id=ask_session.placement_tree_node_id,
-        )
-        tree_path = (
-            self.tree_read_service.path_for_node(session=session, node=node)
-            if node is not None
-            else []
-        )
+        tree_path = self._session_tree_path(session, ask_session, actor)
         # One citation/proposal query for the whole session (no per-turn N+1).
         citations_by_turn = _turn_citations_by_turn(
             session, [turn.id for turn in turns]
@@ -221,10 +256,27 @@ class AskTurnReader:
                         else []
                     ),
                     visibility_cache=visibility_cache,
+                    tree_path=tree_path,
                 )
                 for turn in turns
             ],
         )
+
+    def _session_tree_path(
+        self,
+        session: Session,
+        ask_session: AskSession,
+        actor: ActorContext | None,
+    ) -> list[TreePathEntry]:
+        node = get_in_workspace(
+            session,
+            WorkspaceTreeNode,
+            workspace_id=ask_session.workspace_id,
+            resource_id=ask_session.placement_tree_node_id,
+        )
+        if node is None:
+            return []
+        return self.tree_read_service.path_for_node(session, node, actor=actor)
 
     def _turn_detail(
         self,
@@ -236,18 +288,10 @@ class AskTurnReader:
         actor: ActorContext | None = None,
         graph_context: list[GraphNeighborEntry] | None = None,
         visibility_cache: dict[tuple[str, UUID, UUID | None], bool] | None = None,
+        tree_path: list[TreePathEntry] | None = None,
     ) -> AskTurnDetail:
-        node = get_in_workspace(
-            session,
-            WorkspaceTreeNode,
-            workspace_id=ask_session.workspace_id,
-            resource_id=ask_session.placement_tree_node_id,
-        )
-        tree_path = (
-            self.tree_read_service.path_for_node(session=session, node=node)
-            if node is not None
-            else []
-        )
+        if tree_path is None:
+            tree_path = self._session_tree_path(session, ask_session, actor)
         if citations is None:
             citations = _turn_citations_by_turn(session, [turn.id]).get(
                 turn.id, ([], [])

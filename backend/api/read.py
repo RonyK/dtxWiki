@@ -207,6 +207,7 @@ from backend.services.coverage_service import (
     record_coverage_gap,
     resolve_coverage_gap,
 )
+from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
 from backend.services.db_write_intent import acquire_workspace_write_intent
 from backend.services.favorite_service import set_favorite
 from backend.services.library_binary_registration import (
@@ -3031,7 +3032,7 @@ def get_bundle(
 )
 def list_ask_sessions(
     workspace_id: UUID,
-    _actor: RestActorDep,
+    actor: RestActorDep,
     _access: WorkspaceAskAccessDep,
     session_factory: WorkspaceSessionFactoryDep,
     ask_service: AskServiceDep,
@@ -3039,12 +3040,14 @@ def list_ask_sessions(
     cursor: str | None = None,
 ):
     with session_factory() as session:
+        acquire_consistent_read_snapshot(session)
         return {
             "data": ask_service.sessions.list_sessions(
                 session=session,
                 workspace_id=workspace_id,
                 limit=limit,
                 cursor=cursor,
+                actor=actor,
             )
         }
 

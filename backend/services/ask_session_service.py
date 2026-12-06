@@ -18,7 +18,10 @@ from backend.models.context import ContextPage
 from backend.models.tree import TreePolicy, WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.repositories.workspace_scoped import get_in_workspace
+from backend.repositories.workspace_scoped import (
+    get_in_workspace,
+    select_in_workspace,
+)
 from backend.schemas.ask import (
     AskSessionCreate,
     AskSessionDetail,
@@ -27,10 +30,12 @@ from backend.schemas.ask import (
 from backend.schemas.input_policy import validate_request_inputs
 from backend.services.ask_reader import AskTurnReader
 from backend.services.ask_types import ASK_TITLE_MAX_WORDS
+from backend.services.ask_visibility import visible_ask_placement_ids
 from backend.services.audit_service import AuditService
 from backend.services.list_pagination import (
     _decode_keyset_cursor,
     _encode_keyset_cursor,
+    keyset_utc_timestamp,
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.tree_service import (
@@ -38,6 +43,12 @@ from backend.services.tree_service import (
     resolve_tree_parent,
 )
 from backend.utils.uuid import parse_uuid_or_none
+
+
+def _utc(value: datetime) -> datetime:
+    """Bind every cursor timestamp as UTC, including SQLite cursors."""
+
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def derive_title_snippet(message: str, max_words: int = ASK_TITLE_MAX_WORDS) -> str:
@@ -62,26 +73,45 @@ class AskSessionService:
         workspace_id: UUID,
         limit: int = 50,
         cursor: str | None = None,
+        actor: ActorContext | None = None,
     ) -> AskSessionListData:
-        base = select(AskSession).where(AskSession.workspace_id == workspace_id)
+        conditions = []
+        if actor is not None:
+            conditions.append(
+                AskSession.placement_tree_node_id.in_(
+                    visible_ask_placement_ids(workspace_id, actor)
+                )
+            )
+        base = select_in_workspace(
+            AskSession, workspace_id=workspace_id, conditions=conditions
+        )
         total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
         # Keyset requires the ORDER BY columns to match the cursor WHERE columns.
         # The cursor compares (updated_at, id), so the ordering must be exactly
         # (updated_at desc, id desc) — id (a UUID) is already a unique tiebreak,
         # so a started_at term here would only break the cursor (skip/duplicate
         # rows when updated_at ties and started_at order != id order).
-        stmt = base.order_by(
-            AskSession.updated_at.desc(),
-            AskSession.id.desc(),
+        updated_at = keyset_utc_timestamp(
+            AskSession.updated_at, dialect_name=session.get_bind().dialect.name
         )
         decoded = _decode_keyset_cursor(cursor)
         if decoded is not None:
             cur_ts, cur_id = decoded
-            stmt = stmt.where(
-                tuple_(AskSession.updated_at, AskSession.id) < (cur_ts, cur_id)
+            try:
+                cur_ts = _utc(cur_ts)
+            except OverflowError:
+                # An out-of-range UTC instant is treated as an invalid cursor.
+                pass
+            else:
+                conditions.append(tuple_(updated_at, AskSession.id) < (cur_ts, cur_id))
+        rows = session.scalars(
+            select_in_workspace(
+                AskSession, workspace_id=workspace_id, conditions=conditions
             )
-        sessions = session.scalars(stmt.limit(limit + 1)).all()
-        page, has_more = sessions[:limit], len(sessions) > limit
+            .order_by(updated_at.desc(), AskSession.id.desc())
+            .limit(limit + 1)
+        ).all()
+        page, has_more = rows[:limit], len(rows) > limit
         next_cursor = (
             _encode_keyset_cursor(page[-1].updated_at, page[-1].id)
             if has_more and page
