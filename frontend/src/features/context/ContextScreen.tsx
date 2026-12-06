@@ -214,8 +214,9 @@ type ContextState = {
   detail: ContextPageDetail | null;
   detailReadVersionId?: string | null;
   history: ContextChangeHistory | null;
-  tombstones: LibraryItemTombstone[];
 };
+
+const NO_TOMBSTONES: LibraryItemTombstone[] = [];
 
 export function ContextScreen() {
   const actorId = useOptionalAuth()?.user?.user_id ?? null;
@@ -311,8 +312,6 @@ function ScopedContextScreen() {
   const {
     data: state,
     error,
-    reload,
-    revision: loadRevision,
     setData: setState,
     setError: setScreenError,
   } = useAsyncLoad<ContextState>(
@@ -325,15 +324,14 @@ function ScopedContextScreen() {
           }),
         );
       }
-      const tombstones = await listLibraryTombstones(workspaceId).catch(() => []);
       // The workspace's own data: the route's node and page open through the
-      // route effect, on every route, once the tree and the list are in.
+      // route effect, on every route, once the tree and the list are in. The
+      // deleted Library sources come with the tree's reads.
       return {
         workspaceId,
         selectedNodeId: null,
         detail: null,
         history: null,
-        tombstones,
       };
     },
     [routeWorkspaceId],
@@ -354,7 +352,6 @@ function ScopedContextScreen() {
         selectedNodeId: null,
         detail: null,
         history: null,
-        tombstones: [],
       },
     },
   );
@@ -365,10 +362,16 @@ function ScopedContextScreen() {
     setScreenError(message);
   }, [setScreenError]);
   const screenError = error ?? detailError;
-  // The screen's load clears the screen's error, the open page's too.
   useEffect(() => {
     setDetailError(null);
-  }, [routeWorkspaceId, loadRevision]);
+  }, [routeWorkspaceId]);
+  // The workspace's deleted Library sources, read as the screen's route data.
+  const [tombstoneData, setTombstoneData] = useState<{
+    workspaceId: string;
+    tombstones: LibraryItemTombstone[];
+  } | null>(null);
+  const tombstones =
+    tombstoneData?.workspaceId === routeWorkspaceId ? tombstoneData.tombstones : NO_TOMBSTONES;
 
   const workspaceId = state?.workspaceId === routeWorkspaceId
     ? state.workspaceId
@@ -381,6 +384,13 @@ function ScopedContextScreen() {
     listKey: `${draftFilter}:${pageSize}`,
     listTargetKind: "context_page",
     routeTargetId: requestedTargetId,
+    // The deleted Library sources: read with the tree on its first read and
+    // on Refresh. They are optional: a failed read keeps the marks shown.
+    readRouteData: async (workspaceId) => {
+      const tombstones = await listLibraryTombstones(workspaceId).catch(() => null);
+      if (!tombstones) return;
+      return () => setTombstoneData({ workspaceId, tombstones });
+    },
     fetchPage: async (id, cursor) => {
       const page = await listContextPages(id, {
         has_draft: hasDraft,
@@ -410,7 +420,8 @@ function ScopedContextScreen() {
   // The route opens once the tree and the list have answered, or failed.
   const collectionSettled =
     collection.status.tree !== "loading" &&
-    (pages !== null || collection.status.list === "failed");
+    (pages !== null || collection.status.list === "failed") &&
+    collection.status.routeData;
   useFolderRouteCheck({
     workspaceId: routeWorkspaceId,
     section: "context",
@@ -423,16 +434,26 @@ function ScopedContextScreen() {
       setError(apiErrorMessage(exc, t("errors.load", { defaultValue: "Failed to load Context" }))),
   });
 
-  // Entering the home refreshes what its own query did not just load: the
-  // workspace's data and, separately, the tree and the list.
+  // Entering the home leaves the open page and refreshes what its own query
+  // did not just load: the screen's route data and, separately, the tree
+  // and the list.
   const homeEntry = {
     isHome: requestedTargetId === null && !workspaceRoute?.create,
     readArrivalNotice: readContextPublishNotice,
   };
-  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "context"), reload, {
-    ...homeEntry,
-    queryDeps: [routeWorkspaceId],
-  });
+  useScreenEntryRefresh(
+    workspacePath(routeWorkspaceId, "context"),
+    () => {
+      setError(null);
+      setState((current) =>
+        current
+          ? { ...current, selectedNodeId: null, detail: null, detailReadVersionId: undefined, history: null }
+          : current,
+      );
+      void collection.read({ tree: false, routeData: true });
+    },
+    { ...homeEntry, queryDeps: [routeWorkspaceId] },
+  );
   useScreenEntryRefresh(
     workspacePath(routeWorkspaceId, "context"),
     () => void collection.read({ tree: true, list: true }),
@@ -987,7 +1008,8 @@ function ScopedContextScreen() {
     !state ||
     state.workspaceId !== routeWorkspaceId ||
     collection.status.tree === "loading" ||
-    (pages === null && collection.status.list === "loading")
+    (pages === null && collection.status.list === "loading") ||
+    !collection.status.routeData
   ) {
     return (
       <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />
@@ -1174,7 +1196,7 @@ function ScopedContextScreen() {
                 history={state.history}
                 node={selectedNode}
                 nodes={contextTree}
-                tombstones={state.tombstones}
+                tombstones={tombstones}
                 workspaceId={state.workspaceId || null}
                 onCopyNodeLink={copyTreeNodeLink}
                 onDeleteNode={setDeleteNode}

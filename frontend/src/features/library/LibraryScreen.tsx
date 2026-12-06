@@ -311,8 +311,11 @@ export function LibraryScreen() {
     listKey: String(pageSize),
     listTargetKind: "library_item",
     routeTargetId: requestedTargetId,
-    // The routed artifact and the capabilities, as the screen's load reads them.
-    reloadRouteData: reload,
+    // The routed artifact and the capabilities: the screen's load, which
+    // orders and shows its own answers and makes its own first read.
+    readRouteData: async (_workspaceId, { first }) => {
+      if (!first) await reload();
+    },
     fetchPage: async (workspaceId, cursor) => {
       const page = await listLibraryItems(workspaceId, {
         limit: pageSize,

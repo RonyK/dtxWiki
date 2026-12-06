@@ -3917,12 +3917,17 @@ describe("ContextScreen", () => {
   it("marks manual tree refresh busy and announces completion", async () => {
     const treeRefresh = deferredResponse();
     let treeCallCount = 0;
+    let tombstoneReads = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = input.toString();
       if (url === `${BASE}/api/v1/workspaces`) {
         return jsonResponse({
           data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
         });
+      }
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/tombstones`) {
+        tombstoneReads += 1;
+        return jsonResponse({ data: [] });
       }
       if (
         url.split("?")[0] ===
@@ -3984,6 +3989,8 @@ describe("ContextScreen", () => {
         screen.getByRole("button", { name: "Refresh Context tree" }),
       ).toBeEnabled();
     });
+    // Refresh reads the deleted Library sources the pages mark again too.
+    expect(tombstoneReads).toBe(2);
   });
 
   it("preserves a manually collapsed active path across tree refresh", async () => {

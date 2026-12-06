@@ -22,7 +22,8 @@ type UseAsyncLoadResult<T> = {
   revision: number;
   error: string | null;
   loading: boolean;
-  reload: () => void;
+  /** Loads again; resolves once that load, or a later one, has settled. */
+  reload: () => Promise<void>;
   setData: Dispatch<SetStateAction<T | null>>;
   setError: Dispatch<SetStateAction<string | null>>;
 };
@@ -43,6 +44,16 @@ export function useAsyncLoad<T>(
   // against the latest token before touching React state, ensuring that
   // stale responses from superseded loads cannot corrupt the rendered UI.
   const generationRef = useRef(0);
+  // Reloads asked, each waiting for its own load (or a later one) to settle.
+  const reloadsAskedRef = useRef(0);
+  const reloadWaitersRef = useRef<Array<{ key: number; settle: () => void }>>([]);
+  const settleReloads = (upTo: number) => {
+    const waiting = reloadWaitersRef.current;
+    reloadWaitersRef.current = waiting.filter((waiter) => waiter.key > upTo);
+    for (const waiter of waiting) if (waiter.key <= upTo) waiter.settle();
+  };
+  // A screen that goes away answers whoever waits on it.
+  useEffect(() => () => settleReloads(Number.POSITIVE_INFINITY), []);
   // The query the data on screen was loaded for. A failed load keeps that
   // data only when it belongs to the same query: a reload must not wipe it,
   // but rows of another query must not stay under this one.
@@ -109,6 +120,7 @@ export function useAsyncLoad<T>(
           return;
         }
         setLoading(false);
+        settleReloads(reloadKey);
       });
 
     return () => {
@@ -126,7 +138,12 @@ export function useAsyncLoad<T>(
     revision,
     error,
     loading,
-    reload: () => setReloadKey((current) => current + 1),
+    reload: () =>
+      new Promise<void>((settle) => {
+        const key = ++reloadsAskedRef.current;
+        reloadWaitersRef.current.push({ key, settle });
+        setReloadKey(key);
+      }),
     setData,
     setError,
   };

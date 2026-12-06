@@ -20,6 +20,8 @@ export type TreeScreenRead = {
   tree?: boolean;
   /** Re-read the list's first page. */
   list?: boolean;
+  /** Re-read what the screen shows from its own load (`readRouteData`). */
+  routeData?: boolean;
   /** Folders to open once the tree answers, so a moved node stays in view. */
   reveal?: Array<string | null>;
   /** Return a failure instead of reporting it through `onError`. */
@@ -59,6 +61,8 @@ type ScreenData<Item> = {
   list: ListSnapshot<Item> | null;
   treeFailed: boolean;
   listFailed: boolean;
+  /** The workspace's first route-data read has answered, or failed. */
+  routeSettled: boolean;
   loadingMore: boolean;
 };
 
@@ -84,8 +88,9 @@ type ScreenData<Item> = {
  *   the screen still shows that render's workspace: a write that completes
  *   after the workspace changed changes nothing on screen.
  * - The rail's Refresh reads again everything the screen shows from the
- *   server: the tree, the list, the screen's route data (`reloadRouteData`)
- *   and its open page or item.
+ *   server: the tree, the list, what the screen loads itself
+ *   (`readRouteData`) and its open page or item. The screen's route data is
+ *   a part like the tree and the list, ordered and reported the same way.
  * - The open page or item is read again on `openTargetToken`: the rail's
  *   Refresh, an explicit selection, a rename of that page or item. The
  *   screen shows such a read only if its detail did not change meanwhile.
@@ -96,7 +101,7 @@ export function useTreeScreenData<Item extends { id: string }>({
   listKey,
   listTargetKind,
   routeTargetId,
-  reloadRouteData,
+  readRouteData,
   fetchPage,
   updateExpandedNodeIds,
   onError,
@@ -109,8 +114,15 @@ export function useTreeScreenData<Item extends { id: string }>({
   listTargetKind: string;
   /** What the route opens: a page or item id, or a node id of the tree. */
   routeTargetId: string | null;
-  /** Reads the route data the screen loads itself again, on Refresh. */
-  reloadRouteData?: () => void;
+  /**
+   * Reads again what the screen shows from its own load (not the open page
+   * or item, which `openTargetToken` reads), and returns how to show it:
+   * shown only if no later read of it was shown, in the same workspace.
+   */
+  readRouteData?: (
+    workspaceId: string,
+    read: { first: boolean },
+  ) => Promise<(() => void) | void>;
   fetchPage: (workspaceId: string, cursor: string | null) => Promise<TreeScreenPage<Item>>;
   updateExpandedNodeIds: (update: (current: string[]) => string[]) => void;
   /** A failed read: the first load, a refresh or Load more. */
@@ -126,18 +138,23 @@ export function useTreeScreenData<Item extends { id: string }>({
   const shownListRef = useRef(0);
   const askedTreeRef = useRef(0);
   const askedListRef = useRef(0);
+  const shownRouteRef = useRef(0);
+  const askedRouteRef = useRef(0);
   const revisionRef = useRef(0);
   // Pages and items this screen removed in the workspace: deleted, or found
   // unavailable.
   const removedTargetsRef = useRef(new Set<string>());
-  const [refreshing, setRefreshing] = useState(false);
+  // The rail Refresh running, and the tree scope (workspace) it runs in.
+  const refreshRunRef = useRef(0);
+  const [refreshRun, setRefreshRun] = useState<{ run: number; scope: string } | null>(null);
+  const refreshing = Boolean(treeScope) && refreshRun?.scope === treeScope;
   const [openTargetToken, setOpenTargetToken] = useState(0);
   const reloadOpenTarget = useCallback(() => setOpenTargetToken((token) => token + 1), []);
   // The latest render's screen: a read asked from an older render reads the
   // screen's current workspace and query, and reports through it.
-  const latest = useRef({ workspaceId, treeScope, listScope, routeTargetId, reloadRouteData, fetchPage, updateExpandedNodeIds, onError });
+  const latest = useRef({ workspaceId, treeScope, listScope, routeTargetId, readRouteData, fetchPage, updateExpandedNodeIds, onError });
   useLayoutEffect(() => {
-    latest.current = { workspaceId, treeScope, listScope, routeTargetId, reloadRouteData, fetchPage, updateExpandedNodeIds, onError };
+    latest.current = { workspaceId, treeScope, listScope, routeTargetId, readRouteData, fetchPage, updateExpandedNodeIds, onError };
   });
 
   const commit = useCallback((update: (current: ScreenData<Item>) => ScreenData<Item>) => {
@@ -147,8 +164,8 @@ export function useTreeScreenData<Item extends { id: string }>({
 
   useEffect(() => {
     removedTargetsRef.current = new Set();
-    commit((current) => ({ ...current, treeScope, tree: null, treeFailed: false }));
-    if (treeScope) void read({ tree: true, first: true });
+    commit((current) => ({ ...current, treeScope, tree: null, treeFailed: false, routeSettled: false }));
+    if (treeScope) void read({ tree: true, routeData: true, first: true });
     // A new workspace starts its own tree; `read` keeps the scope it starts in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treeScope]);
@@ -188,6 +205,7 @@ export function useTreeScreenData<Item extends { id: string }>({
   const read = useCallback(async ({
     tree = true,
     list = false,
+    routeData = false,
     reveal = [],
     quiet = false,
     openTarget = null,
@@ -199,84 +217,128 @@ export function useTreeScreenData<Item extends { id: string }>({
     const seq = ++seqRef.current;
     if (tree) askedTreeRef.current = seq;
     if (list) askedListRef.current = seq;
-    const [treeAnswer, listAnswer] = await Promise.allSettled([
-      tree ? listTreeData(id, section) : Promise.resolve(null),
-      list ? latest.current.fetchPage(id, null) : Promise.resolve(null),
-    ]);
+    if (routeData) askedRouteRef.current = seq;
+    // Every part reports its own failure; a quiet read returns the first.
     let error: unknown = null;
     const fail = (reason: unknown) => {
-      if (error !== null) return;
-      error = reason;
+      if (error === null) error = reason;
       if (!quiet) latest.current.onError(reason, first ? "load" : "refresh");
     };
-    if (tree && treeAsked === dataRef.current.treeScope) {
-      let shownNodes: TreeNodePayload[] | undefined;
-      if (treeAnswer.status === "fulfilled" && treeAnswer.value) {
-        if (seq > shownTreeRef.current) {
-          const answer = treeAnswer.value;
-          shownTreeRef.current = seq;
-          shownNodes = answer.nodes;
-          commit((current) => ({
-            ...current,
-            tree: { nodes: answer.nodes, policies: answer.policies },
-            treeFailed: false,
-          }));
+    // Each part is shown as soon as it answers: a slow part holds no other.
+    const readTree = async (): Promise<TreeNodePayload[] | null> => {
+      if (!tree) return null;
+      let answer: TreeSnapshot;
+      try {
+        answer = await listTreeData(id, section);
+      } catch (reason) {
+        if (treeAsked !== dataRef.current.treeScope) return null;
+        if (seq === askedTreeRef.current) {
+          commit((current) => (current.tree ? current : { ...current, treeFailed: true }));
+          fail(reason);
         }
-      } else if (treeAnswer.status === "rejected" && seq === askedTreeRef.current) {
-        commit((current) => (current.tree ? current : { ...current, treeFailed: true }));
-        fail(treeAnswer.reason);
+        if (reveal.length > 0) {
+          latest.current.updateExpandedNodeIds((current) =>
+            nextExpandedNodeIds(current, { revealIds: reveal }),
+          );
+        }
+        return null;
+      }
+      if (treeAsked !== dataRef.current.treeScope) return answer.nodes;
+      let shownNodes: TreeNodePayload[] | undefined;
+      if (seq > shownTreeRef.current) {
+        shownTreeRef.current = seq;
+        shownNodes = answer.nodes;
+        commit((current) => ({
+          ...current,
+          tree: { nodes: answer.nodes, policies: answer.policies },
+          treeFailed: false,
+        }));
       }
       if (shownNodes || reveal.length > 0) {
         latest.current.updateExpandedNodeIds((current) =>
           nextExpandedNodeIds(current, { nodes: shownNodes, revealIds: reveal }),
         );
       }
-    }
-    if (list && listAsked === dataRef.current.listScope) {
-      if (listAnswer.status === "fulfilled" && listAnswer.value) {
-        if (seq > shownListRef.current) {
-          const page = listAnswer.value;
-          shownListRef.current = seq;
-          commit((current) => ({
-            ...current,
-            // Every first page shown starts a new tail, even with the same cursor.
-            list: {
-              scope: listAsked,
-              revision: ++revisionRef.current,
-              rows: page.items,
-              cursor: page.nextCursor,
-              total: page.total,
-            },
-            listFailed: false,
-            loadingMore: false,
-          }));
-        }
-      } else if (listAnswer.status === "rejected" && seq === askedListRef.current) {
-        // The rows on screen stay for their own query, not for another one.
-        commit((current) =>
-          current.list?.scope === listAsked
-            ? current
-            : { ...current, list: null, listFailed: true },
-        );
-        fail(listAnswer.reason);
-      }
-    }
-    return {
-      tree: treeAnswer.status === "fulfilled" && treeAnswer.value ? treeAnswer.value.nodes : null,
-      error,
+      return answer.nodes;
     };
+    const readList = async () => {
+      if (!list) return;
+      let page: TreeScreenPage<Item>;
+      try {
+        page = await latest.current.fetchPage(id, null);
+      } catch (reason) {
+        if (listAsked === dataRef.current.listScope && seq === askedListRef.current) {
+          // The rows on screen stay for their own query, not for another one.
+          commit((current) =>
+            current.list?.scope === listAsked
+              ? current
+              : { ...current, list: null, listFailed: true },
+          );
+          fail(reason);
+        }
+        return;
+      }
+      if (listAsked !== dataRef.current.listScope || seq <= shownListRef.current) return;
+      shownListRef.current = seq;
+      commit((current) => ({
+        ...current,
+        // Every first page shown starts a new tail, even with the same cursor.
+        list: {
+          scope: listAsked,
+          revision: ++revisionRef.current,
+          rows: page.items,
+          cursor: page.nextCursor,
+          total: page.total,
+        },
+        listFailed: false,
+        loadingMore: false,
+      }));
+    };
+    const readRoute = async () => {
+      if (!routeData) return;
+      // The first paint waits until route data is shown, or the latest read
+      // of it has answered: a superseded read settles nothing.
+      const settle = () => {
+        if (treeAsked === dataRef.current.treeScope && !dataRef.current.routeSettled) {
+          commit((current) => ({ ...current, routeSettled: true }));
+        }
+      };
+      const readRouteData = latest.current.readRouteData;
+      let show: (() => void) | void = undefined;
+      try {
+        if (readRouteData) show = await readRouteData(id, { first });
+      } catch (reason) {
+        if (treeAsked === dataRef.current.treeScope && seq === askedRouteRef.current) {
+          fail(reason);
+          settle();
+        }
+        return;
+      }
+      if (treeAsked !== dataRef.current.treeScope) return;
+      // Nothing to show (an optional read that failed) leaves what is shown,
+      // and an earlier read still on its way may show its answer.
+      if (show && seq > shownRouteRef.current) {
+        shownRouteRef.current = seq;
+        show();
+        settle();
+      } else if (seq === askedRouteRef.current) {
+        settle();
+      }
+    };
+    const [treeNodes] = await Promise.all([readTree(), readList(), readRoute()]);
+    return { tree: treeNodes, error };
   }, [commit, opensTarget, reloadOpenTarget, section]);
 
   // The rail's Refresh button: everything the screen shows from the server.
   async function refreshFromRail() {
     if (refreshing) return;
-    setRefreshing(true);
+    const run = ++refreshRunRef.current;
+    setRefreshRun({ run, scope: latest.current.treeScope });
     reloadOpenTarget();
-    latest.current.reloadRouteData?.();
     try {
-      await read({ tree: true, list: true });
+      await read({ tree: true, list: true, routeData: true });
     } finally {
-      setRefreshing(false);
+      setRefreshRun((current) => (current?.run === run ? null : current));
     }
   }
 
@@ -428,12 +490,15 @@ export function useTreeScreenData<Item extends { id: string }>({
   const listCurrent = listShown !== null && listShown.scope === listScope;
   const listFailed = sameTree && data.listScope === listScope && data.listFailed;
   const treeFailed = sameTree && data.treeFailed;
+  const routeSettled = sameTree && data.routeSettled;
   const status = useMemo(
     () => ({
       tree: (treeShown ? "ready" : treeFailed ? "failed" : "loading") as TreeScreenStatus,
       list: (listCurrent ? "ready" : listFailed ? "failed" : "loading") as TreeScreenStatus,
+      /** Whether the workspace's first route-data read has answered or failed. */
+      routeData: routeSettled,
     }),
-    [listCurrent, listFailed, treeFailed, treeShown],
+    [listCurrent, listFailed, routeSettled, treeFailed, treeShown],
   );
 
   // This render's workspace: what it hands out acts only while the screen
@@ -488,6 +553,7 @@ function emptyData<Item>(treeScope: string, listScope: string): ScreenData<Item>
     list: null,
     treeFailed: false,
     listFailed: false,
+    routeSettled: false,
     loadingMore: false,
   };
 }

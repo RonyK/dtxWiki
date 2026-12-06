@@ -162,9 +162,10 @@ async function readAgentPageForDisplay(
   return detail;
 }
 
+const NO_CATEGORIES: AgentCategoryEntry[] = [];
+
 type AgentState = {
   workspaceId: string;
-  categories: AgentCategoryEntry[];
   selectedNodeId: string | null;
   detail: AgentPageDetail | null;
   history: AgentChangeHistory | null;
@@ -236,18 +237,15 @@ export function AgentScreen() {
   const {
     data: state,
     error,
-    reload,
-    revision: loadRevision,
     setData: setState,
     setError: setScreenError,
   } = useAsyncLoad<AgentState>(
     async (): Promise<AgentState> => {
       const workspaceId = routeWorkspaceId;
-      const categories = await listAgentCategories(workspaceId);
-      // The route's page opens through the route effect once the tree is in.
+      // The route's page opens through the route effect once the tree is in;
+      // the categories come with the tree's reads.
       return {
         workspaceId,
-        categories,
         selectedNodeId: null,
         detail: null,
         history: null,
@@ -260,7 +258,6 @@ export function AgentScreen() {
       formatError: (exc, fallback) => apiErrorMessage(exc, fallback),
       fallbackData: {
         workspaceId: routeWorkspaceId,
-        categories: [],
         selectedNodeId: null,
         detail: null,
         history: null,
@@ -275,10 +272,16 @@ export function AgentScreen() {
     setScreenError(message);
   }, [setScreenError]);
   const screenError = error ?? detailError;
-  // The screen's load clears the screen's error, the open page's too.
   useEffect(() => {
     setDetailError(null);
-  }, [routeWorkspaceId, loadRevision]);
+  }, [routeWorkspaceId]);
+  // The workspace's categories, read as the screen's route data.
+  const [categoryData, setCategoryData] = useState<{
+    workspaceId: string;
+    categories: AgentCategoryEntry[];
+  } | null>(null);
+  const agentCategories =
+    categoryData?.workspaceId === routeWorkspaceId ? categoryData.categories : NO_CATEGORIES;
 
   // The tree and the page list: every read of them, and what the screen
   // removes or adds before the server answers, goes through this one owner.
@@ -288,6 +291,11 @@ export function AgentScreen() {
     listKey: "",
     listTargetKind: "agent_page",
     routeTargetId: requestedTargetId,
+    // The categories: read with the tree on its first read and on Refresh.
+    readRouteData: async (workspaceId) => {
+      const categories = await listAgentCategories(workspaceId);
+      return () => setCategoryData({ workspaceId, categories });
+    },
     fetchPage: async (workspaceId, cursor) => {
       const page = await listAgentPages(workspaceId, cursor ? { cursor } : undefined);
       return {
@@ -315,7 +323,8 @@ export function AgentScreen() {
   // The route opens once the tree and the list have answered, or failed.
   const collectionSettled =
     collection.status.tree !== "loading" &&
-    (pages !== null || collection.status.list === "failed");
+    (pages !== null || collection.status.list === "failed") &&
+    collection.status.routeData;
   useFolderRouteCheck({
     workspaceId: routeWorkspaceId,
     section: "agent",
@@ -326,13 +335,19 @@ export function AgentScreen() {
     onError: (exc) => setError(apiErrorMessage(exc, "Failed to load Agent")),
   });
 
-  // Entering the home refreshes the screen's route data and the tree and
-  // the list, when its own query did not just load them.
+  // Entering the home leaves the open page and refreshes the screen's route
+  // data and the tree and the list, when its own query did not just load
+  // them.
   useScreenEntryRefresh(
     workspacePath(routeWorkspaceId, "agent"),
     () => {
-      reload();
-      void collection.read({ tree: true, list: true });
+      setError(null);
+      setState((current) =>
+        current
+          ? { ...current, selectedNodeId: null, detail: null, history: null, detailRestricted: false }
+          : current,
+      );
+      void collection.read({ tree: true, list: true, routeData: true });
     },
     {
       isHome:
@@ -840,7 +855,8 @@ export function AgentScreen() {
     !state ||
     state.workspaceId !== routeWorkspaceId ||
     collection.status.tree === "loading" ||
-    (collection.items === null && collection.status.list === "loading")
+    (collection.items === null && collection.status.list === "loading") ||
+    !collection.status.routeData
   ) {
     return (
       <RouteLoading label={t("loading", { defaultValue: "Loading Agent" })} />
@@ -850,7 +866,7 @@ export function AgentScreen() {
   const agentTree = tree ?? [];
   const agentPages = pages ?? [];
   const categoryMap = new Map(
-    state.categories.map((category) => [category.category, category]),
+    agentCategories.map((category) => [category.category, category]),
   );
   const selectedNode = state.selectedNodeId
     ? (treeNodes.find((node) => node.id === state.selectedNodeId) ?? null)
@@ -1461,7 +1477,7 @@ export function AgentScreen() {
       {creationOpen ? (
         <AgentCreationModal
           key="create"
-          categories={state.categories}
+          categories={agentCategories}
           defaultCategory={creationCategory}
           mode="create"
           initialTitle={searchParams.get("title") ?? ""}
@@ -1473,7 +1489,7 @@ export function AgentScreen() {
       {editDetail ? (
         <AgentCreationModal
           key={editDetail.id}
-          categories={state.categories}
+          categories={agentCategories}
           defaultCategory={editDetail.category}
           initialPage={editDetail}
           mode="edit"
