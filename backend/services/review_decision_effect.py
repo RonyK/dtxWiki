@@ -351,9 +351,10 @@ def publication_has_dependent_version(session, workspace_id, effect, *, decision
     if page is None:
         return False
     history, versions = history_for(session, page)
+    # Every descendant path starts with a direct child, regardless of which
+    # parent position the publication holds.
     return published_id in versions and any(
-        key != published_id and history.is_ancestor(published_id, key)
-        for key in versions
+        published_id in history.parents(version_id) for version_id in versions
     )
 
 

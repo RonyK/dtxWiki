@@ -44,4 +44,5 @@ class ContextMergeCandidate(BaseModel):
     conflicts: list[ContextMergeConflict]
     offset_unit: Literal["unicode_code_points"]
     conflict_body_md: str | None = None
+    reference_limit: ContextMergeReferenceLimit | None = None
     model_config = ConfigDict(extra="forbid")

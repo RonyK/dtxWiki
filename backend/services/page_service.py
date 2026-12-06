@@ -1250,6 +1250,9 @@ class PageService:
                     aliases=list(candidate.metadata.aliases),
                 ),
                 baseline_body_md=version.body_md,
+                # The merge seals each prepared candidate against its merged
+                # references, which can differ from this draft's registrations.
+                defer_reference_limit=True,
             ),
             WriteContext(
                 actor=self.actor_context,
@@ -1335,12 +1338,9 @@ class PageService:
             }:
                 raise PageNotFoundError("page version not found")
             self_origins = self.body_preparer.self_origins
-            preview = preview_merge(
-                session,
-                page,
-                version,
-                commit_version_id=commit_version_id,
-                prepare=lambda candidate: self._prepare_merge_candidate(
+
+            def prepare(candidate):
+                return self._prepare_merge_candidate(
                     session,
                     page,
                     version,
@@ -1348,7 +1348,14 @@ class PageService:
                     actor_kind,
                     actor_id,
                     actor_provenance,
-                ),
+                )
+
+            preview = preview_merge(
+                session,
+                page,
+                version,
+                commit_version_id=commit_version_id,
+                prepare=prepare,
                 self_origins=self_origins,
             )
             edited = body_md is not None or page_metadata is not None
@@ -1368,38 +1375,35 @@ class PageService:
                 )
                 return result
 
-            if preview.reference_error is not None or (
-                on_conflict is None and not edited
-            ):
+            if on_conflict is None and not edited:
                 return project(preview)
             # `result` is what publication would publish for the same choice
             # and edits.
-            chosen = preview.choose(on_conflict)
-            if edited:
-                try:
+            try:
+                chosen = preview.choose(on_conflict, edited=edited)
+                if edited:
                     chosen = preview.seal_candidate(
                         session,
-                        self._prepare_merge_candidate(
-                            session,
-                            page,
-                            version,
+                        prepare(
                             edit_merge_candidate(
                                 chosen, body_md=body_md, page_metadata=page_metadata
                             ),
-                            actor_kind,
-                            actor_id,
-                            actor_provenance,
                         ),
                         self_origins=self_origins,
                     )
-                except ReferenceLimitError as exc:
-                    return project(replace(preview, reference_error=exc))
+            except ReferenceLimitError as exc:
+                return project(replace(preview, reference_error=exc))
             conflict_bodies = dict(preview.conflict_bodies or {})
             conflict_bodies["result"] = conflict_bodies.get(
                 on_conflict or "result", chosen.body_md
             )
             return project(
-                replace(preview, clean=chosen, conflict_bodies=conflict_bodies)
+                replace(
+                    preview,
+                    clean=chosen,
+                    conflict_bodies=conflict_bodies,
+                    reference_error=None,
+                )
             )
 
     def bring_in_context_version(

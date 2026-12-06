@@ -675,9 +675,11 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         # publication updates only the new version's deleted-source snapshot.
         # Keep a live citation first to detect stale numbering as well as spans.
         from backend.repositories.document_reference import copy_document_references
+        from backend.services.context_draft_workflow import preview_merge
         from backend.services.document_references import (
             publish_document_references,
             read_document_references,
+            replace_authored_document_references,
         )
 
         original_snapshots = list(tombstone.citations)
@@ -699,6 +701,13 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         session.flush()
         copy_document_references(session, source=owner, target=editing)
         session.flush()
+        # Dropping authored metadata does not remove inline evidence.
+        replace_authored_document_references(session, version=editing, rows=())
+        preview = preview_merge(session, page, editing)
+        assert preview.kind == "fast_forward"
+        preview_references = preview.result_reference_views(
+            session, actor=actor, self_origins=None
+        )
         publish_document_references(session, version=editing, actor=actor)
         owner.version_status = "superseded_snapshot"
         session.flush()
@@ -710,6 +719,10 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         deleted = next(value for value in references if value.state == "deleted")
         starts = [body.index(token), body.rindex(token)]
         assert deleted.number == 2 and deleted.inline_count == 2
+        assert not deleted.metadata_present
+        assert preview_references[1] == deleted.model_copy(
+            update={"metadata_id": None}
+        ).model_dump(mode="json")
         assert [(value.start, value.end) for value in deleted.occurrences] == [
             (start, start + len(token)) for start in starts
         ]

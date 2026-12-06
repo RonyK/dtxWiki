@@ -6244,6 +6244,7 @@ export interface components {
              */
             offset_unit: "unicode_code_points";
             page_metadata: components["schemas"]["ContextMergeMetadata"];
+            reference_limit?: components["schemas"]["ContextMergeReferenceLimit"] | null;
             /** Result Hash */
             result_hash: string;
         };

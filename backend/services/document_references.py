@@ -733,12 +733,20 @@ def inline_document_references(body, workspace_id, *, strict=True, self_origins=
 
 
 def validate_document_reference_input(
-    body, *, workspace_id, session=None, version=None, self_origins=None
+    body,
+    *,
+    workspace_id,
+    session=None,
+    version=None,
+    self_origins=None,
+    check_limit=True,
 ):
     """Cheap admission: syntax and the complete union budget, without target reads."""
     keys = set(
         inline_document_references(body, workspace_id, self_origins=self_origins)
     )
+    if not check_limit:
+        return
     if (
         keys
         and session is not None
@@ -1379,7 +1387,7 @@ def read_document_references(
         deleted_document_references(session, version) if _deleted is None else _deleted
     )
     if _prepared_rows is not None:
-        deleted = {
+        prepared_deleted = {
             ("library_item", row[0].library_item_id): row
             for row in _prepared_rows
             if isinstance(row, tuple)
@@ -1390,7 +1398,7 @@ def read_document_references(
                 version,
                 strict=False,
                 self_origins=self_origins,
-                _deleted=deleted,
+                _deleted=prepared_deleted,
                 body_md=_prepared_body,
                 authored=[
                     row
@@ -1399,6 +1407,13 @@ def read_document_references(
                 ],
             ).values()
         )
+        # Merged rows replace authored metadata. The owner's deletion snapshot
+        # still identifies any inline citation that survives in the new body.
+        for entry in entries:
+            key = entry["ref"].key
+            if entry["occurrences"] and key in deleted:
+                prepared_deleted.setdefault(key, deleted[key])
+        deleted = prepared_deleted
     elif marker is not None:
         rows = session.scalars(
             select_in_workspace(

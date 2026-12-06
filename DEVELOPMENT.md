@@ -1280,7 +1280,9 @@ over an unchanged entry, and the later save decides when both versions change
 it. The limit of 500 unique documents covers registered references, inline
 citations, and legacy evidence together. A preview over the limit reports
 `reference_limit` with `count` and `limit`. Remove excess references before
-confirming the merge. `publish_context_edit` sends the preview's
+confirming the merge. When only one conflict choice exceeds the limit, its
+candidate carries `reference_limit` and the other choice can still be applied.
+`publish_context_edit` sends the preview's
 `editing_revision`, `published_version_id` (omitted when null) and
 `result.result_hash` with the same choice and edits as `result_body_md` and
 `result_page_metadata`. Anything that moved since the preview fails with

@@ -373,7 +373,7 @@ class PreviewContextMergeResult(BaseModel):
     parent_version_ids: list[UUID]
     kind: Literal["fast_forward", "automatic_merge", "conflict"]
     # What publish_context_edit publishes for the same on_conflict and edits;
-    # null only for a conflict without a choice.
+    # null for a conflict without a choice or a result over the reference limit.
     result: ContextMergeCandidate | None = Field(json_schema_extra=WIRE_EXPLICIT_FIELD)
     # The two choices, sent only for a conflict.
     keep_both: ContextMergeCandidate | None = None

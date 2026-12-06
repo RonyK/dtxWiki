@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../client";
 import {
+  ContextMergeReferenceLimitError,
   PAGE_AUTOSAVE_BEACON_LIMIT_BYTES,
   autosavePage,
   cleanMergeChoice,
@@ -253,10 +254,13 @@ describe("pages api", () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain("/p1/versions/v2/publish");
     expect(sent(0)).toEqual({ ...pins, ...saved, result_hash: "c".repeat(64) });
 
-    // A choice made in the merge dialog publishes the draft that preview showed.
+    // An over-limit alternative cannot prevent the valid choice from publishing.
     const conflict = {
       ...preview, kind: "conflict", result: null, latest: { ...preview.result, result_hash: "f".repeat(64) },
+      keep_both: { ...preview.result, reference_limit: { count: 501, limit: 500 } },
     } as unknown as ContextMergePreview;
+    await expect(prepareMergeChoice(WORKSPACE_ID, "p1", conflict, { onConflict: "keep_both" }))
+      .rejects.toBeInstanceOf(ContextMergeReferenceLimitError);
     await publish(await prepareMergeChoice(WORKSPACE_ID, "p1", conflict, { onConflict: "latest" }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sent(1)).toEqual({

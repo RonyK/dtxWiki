@@ -248,6 +248,17 @@
           "page_metadata": {
             "$ref": "#/$defs/ContextMergeMetadata"
           },
+          "reference_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextMergeReferenceLimit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "result_hash": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Result Hash",

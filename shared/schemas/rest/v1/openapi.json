@@ -6651,6 +6651,16 @@
           "page_metadata": {
             "$ref": "#/components/schemas/ContextMergeMetadata"
           },
+          "reference_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextMergeReferenceLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "result_hash": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Result Hash",

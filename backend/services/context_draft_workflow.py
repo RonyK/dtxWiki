@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from uuid import UUID
 
@@ -320,12 +320,20 @@ class DraftMergePreview:
     reference_owner: ContextPageVersion | None = None
     reference_rows: tuple = ()
     reference_error: ReferenceLimitError | None = None
+    choice_reference_errors: dict[str, ReferenceLimitError] = field(
+        default_factory=dict
+    )
 
-    def choose(self, on_conflict=None):
-        if self.reference_error is not None:
-            raise self.reference_error
+    def choose(self, on_conflict=None, *, edited: bool = False):
         if on_conflict not in {None, "keep_both", "latest"}:
             raise ReadValidationError("on_conflict must be keep_both or latest")
+        error = (
+            self.choice_reference_errors.get(on_conflict)
+            if on_conflict is not None
+            else self.reference_error
+        )
+        if error is not None and not edited:
+            raise error
         if on_conflict is not None:
             return getattr(self, on_conflict)
         if self.clean is None:
@@ -353,6 +361,8 @@ class DraftMergePreview:
                 and original != candidate.body_md
             ):
                 result["conflict_body_md"] = original
+            if error := self.choice_reference_errors.get(name):
+                result["reference_limit"] = {"count": error.count, "limit": error.limit}
             return result
 
         include_candidates = self.reference_error is None
@@ -585,38 +595,58 @@ def _seal_preview_references(
         saved_later,
     )
 
-    try:
-        if preview.kind == "fast_forward":
-            references = tuple(authored_reference_snapshot(session, owner).values())
-        else:
-            references = merge_authored_references_from_history(
-                history,
-                owner.id,
-                target_id,
-                lambda key: authored_reference_snapshot(session, rows[key]),
-                prefer_source=saved_later(owner, rows[target_id]),
-            ).rows
-        return _bind_preview_references(
-            session, preview, owner, references, self_origins=self_origins
-        )
-    except ReferenceLimitError as exc:
-        return replace(preview, reference_error=exc)
+    if preview.kind == "fast_forward":
+        references = tuple(authored_reference_snapshot(session, owner).values())
+    else:
+        references = merge_authored_references_from_history(
+            history,
+            owner.id,
+            target_id,
+            lambda key: authored_reference_snapshot(session, rows[key]),
+            prefer_source=saved_later(owner, rows[target_id]),
+        ).rows
+    return _bind_preview_references(
+        session, preview, owner, references, self_origins=self_origins
+    )
 
 
 def _bind_preview_references(session, preview, owner, references, *, self_origins):
     preview = replace(preview, reference_owner=owner, reference_rows=references)
 
     def seal(candidate):
-        return preview.seal_candidate(session, candidate, self_origins=self_origins)
+        try:
+            sealed = preview.seal_candidate(
+                session, candidate, self_origins=self_origins
+            )
+        except ReferenceLimitError as exc:
+            # Keep the body available to compose a resolution, even if this
+            # option cannot be applied as it stands.
+            return candidate, exc
+        return sealed, None
 
     if preview.kind == "fast_forward":
-        prepared = seal(preview.keep_both)
-        return replace(preview, clean=prepared, keep_both=prepared, latest=prepared)
+        clean, clean_error = seal(preview.clean)
+        both = latest = clean
+        both_error = latest_error = clean_error
+    else:
+        clean, clean_error = (
+            seal(preview.clean) if preview.clean is not None else (None, None)
+        )
+        both, both_error = seal(preview.keep_both)
+        latest, latest_error = seal(preview.latest)
     return replace(
         preview,
-        clean=seal(preview.clean) if preview.clean is not None else None,
-        keep_both=seal(preview.keep_both),
-        latest=seal(preview.latest),
+        clean=clean,
+        keep_both=both,
+        latest=latest,
+        reference_error=clean_error
+        if clean is not None
+        else (both_error and latest_error),
+        choice_reference_errors={
+            name: error
+            for name, error in (("keep_both", both_error), ("latest", latest_error))
+            if error is not None
+        },
     )
 
 
@@ -692,10 +722,11 @@ def merge_write_candidate(
         prepare=prepare,
         self_origins=self_origins,
     )
-    candidate = preview.choose(getattr(request, "on_conflict", None))
     body = getattr(request, "result_body_md", None)
     metadata = getattr(request, "result_page_metadata", None)
-    if body is not None or metadata is not None:
+    edited = body is not None or metadata is not None
+    candidate = preview.choose(getattr(request, "on_conflict", None), edited=edited)
+    if edited:
         candidate = preview.seal_candidate(
             session,
             prepare(

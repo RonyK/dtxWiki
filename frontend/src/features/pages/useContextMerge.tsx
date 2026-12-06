@@ -9,7 +9,7 @@ import {
 } from "../../shared/api/pages";
 import { ContextMergeDialog, type ContextMergeDialogKind } from "./ContextMergeDialog";
 import type { ContextMergeResolution } from "./contextMerge";
-import { ContextMergeReferenceLimitError } from "./contextMergeReferenceLimit";
+import { ContextMergeReferenceLimitError, localizedContextMergeReferenceLimit } from "./contextMergeReferenceLimit";
 
 type MergeTarget = {
   kind: ContextMergeDialogKind;
@@ -99,7 +99,7 @@ export function useContextMerge() {
     };
     (target.preview ? Promise.resolve(target.preview) : target.loadPreview()).then((preview) => {
       if (currentRef.current !== merge) return;
-      if (preview.reference_limit) throw new ContextMergeReferenceLimitError(t, preview.reference_limit);
+      if (preview.reference_limit) throw localizedContextMergeReferenceLimit(t, preview.reference_limit);
       if (preview.kind !== "conflict") return commit(cleanMergeChoice(preview));
       setAsk({
         ...target,
@@ -114,7 +114,9 @@ export function useContextMerge() {
               pageMetadata: resolution.pageMetadata,
             });
           } catch (error) {
-            fail(error);
+            fail(error instanceof ContextMergeReferenceLimitError
+              ? localizedContextMergeReferenceLimit(t, error.referenceLimit)
+              : error);
             return;
           }
           await commit(choice);

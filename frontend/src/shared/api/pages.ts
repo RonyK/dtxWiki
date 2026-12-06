@@ -385,6 +385,16 @@ export class ContextMergePreviewChanged extends Error {
   }
 }
 
+export class ContextMergeReferenceLimitError extends Error {
+  constructor(
+    readonly referenceLimit: NonNullable<ContextMergePreview["reference_limit"]>,
+    message = "The selected merge exceeds the reference limit.",
+  ) {
+    super(message);
+    this.name = "ContextMergeReferenceLimitError";
+  }
+}
+
 /**
  * A publish, approval or bring-in refused because what it was bound to moved:
  * the draft was saved, the published version or the merge changed, or the
@@ -469,14 +479,20 @@ export async function prepareMergeChoice(workspaceId: string, id: string, previe
     ...(choice.bodyMd != null ? { bodyMd: choice.bodyMd } : {}),
     ...(choice.pageMetadata != null ? { pageMetadata: choice.pageMetadata } : {}),
   };
-  let resultHash = preview[choice.onConflict]?.result_hash;
-  if (Object.keys(edits).length > 0 || !resultHash) {
+  const candidate = preview[choice.onConflict];
+  let resultHash: string;
+  if (Object.keys(edits).length > 0 || !candidate) {
     const target = { signal: options.signal, commitVersionId: preview.target_version_id };
     const checked = await previewPageMerge(workspaceId, id, preview.version_id, { ...target, onConflict: choice.onConflict, ...edits });
-    if (checked.editing_revision !== preview.editing_revision || checked.target_version_id !== preview.target_version_id || !checked.result) {
+    if (checked.editing_revision !== preview.editing_revision || checked.target_version_id !== preview.target_version_id) {
       throw new ContextMergePreviewChanged();
     }
+    if (checked.reference_limit) throw new ContextMergeReferenceLimitError(checked.reference_limit);
+    if (!checked.result) throw new ContextMergePreviewChanged();
     resultHash = checked.result.result_hash;
+  } else {
+    if (candidate.reference_limit) throw new ContextMergeReferenceLimitError(candidate.reference_limit);
+    resultHash = candidate.result_hash;
   }
   return {
     source: "chosen",
