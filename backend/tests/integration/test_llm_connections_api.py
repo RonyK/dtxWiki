@@ -21,7 +21,7 @@ from backend.models.audit import AuditEvent
 from backend.models.llm_connection import UserLLMConnection, WorkspaceLLMConnection
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.policy.rbac import grant_workspace_membership
+from backend.policy.rbac import grant_workspace_membership, remove_workspace_membership
 from backend.schemas.ask import AskModelSelection
 from backend.services.llm_connection_service import (
     LLMConnectionError,
@@ -94,17 +94,33 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
         "model_profiles": [{"id": "default", "model_id": "example-model"}],
         "credential": {"api_key": marker},
     }
+    personal_payload = {**payload, "workspace_ids": [workspace_id]}
     # Pydantic's error location would include this user-supplied map key.
-    invalid = owner.post(personal_path, json={**payload, "credential": {marker: []}})
+    invalid = owner.post(
+        personal_path, json={**personal_payload, "credential": {marker: []}}
+    )
     assert invalid.status_code == 422
     assert marker not in invalid.text
 
     endpoint_required = owner.post(
         personal_path,
-        json={**payload, "adapter_id": "builtin.openai_compatible.chat_completions"},
+        json={
+            **personal_payload,
+            "adapter_id": "builtin.openai_compatible.chat_completions",
+        },
     )
     assert endpoint_required.status_code == 422
     assert endpoint_required.json()["error_code"] == "adapter_endpoint_required"
+    scope_required = owner.post(personal_path, json=payload)
+    assert scope_required.status_code == 422
+    assert scope_required.json()["error_code"] == "llm_connection_workspace_required"
+    foreign_scope = owner.post(
+        personal_path, json={**payload, "workspace_ids": [other_workspace_id]}
+    )
+    assert foreign_scope.status_code == 403
+    assert (
+        foreign_scope.json()["error_code"] == "llm_connection_workspace_access_denied"
+    )
 
     # The control read must finish before any Workspace session starts writing.
     authorized = []
@@ -136,7 +152,10 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
         bind=page_service.session_factory.kw["bind"], class_=WorkspaceOnlySession
     )
     app.dependency_overrides[get_workspace_session_factory] = lambda: shard_factory
-    personal = owner.post(personal_path, json=payload)
+    shared_with_scope = owner.post(workspace_path, json=personal_payload)
+    assert shared_with_scope.status_code == 422
+    assert shared_with_scope.json()["error_code"] == "validation_failed"
+    personal = owner.post(personal_path, json=personal_payload)
     workspace = owner.post(workspace_path, json=payload)
     assert personal.status_code == workspace.status_code == 201, (
         personal.text,
@@ -150,6 +169,8 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
     assert marker not in personal.text + workspace.text
     personal_record = personal.json()["data"]
     workspace_record = workspace.json()["data"]
+    assert personal_record["workspace_ids"] == [workspace_id]
+    assert workspace_record["workspace_ids"] == [workspace_id]
     assert personal_record["has_credential"] is True
     assert personal_record["status"] == "disabled"
     assert personal_record["verification_status"] == "unverified"
@@ -210,6 +231,20 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
     assert "requires a user session" in bearer_denied.json()["message"]
 
     revision = personal_record["revision"]
+    empty_scope = owner.patch(
+        personal_item, json={"expected_revision": revision, "workspace_ids": []}
+    )
+    assert empty_scope.status_code == 422
+    assert empty_scope.json()["error_code"] == "llm_connection_workspace_required"
+    shared_scope_update = owner.patch(
+        workspace_item,
+        json={
+            "expected_revision": workspace_record["revision"],
+            "workspace_ids": [workspace_id],
+        },
+    )
+    assert shared_scope_update.status_code == 422
+    assert shared_scope_update.json()["error_code"] == "validation_failed"
     duplicate_profiles = owner.patch(
         personal_item,
         json={
@@ -526,16 +561,16 @@ def test_verification_applies_only_to_the_setup_it_checked(
         )
     actor = ActorContext(actor_kind="human", actor_id=str(user_id), user_id=user_id)
 
-    def available_ask_connections():
-        response = owner.get(f"/api/v1/workspaces/{workspace_id}/ask/models")
+    def available_ask_connections(target=workspace_uuid):
+        response = owner.get(f"/api/v1/workspaces/{target}/ask/models")
         assert response.status_code == 200, response.text
         return {choice["connection_id"] for choice in response.json()["data"]["items"]}
 
-    def bind_ask_connection(scope, connection_id):
+    def bind_ask_connection(scope, connection_id, *, target=workspace_uuid):
         return app.state.container.ask_connections.resolve(
             control,
             control,
-            workspace_uuid,
+            target,
             actor,
             AskModelSelection(
                 scope=scope, connection_id=UUID(connection_id), model_profile_id="local"
@@ -576,7 +611,9 @@ def test_verification_applies_only_to_the_setup_it_checked(
     assert owner.post(path, json=served).json()["error_code"] == (
         "custom_endpoint_disabled"
     )
-    personal = owner.post("/api/v1/me/llm-connections", json=served)
+    personal = owner.post(
+        "/api/v1/me/llm-connections", json={**served, "workspace_ids": [workspace_id]}
+    )
     assert personal.status_code == 201, personal.text
     personal_record = personal.json()["data"]
     assert personal_record["unavailable_reason"] is None
@@ -597,3 +634,51 @@ def test_verification_applies_only_to_the_setup_it_checked(
     # only the Workspace's connections.
     assert personal_record["id"] in available_ask_connections()
     assert bind_ask_connection("personal", personal_record["id"]).model
+
+    # A connected account can move its usage scope to a Workspace in which it
+    # is a viewer, even when that Workspace limits shared custom endpoints.
+    with control.begin() as session:
+        alternate = Workspace(
+            slug="llm-scope-alternate",
+            title="Alternate LLM scope",
+            name="Alternate LLM scope",
+            labs_policy={"ask_enabled": True},
+            llm_custom_endpoints_enabled=False,
+        )
+        session.add(alternate)
+        session.flush()
+        alternate_id = alternate.id
+        grant_workspace_membership(
+            session, user_id=user_id, workspace_id=alternate_id, role="viewer"
+        )
+    moved = owner.patch(
+        personal_item,
+        json={
+            "expected_revision": personal_enabled.json()["data"]["revision"],
+            "workspace_ids": [str(alternate_id)] * 257,
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    updated_connection = moved.json()["data"]
+    assert updated_connection["workspace_ids"] == [str(alternate_id)]
+    assert updated_connection["verification_status"] == "ready"
+    assert personal_record["id"] not in available_ask_connections()
+    with pytest.raises(LLMConnectionError) as out_of_scope:
+        bind_ask_connection("personal", personal_record["id"])
+    assert out_of_scope.value.error_code == "connection_unavailable"
+    # Ask model listing currently requires owner access. The scope above
+    # was selected while this account was a viewer in the Workspace.
+    with control.begin() as session:
+        grant_workspace_membership(
+            session, user_id=user_id, workspace_id=alternate_id, role="owner"
+        )
+    assert personal_record["id"] in available_ask_connections(alternate_id)
+    # This simulates a membership change after the Ask request was authorized.
+    with control.begin() as session:
+        remove_workspace_membership(session, user_id=user_id, workspace_id=alternate_id)
+    assert (
+        bind_ask_connection(
+            "personal", personal_record["id"], target=alternate_id
+        ).model
+        == "local-model"
+    )

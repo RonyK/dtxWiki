@@ -3980,6 +3980,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
               <LlmConnectionsSection
                 labelledBy={SETTINGS_DESTINATION_HEADING_ID}
                 scope={{ kind: "user" }}
+                workspaceOptions={membershipScopeOptions}
               />
             ) : null}
             {activeSection === "workspace-llm" ? (
@@ -4007,6 +4008,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
                     customEndpoints={llmCustomEndpoints}
                     labelledBy={SETTINGS_DESTINATION_HEADING_ID}
                     scope={{ kind: "workspace", workspaceId: routeWorkspaceId }}
+                    workspaceOptions={membershipScopeOptions}
                   />
                 </>
               ) : (
@@ -9473,7 +9475,7 @@ function llmPolicyFields(policy: Record<string, unknown>) {
       "llm.customEndpointsEnabled",
       "custom_endpoints_enabled",
       "Entered endpoint addresses",
-      "Let shared connections use an address entered in their settings. When off, shared connections can use only the service's own endpoint and those the server operator lists; personal connections with an entered address will not be usable here once Ask uses LLM connections.",
+      "Allow entered addresses for shared connections. When off, shared connections use provider endpoints or those listed by the server operator.",
     ),
   ]);
 }

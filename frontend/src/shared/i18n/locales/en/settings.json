@@ -1160,7 +1160,7 @@
     "llm": {
       "customEndpointsEnabled": {
         "label": "Entered endpoint addresses",
-        "hint": "Let shared connections use an address entered in their settings. When off, shared connections can use only the service's own endpoint and those the server operator lists; personal connections with an entered address will not be usable here once Ask uses LLM connections."
+        "hint": "Allow entered addresses for shared connections. When off, shared connections use provider endpoints or those listed by the server operator."
       }
     }
   },
@@ -2223,7 +2223,7 @@
     "deleteTitle": "Delete {{name}}?",
     "deleteBody": "The stored key is destroyed here. Revoke it in the provider's console as well if it may have leaked.",
     "endpointDefault": "Provider endpoint",
-    "endpointHint": "The address dtxWiki's server connects to: the service's own, one the server operator lists, or one you enter where this workspace allows it.",
+    "endpointHint": "Choose the address dtxWiki's server connects to.",
     "needsOperatorEndpoint": "needs an operator endpoint",
     "unsupportedConfig": "Some settings of this service cannot be edited here.",
     "keyHint": "The key is encrypted on the server and never shown again.",
@@ -2233,6 +2233,8 @@
     "addModel": "Add model",
     "removeModel": "Remove model {{model}}",
     "transferNotice": "When this service is used, the question and part of the evidence are sent to it, and the provider bills the account that owns the key.",
+    "personalWorkspaceHint": "Choose where to use this connection in Ask. Your own connections require no separate approval from workspace owners.",
+    "askReadAccess": "Ask uses your existing reading permissions to generate answers.",
     "conflict": "This connection changed elsewhere.",
     "reloadLatest": "Load the latest version",
     "status": {
@@ -2271,6 +2273,7 @@
     "fields": {
       "name": "Name",
       "provider": "Service type",
+      "workspaces": "Workspaces for Ask",
       "endpoint": "Endpoint",
       "credential": "Credentials",
       "models": "Models",
@@ -2295,6 +2298,8 @@
       "adapter_version_unavailable": "This service type's version is not available on the server.",
       "llm_vault_unavailable": "The server cannot store keys right now. Ask the server operator.",
       "validation_failed": "Check the fields and try again.",
+      "llm_connection_workspace_required": "Choose at least one workspace.",
+      "llm_connection_workspace_access_denied": "Choose workspaces you belong to.",
       "custom_endpoint_disabled": "This workspace does not allow entered endpoint addresses. Choose a listed endpoint.",
       "endpoint_url_invalid": "Enter an http or https address without a user name, query, fragment, dot segments or the key itself."
     },
@@ -2308,6 +2313,6 @@
     "customEndpointOff": "Entered address (not allowed in this workspace)",
     "endpointCustom": "Entered address",
     "endpointUrlHint": "dtxWiki's server sends requests and the key to this address. http and https are accepted.",
-    "policySummary": "Which endpoint addresses shared and personal LLM connections may use in this workspace."
+    "policySummary": "Endpoint addresses for shared LLM connections in this workspace."
   }
 }
