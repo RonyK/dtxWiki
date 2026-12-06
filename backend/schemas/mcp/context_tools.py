@@ -7,6 +7,7 @@ from backend.schemas.common import WIRE_EXPLICIT_FIELD, MCPResultEnvelope
 from backend.schemas.context_edit import EditOperation
 from backend.schemas.context_merge import (
     ContextMergeCandidate,
+    ContextMergeReferenceLimit,
 )
 from backend.schemas.context_write import (
     ReferenceCommand,
@@ -14,6 +15,7 @@ from backend.schemas.context_write import (
     SubmitFeedbackRequest,
     SubmitFeedbackResult,
 )
+from backend.schemas.document_reference import ReferenceView
 from backend.schemas.edit_receipt import EditReceipt
 from backend.schemas.input_policy import InputRequest
 from backend.schemas.mcp.page_input import MCPPageInput, validate_typed_target
@@ -380,6 +382,8 @@ class PreviewContextMergeResult(BaseModel):
     base_conflicted: bool
     latest_side: Literal["ours", "theirs"]
     offset_unit: Literal["unicode_code_points"]
+    reference_limit: ContextMergeReferenceLimit | None = None
+    result_references: list[ReferenceView] | None = None
 
     model_config = ConfigDict(extra="forbid")
 

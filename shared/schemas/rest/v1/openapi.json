@@ -7032,6 +7032,16 @@
             ],
             "title": "Published Version Id"
           },
+          "reference_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextMergeReferenceLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "references_hash": {
             "description": "Document references hash of version_id.",
             "title": "References Hash",
@@ -7046,6 +7056,20 @@
                 "type": "null"
               }
             ]
+          },
+          "result_references": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReferenceView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result References"
           },
           "sides": {
             "anyOf": [
@@ -7177,6 +7201,26 @@
           "data"
         ],
         "title": "ContextMergePreviewResponse",
+        "type": "object"
+      },
+      "ContextMergeReferenceLimit": {
+        "additionalProperties": false,
+        "description": "The merged result cites more documents than one page may hold.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "limit"
+        ],
+        "title": "ContextMergeReferenceLimit",
         "type": "object"
       },
       "ContextMergeSide": {

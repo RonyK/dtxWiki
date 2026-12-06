@@ -23,9 +23,10 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session, attributes
 
+from backend.models.audit import AuditEvent
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.delegated_task import ClientDelegatedTask
@@ -317,6 +318,43 @@ def effect_still_current(
         if newer is not None:
             return False
     return True
+
+
+def publication_has_dependent_version(session, workspace_id, effect, *, decision_id):
+    """Detect older drafts that took the approval's publication as a parent."""
+    from backend.services.context_draft_workflow import history_for
+
+    page_key = effect.get("page_id")
+    if page_key is None:
+        return False
+    page_effect = effect.get("rows", {}).get("context_page", {}).get(page_key, {})
+    published = page_effect.get("current_published_version_id")
+    if not published or published[1] is None:
+        return False
+    page_id = UUID(page_key)
+    publication = session.scalar(
+        select(AuditEvent.payload["version_id"].as_string())
+        .where(
+            AuditEvent.workspace_id == workspace_id,
+            AuditEvent.target_kind == "context_page",
+            AuditEvent.target_id == page_id,
+            AuditEvent.action == "context_page.draft.publish",
+            AuditEvent.payload["review_decision_id"].as_string() == str(decision_id),
+        )
+        .limit(1)
+    )
+    # Older supported decision effects already record the exact resulting head.
+    published_id = UUID(publication or published[1])
+    page = get_in_workspace(
+        session, ContextPage, workspace_id=workspace_id, resource_id=page_id
+    )
+    if page is None:
+        return False
+    history, versions = history_for(session, page)
+    return published_id in versions and any(
+        key != published_id and history.is_ancestor(published_id, key)
+        for key in versions
+    )
 
 
 def restore_effect(

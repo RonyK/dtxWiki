@@ -92,6 +92,7 @@ from backend.services.read_errors import (
     ReviewDecisionImpactChangedError,
     ReviewDecisionUndoUnavailableError,
     ScopeDeniedError,
+    StaleBaseVersionError,
 )
 from backend.services.review_approval import (
     APPROVAL_UNAVAILABLE_REASONS,
@@ -101,6 +102,7 @@ from backend.services.review_decision_effect import (
     EFFECT_FORMAT,
     DecisionEffectRecorder,
     effect_still_current,
+    publication_has_dependent_version,
     record_decision_effect,
     restore_effect,
     review_status_before,
@@ -691,6 +693,7 @@ class ReviewService:
                 session,
                 review,
                 cutoff=current_time - timedelta(days=delay_days),
+                lock_references=True,
                 prepare=lambda page, version: (
                     lambda candidate: preparer._prepare_merge_candidate(
                         session,
@@ -776,6 +779,7 @@ class ReviewService:
         *,
         cutoff: datetime,
         prepare=None,
+        lock_references: bool = False,
     ) -> dict | None:
         """The merge-preview pins an automatic approval may use, or None.
 
@@ -806,13 +810,24 @@ class ReviewService:
             return None
         from backend.services.context_draft_workflow import preview_merge
 
+        if lock_references:
+            from backend.services.document_references import (
+                lock_live_merge_reference_targets,
+            )
+
+            try:
+                with session.begin_nested():
+                    lock_live_merge_reference_targets(session, page)
+            except StaleBaseVersionError:
+                return None
         preview = preview_merge(
             session,
             page,
             version,
             prepare=prepare(page, version) if prepare is not None else None,
+            self_origins=self.body_preparer.self_origins,
         )
-        if preview.clean is None:
+        if preview.clean is None or preview.reference_error is not None:
             return None
         return {
             "expected_editing_revision": preview.editing_revision,
@@ -2200,7 +2215,7 @@ class ReviewService:
                 actor_context=actor,
                 context_media_repository_factory=self.context_media_repository_factory,
             )
-            merge_preview = preview_merge(
+            preview = preview_merge(
                 session,
                 page,
                 version,
@@ -2213,7 +2228,14 @@ class ReviewService:
                     actor.actor_id,
                     actor.provenance,
                 ),
-            ).payload()
+                self_origins=self.body_preparer.self_origins,
+            )
+            merge_preview = preview.payload()
+            merge_preview["result_references"] = preview.result_reference_views(
+                session,
+                actor=actor,
+                self_origins=self.body_preparer.self_origins,
+            )
         if isinstance(page, ContextPage):
             context_metadata = self._context_approval_metadata_fingerprint(
                 session,
@@ -2281,8 +2303,8 @@ class ReviewService:
             merge_preview=merge_preview if reason is None else None,
         )
 
-    @staticmethod
     def _context_approval_metadata_fingerprint(
+        self,
         session: Session,
         page: ContextPage,
         version: ContextPageVersion | None,
@@ -2302,7 +2324,9 @@ class ReviewService:
             preview_merge,
         )
 
-        preview = preview_merge(session, page, version)
+        preview = preview_merge(
+            session, page, version, self_origins=self.body_preparer.self_origins
+        )
         return {
             "version_metadata": metadata_dict(metadata_for(page, version)),
             "parent_version_ids": [str(key) for key in preview.parent_version_ids],
@@ -3268,6 +3292,15 @@ class ReviewService:
                 review.workspace_id,
                 effect,
                 decided_at=decision.created_at,
+            )
+            and (
+                decision.decision_type != "approve"
+                or not publication_has_dependent_version(
+                    session,
+                    review.workspace_id,
+                    effect,
+                    decision_id=decision.id,
+                )
             ),
         )
 

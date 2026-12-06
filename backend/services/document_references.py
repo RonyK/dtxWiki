@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from sqlalchemy import Text, cast, or_
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import selectinload
 
 from backend.domain.document_reference import DocumentRef, ResolvedDocumentTarget
@@ -68,7 +69,12 @@ from backend.services.document_reference_locations import reference_location_war
 from backend.services.document_reference_titles import context_reference_titles
 from backend.services.index_refs import parse_index_ref
 from backend.services.public_page_exposure import valid_public_exposed_version_id
-from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
+from backend.services.read_errors import (
+    ReadNotFoundError,
+    ReadValidationError,
+    RejectedByPolicyError,
+    StaleBaseVersionError,
+)
 from backend.services.tree_locations import visible_target_locations
 from backend.services.workspace_urls import (
     agent_page_url,
@@ -483,6 +489,110 @@ def document_references_hash(session, version, *, _deleted=None) -> str:
     )
 
 
+def lock_live_merge_reference_targets(session, page):
+    """Keep live Library registrations stable while the page writer merges them."""
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    version_ids = select_in_workspace(
+        ContextPageVersion,
+        workspace_id=page.workspace_id,
+        conditions=(ContextPageVersion.page_id == page.id,),
+    ).with_only_columns(ContextPageVersion.id)
+    targets = select_in_workspace(
+        ContextDocumentReference,
+        workspace_id=page.workspace_id,
+        conditions=(ContextDocumentReference.owner_version_id.in_(version_ids),),
+    ).with_only_columns(ContextDocumentReference.library_item_id)
+    try:
+        session.scalars(
+            select_in_workspace(
+                LibraryItem,
+                workspace_id=page.workspace_id,
+                conditions=(LibraryItem.id.in_(targets),),
+            )
+            .with_only_columns(LibraryItem.id)
+            .order_by(LibraryItem.id)
+            .with_for_update(read=True, nowait=True)
+        ).all()
+    except DBAPIError as exc:
+        sqlstate = getattr(exc.orig, "sqlstate", getattr(exc.orig, "pgcode", None))
+        details = exc.orig.args[0] if exc.orig.args else None
+        if sqlstate is None and isinstance(details, dict):
+            sqlstate = details.get("C")
+        if sqlstate != "55P03":
+            raise
+        # Library deletion may already be advancing its page projections. Do
+        # not wait on its item lock while holding the Context page lock.
+        raise StaleBaseVersionError(
+            "The merge references changed; request a new preview"
+        ) from exc
+
+
+class ReferenceLimitError(ReadValidationError):
+    """A merge would combine more documents than one page may cite."""
+
+    error_code = "reference_limit_exceeded"
+
+    def __init__(self, count: int) -> None:
+        self.count, self.limit = count, MAX_DOCUMENT_REFERENCES
+        super().__init__(
+            f"Merging would give this document {count} references, over the "
+            f"limit of {self.limit}. Remove at least {count - self.limit} from "
+            "this draft's References, then merge again."
+        )
+
+
+def merged_document_references_hash(
+    session, *, version, rows, body_md, self_origins=None
+):
+    """Hash a prospective bibliography without saving or disclosing its targets."""
+    metadata = []
+    for row in rows:
+        if isinstance(row, ContextDocumentReference):
+            metadata.append((row.target_kind, str(row.target_id), row.note, False))
+        else:
+            tombstone, entry = row
+            metadata.append(
+                (
+                    "library_item",
+                    str(tombstone.library_item_id),
+                    entry.get("note"),
+                    True,
+                )
+            )
+    inline = inline_document_references(
+        body_md, version.workspace_id, strict=False, self_origins=self_origins
+    )
+    legacy = legacy_document_references(session, version)
+    keys = {(kind, UUID(target)) for kind, target, _note, _deleted in metadata}
+    count = len(keys | inline.keys() | {ref.key for _row, ref in legacy})
+    if count > MAX_DOCUMENT_REFERENCES:
+        raise ReferenceLimitError(count)
+    return _reference_digest(
+        {
+            "metadata": metadata,
+            "inline": sorted(
+                (kind, str(target), entry["occurrences"])
+                for (kind, target), entry in inline.items()
+            ),
+            "legacy": sorted(
+                (
+                    (
+                        row.citation_type,
+                        ref.target_kind,
+                        str(ref.target_id),
+                        row.location,
+                        row.snippet,
+                        row.verification_status,
+                    )
+                    for row, ref in legacy
+                ),
+                key=lambda value: json.dumps(value, sort_keys=True),
+            ),
+        }
+    )
+
+
 def replace_authored_document_references(
     session, *, version, rows, self_origins=None
 ) -> None:
@@ -550,7 +660,10 @@ def replace_authored_document_references(
         {key: value for key, value in desired.items() if isinstance(value, tuple)}
     )
     positions = {key: order for order, key in enumerate(desired)}
-    for key, (stone, snapshot) in snapshots.items():
+    # A tombstone can carry entries from several Context pages. Refresh its
+    # row under lock before replacing our version's entry in the JSON array.
+    for key, (stone, snapshot) in sorted(snapshots.items()):
+        session.refresh(stone, with_for_update=True)
         selected = desired.get(key)
         metadata_present = isinstance(selected, tuple)
         keep_inline = bool(inline.get(key))
@@ -651,14 +764,25 @@ def validate_document_reference_input(
         raise CitationSyntaxError("A document supports at most 500 unique references")
 
 
-def _input_union(session, version, *, strict, self_origins=None, _deleted=None):
+def _input_union(
+    session,
+    version,
+    *,
+    strict,
+    self_origins=None,
+    _deleted=None,
+    body_md=None,
+    authored=None,
+):
     entries = inline_document_references(
-        version.body_md or "",
+        (version.body_md or "") if body_md is None else body_md,
         version.workspace_id,
         strict=strict,
         self_origins=self_origins,
     )
-    for row in authored_document_references(session, version):
+    for row in (
+        authored_document_references(session, version) if authored is None else authored
+    ):
         entry = entries.setdefault(
             row.reference.key,
             {
@@ -1238,13 +1362,44 @@ def publish_document_references(
 
 
 def read_document_references(
-    session, *, version, actor=None, public=False, self_origins=None, _deleted=None
+    session,
+    *,
+    version,
+    actor=None,
+    public=False,
+    self_origins=None,
+    _deleted=None,
+    _prepared_body=None,
+    _prepared_rows=None,
 ) -> list[ReferenceView]:
-    marker = _publication_record(session, version)
+    marker = (
+        None if _prepared_rows is not None else _publication_record(session, version)
+    )
     deleted = (
         deleted_document_references(session, version) if _deleted is None else _deleted
     )
-    if marker is not None:
+    if _prepared_rows is not None:
+        deleted = {
+            ("library_item", row[0].library_item_id): row
+            for row in _prepared_rows
+            if isinstance(row, tuple)
+        }
+        entries = list(
+            _input_union(
+                session,
+                version,
+                strict=False,
+                self_origins=self_origins,
+                _deleted=deleted,
+                body_md=_prepared_body,
+                authored=[
+                    row
+                    for row in _prepared_rows
+                    if isinstance(row, ContextDocumentReference)
+                ],
+            ).values()
+        )
+    elif marker is not None:
         rows = session.scalars(
             select_in_workspace(
                 ContextPublishedCitation,
@@ -1373,7 +1528,9 @@ def read_document_references(
             ReferenceView(
                 target_kind=entry["ref"].target_kind,
                 target_id=(entry["ref"].target_id if disclosed else None),
-                metadata_id=entry.get("metadata_id") if not public else None,
+                metadata_id=entry.get("metadata_id")
+                if not public and _prepared_rows is None
+                else None,
                 number=number,
                 title=target.title,
                 href=href,
@@ -1452,7 +1609,6 @@ def preview_document_references(
     session, *, workspace_id, body, actor, self_origins=None
 ):
     """Resolve only citations explicitly requested by the editor, without writes."""
-    from backend.services.read_errors import ReadValidationError
 
     occurrences = extract_inline_citations(body, strict=False)
     origins = configured_self_origins() if self_origins is None else self_origins

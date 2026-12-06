@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import {
   cleanMergeChoice,
@@ -8,6 +9,7 @@ import {
 } from "../../shared/api/pages";
 import { ContextMergeDialog, type ContextMergeDialogKind } from "./ContextMergeDialog";
 import type { ContextMergeResolution } from "./contextMerge";
+import { ContextMergeReferenceLimitError } from "./contextMergeReferenceLimit";
 
 type MergeTarget = {
   kind: ContextMergeDialogKind;
@@ -41,6 +43,7 @@ function mergeClosed() {
  * again. One merge runs at a time, and a closed one writes nothing.
  */
 export function useContextMerge() {
+  const { t } = useTranslation("context");
   const [ask, setAsk] = useState<MergeAsk | null>(null);
   const [busy, setBusy] = useState(false);
   const currentRef = useRef<Merge | null>(null);
@@ -96,6 +99,7 @@ export function useContextMerge() {
     };
     (target.preview ? Promise.resolve(target.preview) : target.loadPreview()).then((preview) => {
       if (currentRef.current !== merge) return;
+      if (preview.reference_limit) throw new ContextMergeReferenceLimitError(t, preview.reference_limit);
       if (preview.kind !== "conflict") return commit(cleanMergeChoice(preview));
       setAsk({
         ...target,
@@ -116,8 +120,8 @@ export function useContextMerge() {
           await commit(choice);
         },
       });
-    }, fail);
-  }), [begin, end]);
+    }).catch(fail);
+  }), [begin, end, t]);
 
   /** The editor's own save overlapped another save: ask, and let the editor apply the answer. */
   const resolveConflict = useCallback((target: MergeTarget & {

@@ -25,7 +25,11 @@ from backend.schemas.context_drafts import (
     OpenDrafts,
 )
 from backend.schemas.context_ingress import ContextPageType
-from backend.schemas.context_merge import CONTENT_HASH_PATTERN, ContextMergeCandidate
+from backend.schemas.context_merge import (
+    CONTENT_HASH_PATTERN,
+    ContextMergeCandidate,
+    ContextMergeReferenceLimit,
+)
 from backend.schemas.document_reference import ReferenceView
 from backend.schemas.edit_receipt import EditReceipt
 from backend.schemas.input_policy import InputRequest
@@ -804,6 +808,8 @@ class ContextMergePreviewData(BaseModel):
         )
     )
     sides: ContextMergeSides | None
+    reference_limit: ContextMergeReferenceLimit | None = None
+    result_references: list[ReferenceView] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
