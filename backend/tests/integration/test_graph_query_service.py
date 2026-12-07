@@ -32,6 +32,7 @@ from backend.services import graph_service as graph_service_module
 from backend.services import graph_session_activity
 from backend.services.ask_service import AskService
 from backend.services.ask_types import AskEvidence
+from backend.services.context_link_targets import markdown_link_targets
 from backend.services.graph_observation_service import GraphObservationService
 from backend.services.graph_query_service import (
     GRAPH_OBSERVATION_PAGE_LIMIT,
@@ -42,6 +43,7 @@ from backend.services.graph_semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
 from backend.services.graph_service import VISIBLE_PROJECTION_PAGE_LIMIT
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.tree_service import create_tree_node
+from backend.services.workspace_urls import workspace_path
 
 pytestmark = pytest.mark.integration
 
@@ -1355,6 +1357,16 @@ def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
         )
         with pytest.raises(ReadNotFoundError):
             ask.reader.get_session(session, workspace_id, archived_id, viewer)
+        # A link to the archived session is not offered as a destination.
+        links = markdown_link_targets(
+            session,
+            body="".join(
+                f"[s]({workspace_path(workspace_id)}/ask/{ask_id}) "
+                for ask_id in (older_id, archived_id)
+            ),
+            workspace_id=workspace_id,
+            actor=viewer,
+        )
 
         assert older_turn.tree_path[0].id == folder_id
         session.get(WorkspaceTreeNode, folder_id).visibility_status = "archived"
@@ -1371,6 +1383,7 @@ def test_ask_shows_a_viewer_only_the_sessions_and_answers_it_may_read(
     assert older_turn.assistant_message != "ANSWER_FROM_A_DRAFT"
     assert older_turn.cited_context_page_ids == []
     assert not any(node.family == "ask" for node in scene.nodes)
+    assert [link.state for link in links] == ["ok", "unavailable"]
 
 
 def test_domain_action_path_is_seed_relative_inbound_including_session_context(
@@ -1525,7 +1538,12 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         # documents other than the seed. Read answers with in-window citations.
         older_turn_id = uuid4()
         for turn_no, (turn_id, page, cited_at) in enumerate(
-            ((older_turn_id, seed, old_at), (uuid4(), other, occurred_at)), start=2
+            (
+                (older_turn_id, seed, old_at),
+                (uuid4(), other, occurred_at),
+                (uuid4(), seed, window_from),
+            ),
+            start=2,
         ):
             turn = AskTurn(
                 id=turn_id,
@@ -1619,9 +1637,11 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
 
     def record_evidence_check(session, workspace_id, turn_ids, actor, *, cache):
         ids = list(turn_ids)
+        assert len(ids) == 1
         checked_turn_ids.extend(ids)
         return hidden_ask_turn_ids(session, workspace_id, ids, actor, cache=cache)
 
+    monkeypatch.setattr(graph_session_activity, "_CITATION_BATCH", 1)
     monkeypatch.setattr(
         graph_session_activity, "hidden_ask_turn_ids", record_evidence_check
     )
@@ -1636,7 +1656,7 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         )
 
     assert older_turn_id not in checked_turn_ids
-    assert len(checked_turn_ids) == len(set(checked_turn_ids)) == 2
+    assert len(checked_turn_ids) == len(set(checked_turn_ids)) == 3
     sessions = {
         node.entity_id
         for node in payload.nodes
@@ -1654,9 +1674,18 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         edge.target: edge for edge in payload.edges if edge.source == ask_node_id
     }
     assert set(ask_edges) == {by_entity[seed_id].id, by_entity[other_id].id}
-    for edge in ask_edges.values():
-        assert edge.count == 1
-        assert (edge.window_from, edge.window_to) == (occurred_at, occurred_at)
+    ask_seed_edge = ask_edges[by_entity[seed_id].id]
+    assert ask_seed_edge.count == 2
+    assert (ask_seed_edge.window_from, ask_seed_edge.window_to) == (
+        window_from,
+        occurred_at,
+    )
+    ask_other_edge = ask_edges[by_entity[other_id].id]
+    assert ask_other_edge.count == 1
+    assert (ask_other_edge.window_from, ask_other_edge.window_to) == (
+        occurred_at,
+        occurred_at,
+    )
     spanning_id = by_entity[chat_ids["spanning"]].id
     spanning_edges = {
         edge.target: edge for edge in payload.edges if edge.source == spanning_id
@@ -1674,7 +1703,7 @@ def test_mcp_conversations_overlap_the_window_while_ask_keeps_citation_times(
         seed_edge.id,
         other_edge.id,
     }
-    assert events[by_entity[ask_ids["inside"]].id].occurred_at == occurred_at
+    assert events[by_entity[ask_ids["inside"]].id].occurred_at == window_from
 
 
 def test_viewer_history_reauthorizes_versions_and_sensitive_event_sources(

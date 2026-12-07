@@ -11,20 +11,19 @@ time window. Supporting another kind of session means adding a source to
 A source contributes only for an actor who can open that kind of session on
 its own screen, so the graph never names a session its reader cannot open.
 
-Every source answers one request with a fixed number of statements, however
-many sessions it returns.
+Sources use SQL aggregation or bounded batches to read session activity.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import Integer, and_, case, cast, func, select
+from sqlalchemy import Integer, Row, and_, case, cast, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
@@ -66,6 +65,7 @@ from backend.utils.actor_display import workspace_plane_actor_display_names
 SESSIONS_PER_SEED = 100
 # Ids per IN list, well under any database's bind limit.
 _ID_BATCH = 500
+_CITATION_BATCH = 500
 # Per session, the other visible documents it used, strongest first, then newest.
 # Applied by the scene builder after hydration checks actor visibility.
 CO_USED_PER_SESSION = 20
@@ -221,48 +221,51 @@ def _rank_sessions(
     return kept, groups
 
 
-def _rank_touches(
-    touches: Iterable[tuple[UUID, UUID, int, datetime, datetime]],
+@dataclass
+class _AskSeedTouches:
+    kept: dict[UUID, None] = field(default_factory=dict)
+    overflow: set[UUID] = field(default_factory=set)
+    overflow_window: tuple[datetime, datetime] | None = None
+
+
+def _rank_ask_citations(
+    rows: Iterable[Row],
     *,
     group_kind: str,
+    action_kind: str,
 ) -> tuple[list[_Kept], list[SessionGroup]]:
-    """Keep each seed's newest sessions; fold the rest into one group per seed.
+    """Rank by the first visible row for each seed and session."""
 
-    ``touches`` has one row per (seed_id, session_id) with ``strength`` (a
-    ``session_action_rank``), ``first_at`` and ``last_at``. Newest is the
-    latest ``last_at``, then the larger session id.
-    """
+    by_seed: dict[UUID, _AskSeedTouches] = defaultdict(_AskSeedTouches)
+    for _, _, seed_id, created_at, session_id in rows:
+        touches = by_seed[seed_id]
+        if session_id in touches.kept:
+            continue
+        # The SQL order is (created_at DESC, session_id DESC). The first
+        # visible citation fixes a session's rank and the last is its minimum.
+        if len(touches.kept) < SESSIONS_PER_SEED:
+            touches.kept[session_id] = None
+            continue
+        touches.overflow.add(session_id)
+        last_at = touches.overflow_window[1] if touches.overflow_window else created_at
+        touches.overflow_window = (created_at, last_at)
 
-    by_seed: dict[UUID, list[tuple[UUID, UUID, int, datetime, datetime]]] = defaultdict(
-        list
-    )
-    for touch in touches:
-        by_seed[touch[0]].append(touch)
     kept: list[_Kept] = []
     groups: list[SessionGroup] = []
-    for seed_id in sorted(by_seed):
-        ranked = sorted(
-            by_seed[seed_id], key=lambda touch: (touch[4], touch[1]), reverse=True
-        )
+    for seed_id, touches in sorted(by_seed.items()):
         kept.extend(
-            _Kept(seed_id=seed_id, session_id=touch[1])
-            for touch in ranked[:SESSIONS_PER_SEED]
+            _Kept(seed_id=seed_id, session_id=session_id) for session_id in touches.kept
         )
-        rest = ranked[SESSIONS_PER_SEED:]
-        if rest:
+        if touches.overflow_window is not None:
+            first_at, last_at = touches.overflow_window
             groups.append(
                 SessionGroup(
                     entity_kind=group_kind,
                     seed_id=seed_id,
-                    count=len(rest),
-                    action_kind=SESSION_ACTION_ORDER[
-                        min(
-                            min(touch[2] for touch in rest),
-                            len(SESSION_ACTION_ORDER) - 1,
-                        )
-                    ],
-                    first_at=min(touch[3] for touch in rest),
-                    last_at=max(touch[4] for touch in rest),
+                    count=len(touches.overflow),
+                    action_kind=action_kind,
+                    first_at=first_at,
+                    last_at=last_at,
                 )
             )
     return kept, groups
@@ -616,6 +619,30 @@ class McpChatActivitySource:
         return {chat_id: tuple(ids) for chat_id, ids in versions.items()}
 
 
+def _visible_ask_citation_rows(
+    session: Session,
+    workspace_id: UUID,
+    statement: Select,
+    actor: ActorContext | None,
+    *,
+    evidence_cache: dict[tuple[str, UUID, UUID | None], bool],
+    turn_visibility: dict[UUID, bool],
+) -> Iterable[Row]:
+    with session.execute(
+        statement.execution_options(yield_per=_CITATION_BATCH)
+    ) as result:
+        for batch in result.partitions():
+            unchecked = {row.ask_turn_id for row in batch} - turn_visibility.keys()
+            if unchecked:
+                hidden = hidden_ask_turn_ids(
+                    session, workspace_id, unchecked, actor, cache=evidence_cache
+                )
+                turn_visibility.update(
+                    (turn_id, turn_id not in hidden) for turn_id in unchecked
+                )
+            yield from (row for row in batch if turn_visibility[row.ask_turn_id])
+
+
 class AskSessionActivitySource:
     """Ask sessions, from the documents their answers included as evidence.
 
@@ -641,20 +668,31 @@ class AskSessionActivitySource:
         if not access.ask_sessions:
             return SessionActivityBatch()
         citation = AskTurnCitation
-        action_rank = session_action_rank(self._ACTION)
-        # Which turns count is decided per turn in Python (the reading Ask
-        # gives each answer), so touches are folded here rather than in SQL.
-        seed_citations = select_projection_in_workspace(
+        citations = select_projection_in_workspace(
             citation,
             workspace_id=workspace_id,
-            columns=(citation.target_id, citation.ask_turn_id, citation.created_at),
-            predicates=(
-                citation.target_kind == "context_page",
-                citation.target_id.in_(seed_ids),
-                *_window(citation.created_at, request),
+            columns=(
+                citation.ask_turn_id,
+                citation.target_kind,
+                citation.target_id,
+                citation.created_at,
             ),
+            predicates=_window(citation.created_at, request),
         ).subquery()
-        turn_conditions = []
+        turns = select_projection_in_workspace(
+            AskTurn,
+            workspace_id=workspace_id,
+            columns=(AskTurn.id, AskTurn.ask_session_id),
+        ).subquery()
+        citation_rows = (
+            select(citations, turns.c.ask_session_id)
+            .select_from(citations)
+            .join(turns, turns.c.id == citations.c.ask_turn_id)
+        )
+        seed_rows = citation_rows.where(
+            citations.c.target_kind == "context_page",
+            citations.c.target_id.in_(seed_ids),
+        ).order_by(citations.c.created_at.desc(), turns.c.ask_session_id.desc())
         if actor is not None:
             visible_sessions = select_projection_in_workspace(
                 AskSession,
@@ -666,38 +704,20 @@ class AskSessionActivitySource:
                     ),
                 ),
             )
-            turn_conditions.append(AskTurn.ask_session_id.in_(visible_sessions))
-        seed_turns = select_projection_in_workspace(
-            AskTurn,
-            workspace_id=workspace_id,
-            columns=(AskTurn.id, AskTurn.ask_session_id),
-            predicates=turn_conditions,
-        ).subquery()
-        seed_rows = session.execute(
-            select(seed_citations, seed_turns.c.ask_session_id)
-            .select_from(seed_citations)
-            .join(seed_turns, seed_turns.c.id == seed_citations.c.ask_turn_id)
-        ).all()
-        seed_turn_ids = {row.ask_turn_id for row in seed_rows}
+            seed_rows = seed_rows.where(turns.c.ask_session_id.in_(visible_sessions))
         evidence_cache: dict[tuple[str, UUID, UUID | None], bool] = {}
-        hidden = hidden_ask_turn_ids(
-            session, workspace_id, seed_turn_ids, actor, cache=evidence_cache
-        )
-        touched: dict[tuple[UUID, UUID], tuple[datetime, datetime]] = {}
-        for seed_id, turn_id, created_at, session_id in seed_rows:
-            if turn_id in hidden:
-                continue
-            first, last = touched.get((seed_id, session_id), (created_at, created_at))
-            touched[(seed_id, session_id)] = (
-                min(first, created_at),
-                max(last, created_at),
-            )
-        kept, groups = _rank_touches(
-            [
-                (seed_id, session_id, action_rank, first, last)
-                for (seed_id, session_id), (first, last) in touched.items()
-            ],
+        turn_visibility: dict[UUID, bool] = {}
+        kept, groups = _rank_ask_citations(
+            _visible_ask_citation_rows(
+                session,
+                workspace_id,
+                seed_rows,
+                actor,
+                evidence_cache=evidence_cache,
+                turn_visibility=turn_visibility,
+            ),
             group_kind=self.group_kind,
+            action_kind=self._ACTION,
         )
         if not kept:
             return SessionActivityBatch(groups=tuple(groups))
@@ -712,56 +732,24 @@ class AskSessionActivitySource:
         ).all()
         # Kept sessions already passed the placement check. The window picks
         # candidate turns, whose full evidence still determines visibility.
-        cited_rows = []
+        cited: dict[tuple[UUID, str, UUID], list] = {}
         for start in range(0, len(kept_session_ids), _ID_BATCH):
             session_ids = kept_session_ids[start : start + _ID_BATCH]
-            session_turns = select_projection_in_workspace(
-                AskTurn,
-                workspace_id=workspace_id,
-                columns=(AskTurn.id, AskTurn.ask_session_id),
-                predicates=(AskTurn.ask_session_id.in_(session_ids),),
-            ).subquery()
-            session_citations = select_projection_in_workspace(
-                citation,
-                workspace_id=workspace_id,
-                columns=(
-                    citation.ask_turn_id,
-                    citation.target_kind,
-                    citation.target_id,
-                    citation.created_at,
-                ),
-                predicates=_window(citation.created_at, request),
-            ).subquery()
-            cited_rows.extend(
-                session.execute(
-                    select(session_citations, session_turns.c.ask_session_id)
-                    .select_from(session_citations)
-                    .join(
-                        session_turns,
-                        session_turns.c.id == session_citations.c.ask_turn_id,
-                    )
-                )
-            )
-        # Reuse the visibility decisions for turns that also cited a seed.
-        hidden.update(
-            hidden_ask_turn_ids(
+            cited_rows = _visible_ask_citation_rows(
                 session,
                 workspace_id,
-                {row.ask_turn_id for row in cited_rows} - seed_turn_ids,
+                citation_rows.where(turns.c.ask_session_id.in_(session_ids)),
                 actor,
-                cache=evidence_cache,
+                evidence_cache=evidence_cache,
+                turn_visibility=turn_visibility,
             )
-        )
-        cited: dict[tuple[UUID, str, UUID], list] = {}
-        for turn_id, kind, target_id, created_at, session_id in cited_rows:
-            if turn_id in hidden:
-                continue
-            entry = cited.setdefault(
-                (session_id, kind, target_id), [0, created_at, created_at]
-            )
-            entry[0] += 1
-            entry[1] = min(entry[1], created_at)
-            entry[2] = max(entry[2], created_at)
+            for _, kind, target_id, created_at, session_id in cited_rows:
+                entry = cited.setdefault(
+                    (session_id, kind, target_id), [0, created_at, created_at]
+                )
+                entry[0] += 1
+                entry[1] = min(entry[1], created_at)
+                entry[2] = max(entry[2], created_at)
         rows_by_session: dict[UUID, list] = defaultdict(list)
         for (session_id, kind, target_id), (count, first, last) in cited.items():
             rows_by_session[session_id].append(

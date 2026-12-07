@@ -5,11 +5,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../../shared/i18n";
 import { LlmConnectionsSection } from "../LlmConnectionsSection";
 
-const WORKSPACES = [
-  { id: "w1", slug: "research", title: "Research workspace", role: "owner" },
-  { id: "w2", slug: "support", title: "Support workspace", role: "viewer" },
-];
-
 beforeEach(() => {
   vi.restoreAllMocks();
   setLocale("en", { persist: false });
@@ -51,7 +46,6 @@ it("retries only the key replacement after the settings were saved", async () =>
     created_at: "2026-11-24T00:00:00Z",
     updated_at: "2026-11-24T00:00:00Z",
     verification: null,
-    workspace_ids: ["w1"],
   };
   const adapter = {
     adapter_id: "builtin.anthropic.messages",
@@ -98,19 +92,14 @@ it("retries only the key replacement after the settings were saved", async () =>
     throw new Error(`Unexpected request: ${url}`);
   });
   const user = userEvent.setup();
-  render(<LlmConnectionsSection labelledBy="heading" scope={{ kind: "user" }} workspaceOptions={WORKSPACES} />);
+  render(<LlmConnectionsSection labelledBy="heading" scope={{ kind: "user" }} />);
   await user.click(await screen.findByRole("button", { name: "Edit" }));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("option", { name: /Research workspace/ }))
-    .toHaveAttribute("aria-selected", "true");
-  expect(within(dialog).getByRole("option", { name: /Support workspace/ }))
-    .toHaveAttribute("aria-selected", "false");
   await user.clear(within(dialog).getByLabelText("Name"));
   await user.type(within(dialog).getByLabelText("Name"), "Renamed");
   const region = within(dialog).getByLabelText("region");
   await user.clear(region);
   await user.type(region, "us");
-  await user.click(within(dialog).getByRole("option", { name: /Support workspace/ }));
   await user.type(within(dialog).getByLabelText("API key"), "sk-new");
   const save = () => user.click(within(dialog).getByRole("button", { name: "Save" }));
   await save();
@@ -136,7 +125,7 @@ it("retries only the key replacement after the settings were saved", async () =>
   expect(writes).toEqual([
     [
       "PATCH /me/llm-connections/c1",
-      { expected_revision: 4, name: "Renamed", provider_options: options("us"), workspace_ids: ["w1", "w2"] },
+      { expected_revision: 4, name: "Renamed", provider_options: options("us") },
     ],
     keyReplacement(5),
     keyReplacement(5),
@@ -233,7 +222,7 @@ it("saves only what the server accepts, and reconnects a moved endpoint", async 
   ]);
 });
 
-it("creates a shared or personal connection with its allowed workspace and address", async () => {
+it("creates a connection with an entered address only where allowed", async () => {
   const adapter = {
     adapter_id: "builtin.openai_compatible.chat_completions",
     adapter_version: "1.0.0",
@@ -264,10 +253,9 @@ it("creates a shared or personal connection with its allowed workspace and addre
   expect(within(screen.getByRole("dialog")).queryByLabelText("Endpoint address", { exact: false })).toBeNull();
   unmount();
 
-  const shared = render(<LlmConnectionsSection labelledBy="heading" scope={scope} workspaceOptions={WORKSPACES} />);
+  render(<LlmConnectionsSection labelledBy="heading" scope={scope} />);
   await user.click(await screen.findByRole("button", { name: "Add service" }));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByText("Research workspace")).toBeInTheDocument();
   await user.type(within(dialog).getByLabelText("Name", { exact: true }), "Local");
   await user.type(within(dialog).getByLabelText("Model ID"), "local-model");
   const address = within(dialog).getByLabelText("Endpoint address", { exact: false });
@@ -282,21 +270,6 @@ it("creates a shared or personal connection with its allowed workspace and addre
     endpoint_profile_id: null,
     endpoint_url: "http://10.0.0.5:11434/v1/",
   });
-  expect(writes[0]).not.toHaveProperty("workspace_ids");
-  shared.unmount();
-
-  render(<LlmConnectionsSection labelledBy="heading" scope={{ kind: "user" }} workspaceOptions={WORKSPACES} />);
-  await user.click(await screen.findByRole("button", { name: "Add service" }));
-  const personal = within(screen.getByRole("dialog"));
-  await user.type(personal.getByLabelText("Name", { exact: true }), "Personal");
-  await user.type(personal.getByLabelText("Model ID"), "local-model");
-  await user.type(personal.getByLabelText("Endpoint address", { exact: false }), "http://10.0.0.5:11434/v1");
-  const savePersonal = personal.getByRole("button", { name: "Save" });
-  expect(savePersonal).toBeDisabled();
-  await user.click(personal.getByRole("option", { name: /Support workspace/ }));
-  await user.click(savePersonal);
-  await vi.waitFor(() => expect(writes).toHaveLength(2));
-  expect(writes[1]).toMatchObject({ workspace_ids: ["w2"] });
 });
 
 function json(body: unknown, status = 200) {

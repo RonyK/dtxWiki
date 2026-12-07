@@ -34,7 +34,6 @@ from backend.schemas.llm_connection import (
     LLMConnectionCreate,
     LLMConnectionUpdate,
     LLMCredentialReplace,
-    PersonalLLMConnectionCreate,
     PersonalLLMConnectionUpdate,
 )
 from backend.services.audit_service import AuditService
@@ -192,17 +191,9 @@ class LLMConnectionService:
         request: LLMConnectionCreate,
     ) -> dict:
         if scope == "user":
-            assert isinstance(request, PersonalLLMConnectionCreate)
             _lock_owner(session, scope, owner_id, actor)
-            connection = UserLLMConnection(
-                user_id=owner_id,
-                workspace_ids=_require_personal_workspaces(
-                    session, owner_id, request.workspace_ids
-                ),
-            )
         else:
             acquire_workspace_write_intent(session)
-            connection = WorkspaceLLMConnection(workspace_id=owner_id)
         descriptor = self._descriptor(request.adapter_id)
         credential = {
             name: value.get_secret_value() for name, value in request.credential.items()
@@ -222,6 +213,11 @@ class LLMConnectionService:
             profiles,
             credential,
             base_url=endpoint["base_url"],
+        )
+        connection = (
+            UserLLMConnection(user_id=owner_id)
+            if scope == "user"
+            else WorkspaceLLMConnection(workspace_id=owner_id)
         )
         connection.id = uuid4()
         connection.name = request.name
@@ -265,13 +261,14 @@ class LLMConnectionService:
             session, scope, owner_id, connection_id, lock=True
         )
         _require_revision(connection, request.expected_revision)
-        if (
-            isinstance(connection, UserLLMConnection)
-            and isinstance(request, PersonalLLMConnectionUpdate)
-            and "workspace_ids" in request.model_fields_set
-        ):
-            connection.workspace_ids = _require_personal_workspaces(
-                session, owner_id, request.workspace_ids
+        if isinstance(
+            request, PersonalLLMConnectionUpdate
+        ) and request.model_fields_set == {"expected_revision", "workspace_ids"}:
+            # Legacy scope-only changes leave the stored setup and revision intact.
+            return self._view(
+                connection,
+                has_credential=has_credential,
+                custom_endpoints=custom_endpoints,
             )
         if request.name is not None:
             connection.name = request.name
@@ -713,34 +710,6 @@ def _require_revision(connection: StoredConnection, expected_revision: int) -> N
         )
 
 
-def _require_personal_workspaces(
-    session: Session, user_id: UUID, workspace_ids: list[UUID]
-) -> list[str]:
-    if not workspace_ids:
-        raise LLMConnectionError(
-            "llm_connection_workspace_required", "Select at least one Workspace.", 422
-        )
-    selected = set(workspace_ids)
-    accessible = set(
-        session.scalars(
-            select(WorkspaceMembership.workspace_id)
-            .join(Workspace, Workspace.id == WorkspaceMembership.workspace_id)
-            .where(
-                WorkspaceMembership.user_id == user_id,
-                WorkspaceMembership.workspace_id.in_(selected),
-                Workspace.account_deletion_user_id.is_(None),
-            )
-        )
-    )
-    if accessible != selected:
-        raise LLMConnectionError(
-            "llm_connection_workspace_access_denied",
-            "Membership is required in each selected Workspace.",
-            403,
-        )
-    return [str(workspace_id) for workspace_id in dict.fromkeys(workspace_ids)]
-
-
 def _lock_owner(
     session: Session,
     scope: ConnectionScope,
@@ -808,11 +777,6 @@ def _view(connection: StoredConnection, *, has_credential: bool) -> dict:
     return {
         "id": connection.id,
         "name": connection.name,
-        "workspace_ids": (
-            connection.workspace_ids
-            if isinstance(connection, UserLLMConnection)
-            else [str(connection.workspace_id)]
-        ),
         "adapter_id": connection.adapter_id,
         "adapter_implementation_version": connection.adapter_implementation_version,
         "config_schema_version": connection.config_schema_version,

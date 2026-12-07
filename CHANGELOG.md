@@ -139,9 +139,8 @@
 
 - Settings lists personal LLM connections under Your account and shared ones
   under This workspace (owners only). Add, edit, verify, enable, disable and
-  delete them there. A personal connection is used only in the Workspaces its
-  owner picks for it (`workspace_ids`, at least one); a shared one in its own
-  Workspace.
+  delete them there. A personal connection can be used in every Workspace its
+  owner belongs to once Ask is on there; a shared one in its own Workspace.
 - Verifying sends one small request per model right away and records the
   result. A connection can be enabled only after its current setup verifies.
   A replacement key is checked before it is saved; a refused one is never

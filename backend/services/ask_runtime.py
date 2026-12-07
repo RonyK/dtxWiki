@@ -405,7 +405,7 @@ class AskRuntime:
                 )
                 if existing is not None:
                     return (
-                        self.service.reader.get_turn(
+                        self.service.reader.reread_turn(
                             session, workspace_id, existing, actor
                         ),
                         False,
@@ -418,7 +418,7 @@ class AskRuntime:
                 actor_kind=actor.actor_kind,
                 actor_id=actor.actor_id,
             )
-            return self.service.reader.get_turn(
+            return self.service.reader.reread_turn(
                 session, workspace_id, turn_id, actor
             ), True
 
@@ -454,7 +454,9 @@ class AskRuntime:
                 raise _turn_changed()
             self._mark_stopped(turn)
             session.flush()
-            return self.service.reader.get_turn(session, workspace_id, turn_id, actor)
+            return self.service.reader.reread_turn(
+                session, workspace_id, turn_id, actor
+            )
 
     async def _steer(
         self,
@@ -514,7 +516,7 @@ class AskRuntime:
             # it changed has ended.
             request_id = str(request.request_id)
             if any(message["id"] == request_id for message in turn.steering_messages):
-                return self.service.reader.get_turn(
+                return self.service.reader.reread_turn(
                     session, workspace_id, turn_id, actor
                 ), "stored"
             asked_again = session.scalar(
@@ -528,7 +530,7 @@ class AskRuntime:
                 ).with_only_columns(AskTurn.id)
             )
             if asked_again is not None:
-                return self.service.reader.get_turn(
+                return self.service.reader.reread_turn(
                     session, workspace_id, asked_again, actor
                 ), "stored"
             if job is None or not _running(turn):
@@ -543,7 +545,7 @@ class AskRuntime:
                     },
                 ]
                 session.flush()
-                return self.service.reader.get_turn(
+                return self.service.reader.reread_turn(
                     session, workspace_id, turn_id, actor
                 ), "sent"
             # Asked again in one transaction: the stopped question with the
@@ -562,7 +564,7 @@ class AskRuntime:
             )
             self._turn(session, workspace_id, again_id).started_at = datetime.now(UTC)
             session.flush()
-            return self.service.reader.get_turn(
+            return self.service.reader.reread_turn(
                 session, workspace_id, again_id, actor
             ), "asked again"
 

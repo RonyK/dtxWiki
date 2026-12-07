@@ -226,18 +226,15 @@ class ContextIngressService:
                 workspace_id
             )
         proposal = require_proposal_for_update(session, workspace_id, proposal_id)
-        if proposal.status != "proposed":
-            raise RejectedByPolicyError("proposal is not proposed")
         # H-01: accepting materializes an ask_turn proposal (its body/placement
         # derive from the turn's answer). Fail closed unless the actor can see
         # the source turn's evidence. The source_ask_turn_id FK is nulled when
         # the turn is deleted, so a null source on an ask_turn proposal is an
         # UNVERIFIABLE dangling answer and must also be refused — otherwise a
         # direct-ID accept launders a restricted-grounded answer into a page.
-        if proposal.source_kind == "ask_turn" and not _proposal_evidence_visible(
-            session, proposal.source_ask_turn_id, actor, proposal.workspace_id
-        ):
-            raise ReadNotFoundError("proposal not found")
+        _require_proposal_source_visible(session, proposal, actor)
+        if proposal.status != "proposed":
+            raise RejectedByPolicyError("proposal is not proposed")
         parent = require_context_parent(
             session=session,
             workspace_id=workspace_id,
@@ -379,6 +376,8 @@ class ContextIngressService:
         validate_request_inputs(request)
         acquire_write_intent(session)
         proposal = require_proposal_for_update(session, workspace_id, proposal_id)
+        # Rejecting publishes nothing, so it needs no readable source: a
+        # proposal whose evidence was deleted can still be cleared.
         if proposal.status != "proposed":
             raise RejectedByPolicyError("proposal is not proposed")
         proposal.status = "rejected"
@@ -667,6 +666,19 @@ class ContextIngressService:
             updated_at=proposal.updated_at,
             accepted_at=proposal.accepted_at,
         )
+
+
+def _require_proposal_source_visible(
+    session: Session,
+    proposal: ContextIngressProposal,
+    actor: ActorContext | None,
+) -> None:
+    """Act on an Ask proposal only where its source answer can be read."""
+
+    if proposal.source_kind == "ask_turn" and not _proposal_evidence_visible(
+        session, proposal.source_ask_turn_id, actor, proposal.workspace_id
+    ):
+        raise ReadNotFoundError("proposal not found")
 
 
 def _proposal_evidence_visible(

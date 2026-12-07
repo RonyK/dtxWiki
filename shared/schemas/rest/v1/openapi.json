@@ -12896,6 +12896,8 @@
             "title": "Verified At"
           },
           "workspace_ids": {
+            "deprecated": true,
+            "description": "Current member Workspaces for personal connections or the owning Workspace for shared connections.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -20697,7 +20699,8 @@
             "type": "object"
           },
           "workspace_ids": {
-            "description": "Workspaces selected by the personal connection owner.",
+            "deprecated": true,
+            "description": "Accepted for existing clients. Personal connections are available in every member Workspace with Ask enabled.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -20711,8 +20714,7 @@
           "name",
           "adapter_id",
           "model_profiles",
-          "credential",
-          "workspace_ids"
+          "credential"
         ],
         "title": "PersonalLLMConnectionCreate",
         "type": "object"
@@ -20782,6 +20784,8 @@
             "title": "Status"
           },
           "workspace_ids": {
+            "deprecated": true,
+            "description": "Accepted for existing clients. This field does not change connection access.",
             "items": {
               "format": "uuid",
               "type": "string"

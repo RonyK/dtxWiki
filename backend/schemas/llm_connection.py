@@ -25,7 +25,7 @@ ConnectionLabel = Annotated[
     ),
 ]
 PositiveInt = Annotated[int, Field(strict=True, ge=1)]
-WorkspaceIds = Annotated[list[UUID], Field(min_length=1)]
+LegacyWorkspaceIds = Annotated[list[UUID], Field(min_length=1)]
 
 
 class LLMModelProfile(BaseModel):
@@ -65,8 +65,8 @@ def _one_endpoint(request):
 class LLMConnectionCreate(BaseModel):
     name: ConnectionLabel
     adapter_id: ConnectionLabel
-    # An operator endpoint profile, or an entered URL. Neither means the
-    # adapter's own endpoint.
+    # An operator endpoint profile, or a URL entered here (where the Workspace
+    # allows that); neither means the adapter's own endpoint.
     endpoint_profile_id: ConnectionLabel | None = None
     endpoint_url: EndpointUrl | None = None
     provider_options: dict[str, Any] = Field(default_factory=dict, repr=False)
@@ -81,8 +81,13 @@ class LLMConnectionCreate(BaseModel):
 
 
 class PersonalLLMConnectionCreate(LLMConnectionCreate):
-    workspace_ids: WorkspaceIds = Field(
-        description="Workspaces selected by the personal connection owner."
+    workspace_ids: LegacyWorkspaceIds = Field(
+        default_factory=list,
+        description=(
+            "Accepted for existing clients. Personal connections are available "
+            "in every member Workspace with Ask enabled."
+        ),
+        json_schema_extra={"deprecated": True},
     )
 
 
@@ -105,8 +110,14 @@ class LLMConnectionUpdate(BaseModel):
 
 
 class PersonalLLMConnectionUpdate(LLMConnectionUpdate):
-    # The service uses model_fields_set to distinguish an omitted selection.
-    workspace_ids: WorkspaceIds = Field(default_factory=list)
+    workspace_ids: LegacyWorkspaceIds = Field(
+        default_factory=list,
+        description=(
+            "Accepted for existing clients. This field does not change "
+            "connection access."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
 
 
 class LLMCredentialReplace(BaseModel):
@@ -160,7 +171,13 @@ class LLMVerificationResult(BaseModel):
 class LLMConnectionView(BaseModel):
     id: UUID
     name: str
-    workspace_ids: list[UUID]
+    workspace_ids: list[UUID] = Field(
+        deprecated=True,
+        description=(
+            "Current member Workspaces for personal connections "
+            "or the owning Workspace for shared connections."
+        ),
+    )
     adapter_id: str
     adapter_implementation_version: str
     config_schema_version: int

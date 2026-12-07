@@ -500,17 +500,20 @@ def _server_navigation_target(
             )
             return True, review_item_url(workspace_id, target_id) if visible else None
         if section == "ask":
-            exists = (
-                target_id in navigation_batch.ask_sessions
-                if navigation_batch is not None
-                else get_in_workspace(
+            if navigation_batch is not None:
+                exists = target_id in navigation_batch.ask_sessions
+            else:
+                from backend.services.ask_visibility import ask_session_visible
+
+                ask_session = get_in_workspace(
                     session,
                     AskSession,
                     workspace_id=workspace_id,
                     resource_id=target_id,
                 )
-                is not None
-            )
+                exists = ask_session is not None and ask_session_visible(
+                    session, ask_session, actor
+                )
             if not exists:
                 return True, None
             return True, f"{workspace_path(workspace_id)}/ask/{target_id}"
@@ -1068,15 +1071,31 @@ def _navigation_batch(
                     )
                 )
             )
+        from backend.services.tree_projection import TreeProjectionService
+
         for id_chunk in _chunks(list(ask_ids)):
-            ask_sessions.update(
-                session.scalars(
-                    select_in_workspace(
-                        AskSession,
-                        workspace_id=workspace_id,
-                        conditions=(AskSession.id.in_(id_chunk),),
-                    ).with_only_columns(AskSession.id)
+            rows = session.execute(
+                select_in_workspace(
+                    AskSession,
+                    workspace_id=workspace_id,
+                    conditions=(AskSession.id.in_(id_chunk),),
+                ).with_only_columns(AskSession.id, AskSession.placement_tree_node_id)
+            ).all()
+            visible_placements = (
+                TreeProjectionService().visible_requested_node_ids(
+                    session,
+                    workspace_id,
+                    {row.placement_tree_node_id for row in rows},
+                    actor,
                 )
+                if actor is not None
+                else None
+            )
+            ask_sessions.update(
+                row.id
+                for row in rows
+                if visible_placements is None
+                or row.placement_tree_node_id in visible_placements
             )
         for id_chunk in _chunks(list(chat_ids)):
             chat_sessions.update(

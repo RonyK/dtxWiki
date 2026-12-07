@@ -21,7 +21,6 @@ from backend.llm.credential_vault import (
     CredentialVaultError,
 )
 from backend.llm.transport import HttpxLLMTransport
-from backend.models.llm_connection import UserLLMConnection
 from backend.services.llm_connection_service import (
     LLMConnectionError,
     LLMConnectionService,
@@ -80,7 +79,6 @@ class AskConnectionService:
                         view["status"] != "enabled"
                         or view["verification_status"] != "ready"
                         or view["unavailable_reason"] is not None
-                        or str(workspace_id) not in view["workspace_ids"]
                     ):
                         continue
                     for profile in view["model_profiles"]:
@@ -123,10 +121,6 @@ class AskConnectionService:
             if (
                 connection.status != "enabled"
                 or connection.verification_status != "ready"
-                or (
-                    isinstance(connection, UserLLMConnection)
-                    and str(workspace_id) not in connection.workspace_ids
-                )
             ):
                 raise _unavailable()
             endpoint = connection.endpoint_profile

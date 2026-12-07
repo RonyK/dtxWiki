@@ -192,10 +192,7 @@ def test_delete_workspace_drains_empty_media_control_rows_and_llm_connections(
                     id=other_id, workspace_id=default_id, **connection_fields
                 ),
                 UserLLMConnection(
-                    id=personal_id,
-                    user_id=actor.user_id,
-                    workspace_ids=[str(workspace_id)],
-                    **connection_fields,
+                    id=personal_id, user_id=actor.user_id, **connection_fields
                 ),
             ]
         )

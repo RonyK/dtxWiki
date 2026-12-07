@@ -8524,7 +8524,11 @@ export interface components {
             verification_status: "unverified" | "verifying" | "ready" | "failed" | "stale";
             /** Verified At */
             verified_at: string | null;
-            /** Workspace Ids */
+            /**
+             * Workspace Ids
+             * @deprecated
+             * @description Current member Workspaces for personal connections or the owning Workspace for shared connections.
+             */
             workspace_ids: string[];
         };
         /**
@@ -11198,9 +11202,10 @@ export interface components {
             };
             /**
              * Workspace Ids
-             * @description Workspaces selected by the personal connection owner.
+             * @deprecated
+             * @description Accepted for existing clients. Personal connections are available in every member Workspace with Ask enabled.
              */
-            workspace_ids: string[];
+            workspace_ids?: string[];
         };
         /** PersonalLLMConnectionUpdate */
         PersonalLLMConnectionUpdate: {
@@ -11216,7 +11221,11 @@ export interface components {
             } | null;
             /** Status */
             status?: ("enabled" | "disabled") | null;
-            /** Workspace Ids */
+            /**
+             * Workspace Ids
+             * @deprecated
+             * @description Accepted for existing clients. This field does not change connection access.
+             */
             workspace_ids?: string[];
         };
         /** PolicyCard */

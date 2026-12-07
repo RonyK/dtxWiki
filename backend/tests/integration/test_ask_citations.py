@@ -10,7 +10,7 @@ empty under the semantic/hybrid tier that Ask now prefers.
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from backend.llm.binding import ModelBinding
 from backend.models.ask import AskTurn, AskTurnCitation
@@ -37,9 +37,11 @@ from backend.services.ask_service import AskService
 from backend.services.ask_types import AskEvidence
 from backend.services.ask_visibility import ask_evidence_visible
 from backend.services.context_ingress_service import ContextIngressService
+from backend.services.context_link_targets import ask_context_link_targets
 from backend.services.graph_service import GraphService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.search_service import SearchService
+from backend.services.workspace_urls import workspace_path
 from backend.spi.llm import CanonicalTextResult, GenerationFeatures, TextMessage
 from backend.tests.utils.ask import create_turn_in_session
 
@@ -417,6 +419,42 @@ def test_ask_cites_page_id_for_semantic_chunk_result(session_factory):
     assert detail.retrieval_trace[0]["id"] == str(page.id)
     assert detail.retrieval_trace[0]["version_id"] == str(published.version_id)
     assert "Unpublished draft evidence" not in detail.assistant_message
+
+
+def test_ask_links_share_queries_for_session_ancestors(session_factory):
+    with session_factory.begin() as session:
+        workspace_id = _ws(session).id
+        service = AskService()
+        links = []
+        for title in ("First Ask session", "Second Ask session"):
+            ask_session = service.sessions.create_session(
+                session=session,
+                workspace_id=workspace_id,
+                request=AskSessionCreate(title=title),
+                actor_kind="human",
+                actor_id=ACTOR_ID,
+                actor=_actor("owner"),
+            )
+            links.append(f"{workspace_path(workspace_id)}/ask/{ask_session.id}")
+        body = "\n\n".join(f"[Session]({href})" for href in links)
+        read_count = 0
+
+        def count_reads(*_args):
+            nonlocal read_count
+            read_count += 1
+
+        engine = session.get_bind()
+        event.listen(engine, "before_cursor_execute", count_reads)
+        try:
+            targets = ask_context_link_targets(
+                session, body=body, workspace_id=workspace_id, actor=_actor("viewer")
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", count_reads)
+
+    assert [target.href for target in targets] == links
+    # A batch of links uses one session read and one read for their tree paths.
+    assert read_count <= 2
 
 
 def test_ask_session_read_redacts_evidence_for_actor_without_visibility(

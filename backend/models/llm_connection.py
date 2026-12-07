@@ -73,7 +73,7 @@ class _ConnectionFields:
 
 
 class UserLLMConnection(UuidPrimaryKeyMixin, CreatedAtMixin, _ConnectionFields, Base):
-    """An account-owned connection with a list of Workspaces chosen by its owner."""
+    """A connection owned by one account, independent of its Workspaces."""
 
     __tablename__ = "user_llm_connection"
     __table_args__ = (
@@ -84,7 +84,6 @@ class UserLLMConnection(UuidPrimaryKeyMixin, CreatedAtMixin, _ConnectionFields, 
     user_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
     )
-    workspace_ids: Mapped[list[str]] = mapped_column(JSON)
 
 
 class WorkspaceLLMConnection(

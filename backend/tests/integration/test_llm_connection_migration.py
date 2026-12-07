@@ -14,6 +14,8 @@ from backend.tests.utils.postgres import drop_reflected_postgres_metadata
 
 _PARENT = "002398e0fcdc"
 _REVISION = "dafc5339b3b1"
+_SCOPED_HEAD = "916a6162b789"
+_UNSCOPED_HEAD = "4e7b7717f77a"
 _PERSONAL = UserLLMConnection.__tablename__
 _WORKSPACE = WorkspaceLLMConnection.__tablename__
 
@@ -78,6 +80,7 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
             column["name"]: column for column in inspector.get_columns(_PERSONAL)
         }
         assert personal_columns["workspace_ids"]["nullable"] is False
+        assert personal_columns["workspace_ids"]["default"] is None
         assert {
             tuple(item["column_names"])
             for item in inspector.get_unique_constraints(_WORKSPACE)
@@ -127,6 +130,13 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
                 )
             )
 
+        # A database already stamped before the scope removal must still upgrade.
+        command.upgrade(config, _SCOPED_HEAD)
+        command.upgrade(config, _UNSCOPED_HEAD)
+        assert "workspace_ids" not in {
+            column["name"] for column in sa.inspect(engine).get_columns(_PERSONAL)
+        }
+
         with Session(engine) as session:
             # An existing Workspace allows entered endpoint URLs.
             assert session.get(Workspace, workspace_id).llm_custom_endpoints_enabled
@@ -144,23 +154,62 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
             ) == ({}, [], [])
             personal = session.get(UserLLMConnection, personal_id)
             assert {
-                row.id: row.workspace_ids
+                row.id: (row.user_id, row.name)
                 for row in session.scalars(sa.select(UserLLMConnection))
             } == {
-                personal_id: [str(workspace_id)],
-                second_personal_id: [str(workspace_id)],
+                personal_id: (user_id, "Example"),
+                second_personal_id: (user_id, "Example"),
             }
             personal.active_credential = {"ciphertext": "fixture"}
             personal.status = "deleted"
             with pytest.raises(sa.exc.DBAPIError, match="deleted_credentials"):
                 session.flush()
 
+        with Session(engine) as session, session.begin():
+            created = UserLLMConnection(
+                user_id=user_id,
+                name="New connection",
+                adapter_id="builtin.openai",
+                adapter_implementation_version="1",
+                config_schema_version=1,
+                endpoint_profile={},
+            )
+            session.add(created)
+            session.flush()
+            created_id = created.id
+
+        command.downgrade(config, _SCOPED_HEAD)
+        assert sa.inspect(engine).get_foreign_keys(_PERSONAL)[0]["referred_table"] == (
+            "users"
+        )
+        with engine.connect() as connection:
+            restored = sa.Table(
+                _PERSONAL,
+                sa.MetaData(),
+                sa.Column("id", sa.Uuid(), primary_key=True),
+                autoload_with=connection,
+                resolve_fks=False,
+            )
+            assert restored.c.workspace_ids.nullable is False
+            assert restored.c.workspace_ids.server_default is None
+            rows = connection.execute(
+                sa.select(restored.c.id, restored.c.name, restored.c.workspace_ids)
+            ).all()
+            restored_connections = {
+                identifier: (name, scopes) for identifier, name, scopes in rows
+            }
+            assert restored_connections == {
+                personal_id: ("Example", []),
+                second_personal_id: ("Example", []),
+                created_id: ("New connection", []),
+            }
+
         command.downgrade(config, _PARENT)
         assert set(sa.inspect(engine).get_table_names()) == parent_tables
         assert "llm_custom_endpoints_enabled" not in {
             column["name"] for column in sa.inspect(engine).get_columns("workspace")
         }
-        command.upgrade(config, _REVISION)
+        command.upgrade(config, _UNSCOPED_HEAD)
         with Session(engine) as session:
             assert session.get(User, user_id).display_name == "Existing account"
             assert session.get(Workspace, workspace_id).title == "Existing Wiki"

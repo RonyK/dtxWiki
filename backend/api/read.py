@@ -3334,7 +3334,7 @@ def reject_context_ingress_proposal(
                     request=request_body,
                     actor_kind=actor.actor_kind,
                     actor_id=actor.actor_id,
-                    actor=actor,
+                    actor=rebind_actor_to_workspace_access(actor, _access),
                 )
             }
     except ReadServiceError as exc:

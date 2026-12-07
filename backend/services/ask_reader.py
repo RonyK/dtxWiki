@@ -105,10 +105,11 @@ class AskTurnReader:
         turn_id: UUID,
         actor: ActorContext,
     ) -> AskTurnDetail:
-        """A turn ``get_turn`` already showed ``actor`` in this request.
+        """A turn this request already authorized ``actor`` to open.
 
-        Access is checked once, when the request starts; a stream reading the
-        turn again as it changes does not check the session again.
+        Access is checked once, when the request starts. The answer to a
+        question, stop or instruction and a stream's later reads do not check
+        the session again.
         """
 
         turn = self._require_turn(session, workspace_id, turn_id)
