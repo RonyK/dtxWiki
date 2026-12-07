@@ -500,17 +500,20 @@ def _server_navigation_target(
             )
             return True, review_item_url(workspace_id, target_id) if visible else None
         if section == "ask":
-            exists = (
-                target_id in navigation_batch.ask_sessions
-                if navigation_batch is not None
-                else get_in_workspace(
+            if navigation_batch is not None:
+                exists = target_id in navigation_batch.ask_sessions
+            else:
+                from backend.services.ask_visibility import ask_session_visible
+
+                ask_session = get_in_workspace(
                     session,
                     AskSession,
                     workspace_id=workspace_id,
                     resource_id=target_id,
                 )
-                is not None
-            )
+                exists = ask_session is not None and ask_session_visible(
+                    session, ask_session, actor
+                )
             if not exists:
                 return True, None
             return True, f"{workspace_path(workspace_id)}/ask/{target_id}"
@@ -1068,13 +1071,25 @@ def _navigation_batch(
                     )
                 )
             )
+        # An Ask session is reachable where its tree node is visible.
+        from backend.services.ask_visibility import visible_ask_placement_ids
+
+        ask_conditions = (
+            (
+                AskSession.placement_tree_node_id.in_(
+                    visible_ask_placement_ids(workspace_id, actor)
+                ),
+            )
+            if actor is not None
+            else ()
+        )
         for id_chunk in _chunks(list(ask_ids)):
             ask_sessions.update(
                 session.scalars(
                     select_in_workspace(
                         AskSession,
                         workspace_id=workspace_id,
-                        conditions=(AskSession.id.in_(id_chunk),),
+                        conditions=(AskSession.id.in_(id_chunk), *ask_conditions),
                     ).with_only_columns(AskSession.id)
                 )
             )

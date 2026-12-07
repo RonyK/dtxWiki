@@ -304,6 +304,16 @@ def test_accept_denied_when_source_ask_turn_deleted(page_service):
         },
     )
     assert accepted.status_code == 404
+    # Rejecting it is refused the same way and changes nothing.
+    rejected = client.post(
+        f"/api/v1/workspaces/{workspace_id}/context/ingress-proposals/{proposal_id}/reject",
+        json={"reason": "not needed"},
+    )
+    assert rejected.status_code == 404
+    detail = client.get(
+        f"/api/v1/workspaces/{workspace_id}/context/ingress-proposals/{proposal_id}"
+    )
+    assert detail.json()["data"]["status"] == "proposed"
 
 
 def test_context_ingress_reject_locks_proposal(page_service, monkeypatch):
