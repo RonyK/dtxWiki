@@ -376,7 +376,8 @@ class ContextIngressService:
         validate_request_inputs(request)
         acquire_write_intent(session)
         proposal = require_proposal_for_update(session, workspace_id, proposal_id)
-        _require_proposal_source_visible(session, proposal, actor)
+        # Rejecting publishes nothing, so it needs no readable source: a
+        # proposal whose evidence was deleted can still be cleared.
         if proposal.status != "proposed":
             raise RejectedByPolicyError("proposal is not proposed")
         proposal.status = "rejected"

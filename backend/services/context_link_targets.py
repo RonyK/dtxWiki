@@ -1071,27 +1071,21 @@ def _navigation_batch(
                     )
                 )
             )
-        # An Ask session is reachable where its tree node is visible.
-        from backend.services.ask_visibility import visible_ask_placement_ids
+        # An Ask session is reachable where its tree node is visible. Each
+        # linked session checks only its own ancestors, not the whole Ask tree.
+        from backend.services.ask_visibility import ask_session_visible
 
-        ask_conditions = (
-            (
-                AskSession.placement_tree_node_id.in_(
-                    visible_ask_placement_ids(workspace_id, actor)
-                ),
-            )
-            if actor is not None
-            else ()
-        )
         for id_chunk in _chunks(list(ask_ids)):
             ask_sessions.update(
-                session.scalars(
+                ask_session.id
+                for ask_session in session.scalars(
                     select_in_workspace(
                         AskSession,
                         workspace_id=workspace_id,
-                        conditions=(AskSession.id.in_(id_chunk), *ask_conditions),
-                    ).with_only_columns(AskSession.id)
+                        conditions=(AskSession.id.in_(id_chunk),),
+                    )
                 )
+                if ask_session_visible(session, ask_session, actor)
             )
         for id_chunk in _chunks(list(chat_ids)):
             chat_sessions.update(
