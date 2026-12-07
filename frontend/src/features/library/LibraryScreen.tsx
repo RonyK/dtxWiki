@@ -692,9 +692,9 @@ export function LibraryScreen() {
     );
   }
 
-  // A tree edit reloads the Library as before; the load keeps the route, so
-  // the edited node is not opened. A move reveals the path above the moved
-  // node. (A Library item keeps its own title on a rename.)
+  // A tree edit reloads the Library as before; the load keeps the route and
+  // the expansion, so the edited node is not opened. (A Library item keeps its
+  // own title on a rename.)
   const treeEdits = treeNodeActions({
     workspaceId: state?.workspaceId,
     dropReason: "Drag-and-drop move in Library explorer",
@@ -704,13 +704,7 @@ export function LibraryScreen() {
     },
     clearError,
     showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
-    refresh: async (change) => {
-      if (change.reveal?.length) {
-        const reveal = change.reveal;
-        setStoredExpandedNodeIds((current) => reveal.reduce(expandNodeIds, current));
-      }
-      await reload();
-    },
+    refresh: reload,
   });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
@@ -1055,16 +1049,9 @@ export function LibraryScreen() {
     setUploadNotice(null);
   }
 
-  // Takes the next expansion, or a step from the expansion at the time it
-  // applies: an answer that lands later keeps folders opened meanwhile.
-  function setStoredExpandedNodeIds(
-    next: string[] | ((current: string[]) => string[]),
-  ) {
-    setExpandedNodeIds((current) => {
-      const nodeIds = typeof next === "function" ? next(current) : next;
-      writeExpandedNodeIdsToStorage("library", nodeIds, routeWorkspaceId);
-      return nodeIds;
-    });
+  function setStoredExpandedNodeIds(nodeIds: string[]) {
+    setExpandedNodeIds(nodeIds);
+    writeExpandedNodeIdsToStorage("library", nodeIds, routeWorkspaceId);
   }
 
   useDocumentTitle(

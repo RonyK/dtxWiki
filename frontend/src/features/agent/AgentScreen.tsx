@@ -493,8 +493,8 @@ export function AgentScreen() {
   async function refreshTree(
     options: {
       clearSelection?: boolean;
-      /** Folders to open, so a moved node stays in view. */
-      reveal?: string[];
+      /** A node to keep in view: the folders above it open. */
+      revealNodeId?: string;
       refreshOverview?: boolean;
       targetNodeId?: string | null;
     } = {},
@@ -513,12 +513,12 @@ export function AgentScreen() {
     const selectedNodeId = options.clearSelection
       ? null
       : (options.targetNodeId ?? state.selectedNodeId);
-    const validNodeIds = new Set(treeData.nodes.map((node) => node.id));
+    // Keeps the folders open now that remain, and opens the path above a
+    // revealed node in this tree.
     setStoredExpandedNodeIds((current) =>
-      (options.reveal ?? []).reduce(
-        expandNodeIds,
-        current.filter((nodeId) => validNodeIds.has(nodeId)),
-      ),
+      resolveExpandedNodeIds(treeData.nodes, current.join(","), options.revealNodeId ?? null, {
+        defaultMode: "none",
+      }),
     );
     setState((current) =>
       current
@@ -626,7 +626,7 @@ export function AgentScreen() {
             : current,
         );
       }
-      await refreshTree({ reveal: change.reveal });
+      await refreshTree({ revealNodeId: change.revealNodeId });
     },
   });
 

@@ -8,15 +8,15 @@ import {
 export type TreeRailFailure = "move" | "reorder";
 
 /**
- * What a tree edit changed beyond the tree itself. A move reveals the path
- * above the moved node, read from the server's answer so it holds even when
- * another actor moved the destination meanwhile. Renaming a node whose
- * target the server renames with it gives that target the node's new title:
- * a screen showing the target shows the new title too.
+ * What a tree edit changed beyond the tree itself. A move reveals the moved
+ * node: the screen opens the folders above it in the tree it reads next, so
+ * the path holds even when another actor moved a folder meanwhile. Renaming
+ * a node whose target the server renames with it gives that target the
+ * node's new title: a screen showing the target shows the new title too.
  */
 export type TreeEditRefresh = {
-  /** Folders to open once the tree answers, so a moved node stays in view. */
-  reveal?: string[];
+  /** The node to keep in view once the tree answers. */
+  revealNodeId?: string;
   /** The target renamed with its node, and the title the server gave it. */
   renamed?: { targetId: string; title: string };
 };
@@ -96,11 +96,7 @@ export function treeNodeActions({
           node_id: node.id,
           ...(reason.trim() ? { reason: reason.trim() } : {}),
         }),
-      (moved) => ({
-        reveal: moved.breadcrumb
-          .map((entry) => entry.id)
-          .filter((nodeId) => nodeId !== moved.id),
-      }),
+      (moved) => ({ revealNodeId: moved.id }),
     );
   }
 

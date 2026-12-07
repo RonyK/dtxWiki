@@ -677,8 +677,8 @@ function ScopedContextScreen() {
   async function refreshTree(
     options: {
       clearSelection?: boolean;
-      /** Folders to open, so a moved node stays in view. */
-      reveal?: string[];
+      /** A node to keep in view: the folders above it open. */
+      revealNodeId?: string;
       refreshOverview?: boolean;
       targetNodeId?: string | null;
     } = {},
@@ -708,13 +708,12 @@ function ScopedContextScreen() {
     const selectedNodeId = options.clearSelection
       ? null
       : (options.targetNodeId ?? state.selectedNodeId);
+    // Keeps the folders open now that remain, and opens the path above a
+    // revealed node in this tree.
     setStoredExpandedNodeIds((current) =>
-      (options.reveal ?? []).reduce(
-        expandNodeIds,
-        resolveExpandedNodeIds(treeData.nodes, current.join(","), null, {
-          defaultMode: "none",
-        }),
-      ),
+      resolveExpandedNodeIds(treeData.nodes, current.join(","), options.revealNodeId ?? null, {
+        defaultMode: "none",
+      }),
     );
     setState((current) =>
       current
@@ -827,7 +826,7 @@ function ScopedContextScreen() {
           return { token, byPage: { ...current.byPage, [renamed.targetId]: token } };
         });
       }
-      await refreshTree({ reveal: change.reveal });
+      await refreshTree({ revealNodeId: change.revealNodeId });
     },
   });
 
