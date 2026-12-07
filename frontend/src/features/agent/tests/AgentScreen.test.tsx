@@ -484,6 +484,7 @@ describe("AgentScreen", () => {
         return jsonResponse({
           data: treeResponse("agent", [
             treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "Deleted elsewhere"),
+            treeNode("node-alias", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "Other placement"),
           ]),
         });
       }
@@ -529,6 +530,7 @@ describe("AgentScreen", () => {
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent`]}>
         <AgentScreen />
+        <AgentNavigationProbe />
       </MemoryRouter>,
     );
 
@@ -547,7 +549,15 @@ describe("AgentScreen", () => {
         "That Agent page is no longer available. It was removed from the list.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent(
+      new RegExp(`/workspaces/${WORKSPACE_ID}/agent$`),
+    );
+    // A stale replacement still carrying both placements and the row cannot restore them.
+    await user.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    await screen.findByText("Agent tree refreshed");
     expect(screen.queryByText("Deleted elsewhere")).not.toBeInTheDocument();
+    expect(screen.queryByRole("treeitem", { name: "Other placement" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/That Agent page is no longer available/)).toHaveLength(1);
   });
 
   it("resolves a tree node whose page is past the flat-list cap by reading it by id", async () => {
@@ -2040,6 +2050,8 @@ describe("AgentScreen", () => {
 
   it("loads the selected Agent history version and returns to the active head", async () => {
     let title = "Default Persona";
+    let historicalMissing = false;
+    let activeRestricted = false;
     const activeDetail = {
       ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona\n\nActive body"),
       current_active_version_id: "version-2",
@@ -2081,10 +2093,12 @@ describe("AgentScreen", () => {
         title = "Renamed Persona";
         return { data: treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", title) };
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`]: {
-        data: activeDetail,
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=1`]: () => ({ data: { ...historicalDetail, title } }),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`]: () => activeRestricted
+        ? jsonResponse({ message: "Access denied" }, 403)
+        : { data: activeDetail },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=1`]: () => historicalMissing
+        ? jsonResponse({ message: "Version disappeared" }, 404)
+        : { data: { ...historicalDetail, title } },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=agent_page&target_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`]: {
         data: {
           versions: [
@@ -2150,6 +2164,31 @@ describe("AgentScreen", () => {
     );
     await userEvent.click(screen.getByRole("tab", { name: "View" }));
     expect(await screen.findByText("Active body")).toBeInTheDocument();
+
+    historicalMissing = true;
+    await userEvent.click(screen.getByRole("tab", { name: /History/ }));
+    await userEvent.click(within(screen.getByText("v1").closest(".history-card") as HTMLElement)
+      .getByRole("button", { name: "Select version" }));
+    const unavailable = await screen.findByRole("alert");
+    expect(unavailable).toHaveTextContent("The selected Agent version is unavailable.");
+    expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent("?version=version-1");
+    expect(screen.getByRole("treeitem", { name: "Renamed Persona" })).toBeInTheDocument();
+    expect(screen.queryByText("Historical body")).not.toBeInTheDocument();
+
+    await userEvent.click(within(unavailable).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(detailReads().slice(-4)).toEqual(["1", "active", "1", "active"]));
+    await userEvent.click(screen.getByRole("link", { name: "Open the default reader" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "View" }));
+    await screen.findByText("Active body");
+
+    const defaultPath = screen.getByTestId("agent-navigation-path").textContent;
+    expect(defaultPath).not.toContain("?version=");
+    activeRestricted = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    await screen.findByText("This is a sensitive Agent page. Only workspace owners can view its contents.");
+    expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent(defaultPath!);
+    expect(screen.getByRole("treeitem", { name: "Renamed Persona" })).toBeInTheDocument();
+    expect(screen.queryByText("Active body")).not.toBeInTheDocument();
   });
 
   it("hides the previous Agent body while a newly selected page is loading", async () => {
@@ -2369,6 +2408,7 @@ function mockFetch(responses: Record<string, unknown>) {
       throw new Error(`Unexpected request: ${url}`);
     }
     const value = typeof body === "function" ? await body() : body;
+    if (value instanceof Response) return value;
     return new Response(JSON.stringify(value), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -2631,7 +2671,14 @@ test("relabels the seeded category folders with the shared category label", asyn
   // "Agent guide"; the tree, the breadcrumb and the folder card must not be the
   // one place that disagrees with the cards and the table on the same screen.
   const user = userEvent.setup();
-  mockFetch({
+  const directFolder = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
+  const missingFolder = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
+  const fetchMock = mockFetch({
+    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${directFolder}`]: {
+      data: folderNode(directFolder, "Direct folder", "direct", null, [], false, 0),
+    },
+    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${missingFolder}`]:
+      jsonResponse({ message: "Folder not found" }, 404),
     [`${BASE}/api/v1/workspaces`]: {
       data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
     },
@@ -2660,6 +2707,9 @@ test("relabels the seeded category folders with the shared category label", asyn
   render(
     <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent`]}>
       <AgentScreen />
+      <AgentNavigationProbe />
+      <Link to={`/workspaces/${WORKSPACE_ID}/agent/folders/${directFolder}`}>Open direct folder</Link>
+      <Link to={`/workspaces/${WORKSPACE_ID}/agent/folders/${missingFolder}`}>Open missing folder</Link>
     </MemoryRouter>,
   );
 
@@ -2678,6 +2728,18 @@ test("relabels the seeded category folders with the shared category label", asyn
   expect(
     await screen.findByRole("heading", { name: "System-managed Agent guide" }),
   ).toBeInTheDocument();
+
+  const treeRequests = () => fetchMock.mock.calls.filter(([url]) =>
+    String(url).endsWith("/tree?section=agent"));
+  const beforeDirectFolder = treeRequests().length;
+  await user.click(screen.getByRole("link", { name: "Open direct folder" }));
+  await screen.findByRole("heading", { name: "Direct folder" });
+  await waitFor(() => expect(treeRequests()).toHaveLength(beforeDirectFolder + 1));
+
+  await user.click(screen.getByRole("link", { name: "Open missing folder" }));
+  await screen.findByRole("heading", { name: "This item can't be opened" });
+  expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent(`/agent/folders/${missingFolder}`);
+  expect(screen.queryByRole("tree", { name: "Agent tree" })).not.toBeInTheDocument();
 });
 
 function AgentNavigationProbe() {

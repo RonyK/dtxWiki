@@ -165,5 +165,7 @@
     "contentTime": "마지막 내용 변경 {{time}}"
   },
   "loading": "트리를 불러오는 중…",
+  "restricted": "이 콘텐츠에 대한 접근이 제한되어 있습니다.",
+  "defaultReader": "기본 읽기 화면 열기",
   "loadFailed": "트리를 불러오지 못했습니다."
 }

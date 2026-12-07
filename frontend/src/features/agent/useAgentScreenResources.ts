@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-
 import {
   listAgentCategories,
   listAgentChanges,
@@ -11,225 +9,102 @@ import {
   type AgentPageSummary,
 } from "../../shared/api/agent";
 import { ApiError } from "../../shared/api/client";
-import { listTreeData } from "../../shared/api/workspace";
-import type { TreeEditRefresh } from "../../shared/components/treeNodeActions";
-import { resolveTreeFolder, type FolderResolution } from "../../shared/components/treeScreenRoute";
-import {
-  useTreeScreenResources,
-  type ScreenChange,
-  type ScreenValues,
-  type Slot,
-} from "../../shared/components/useTreeScreenResources";
+import { entityRouteKey, validateSectionEntity } from "../../shared/components/treeScreenRoute";
+import { useTreeSection, type TreeSectionInput } from "../../shared/components/useTreeSection";
+import { withWorkspaceQuery, workspacePath, workspaceTargetHref } from "../../shared/lib/workspaceRoutes";
 
-type AgentDetailResult =
-  | { kind: "ready"; page: AgentPageDetail }
-  | { kind: "restricted" | "unavailable" | "versionUnavailable" };
-
-type AgentResources = {
+type AgentExtras = {
   categories: AgentCategoryEntry[];
-  route: FolderResolution;
-  detail: AgentDetailResult;
-  history: AgentChangeHistory;
   editDraft: AgentPageDetail;
 };
 
-type Values = ScreenValues<AgentPageSummary, AgentResources>;
-const OVERVIEW_SLOTS = ["tree", "list", "categories"] as const;
-const PAGE_SLOTS = ["detail", "history"] as const;
+type AgentSectionInput = TreeSectionInput<
+  AgentPageSummary, AgentPageDetail, AgentPageDetail, AgentChangeHistory, AgentExtras
+>;
 
-export function agentPageChange(id: string, rereadDetail: boolean): ScreenChange<Values> {
+function needsDraft(page: AgentPageDetail | undefined) {
+  return Boolean(page?.latest_draft_version_id && page.version_info?.version_id !== page.latest_draft_version_id);
+}
+
+function pageDetail(page: AgentPageDetail) {
+  return { targetId: page.id, detail: page, view: page };
+}
+
+export function agentActivationValue(page: AgentPageDetail) {
   return {
-    invalidate: ["tree", "list"],
-    target: { id, invalidate: rereadDetail ? PAGE_SLOTS : ["history"] },
+    slot: "detail" as const,
+    key: entityRouteKey({ kind: "page", id: page.id, versionId: null }),
+    value: { kind: "ready" as const, value: pageDetail(page) },
   };
 }
-
-/** Activation returns the page's new active detail. */
-export function agentActivatedChange(page: AgentPageDetail, rereadDetail: boolean): ScreenChange<Values> {
-  return {
-    ...agentPageChange(page.id, rereadDetail),
-    known: { slot: "detail", key: JSON.stringify([page.id, null]), value: { kind: "ready", page } },
-  };
-}
-
-export function agentTreeChange(change: TreeEditRefresh): ScreenChange<Values> {
-  return change.renamed
-    ? agentPageChange(change.renamed.targetId, true)
-    : { invalidate: ["tree"], revealNodeId: change.revealNodeId };
-}
-
-function needsDraft(detail: AgentDetailResult | null) {
-  return detail?.kind === "ready" &&
-    Boolean(detail.page.latest_draft_version_id &&
-      detail.page.version_info?.version_id !== detail.page.latest_draft_version_id);
-}
-
-type AgentScreenInput = {
-  workspaceId: string;
-  authorityKey: string;
-  visitKey: string;
-  pageId: string | null;
-  folderId: string | null;
-  versionId: string | null;
-  editPageId: string | null;
-  expandedParam: string | null;
-  onUnavailable(): void;
-};
 
 export function useAgentScreenResources({
-  workspaceId,
-  authorityKey,
-  visitKey,
-  pageId,
-  folderId,
-  versionId,
-  editPageId,
-  expandedParam,
-  onUnavailable,
-}: AgentScreenInput) {
-  const owner = useTreeScreenResources<AgentPageSummary, AgentResources>({
-    scope: { workspaceId, authorityKey, section: "agent" },
-    visitKey,
-    entryRevealKey: JSON.stringify([pageId, folderId]),
-    expandedParam,
-    entryRevealId: pageId ?? folderId,
-    tree: { load: () => listTreeData(workspaceId, "agent") },
-    list: {
-      key: "pages",
-      pageSize: 50,
-      rowId: (row) => row.id,
-      // The shared owner splits replacements at LIST_REQUEST_LIMIT and commits the window at once.
-      load: async (cursor, limit) => {
-        const result = await listAgentPages(workspaceId, { limit, cursor });
-        return { rows: result.data, nextCursor: result.next_cursor, hasMore: result.has_more, total: result.total };
+  editPageId, projectNodes, ...input
+}: Omit<AgentSectionInput, "adapter"> & {
+  editPageId: string | null;
+  projectNodes: AgentSectionInput["adapter"]["projectNodes"];
+}) {
+  const { workspaceId } = input;
+  const section = useTreeSection<AgentPageSummary, AgentPageDetail, AgentPageDetail, AgentChangeHistory, AgentExtras>({
+    ...input,
+    adapter: {
+      section: "agent",
+      projectNodes,
+      destinations: {
+        home: (search) => withWorkspaceQuery(workspacePath(workspaceId, "agent"), search),
+        folder: (id, search) => withWorkspaceQuery(workspaceTargetHref(workspaceId, "agent", id, "folder"), search),
+        target: (id, search) => withWorkspaceQuery(workspaceTargetHref(workspaceId, "agent", id, "page"), search),
       },
-    },
-    reads: {
-      categories: { key: "categories", load: () => listAgentCategories(workspaceId) },
-      route: {
-        key: folderId,
-        target: folderId,
-        async load({ need, isCurrent }) {
-          const tree = await need("tree").catch(() => undefined);
-          if (!isCurrent() || !folderId) {
-            throw new Error("The Agent folder read was superseded");
-          }
-          return resolveTreeFolder(tree, workspaceId, folderId, "agent");
+      list: {
+        filterKey: "pages",
+        pageSize: 50,
+        rowId: (row) => row.id,
+        async load(id, cursor, limit) {
+          const result = await listAgentPages(id, { limit, cursor });
+          return { rows: result.data, nextCursor: result.next_cursor, hasMore: result.has_more, total: result.total };
         },
       },
-      detail: {
-        key: pageId ? JSON.stringify([pageId, versionId]) : null,
-        target: pageId,
-        async load({ need, isCurrent }) {
-          if (!pageId) {
-            throw new Error("No Agent page to read");
-          }
+      async readPrimary({ workspaceId, isCurrent }, id) {
+        const active = await readAgentPage(workspaceId, id, "active");
+        validateSectionEntity(active, workspaceId, id);
+        if (!active.version_info && active.latest_draft_version_id && isCurrent()) {
           try {
-            let selector = "active";
-            if (versionId) {
-              let history: AgentChangeHistory;
-              try {
-                history = await need("history");
-              } catch (error) {
-                if (!(error instanceof ApiError && error.status === 404)) {
-                  throw error;
-                }
-                // History is hidden from a reader who may not open the page;
-                // the page read says whether it is restricted or gone.
-                try {
-                  await readAgentPage(workspaceId, pageId, "active");
-                } catch (pageError) {
-                  if (pageError instanceof ApiError && pageError.status === 403) {
-                    return { kind: "restricted" };
-                  }
-                  throw pageError;
-                }
-                return { kind: "versionUnavailable" };
-              }
-              const version = history.versions.find((item) => item.version_id === versionId);
-              if (!version) {
-                return { kind: "versionUnavailable" };
-              }
-              selector = String(version.version_no);
-            }
-            try {
-              let page = await readAgentPage(workspaceId, pageId, selector);
-              if (selector === "active" && !page.version_info && page.latest_draft_version_id && isCurrent()) {
-                page = await readAgentPage(workspaceId, pageId, "draft");
-              }
-              if (versionId && page.version_info?.version_id !== versionId) {
-                return { kind: "versionUnavailable" };
-              }
-              return { kind: "ready", page };
-            } catch (error) {
-              if (error instanceof ApiError && error.status === 403) {
-                return { kind: "restricted" };
-              }
-              throw error;
-            }
+            return pageDetail(await readAgentPage(workspaceId, id, "draft"));
           } catch (error) {
-            if (error instanceof ApiError && error.status === 404) {
-              return { kind: "unavailable" };
-            }
-            throw error;
+            // The primary read succeeded. The draft can disappear between reads.
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
           }
+        }
+        return pageDetail(active);
+      },
+      async readSelected({ workspaceId, needHistory }, route) {
+        if (route.kind !== "page" || !route.versionId) return null;
+        const history = await needHistory();
+        const version = history.versions.find((item) => item.version_id === route.versionId);
+        if (!version) return null;
+        const page = await readAgentPage(workspaceId, route.id, String(version.version_no));
+        validateSectionEntity(page, workspaceId, route.id);
+        return page.version_info?.version_id === route.versionId ? pageDetail(page) : null;
+      },
+      readHistory: listAgentChanges,
+      extraReads: {
+        categories: { key: "categories", load: () => listAgentCategories(workspaceId) },
+        editDraft: {
+          key: editPageId,
+          target: editPageId,
+          enabled: (value) => {
+            const detail = value("detail");
+            return detail?.kind === "ready" && needsDraft(detail.value.detail);
+          },
+          async load() {
+            if (!editPageId) throw new Error("No Agent draft to read");
+            const page = await readAgentPage(workspaceId, editPageId, "draft");
+            validateSectionEntity(page, workspaceId, editPageId);
+            return page;
+          },
         },
-      },
-      history: {
-        key: pageId,
-        target: pageId,
-        load: () => listAgentChanges(workspaceId, pageId!),
-      },
-      editDraft: {
-        // Closing the modal disables the slot. Reopening reserves a fresh ticket.
-        key: editPageId,
-        target: editPageId,
-        enabled: (value) => needsDraft(value("detail")),
-        load: () => readAgentPage(workspaceId, editPageId!, "draft"),
       },
     },
   });
-
-  const { records, read, captureOrigin, confirmedChange } = owner;
-
-  const directFolderVisit = useRef<string | null>(null);
-  const folderVisit = folderId ? JSON.stringify([workspaceId, authorityKey, folderId]) : null;
-  const folder = records.route.value;
-  useEffect(() => {
-    if (directFolderVisit.current !== folderVisit && folder?.kind === "folder" && folder.source === "direct") {
-      directFolderVisit.current = folderVisit;
-      read(["tree"]);
-    } else if (!folderVisit || !folder) {
-      directFolderVisit.current = null;
-    }
-  }, [folder, folderVisit, read]);
-
-  const detailResult = records.detail.value;
-  useEffect(() => {
-    // Only the page read decides that a page is gone: History also answers
-    // 404 for a page the reader may not open.
-    if (pageId && detailResult?.kind === "unavailable") {
-      confirmedChange(captureOrigin(), { removedTarget: pageId });
-      onUnavailable();
-    }
-  }, [captureOrigin, confirmedChange, detailResult, onUnavailable, pageId]);
-
-  function retryDetail() {
-    read(versionId && records.history.status === "error" ? ["history", "detail"] : ["detail"]);
-  }
-
-  function refreshFromRail() {
-    const slots: Slot<Values>[] = [...OVERVIEW_SLOTS];
-    if (pageId) slots.push(...PAGE_SLOTS);
-    if (folderId) slots.push("route");
-    owner.refresh(slots);
-  }
-
-  return {
-    ...owner,
-    editNeedsDraftDetail: Boolean(editPageId && needsDraft(detailResult)),
-    refreshOverview: () => read(OVERVIEW_SLOTS),
-    refreshFromRail,
-    retryDetail,
-  };
+  return { ...section, editNeedsDraftDetail: Boolean(editPageId && needsDraft(section.target?.detail)) };
 }

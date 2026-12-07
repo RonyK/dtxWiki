@@ -14,6 +14,7 @@ import { clearTreeFavoriteCache, setTreeFavoriteActor } from "../../api/treeFavo
 import type { TreeNodePayload } from "../../api/workspace";
 import { RenameTreeNodeDialog } from "../TreeNodeActionDialogs";
 import { TreeRail } from "../TreeRail";
+import type { RefreshRun } from "../useTreeScreenResources";
 
 describe("TreeRail", () => {
   afterEach(() => {
@@ -504,13 +505,14 @@ describe("TreeRail", () => {
   });
 
   it("swaps the refresh button label and announces completion via live region", async () => {
-    function Harness({ refreshing }: { refreshing: boolean }) {
+    function Harness({ refreshing, run }: { refreshing?: boolean; run?: RefreshRun }) {
       return (
         <TreeRail
           title="Context"
           activeTargetId={null}
           onRefresh={() => undefined}
           refreshing={refreshing}
+          refreshRun={run}
           nodes={[treeNode({ title: "Context root" })]}
         />
       );
@@ -537,6 +539,17 @@ describe("TreeRail", () => {
         "Context tree refreshed",
       );
     });
+
+    rerender(<Harness key="runs" run={{ id: 1, status: "running" }} />);
+    expect(screen.getByRole("button", { name: "Refreshing Context tree…" })).toBeDisabled();
+    expect(screen.queryByText("Context tree refreshed")).not.toBeInTheDocument();
+    rerender(<Harness key="runs" run={{ id: 1, status: "settled", announce: false }} />);
+    expect(screen.getByRole("button", { name: "Refresh Context tree" })).toBeEnabled();
+    expect(screen.queryByText("Context tree refreshed")).not.toBeInTheDocument();
+
+    rerender(<Harness key="runs" run={{ id: 2, status: "running" }} />);
+    rerender(<Harness key="runs" run={{ id: 2, status: "settled", announce: true }} />);
+    expect(await screen.findByText("Context tree refreshed")).toBeInTheDocument();
   });
 
   it("marks the widen button pressed at max width", () => {

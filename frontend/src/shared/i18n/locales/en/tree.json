@@ -165,5 +165,7 @@
     "contentTime": "Last content change {{time}}"
   },
   "loading": "Loading tree…",
+  "restricted": "Access to this content is restricted.",
+  "defaultReader": "Open the default reader",
   "loadFailed": "Could not load the tree."
 }

@@ -40,16 +40,8 @@ import type {
   AgentPageSummary,
   AgentVersionEntry,
 } from "../../shared/api/agent";
-import {
-  createTreeFolder,
-  deleteTreeNode,
-  fetchTreeNodeIndexPreview,
-  updateTreeNode,
-} from "../../shared/api/workspace";
-import {
-  FolderSummaryCard,
-  nodeIdForPage,
-} from "../../shared/components/FolderSummaryCard";
+import { fetchTreeNodeIndexPreview } from "../../shared/api/workspace";
+import { FolderSummaryCard } from "../../shared/components/FolderSummaryCard";
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { apiErrorMessage } from "../../shared/api/client";
@@ -92,22 +84,19 @@ import { RouteLoading } from "../../shared/components/RouteLoading";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { StatusPill } from "../../shared/components/StatusPill";
 import {
-  DeleteTreeNodeDialog,
-  MoveTreeNodeDialog,
-  RenameTreeNodeDialog,
-} from "../../shared/components/TreeNodeActionDialogs";
-import { TreeRail } from "../../shared/components/TreeRail";
-import { treeNodeActions } from "../../shared/components/treeNodeActions";
+  TreeSectionDialogs,
+  TreeSectionRail,
+  TreeSectionRetry,
+  TreeSectionRouteContent,
+} from "../../shared/components/TreeSection";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import {
-  TREE_EXPANDED_PARAM,
   TREE_VERSION_PARAM,
   updateTreeSearchParams,
 } from "../../shared/components/treeRouteState";
 import type { ReadState } from "../../shared/components/useTreeScreenResources";
-import { agentActivatedChange, agentPageChange, agentTreeChange, useAgentScreenResources } from "./useAgentScreenResources";
-import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
+import { agentActivationValue, useAgentScreenResources } from "./useAgentScreenResources";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { domainLabel, humanizeEnum } from "../../shared/lib/domainLabel";
 import { normalizeSlugInput, slugify } from "../../shared/text/slug";
@@ -139,7 +128,6 @@ const SENSITIVITY_OPTIONS: AgentPageDraftPayload["sensitivity"][] = [
 
 type AgentReaderTab = "view" | "history" | "bundle" | "activity";
 type AgentArrival = { agentNotice?: string; restoreNotice?: string };
-type TreeDialog = { kind: "rename" | "move" | "delete"; node: TreeNodePayload; visit: string };
 
 export function AgentScreen() {
   const { t } = useTranslation("agent");
@@ -154,11 +142,12 @@ export function AgentScreen() {
     : null);
   const workspaceRole = routeWorkspace?.role ?? null;
   const canEdit = isEditorRole(workspaceRole);
-  const [treeDialog, setTreeDialog] = useState<TreeDialog | null>(null);
-  const [railError, setRailError] = useState<{ visit: string; message: string } | null>(null);
   const [activation, setActivation] = useState<{ visit: string; pending: boolean; error?: string } | null>(null);
-  // Each page's draft version last activated; its button stays off until the
-  // reader shows the page after that write.
+  // Each page's draft version being or last activated. Its button stays off
+  // from the request until the reader shows the page after that write, on any
+  // visit; a failed request releases it. Accepted residual: a remount while
+  // the POST is pending (Edit and Back through the editor route) starts with
+  // no lock, and a second POST for the same draft is rejected by the server.
   const [activatedVersions, setActivatedVersions] = useState<Readonly<Record<string, string>>>({});
   const [readerTab, setReaderTab] = useState<{ reader: string; tab: AgentReaderTab } | null>(null);
   const location = useLocation();
@@ -175,58 +164,37 @@ export function AgentScreen() {
   const authorityKey = JSON.stringify([auth?.user?.user_id ?? null, workspaceRole]);
   const actionVisit = JSON.stringify([authorityKey, location.key]);
   const currentActivation = activation?.visit === actionVisit ? activation : null;
-  const activeTreeDialog = canEdit && treeDialog?.visit === actionVisit ? treeDialog : null;
-  if (treeDialog && !activeTreeDialog) {
-    setTreeDialog(null);
-  }
-  const onUnavailable = useCallback(() => {
-    navigate(workspacePath(routeWorkspaceId, "agent"), {
-      replace: true,
-      state: { agentNotice: t("errors.itemUnavailable") },
-    });
-  }, [navigate, routeWorkspaceId, t]);
-
+  const projectNodes = useCallback((nodes: TreeNodePayload[]) => withCategoryLabels(nodes, t), [t]);
   const {
-    records, expandedIds, setExpanded, append, loadMore, read,
-    refreshRun, captureOrigin, confirmedChange, editNeedsDraftDetail,
-    refreshOverview, refreshFromRail, retryDetail,
+    records, append, loadMore, read, captureOrigin, confirmedChange, targetChange,
+    editNeedsDraftDetail, nodes: treeNodes, activeFolder: selectedNode,
+    activeNodeId: routeNodeId, breadcrumbNodes, target, selectTarget: selectPage, selectNode,
+    rail, dialogs, routeContent, treeEdits, createFolder, createParentId, saveNavSummary,
   } = useAgentScreenResources({
     workspaceId: routeWorkspaceId,
-    authorityKey,
+    actorId: auth?.user?.user_id ?? null,
+    role: workspaceRole,
+    canEdit,
     visitKey: location.key,
-    pageId: routePageId,
-    folderId: routeFolderId,
-    versionId: selectedVersionId,
+    route: routePageId ? { kind: "page", id: routePageId, versionId: selectedVersionId }
+      : routeFolderId ? { kind: "folder", id: routeFolderId }
+        : folderCreateRoute || creationRoute ? { kind: "create", parentId: routeFolderParentId }
+          : { kind: "home" },
+    search: searchParams,
     editPageId: editAgentPageId,
-    expandedParam: searchParams.get(TREE_EXPANDED_PARAM),
-    onUnavailable,
-  });
-
-  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "agent"), refreshOverview, {
-    isHome: !routePageId && !routeFolderId && !workspaceRoute?.create && !workspaceRoute?.edit,
-    queryDeps: [routeWorkspaceId, authorityKey],
+    projectNodes,
+    treeEditMessages: {
+      dropReason: "Drag-and-drop move in Agent explorer",
+      failureMessages: { move: t("errors.moveTreeNode"), reorder: t("errors.reorderTreeNode") },
+      folderParentUnavailable: t("errors.folderParentUnavailable"),
+    },
   });
 
   const loadedTree = records.tree.value?.nodes;
   const pages = records.list.value?.rows ?? [];
   const categories = records.categories.value ?? [];
   const categoryMap = new Map(categories.map((category) => [category.category, category]));
-  const treeNodes = useMemo(
-    () => (loadedTree ? withCategoryLabels(loadedTree, t) : []),
-    [loadedTree, t],
-  );
-  const folder = records.route.value;
-  const resolvedFolder = folder?.kind === "folder" ? folder.node : null;
-  const selectedNode = routeFolderId && resolvedFolder
-    ? treeNodes.find((node) => node.id === routeFolderId) ?? withCategoryLabels([resolvedFolder], t)[0]
-    : null;
-  const routeNodeId = routePageId ? nodeIdForPage(treeNodes, routePageId) : selectedNode?.id ?? routeFolderId;
-  const breadcrumbNodes = selectedNode && !treeNodes.some((node) => node.id === selectedNode.id)
-    ? [...treeNodes, selectedNode]
-    : treeNodes;
-  const detailResult = records.detail.value;
-  const visibleDetail = detailResult?.kind === "ready" ? detailResult.page : null;
-  const detailRouteLoading = routePageId && !detailResult && records.detail.status === "pending";
+  const visibleDetail = target?.view ?? null;
   const readerEditDetail = visibleDetail?.id === editAgentPageId ? visibleDetail : null;
   // The editor keeps the page it opened with: a refresh while it is open
   // neither replaces the form nor moves its save base.
@@ -236,7 +204,8 @@ export function AgentScreen() {
   if (editVisit && liveEditDetail && editOpened?.visit !== editVisit) {
     setEditOpened({ visit: editVisit, page: liveEditDetail });
   }
-  const editDetail = editVisit
+  const detailOutcome = records.detail.value?.kind;
+  const editDetail = editVisit && (!detailOutcome || detailOutcome === "ready")
     ? (editOpened?.visit === editVisit ? editOpened.page : liveEditDetail)
     : null;
   const visiblePages = records.list.value ? pages.filter((page) => VISIBLE_CATEGORIES.includes(page.category)) : null;
@@ -254,70 +223,6 @@ export function AgentScreen() {
   const activeFolderDialog = folderCreateRoute && canEdit &&
     agentPolicy?.allow_user_folder_create === true && routeFolderParentValid;
   const agentFolderNodes = treeNodes.filter((node) => node.can_have_children);
-  const parentCandidate = selectedNode ?? treeNodes.find((node) => node.id === routeNodeId);
-  const newItemParentNodeId = parentCandidate?.can_have_children
-    ? parentCandidate.id
-    : parentCandidate?.parent_id ?? null;
-  const moveTargetNodes = activeTreeDialog?.kind === "move"
-    ? selectableMoveTargets(treeNodes, activeTreeDialog.node)
-    : [];
-  function closeTreeDialog() {
-    setTreeDialog((current) => current === activeTreeDialog ? null : current);
-  }
-
-  function selectPage(pageId: string) {
-    if (pageId === routePageId && !selectedVersionId && records.detail.status === "error") {
-      retryDetail();
-      return;
-    }
-    navigate(pageRoute(pageId), { replace: true });
-  }
-
-  function selectNode(node: TreeNodePayload) {
-    if (node.target_kind === "agent_page" && node.target_id) {
-      selectPage(node.target_id);
-      return;
-    }
-    if (node.id === routeFolderId && records.route.status === "error") {
-      read(["route"]);
-      return;
-    }
-    navigate(withWorkspaceQuery(workspaceTargetHref(routeWorkspaceId, "agent", node.id, "folder"), searchParams), { replace: true });
-  }
-
-  async function createFolder(input: {
-    parentNodeId: string | null;
-    slug?: string;
-    title: string;
-  }) {
-    const origin = captureOrigin();
-    if (input.parentNodeId && !loadedTree?.some(
-      (node) => node.id === input.parentNodeId && node.section === "agent" && node.can_have_children,
-    )) {
-      throw new Error(t("errors.folderParentUnavailable"));
-    }
-    const folder = await createTreeFolder(routeWorkspaceId, {
-      parent_id: input.parentNodeId,
-      section: "agent",
-      slug: input.slug,
-      title: input.title,
-    });
-    confirmedChange(origin, { invalidate: ["tree"], insertedNode: folder });
-    if (origin.sameVisit()) {
-      navigate(withWorkspaceQuery(workspaceTargetHref(routeWorkspaceId, "agent", folder.id, "folder"), searchParams), { replace: true });
-    }
-  }
-
-  async function saveNavSummary(node: TreeNodePayload, navSummary: string | null) {
-    const origin = captureOrigin();
-    const storedNode = loadedTree?.find((stored) => stored.id === node.id) ?? resolvedFolder;
-    await updateTreeNode(routeWorkspaceId, node.id, {
-      // Echo the stored title so a relabelled category does not get renamed.
-      display_name: storedNode?.title ?? node.title,
-      nav_summary: navSummary,
-    });
-    confirmedChange(origin, { invalidate: ["tree"] });
-  }
 
   const folderChildMeta = (child: TreeNodePayload) => {
     const listedPage = child.target_id
@@ -337,42 +242,19 @@ export function AgentScreen() {
     };
   };
 
-  const treeEdits = treeNodeActions({
-    workspaceId: routeWorkspaceId,
-    dropReason: "Drag-and-drop move in Agent explorer",
-    failureMessages: {
-      move: t("errors.moveTreeNode"),
-      reorder: t("errors.reorderTreeNode"),
-    },
-    clearError: () => setRailError(null),
-    showError: (exc, fallback) => setRailError({ visit: actionVisit, message: apiErrorMessage(exc, fallback) }),
-    captureOrigin,
-    confirmed: (origin, change) => confirmedChange(origin, agentTreeChange(change)),
-  });
-
-  async function deleteTreeNodeById(node: TreeNodePayload) {
-    const origin = captureOrigin();
-    const removedNodeIds = collectSubtreeNodeIds(loadedTree ?? [], node.id);
-    const removesOpenNode = routeNodeId && removedNodeIds.has(routeNodeId);
-    await deleteTreeNode(routeWorkspaceId, node.id);
-    confirmedChange(origin, {
-      invalidate: ["tree", "list"],
-      removedNodeIds: [...removedNodeIds],
-      removedTarget: removesOpenNode ? routePageId ?? routeFolderId ?? undefined : undefined,
-    });
-    if (removesOpenNode && origin.sameVisit()) {
-      navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "agent"), searchParams), { replace: true });
-    }
+  const routeMessages = {
+    loadError: t("errors.loadDetail"),
+    loadingTarget: t("reader.loadingDetail", { defaultValue: "Loading Agent detail" }),
+    restricted: routePageId ? t("reader.sensitiveOwnerOnly", {
+      defaultValue: "This is a sensitive Agent page. Only workspace owners can view its contents.",
+    }) : undefined,
+    unavailable: t("errors.itemUnavailable"),
+    selectionUnavailable: t("history.versionUnavailable"),
+  };
+  if (routeContent.notFound) {
+    return <TreeSectionRouteContent route={routeContent} messages={routeMessages} />;
   }
-
-  function copyTreeNodeLink(node: TreeNodePayload) {
-    const path = workspaceTargetHref(routeWorkspaceId, "agent", node.target_id ?? node.id, node.node_kind === "folder" ? "folder" : "page");
-    const href =
-      typeof window === "undefined" ? path : `${window.location.origin}${path}`;
-    void navigator.clipboard?.writeText(href);
-  }
-
-  if (folder?.kind === "notFound" || (folderCreateRoute && records.tree.value && !activeFolderDialog)) {
+  if (folderCreateRoute && records.tree.value && !activeFolderDialog) {
     return <NotFoundScreen />;
   }
 
@@ -419,7 +301,7 @@ export function AgentScreen() {
   async function createAgentPage(input: AgentPageDraftPayload) {
     const origin = captureOrigin();
     const result = await createAgentPageDraft(routeWorkspaceId, input);
-    confirmedChange(origin, agentPageChange(result.agent_page_id, !origin.sameVisit()));
+    confirmedChange(origin, targetChange(result.agent_page_id, !origin.sameVisit()));
     if (origin.sameVisit()) {
       navigate(pageRoute(result.agent_page_id), {
         replace: true,
@@ -432,7 +314,7 @@ export function AgentScreen() {
     if (!editDetail) return;
     const origin = captureOrigin();
     const result = await updateAgentPageDraft(routeWorkspaceId, editDetail.id, input);
-    confirmedChange(origin, agentPageChange(result.agent_page_id,
+    confirmedChange(origin, targetChange(result.agent_page_id,
       !origin.sameVisit() || selectedVersionId === result.draft_version_id));
     if (origin.sameVisit()) {
       navigate(pageRoute(result.agent_page_id, result.draft_version_id), {
@@ -445,7 +327,7 @@ export function AgentScreen() {
   async function restoreVersion(pageId: string, version: AgentVersionEntry) {
     const origin = captureOrigin();
     const restored = await restoreAgentPageVersion(routeWorkspaceId, pageId, version.version_id);
-    confirmedChange(origin, agentPageChange(restored.agent_page_id,
+    confirmedChange(origin, targetChange(restored.agent_page_id,
       !origin.sameVisit() || selectedVersionId === restored.draft_version_id));
     if (origin.sameVisit()) {
       navigate(pageRoute(restored.agent_page_id, restored.draft_version_id), {
@@ -467,6 +349,8 @@ export function AgentScreen() {
     ) return;
     if (!window.confirm(t("reader.activateConfirm", { title: detail.title }))) return;
     const origin = captureOrigin();
+    const activatedVersionId = detail.latest_draft_version_id;
+    setActivatedVersions((current) => ({ ...current, [detail.id]: activatedVersionId }));
     setActivation({ visit: actionVisit, pending: true });
     try {
       const activeDetail = await activateAgentPage(
@@ -475,9 +359,10 @@ export function AgentScreen() {
         detail.latest_draft_version_id,
         t("reader.activateReason"),
       );
-      const activatedVersionId = detail.latest_draft_version_id;
-      setActivatedVersions((current) => ({ ...current, [detail.id]: activatedVersionId }));
-      confirmedChange(origin, agentActivatedChange(activeDetail, !origin.sameVisit() || selectedVersionId === null));
+      confirmedChange(origin, {
+        ...targetChange(activeDetail.id, !origin.sameVisit() || selectedVersionId === null),
+        known: agentActivationValue(activeDetail),
+      });
       if (origin.sameVisit()) {
         navigate(pageRoute(detail.id), {
           replace: true,
@@ -485,6 +370,11 @@ export function AgentScreen() {
         });
       }
     } catch (exc) {
+      setActivatedVersions((current) => {
+        if (current[detail.id] !== activatedVersionId) return current;
+        const { [detail.id]: _released, ...rest } = current;
+        return rest;
+      });
       if (origin.sameVisit()) {
         setActivation({ visit: actionVisit, pending: false, error: apiErrorMessage(exc, t("errors.activate")) });
       }
@@ -493,15 +383,6 @@ export function AgentScreen() {
     }
   }
 
-  const readRecord = routePageId ? records.detail : records.route;
-  const treeStatus = records.tree.status === "error"
-    ? {
-        kind: "error" as const,
-        message: refreshRun || records.tree.value ? t("errors.refreshTree") : t("tree:loadFailed"),
-        onRetry: () => read(["tree"]),
-        retained: records.tree.value !== null,
-      }
-    : !records.tree.value ? { kind: "loading" as const } : undefined;
   const overviewLoading = (!records.list.value && records.list.status === "pending") ||
     (!records.categories.value && records.categories.status === "pending");
   const overviewListFailed = records.list.status === "error";
@@ -525,7 +406,7 @@ export function AgentScreen() {
             <FAB
               ariaLabel={t("layout.createFolder", { defaultValue: "Create Agent folder" })}
               label={t("layout.newFolder", { defaultValue: "New folder" })}
-              onClick={() => openFolderDialog(newItemParentNodeId)}
+              onClick={() => openFolderDialog(createParentId)}
             />
           ) : null
         }
@@ -535,45 +416,24 @@ export function AgentScreen() {
           onClose,
           onExpandWidth,
         }) => (
-          <>
-            {railError?.visit === actionVisit ? <StatusBanner tone="warning">{railError.message}</StatusBanner> : null}
-            <TreeRail
-              favoriteScope={auth?.user && routeWorkspaceId ? { actorId: auth.user.user_id, workspaceId: routeWorkspaceId } : undefined}
-              title={t("title", { defaultValue: "Agent" })}
-              accent="agent"
-              nodes={treeNodes}
-              activeTargetId={routePageId}
-              activeNodeId={routeNodeId}
-              expandedNodeIds={[...expandedIds]}
-              forceActivePathExpanded={false}
-              emptyLabel={t("empty.noTreeNodes", {
-                defaultValue: "No Agent tree nodes",
-              })}
-              hideSystemRootNodes
-              expandWidthLabel={expandWidthLabel}
-              expandWidthAtMax={expandWidthAtMax}
-              creation={canEdit ? {
-                page: (input) => {
-                  const parent = loadedTree?.find((node) => node.id === input.parentNodeId);
-                  openCreateAgentPage(categoryForTreeParent(parent ?? null, pages), input.parentNodeId, input.title);
-                },
-                folder: agentPolicy?.allow_user_folder_create === true ? createFolder : undefined,
-              } : undefined}
-              onCopyNodeLink={copyTreeNodeLink}
-              onDeleteNode={canEdit ? (node) => setTreeDialog({ kind: "delete", node, visit: actionVisit }) : undefined}
-              onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
-              onClose={onClose}
-              onExpandWidth={onExpandWidth}
-              onExpandedNodeIdsChange={setExpanded}
-              onMoveNode={canEdit ? (node) => setTreeDialog({ kind: "move", node, visit: actionVisit }) : undefined}
-              onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
-              onRefresh={refreshFromRail}
-              refreshRun={refreshRun}
-              treeStatus={treeStatus}
-              onRenameNode={canEdit ? (node) => setTreeDialog({ kind: "rename", node, visit: actionVisit }) : undefined}
-              onSelectTarget={selectNode}
-            />
-          </>
+          <TreeSectionRail
+            rail={rail}
+            title={t("title", { defaultValue: "Agent" })}
+            treeRefreshError={t("errors.refreshTree")}
+            emptyLabel={t("empty.noTreeNodes", { defaultValue: "No Agent tree nodes" })}
+            expandWidthLabel={expandWidthLabel}
+            expandWidthAtMax={expandWidthAtMax}
+            creation={{
+              page: (input) => {
+                const parent = loadedTree?.find((node) => node.id === input.parentNodeId);
+                openCreateAgentPage(categoryForTreeParent(parent ?? null, pages), input.parentNodeId, input.title);
+              },
+              folder: agentPolicy?.allow_user_folder_create === true ? createFolder : undefined,
+            }}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
+            onClose={onClose}
+            onExpandWidth={onExpandWidth}
+          />
         )}
         main={
           <section className="feature-main feature-main--reader agent-main">
@@ -627,175 +487,149 @@ export function AgentScreen() {
                 </div>
               </div>
             ) : null}
-            {readRecord.status === "error" ? (
-              <AgentRetry message={apiErrorMessage(readRecord.error, t("errors.loadDetail"))}
-                onRetry={routePageId ? retryDetail : () => read(["route"])} />
-            ) : null}
-            {detailResult?.kind === "versionUnavailable" ? (
-              <AgentRetry message={t("history.versionUnavailable")} onRetry={() => read(["history", "detail"])} />
-            ) : null}
             {arrival?.agentNotice ? <StatusBanner tone="info">{arrival.agentNotice}</StatusBanner> : null}
             {currentActivation?.error ? <StatusBanner tone="warning">{currentActivation.error}</StatusBanner> : null}
-            {detailRouteLoading ? (
-              <RouteLoading
-                label={t("reader.loadingDetail", {
-                  defaultValue: "Loading Agent detail",
-                })}
-              />
-            ) : visibleDetail ? (
-              <AgentReader
-                key={readerKey}
-                activating={currentActivation?.pending ?? false}
-                canActivate={
-                  Boolean(visibleDetail.latest_draft_version_id) &&
-                  visibleDetail.latest_draft_version_id !== activatedVersions[visibleDetail.id] &&
-                  (workspaceRole === "owner" ||
-                    (workspaceRole === "admin" &&
-                      !SENSITIVE_CATEGORIES.has(visibleDetail.category)))
-                }
-                canEdit={canEdit}
-                detail={visibleDetail}
-                historyRecord={records.history}
-                onRetryHistory={() => read(["history"])}
-                onActivate={() => activateDraft(visibleDetail)}
-                onRestoreVersion={restoreVersion}
-                restoreNotice={arrival?.restoreNotice}
-                tab={readerTab?.reader === readerKey ? readerTab.tab : "view"}
-                onChangeTab={(tab) => setReaderTab({ reader: readerKey, tab })}
-                onSelectVersion={selectVersion}
-                selectedVersionId={selectedVersionId}
-                workspaceId={routeWorkspaceId}
-              />
-            ) : detailResult?.kind === "restricted" ? (
-              <section className="feature-section detail-section">
-                <div className="empty-state">
-                  <ShieldAlert size={18} aria-hidden="true" />
-                  <p>
-                    {t("reader.sensitiveOwnerOnly", {
-                      defaultValue:
-                        "This is a sensitive Agent page. Only workspace " +
-                        "owners can view its contents.",
-                    })}
-                  </p>
-                </div>
-              </section>
-            ) : routeFolderId && !folder && records.route.status === "pending" ? (
-              <RouteLoading label={t("tree:loading")} />
-            ) : selectedNode ? (
-              <FolderSummaryCard
-                canEdit={canEdit}
-                childMeta={folderChildMeta}
-                emptyLabel={t("folder.emptyCategory", {
-                  defaultValue: "This Agent category is empty",
-                })}
-                eyebrow={selectedNode.node_kind.replace(/_/g, " ")}
-                fallbackSummary={
-                  (selectedNode.slug
-                    ? categoryMap.get(selectedNode.slug)?.description
-                    : null) ??
-                  selectedNode.nav_summary_auto ??
-                  null
-                }
-                loadIndexPreview={
-                  selectedNode.node_kind === "folder"
-                    ? () =>
-                        fetchTreeNodeIndexPreview(
-                          routeWorkspaceId,
-                          selectedNode.id,
-                        )
-                    : undefined
-                }
-                node={selectedNode}
-                nodes={treeNodes}
-                onSaveNavSummary={(navSummary) =>
-                  saveNavSummary(selectedNode, navSummary)
-                }
-                onSelectNode={selectNode}
-                workspaceId={routeWorkspaceId}
-              />
-            ) : !routePageId && !routeFolderId ? (
-              <>
-                {overviewLoading || overviewListFailed || overviewCategoriesFailed || overviewAppendFailed ? (
-                  <div>
-                    {overviewListFailed ? (
-                      <AgentRetry message={t("errors.loadOverview")} onRetry={() => read(["list"])} />
-                    ) : null}
-                    {overviewCategoriesFailed ? (
-                      <AgentRetry message={t("errors.loadCategories")} onRetry={() => read(["categories"])} />
-                    ) : null}
-                    {overviewAppendFailed ? (
-                      <AgentRetry message={t("errors.loadMore")} onRetry={loadMore} />
-                    ) : null}
-                    {overviewLoading ? <RouteLoading label={t("overview.loading")} /> : null}
-                  </div>
-                ) : null}
-                {agentRoot ? (
-                  <TreeIndexPreview
-                    key={`${routeWorkspaceId}:${agentRoot.id}`}
-                    loadIndexPreview={() =>
-                      fetchTreeNodeIndexPreview(routeWorkspaceId, agentRoot.id)
-                    }
-                    nodeId={agentRoot.id}
-                    nodes={treeNodes}
-                    workspaceId={routeWorkspaceId}
-                  />
-                ) : null}
-                {pages.length > 0 ? <SelectAgentPageHint /> : null}
-                {records.categories.value ? (
-                  <CategoryGrid
-                    title={t("categories.visible", { defaultValue: "Visible" })}
-                    categories={VISIBLE_CATEGORIES}
-                    categoryMap={categoryMap}
-                    onCreate={canEdit ? openCreateAgentPage : undefined}
-                    pages={visiblePages}
-                  />
-                ) : null}
-                {records.categories.value && ADVANCED_CATEGORIES.length > 0 ? (
-                  <details
-                    className="advanced-section"
-                    open={Boolean(advancedPages?.length)}
-                  >
-                    <summary>
-                      {t("categories.advancedCategories", {
-                        defaultValue: "Advanced categories",
-                      })}
-                    </summary>
+            <TreeSectionRouteContent route={routeContent} messages={routeMessages}>
+              {visibleDetail ? (
+                <AgentReader
+                  key={readerKey}
+                  activating={currentActivation?.pending ?? false}
+                  canActivate={
+                    Boolean(visibleDetail.latest_draft_version_id) &&
+                    visibleDetail.latest_draft_version_id !== activatedVersions[visibleDetail.id] &&
+                    (workspaceRole === "owner" ||
+                      (workspaceRole === "admin" &&
+                        !SENSITIVE_CATEGORIES.has(visibleDetail.category)))
+                  }
+                  canEdit={canEdit}
+                  detail={visibleDetail}
+                  historyRecord={records.history}
+                  onRetryHistory={() => read(["history"])}
+                  onActivate={() => activateDraft(visibleDetail)}
+                  onRestoreVersion={restoreVersion}
+                  restoreNotice={arrival?.restoreNotice}
+                  tab={readerTab?.reader === readerKey ? readerTab.tab : "view"}
+                  onChangeTab={(tab) => setReaderTab({ reader: readerKey, tab })}
+                  onSelectVersion={selectVersion}
+                  selectedVersionId={selectedVersionId}
+                  workspaceId={routeWorkspaceId}
+                />
+              ) : selectedNode ? (
+                <FolderSummaryCard
+                  canEdit={canEdit}
+                  childMeta={folderChildMeta}
+                  emptyLabel={t("folder.emptyCategory", {
+                    defaultValue: "This Agent category is empty",
+                  })}
+                  eyebrow={selectedNode.node_kind.replace(/_/g, " ")}
+                  fallbackSummary={
+                    (selectedNode.slug
+                      ? categoryMap.get(selectedNode.slug)?.description
+                      : null) ??
+                    selectedNode.nav_summary_auto ??
+                    null
+                  }
+                  loadIndexPreview={
+                    selectedNode.node_kind === "folder"
+                      ? () =>
+                          fetchTreeNodeIndexPreview(
+                            routeWorkspaceId,
+                            selectedNode.id,
+                          )
+                      : undefined
+                  }
+                  node={selectedNode}
+                  nodes={treeNodes}
+                  onSaveNavSummary={(navSummary) =>
+                    saveNavSummary(selectedNode, navSummary)
+                  }
+                  onSelectNode={selectNode}
+                  workspaceId={routeWorkspaceId}
+                />
+              ) : !routePageId && !routeFolderId ? (
+                <>
+                  {overviewLoading || overviewListFailed || overviewCategoriesFailed || overviewAppendFailed ? (
+                    <div>
+                      {overviewListFailed ? (
+                        <TreeSectionRetry message={t("errors.loadOverview")} onRetry={() => read(["list"])} />
+                      ) : null}
+                      {overviewCategoriesFailed ? (
+                        <TreeSectionRetry message={t("errors.loadCategories")} onRetry={() => read(["categories"])} />
+                      ) : null}
+                      {overviewAppendFailed ? (
+                        <TreeSectionRetry message={t("errors.loadMore")} onRetry={loadMore} />
+                      ) : null}
+                      {overviewLoading ? <RouteLoading label={t("overview.loading")} /> : null}
+                    </div>
+                  ) : null}
+                  {agentRoot ? (
+                    <TreeIndexPreview
+                      key={`${routeWorkspaceId}:${agentRoot.id}`}
+                      loadIndexPreview={() =>
+                        fetchTreeNodeIndexPreview(routeWorkspaceId, agentRoot.id)
+                      }
+                      nodeId={agentRoot.id}
+                      nodes={treeNodes}
+                      workspaceId={routeWorkspaceId}
+                    />
+                  ) : null}
+                  {pages.length > 0 ? <SelectAgentPageHint /> : null}
+                  {records.categories.value ? (
                     <CategoryGrid
-                      title={t("categories.advanced", {
-                        defaultValue: "Advanced",
-                      })}
-                      categories={ADVANCED_CATEGORIES}
+                      title={t("categories.visible", { defaultValue: "Visible" })}
+                      categories={VISIBLE_CATEGORIES}
                       categoryMap={categoryMap}
                       onCreate={canEdit ? openCreateAgentPage : undefined}
-                      pages={advancedPages}
-                      compact
+                      pages={visiblePages}
                     />
-                  </details>
-                ) : null}
-                {pages.length > 0 ? (
-                  // M-20 (260908 UI audit): the CategoryGrid header/cards above
-                  // already say "0 pages" in five places once this list is
-                  // empty -- a sixth "No Agent pages yet" line added nothing.
-                  <AgentTable
-                    activeId={null}
-                    onSelect={selectPage}
-                    pages={pages}
-                  />
-                ) : null}
-                {records.list.value?.hasMore ? (
-                  <div className="load-more-row">
-                    <button
-                      className="icon-button text-button"
-                      disabled={append.pending || records.list.status === "pending"}
-                      type="button"
-                      onClick={loadMore}
+                  ) : null}
+                  {records.categories.value && ADVANCED_CATEGORIES.length > 0 ? (
+                    <details
+                      className="advanced-section"
+                      open={Boolean(advancedPages?.length)}
                     >
-                      {append.pending ? t("loadingMore") : t("loadMore")}
-                    </button>
-                  </div>
-                ) : null}
-              </>
-            ) : null}
+                      <summary>
+                        {t("categories.advancedCategories", {
+                          defaultValue: "Advanced categories",
+                        })}
+                      </summary>
+                      <CategoryGrid
+                        title={t("categories.advanced", {
+                          defaultValue: "Advanced",
+                        })}
+                        categories={ADVANCED_CATEGORIES}
+                        categoryMap={categoryMap}
+                        onCreate={canEdit ? openCreateAgentPage : undefined}
+                        pages={advancedPages}
+                        compact
+                      />
+                    </details>
+                  ) : null}
+                  {pages.length > 0 ? (
+                    // M-20 (260908 UI audit): the CategoryGrid header/cards above
+                    // already say "0 pages" in five places once this list is
+                    // empty -- a sixth "No Agent pages yet" line added nothing.
+                    <AgentTable
+                      activeId={null}
+                      onSelect={selectPage}
+                      pages={pages}
+                    />
+                  ) : null}
+                  {records.list.value?.hasMore ? (
+                    <div className="load-more-row">
+                      <button
+                        className="icon-button text-button"
+                        disabled={append.pending || records.list.status === "pending"}
+                        type="button"
+                        onClick={loadMore}
+                      >
+                        {append.pending ? t("loadingMore") : t("loadMore")}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </TreeSectionRouteContent>
           </section>
         }
         inspector={
@@ -823,32 +657,7 @@ export function AgentScreen() {
           onSubmit={(input) => createFolder(input)}
         />
       ) : null}
-      {activeTreeDialog?.kind === "rename" ? (
-        <RenameTreeNodeDialog
-          node={activeTreeDialog.node}
-          onClose={closeTreeDialog}
-          onSubmit={(displayName) =>
-            treeEdits.rename(activeTreeDialog.node, displayName).then(closeTreeDialog)
-          }
-        />
-      ) : null}
-      {activeTreeDialog?.kind === "move" ? (
-        <MoveTreeNodeDialog
-          node={activeTreeDialog.node}
-          targets={moveTargetNodes}
-          onClose={closeTreeDialog}
-          onSubmit={(parentNodeId, reason) =>
-            treeEdits.moveToParent(activeTreeDialog.node, parentNodeId, reason).then(closeTreeDialog)
-          }
-        />
-      ) : null}
-      {activeTreeDialog?.kind === "delete" ? (
-        <DeleteTreeNodeDialog
-          node={activeTreeDialog.node}
-          onClose={closeTreeDialog}
-          onSubmit={() => deleteTreeNodeById(activeTreeDialog.node).then(closeTreeDialog)}
-        />
-      ) : null}
+      <TreeSectionDialogs dialogs={dialogs} />
       {creationRoute ? (
         <AgentCreationModal
           key="create"
@@ -911,19 +720,6 @@ export function AgentScreen() {
         </Dialog>
       ) : null}
     </>
-  );
-}
-
-function AgentRetry({ message, onRetry }: { message: string; onRetry: () => void }) {
-  const { t } = useTranslation("shell");
-  return (
-    <StatusBanner tone="warning" action={
-      <button className="icon-button text-button" type="button" onClick={onRetry}>
-        {t("actions.retry")}
-      </button>
-    }>
-      {message}
-    </StatusBanner>
   );
 }
 
@@ -1806,7 +1602,7 @@ function AgentReader({
         >
           {restoreNotice ? <StatusBanner tone="info">{restoreNotice}</StatusBanner> : null}
           {historyRecord.status === "error" ? (
-            <AgentRetry message={t("history.loadFailed")} onRetry={onRetryHistory} />
+            <TreeSectionRetry message={t("history.loadFailed")} onRetry={onRetryHistory} />
           ) : null}
           {!history && historyRecord.status === "pending" ? <RouteLoading label={t("history.loading")} /> : null}
           {history ? (
@@ -2458,52 +2254,4 @@ function categoryForTreeParent(
     }
   }
   return "persona";
-}
-
-function selectableMoveTargets(
-  nodes: TreeNodePayload[],
-  movingNode: TreeNodePayload,
-) {
-  return nodes.filter(
-    (node) =>
-      node.can_have_children &&
-      node.id !== movingNode.id &&
-      node.section === movingNode.section &&
-      !isTreeDescendant(nodes, node.id, movingNode.id),
-  );
-}
-
-function collectSubtreeNodeIds(nodes: TreeNodePayload[], rootNodeId: string) {
-  const nodeIds = new Set([rootNodeId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (
-        node.parent_id &&
-        nodeIds.has(node.parent_id) &&
-        !nodeIds.has(node.id)
-      ) {
-        nodeIds.add(node.id);
-        changed = true;
-      }
-    }
-  }
-  return nodeIds;
-}
-
-function isTreeDescendant(
-  nodes: TreeNodePayload[],
-  candidateNodeId: string,
-  ancestorNodeId: string,
-) {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  let parentId = byId.get(candidateNodeId)?.parent_id ?? null;
-  while (parentId) {
-    if (parentId === ancestorNodeId) {
-      return true;
-    }
-    parentId = byId.get(parentId)?.parent_id ?? null;
-  }
-  return false;
 }
