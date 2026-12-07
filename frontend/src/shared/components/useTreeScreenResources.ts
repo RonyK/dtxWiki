@@ -34,6 +34,7 @@ export const LIST_REQUEST_LIMIT = 100;
 type BaseValues<Row> = { tree: TreeListData; list: PageWindow<Row> };
 export type ScreenValues<Row, Extra extends object> = Omit<Extra, "tree" | "list"> & BaseValues<Row>;
 export type Slot<V> = Extract<keyof V, string>;
+type ReadValue<V> = <K extends Slot<V>>(slot: K) => V[K] | null;
 
 export type ReadContext<V> = {
   /** Whether this read is still the latest one for its resource. */
@@ -50,6 +51,8 @@ export type ReadConfig<V, T> = {
   key: string | null;
   /** The target this read belongs to, so a write can invalidate it by id. */
   target?: string | null;
+  /** Enables this key based on an accepted value of an independently keyed slot. */
+  enabled?(value: ReadValue<V>): boolean;
   load(context: ReadContext<V>): Promise<T>;
 };
 
@@ -83,6 +86,8 @@ export type ScreenChange<V> = Readonly<{
   removedNodeIds?: readonly string[];
   /** A node the write moved; its folders open once a later tree answers. */
   revealNodeId?: string;
+  /** A resource's value the write returned, for the key given; used only on the writing visit. */
+  known?: { [K in Slot<V>]: Readonly<{ slot: K; key: string; value: V[K] }> }[Slot<V>];
 }>;
 
 export type RefreshRun =
@@ -135,7 +140,7 @@ type Action =
     }
   | { type: "appendStart" }
   | { type: "appendSettle"; key: string; generation: number; cursor: string; value?: PageWindow<unknown>; error?: unknown }
-  | { type: "patch"; tree?: { key: string; value: TreeListData }; list?: { key: string; value: PageWindow<unknown> } }
+  | { type: "patch"; slots: ReadonlyArray<{ slot: string; key: string; value: unknown }> }
   | { type: "reveal"; reveal: Reveal }
   | { type: "route"; visit: boolean; revealId: string | null; param: string | null | undefined }
   | { type: "expanded"; ids: string[] }
@@ -263,7 +268,12 @@ function reducer(state: State, action: Action): State {
               : expansion.changes,
         },
       };
-      return applyReveals(initialized, initialized.expansion.ids, expansion.reveals);
+      const revealed = applyReveals(initialized, initialized.expansion.ids, expansion.reveals);
+      // The first answer's entry reveal is shown, not stored: the saved
+      // expansion stays the user's own.
+      return expansion.initialized
+        ? revealed
+        : { ...revealed, expansion: { ...revealed.expansion, changes: expansion.changes } };
     }
     case "appendStart":
       return { ...state, append: { pending: true, error: null } };
@@ -289,11 +299,11 @@ function reducer(state: State, action: Action): State {
     }
     case "patch": {
       let nextRecords = records;
-      if (action.tree && records.tree?.key === action.tree.key) {
-        nextRecords = { ...nextRecords, tree: { ...records.tree, value: action.tree.value } };
-      }
-      if (action.list && records.list?.key === action.list.key) {
-        nextRecords = { ...nextRecords, list: { ...records.list, value: action.list.value } };
+      for (const { slot, key, value } of action.slots) {
+        const record = nextRecords[slot];
+        if (record?.key === key) {
+          nextRecords = { ...nextRecords, [slot]: { ...record, value } };
+        }
       }
       return nextRecords === records ? state : { ...state, records: nextRecords };
     }
@@ -372,6 +382,8 @@ export type TreeScreenInput<Row, Extra extends object> = {
   }>;
   /** Changes when the screen enters another target (or returns to one). */
   visitKey: string;
+  /** Keeps the entry reveal tied to the target when actions track finer visits. */
+  entryRevealKey?: string;
   /** The URL's explicit expansion, read when the tree first lands and on change. */
   expandedParam: string | null;
   /** The node (or target id) whose folders open once on entering the visit. */
@@ -402,6 +414,16 @@ export type TreeScreenResources<Row, Extra extends object> = {
 };
 
 class ListCursorError extends Error {}
+
+function declaredKey<Row, Extra extends object>(
+  input: TreeScreenInput<Row, Extra>,
+  scope: string,
+  slot: string,
+): string | null {
+  const key = slot === "tree" ? "tree" : slot === "list" ? input.list.key
+    : (input.reads as Record<string, { key: string | null }>)[slot]?.key ?? null;
+  return key === null ? null : JSON.stringify([scope, slot, key]);
+}
 
 function invalidContinuation(hasMore: boolean, cursor: string | null, seen: Set<string>) {
   return hasMore && (!cursor || seen.has(cursor));
@@ -490,6 +512,9 @@ export function useTreeScreenResources<Row, Extra extends object>(
   const visitRef = useRef<object>({});
   const ticketsRef = useRef(new Map<string, Ticket>());
   const committedRef = useRef(new Map<string, Committed>());
+  // Values confirmed writes returned for a key the screen is not showing, by
+  // that key; the next read of the key starts from it.
+  const knownRef = useRef(new Map<string, unknown>());
   const listDepthRef = useRef<{ key: string; depth: number } | null>(null);
   const hiddenRef = useRef(new Set<string>());
   const generationRef = useRef(0);
@@ -498,13 +523,15 @@ export function useTreeScreenResources<Row, Extra extends object>(
 
   const effectiveKey = useCallback((slot: string): string | null => {
     const current = inputRef.current;
-    const key =
-      slot === "tree"
-        ? "tree"
-        : slot === "list"
-          ? current.list.key
-          : (current.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.key ?? null;
-    return key === null ? null : JSON.stringify([scopeRef.current, slot, key]);
+    const config = (current.reads as Record<string, ReadConfig<V, unknown>>)[slot];
+    if (config?.enabled && !config.enabled((dependency) => {
+      const entry = committedRef.current.get(dependency);
+      return entry && entry.key === declaredKey(current, scopeRef.current, dependency)
+        ? entry.value as never : null;
+    })) {
+      return null;
+    }
+    return declaredKey(current, scopeRef.current, slot);
   }, []);
 
   const settleRunMember = useCallback((slot: string, treeAccepted: boolean) => {
@@ -583,6 +610,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
       const current = inputRef.current;
       const shown = withoutHidden(ticket.slot, value, hiddenRef.current, current.list.rowId);
       committedRef.current.set(ticket.slot, { key: ticket.key, generation: ticket.generation, value: shown });
+      knownRef.current.delete(ticket.key);
       let initialExpansion: string[] | undefined;
       if (ticket.slot === "tree") {
         initialExpansion = resolveExpandedNodeIds((shown as TreeListData).nodes, current.expandedParam, null, {
@@ -652,7 +680,12 @@ export function useTreeScreenResources<Row, Extra extends object>(
           slot,
           key,
           generation: ticket.generation,
-          seed: committed?.key === key ? { value: committed.value } : null,
+          seed:
+            committed?.key === key
+              ? { value: committed.value }
+              : knownRef.current.has(key)
+                ? { value: knownRef.current.get(key) }
+                : null,
         });
         run?.pending.add(slot);
         // Reads that waited on the superseded read start again with this one.
@@ -777,37 +810,41 @@ export function useTreeScreenResources<Row, Extra extends object>(
   // One transition for entering a visit and an explicit URL expansion, so the
   // entry reveal applies on top of the URL's baseline.
   const visitKey = JSON.stringify([scopeKey, input.visitKey]);
-  const routeRef = useRef<{ visitKey: string | null; param: string | null }>({
+  const entryRevealKey = JSON.stringify([scopeKey, input.entryRevealKey ?? input.visitKey]);
+  const routeRef = useRef<{ visitKey: string | null; entryRevealKey: string | null; param: string | null }>({
     visitKey: null,
+    entryRevealKey: null,
     param: input.expandedParam,
   });
   useLayoutEffect(() => {
     const previous = routeRef.current;
     const visit = previous.visitKey !== visitKey;
+    const reveal = previous.entryRevealKey !== entryRevealKey;
     const paramChanged = previous.param !== input.expandedParam;
-    routeRef.current = { visitKey, param: input.expandedParam };
+    routeRef.current = { visitKey, entryRevealKey, param: input.expandedParam };
     if (visit) {
       visitRef.current = {};
     }
-    if (visit || paramChanged) {
+    if (reveal || paramChanged) {
       dispatch({
         type: "route",
-        visit,
+        visit: reveal,
         revealId: input.entryRevealId,
         param: paramChanged ? input.expandedParam : undefined,
       });
     }
-  }, [input.entryRevealId, input.expandedParam, visitKey]);
+  }, [entryRevealKey, input.entryRevealId, input.expandedParam, visitKey]);
 
   // Read every declared resource whose key changed; stop those without a key.
   const slotKeys: Array<[string, string | null]> = ["tree", "list", ...Object.keys(input.reads)].map((slot) => {
-    const key =
-      slot === "tree"
-        ? "tree"
-        : slot === "list"
-          ? input.list.key
-          : (input.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.key ?? null;
-    return [slot, key === null ? null : JSON.stringify([scopeKey, slot, key])];
+    const config = (input.reads as Record<string, ReadConfig<V, unknown>>)[slot];
+    if (config?.enabled && !config.enabled((dependency) => {
+      const entry = state.records[dependency];
+      return entry && entry.key === declaredKey(input, scopeKey, dependency) ? entry.value as never : null;
+    })) {
+      return [slot, null];
+    }
+    return [slot, declaredKey(input, scopeKey, slot)];
   });
   const readSignature = JSON.stringify(slotKeys);
   // A layout effect: the ledger follows a key change before any callback of
@@ -986,6 +1023,8 @@ export function useTreeScreenResources<Row, Extra extends object>(
       const rowId = current.list.rowId;
       if (change.removedTarget) {
         hiddenRef.current.add(change.removedTarget);
+        // Kept write responses only save a read; none may outlive a removal.
+        knownRef.current.clear();
         stop(
           Object.entries(configs)
             .filter(([, config]) => config.target === change.removedTarget)
@@ -1024,12 +1063,27 @@ export function useTreeScreenResources<Row, Extra extends object>(
         };
         list.value = patchedList;
       }
-      if ((tree && patchedTree) || (list && patchedList)) {
-        dispatch({
-          type: "patch",
-          tree: tree && patchedTree ? { key: tree.key, value: patchedTree } : undefined,
-          list: list && patchedList ? { key: list.key, value: patchedList as PageWindow<unknown> } : undefined,
-        });
+      const patches: Array<{ slot: string; key: string; value: unknown }> = [];
+      if (tree && patchedTree) {
+        patches.push({ slot: "tree", key: tree.key, value: patchedTree });
+      }
+      if (list && patchedList) {
+        patches.push({ slot: "list", key: list.key, value: patchedList });
+      }
+      // A write's response is what its resource reads for that key, while the
+      // screen is still on the visit that wrote it.
+      if (change.known && origin.sameVisit()) {
+        const key = JSON.stringify([scopeRef.current, change.known.slot, change.known.key]);
+        const committed = committedRef.current.get(change.known.slot);
+        if (committed?.key === key) {
+          committed.value = change.known.value;
+        } else {
+          knownRef.current.set(key, change.known.value);
+        }
+        patches.push({ slot: change.known.slot, key, value: change.known.value });
+      }
+      if (patches.length > 0) {
+        dispatch({ type: "patch", slots: patches });
       }
       const slots: string[] = [...(change.invalidate ?? [])];
       if (change.target) {

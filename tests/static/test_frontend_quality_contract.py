@@ -24,7 +24,7 @@ def test_async_load_hook_is_used_by_route_screens():
         if "useAsyncLoad" in path.read_text(encoding="utf-8")
     ]
 
-    assert len(hook_uses) == 12
+    assert len(hook_uses) == 11
     assert any(path.name == "SearchScreen.tsx" for path in hook_uses)
 
 

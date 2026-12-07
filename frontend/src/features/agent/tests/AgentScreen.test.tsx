@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createContext, useContext } from "react";
+import { createContext, StrictMode, useContext } from "react";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -50,9 +50,11 @@ describe("AgentScreen", () => {
     let pages = [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Existing item")];
     let listReads = 0;
     let treeReads = 0;
+    let categoryReads = 0;
+    let detailReads = 0;
     mockFetch({
       [`${BASE}/api/v1/workspaces`]: { data: { current_workspace_id: WORKSPACE_ID, workspaces: [] } },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: () => {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: () => {
         listReads += 1;
         return { data: pages, total: pages.length };
       },
@@ -62,8 +64,14 @@ describe("AgentScreen", () => {
           treeNode(`node-${page.id}`, page.id, page.title),
         )) };
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`]: { data: agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Existing item", "Selected reader body") },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: { data: [category("persona", "always")] },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`]: () => {
+        detailReads += 1;
+        return { data: agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Existing item", "Selected reader body") };
+      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: () => {
+        categoryReads += 1;
+        return { data: [category("persona", "always")] };
+      },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=agent_page&target_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`]: {
         data: { versions: [], changesets: [], review_decisions: [], diffs: null },
       },
@@ -78,20 +86,20 @@ describe("AgentScreen", () => {
     );
     await screen.findByText("Selected reader body");
     const main = within(view.container.querySelector(".feature-main") as HTMLElement);
-    expect([listReads, treeReads]).toEqual([1, 1]);
+    expect([listReads, treeReads, categoryReads, detailReads]).toEqual([1, 1, 1, 1]);
 
     pages = [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa63", "persona", "Fresh after reader"), ...pages];
     await userEvent.click(screen.getByRole("link", { name: "Main menu agent" }));
     await screen.findByRole("treeitem", { name: "Fresh after reader" });
     expect(await main.findByRole("button", { name: /Fresh after reader/ })).toBeInTheDocument();
     expect(screen.queryByText("Selected reader body")).not.toBeInTheDocument();
-    expect([listReads, treeReads]).toEqual([2, 2]);
+    expect([listReads, treeReads, categoryReads, detailReads]).toEqual([2, 2, 2, 1]);
 
     pages = [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa64", "persona", "Fresh while home"), ...pages];
     await userEvent.click(screen.getByRole("link", { name: "Main menu agent" }));
     await screen.findByRole("treeitem", { name: "Fresh while home" });
     expect(await main.findByRole("button", { name: /Fresh while home/ })).toBeInTheDocument();
-    expect([listReads, treeReads]).toEqual([3, 3]);
+    expect([listReads, treeReads, categoryReads, detailReads]).toEqual([3, 3, 3, 1]);
   });
 
   it("provides a wide, long-form Agent editor and bounded reader measure", () => {
@@ -131,7 +139,7 @@ describe("AgentScreen", () => {
           category("agent_guide", "always"),
         ],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [
           agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona"),
           agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "agent_guide", "Default System Prompt"),
@@ -344,7 +352,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [],
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
@@ -363,27 +371,45 @@ describe("AgentScreen", () => {
     expect(screen.queryByText("No Agent pages yet")).not.toBeInTheDocument();
   });
 
-  it("appends the next page of agent pages via Load more (A8)", async () => {
-    mockFetch({
-      [`${BASE}/api/v1/workspaces`]: {
-        data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
-        data: [category("persona", "always")],
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
-        data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "First Persona")],
-        next_cursor: "cursor-2",
-        has_more: true,
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?cursor=cursor-2`]: {
-        data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "persona", "Older Persona")],
-        next_cursor: null,
-        has_more: false,
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
-        data: treeResponse("agent", []),
-      },
+  it("appends Agent pages and replaces the loaded window atomically", async () => {
+    const base = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}`;
+    const pages = (first: number, count: number, label = "Original") =>
+      Array.from({ length: count }, (_, index) => {
+        const n = first + index;
+        return agentPage(`page-${n}`, "persona", `${label} ${n}`);
+      });
+    const staleAppend = deferredResponse();
+    const tail = deferredResponse();
+    let readsAtLimit = 0;
+    let tailReads = 0;
+    let appendReads = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === `${base}/agent/categories`) return jsonResponse({ data: [category("persona", "always")] });
+      if (url === `${base}/tree?section=agent`) return jsonResponse({ data: treeResponse("agent", []) });
+      if (url === `${base}/agent/pages?limit=50`) {
+        return jsonResponse({ data: pages(1, 50), next_cursor: "second", has_more: true });
+      }
+      if (url === `${base}/agent/pages?limit=50&cursor=second`) {
+        return jsonResponse({ data: pages(51, 50), next_cursor: "third", has_more: true });
+      }
+      if (url === `${base}/agent/pages?limit=50&cursor=third`) {
+        return jsonResponse({ data: pages(101, 25), next_cursor: "fourth", has_more: true });
+      }
+      if (url === `${base}/agent/pages?limit=50&cursor=fourth`) {
+        appendReads += 1;
+        return appendReads === 1 ? staleAppend.promise : jsonResponse({ data: pages(126, 1, "Appended") });
+      }
+      if (url === `${base}/agent/pages?limit=100`) {
+        readsAtLimit += 1;
+        return jsonResponse({ data: pages(1, 100, "Refreshed"), next_cursor: "tail", has_more: true });
+      }
+      if (url === `${base}/agent/pages?limit=25&cursor=tail`) {
+        tailReads += 1;
+        return tailReads === 1 ? tail.promise :
+          jsonResponse({ data: pages(101, 25, "Refreshed"), next_cursor: "fourth", has_more: true });
+      }
+      throw new Error(`Unexpected request: ${url}`);
     });
 
     render(
@@ -392,17 +418,38 @@ describe("AgentScreen", () => {
       </MemoryRouter>,
     );
 
-    // First page only: the older page is not loaded yet.
-    await screen.findByRole("heading", { name: "Agent pages" });
-    expect(screen.queryByText("Older Persona")).not.toBeInTheDocument();
+    await screen.findByText("Original 50");
+    expect(screen.queryByText("Original 51")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Load more", { selector: "button" }));
+    await screen.findByText("Original 100");
+    fireEvent.click(screen.getByText("Load more", { selector: "button" }));
+    await screen.findByText("Original 125");
+    fireEvent.click(screen.getByText("Load more", { selector: "button" }));
+    expect(appendReads).toBe(1);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByLabelText("Refresh Agent tree"));
+    await waitFor(() => expect(tailReads).toBe(1));
+    expect(screen.getByText("Original 125")).toBeInTheDocument();
+    expect(screen.queryByText("Refreshed 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Load more", { selector: "button" })).toBeDisabled();
 
-    // The cursor page is appended and the exhausted control disappears.
-    expect((await screen.findAllByText("Older Persona")).length).toBeGreaterThan(0);
-    expect(
-      screen.queryByRole("button", { name: "Load more" }),
-    ).not.toBeInTheDocument();
+    tail.resolve(jsonResponse({}, 500));
+    await screen.findByText("Could not load Agent pages.");
+    expect(screen.getByText("Original 125")).toBeInTheDocument();
+    expect(screen.queryByText("Refreshed 1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Retry", { selector: "button" }));
+    await screen.findByText("Refreshed 125");
+    expect(screen.queryByText("Original 1")).not.toBeInTheDocument();
+    expect(readsAtLimit).toBe(2);
+    expect(tailReads).toBe(2);
+    expect(fetchMock).toHaveBeenCalledWith(`${base}/agent/pages?limit=25&cursor=tail`, expect.anything());
+
+    await act(async () => staleAppend.resolve(jsonResponse({}, 500)));
+    expect(screen.queryByText("Failed to load more Agent pages")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Load more", { selector: "button" }));
+    await screen.findByText("Appended 126");
+    expect(appendReads).toBe(2);
+    expect(screen.queryByText("Load more", { selector: "button" })).not.toBeInTheDocument();
   });
 
   it("removes a recently deleted Agent page when detail returns 404", async () => {
@@ -421,7 +468,7 @@ describe("AgentScreen", () => {
         return jsonResponse({ data: [category("persona", "always")] });
       }
       if (
-        url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`
+        url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`
       ) {
         return jsonResponse({
           data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Deleted elsewhere")],
@@ -514,7 +561,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")],
         next_cursor: "cursor-page-2",
         total: 60,
@@ -566,7 +613,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")],
         next_cursor: "cursor-page-2",
         total: 60,
@@ -635,7 +682,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")],
         next_cursor: "cursor-page-2",
         total: 60,
@@ -683,7 +730,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")],
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
@@ -742,7 +789,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")],
         });
@@ -814,7 +861,16 @@ describe("AgentScreen", () => {
   });
 
   it("marks manual tree refresh busy and announces completion", async () => {
+    const base = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}`;
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
     const treeRefresh = deferredResponse();
+    const historyRefresh = deferredResponse();
+    const detailRefresh = deferredResponse();
+    let historyReads = 0;
+    let detailReads = 0;
+    let categoryReads = 0;
+    const history = { data: { versions: [], changesets: [], review_decisions: [], diffs: null } };
+    const detail = { data: agentDetail(id, "persona", "Default Persona", "Agent body") };
     let treeCallCount = 0;
     let pageCallCount = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -823,10 +879,12 @@ describe("AgentScreen", () => {
         return jsonResponse({ data: { current_workspace_id: WORKSPACE_ID, workspaces: [] } });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
+        categoryReads += 1;
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         pageCallCount += 1;
+        if (pageCallCount === 3) return jsonResponse({}, 500);
         return jsonResponse({ data: [agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona")] });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`) {
@@ -836,22 +894,33 @@ describe("AgentScreen", () => {
             data: treeResponse("agent", [treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "Default Persona")]),
           });
         }
-        if (treeCallCount === 3) {
+        if (treeCallCount === 4) {
           throw new Error("raw req-secret");
         }
-        return treeRefresh.promise;
+        if (treeCallCount === 2) return treeRefresh.promise;
+        return jsonResponse({ data: treeResponse("agent", [treeNode("node-2", id, "Refreshed tree row")]) });
+      }
+      if (url === `${base}/agent/pages/${id}?version=active`) {
+        detailReads += 1;
+        return detailReads === 2 ? detailRefresh.promise : jsonResponse(detail);
+      }
+      if (url === `${base}/changesets?target_type=agent_page&target_id=${id}`) {
+        historyReads += 1;
+        return historyReads === 2 ? historyRefresh.promise : jsonResponse(history);
       }
       throw new Error(`Unexpected request: ${url}`);
     });
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent`]}>
+        <Link replace to={`/workspaces/${WORKSPACE_ID}/agent`}>Show overview</Link>
         <AgentNavigationProbe />
         <AgentScreen />
       </MemoryRouter>,
     );
 
-    await screen.findByRole("heading", { name: "Agent pages" });
+    await userEvent.click(await screen.findByRole("treeitem", { name: "Default Persona" }));
+    expect(await screen.findByText("Agent body")).toBeInTheDocument();
     const originalLocationKey = screen.getByTestId("agent-navigation-key").textContent;
     // Refresh is a direct rail-header button now (no "⋯" overflow menu).
     await userEvent.click(
@@ -865,8 +934,15 @@ describe("AgentScreen", () => {
     expect(refreshingButton).toBeDisabled();
 
     treeRefresh.resolve(jsonResponse({
-      data: treeResponse("agent", [treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "Default Persona")]),
+      data: treeResponse("agent", [treeNode("node-1", id, "Tree arrived")]),
     }));
+    await screen.findByRole("treeitem", { name: "Tree arrived" });
+    expect(refreshingButton).toBeDisabled();
+    expect(refreshingButton).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("Agent tree refreshed")).not.toBeInTheDocument();
+    await act(async () => detailRefresh.resolve(jsonResponse(detail)));
+    expect(refreshingButton).toBeDisabled();
+    await act(async () => historyRefresh.resolve(jsonResponse(history)));
 
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent("Agent tree refreshed");
@@ -878,15 +954,21 @@ describe("AgentScreen", () => {
     });
 
     expect(pageCallCount).toBe(2);
+    expect(categoryReads).toBe(2);
+    expect(detailReads).toBe(2);
+    expect(historyReads).toBe(2);
     expect(treeCallCount).toBe(2);
     expect(screen.getByTestId("agent-navigation-key")).toHaveTextContent(originalLocationKey!);
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Refresh Agent tree" }),
-    );
-    expect(
-      await screen.findByText("Failed to refresh Agent tree"),
-    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "Show overview" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    await screen.findByRole("treeitem", { name: "Refreshed tree row" });
+    await screen.findByText("Could not load Agent pages.");
+    expect(await screen.findByText("Agent tree refreshed")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    expect(await screen.findByText("Failed to refresh Agent tree")).toBeInTheDocument();
+    expect(screen.queryByText("Agent tree refreshed")).not.toBeInTheDocument();
     expect(screen.queryByText("raw req-secret")).toBeNull();
   });
 
@@ -916,7 +998,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("agent_guide", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [
           agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "agent_guide", "Default System Prompt"),
         ],
@@ -948,7 +1030,7 @@ describe("AgentScreen", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("heading", { name: "System" });
+    const heading = await screen.findByRole("heading", { name: "System" });
     expect(
       screen.getByRole("treeitem", { name: "Default System Prompt" }),
     ).toBeInTheDocument();
@@ -964,6 +1046,8 @@ describe("AgentScreen", () => {
       screen.getByRole("button", { name: "Refresh Agent tree" }),
     );
 
+    await screen.findByText("Agent tree refreshed");
+    expect(screen.getByRole("heading", { name: "System" })).toBe(heading);
     await waitFor(() => {
       expect(
         screen.getByRole("button", { name: "Expand Advanced" }),
@@ -977,6 +1061,14 @@ describe("AgentScreen", () => {
   it("creates an Agent draft from a category card", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = input.toString();
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa62?version=active`) {
+        return jsonResponse({ data: {
+          ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa62", "persona", "Research Persona", ""),
+          current_active_version_id: null,
+          latest_draft_version_id: "version-new",
+          version_info: null,
+        } });
+      }
       if (url === `${BASE}/api/v1/workspaces`) {
         return jsonResponse({ data: { current_workspace_id: WORKSPACE_ID, workspaces: [] } });
       }
@@ -1003,7 +1095,7 @@ describe("AgentScreen", () => {
           },
         }, 201);
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         const created = fetchMock.mock.calls.some(
           (call) =>
             call[0] === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages` &&
@@ -1090,7 +1182,7 @@ describe("AgentScreen", () => {
           category("skill", "task_matched"),
         ],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: { data: [] },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: { data: [] },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
         data: treeResponse("agent", []),
       },
@@ -1128,6 +1220,14 @@ describe("AgentScreen", () => {
   it("creates an Agent page under the selected tree folder", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = input.toString();
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa61?version=active`) {
+        return jsonResponse({ data: {
+          ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa61", "persona", "Nested Persona", ""),
+          current_active_version_id: null,
+          latest_draft_version_id: "version-nested",
+          version_info: null,
+        } });
+      }
       const created = fetchMock.mock.calls.some(
         (call) =>
           call[0] === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages` &&
@@ -1153,7 +1253,7 @@ describe("AgentScreen", () => {
           },
         }, 201);
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: created ? [{
             ...agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa61", "persona", "Nested Persona"),
@@ -1245,7 +1345,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [
             {
@@ -1265,7 +1365,7 @@ describe("AgentScreen", () => {
           data: agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona"),
         });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=draft`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=2`) {
         return jsonResponse({
           data: {
             ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona\n\nEdited"),
@@ -1298,7 +1398,7 @@ describe("AgentScreen", () => {
         url ===
         `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=agent_page&target_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`
       ) {
-        return jsonResponse({ data: { versions: [], changesets: [], review_decisions: [], diffs: null } });
+        return jsonResponse({ data: { versions: updated ? [agentVersion("version-2", 2, "draft")] : [], changesets: [], review_decisions: [], diffs: null } });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -1350,7 +1450,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [
             {
@@ -1369,8 +1469,14 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`) {
         return jsonResponse({
           data: {
-            ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona"),
-            latest_draft_version_id: "version-2",
+            ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", activated ? "# Persona\n\nActive" : "# Persona"),
+            current_active_version_id: activated ? "version-2" : "version-1",
+            latest_draft_version_id: activated ? null : "version-2",
+            version_info: {
+              ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "", "").version_info,
+              version_id: activated ? "version-2" : "version-1",
+              version_no: activated ? 2 : 1,
+            },
           },
         });
       }
@@ -1427,6 +1533,7 @@ describe("AgentScreen", () => {
       "Activate the pending draft for Default Persona?",
     );
     expect(await screen.findByText("Default Persona is now active.")).toBeInTheDocument();
+    await screen.findByText("Viewing active v2");
     expect(screen.queryByRole("button", { name: "Activate draft" })).toBeNull();
     const activationCall = fetchMock.mock.calls.find(
       (call) =>
@@ -1461,7 +1568,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [
             {
@@ -1483,6 +1590,9 @@ describe("AgentScreen", () => {
             latest_draft_version_id: "version-2",
           },
         });
+      }
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=2`) {
+        return jsonResponse({ data: draftDetail });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=draft`) {
         draftAttempts += 1;
@@ -1509,7 +1619,7 @@ describe("AgentScreen", () => {
         url ===
         `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=agent_page&target_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`
       ) {
-        return jsonResponse({ data: { versions: [], changesets: [], review_decisions: [], diffs: null } });
+        return jsonResponse({ data: { versions: [agentVersion("version-2", 2, "draft")], changesets: [], review_decisions: [], diffs: null } });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -1568,6 +1678,10 @@ describe("AgentScreen", () => {
     let folderTitle = "Research Agents";
     let moved = false;
     let deleted = false;
+    let failAfterMove = true;
+    let holdBeforeDelete = false;
+    const beforeDelete = deferredResponse();
+    let preDeleteTree: Response | undefined;
     const ARCHIVE_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6";
     const OLD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb7";
     const movedFolder = () => ({
@@ -1592,11 +1706,15 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({ data: [] });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`) {
-        return jsonResponse({
+        if (moved && failAfterMove) {
+          failAfterMove = false;
+          return jsonResponse({}, 500);
+        }
+        const response = jsonResponse({
           data: treeResponse(
             "agent",
             deleted
@@ -1619,6 +1737,11 @@ describe("AgentScreen", () => {
                 ],
           ),
         });
+        if (holdBeforeDelete && !deleted) {
+          preDeleteTree = response;
+          return beforeDelete.promise;
+        }
+        return response;
       }
       if (
         url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5` &&
@@ -1649,13 +1772,16 @@ describe("AgentScreen", () => {
     });
 
     render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent`]}>
-        <AgentScreen />
-        <AgentNavigationProbe />
-      </MemoryRouter>,
+      <StrictMode>
+        <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent`]}>
+          <AgentScreen />
+          <AgentNavigationProbe />
+        </MemoryRouter>
+      </StrictMode>,
     );
 
     await userEvent.click(await screen.findByRole("button", { name: "Expand Persona" }));
+    const initialListReads = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/agent/pages?limit=50")).length;
     const navigationKey = screen.getByTestId("agent-navigation-key").textContent;
     await userEvent.click(await screen.findByRole("button", { name: "Open actions for Research Agents" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
@@ -1687,14 +1813,27 @@ describe("AgentScreen", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Move Research Unit" })).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "Collapse Archive" })).toBeInTheDocument();
+    expect(await screen.findByText("Failed to refresh Agent tree")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand Archive" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url, options]) =>
+      String(url).endsWith("/tree/move") && options?.method === "POST",
+    )).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Collapse Archive" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open actions for Research Unit" })).toBeInTheDocument();
     // Rename and move only edit the tree: neither opens the edited folder.
     expect(screen.getByTestId("agent-navigation-key")).toHaveTextContent(navigationKey ?? "");
     await userEvent.click(screen.getByRole("button", { name: "Open actions for Research Unit" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     const deleteDialog = await screen.findByRole("dialog", { name: "Delete Research Unit" });
+    holdBeforeDelete = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    await waitFor(() => expect(preDeleteTree).toBeDefined());
     await userEvent.click(within(deleteDialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete Research Unit" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("treeitem", { name: "Research Unit" })).not.toBeInTheDocument();
+    await act(async () => beforeDelete.resolve(preDeleteTree!));
+    expect(screen.queryByRole("treeitem", { name: "Research Unit" })).not.toBeInTheDocument();
 
     await screen.findByRole("button", { name: "Open actions for Persona" });
     expect(fetchMock.mock.calls.some(
@@ -1710,18 +1849,13 @@ describe("AgentScreen", () => {
         JSON.parse(String(call[1]?.body)).reason === "Reorder agent folders" &&
         JSON.parse(String(call[1]?.body)).new_parent_id === OLD_ID,
     )).toBe(true);
-    expect(fetchMock.mock.calls.some(
-      (call) =>
-        call[0] === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5` &&
-        call[1]?.method === "DELETE",
-    )).toBe(true);
-    expect(
-      fetchMock.mock.calls.filter(
-        (call) =>
-          call[0] ===
-          `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`,
-      ),
-    ).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(
+      ([url, options]) => String(url).endsWith("/tree/nodes/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5") &&
+        options?.method === "DELETE",
+    )).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(
+      ([url]) => String(url).endsWith("/agent/pages?limit=50"),
+    ).length - initialListReads).toBe(2);
   });
 
   it("shows a version's Changes since the previous version and holds one restore from the diff modal", async () => {
@@ -1736,7 +1870,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [
             {
@@ -1765,7 +1899,7 @@ describe("AgentScreen", () => {
           },
         });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=draft`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=4`) {
         return jsonResponse({
           data: {
             ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona\n\nOriginal"),
@@ -1901,9 +2035,11 @@ describe("AgentScreen", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(restoreCalls()).toHaveLength(1);
+    expect(await screen.findByText("Created draft vversion- from Agent v2.")).toBeInTheDocument();
   });
 
   it("loads the selected Agent history version and returns to the active head", async () => {
+    let title = "Default Persona";
     const activeDetail = {
       ...agentDetail("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona", "# Persona\n\nActive body"),
       current_active_version_id: "version-2",
@@ -1930,7 +2066,7 @@ describe("AgentScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
         data: [category("persona", "always")],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
         data: [
           {
             ...agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona"),
@@ -1938,15 +2074,17 @@ describe("AgentScreen", () => {
           },
         ],
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
-        data: treeResponse("agent", [treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "Default Persona")]),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: () => ({
+        data: treeResponse("agent", [treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", title)]),
+      }),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/node-1`]: () => {
+        title = "Renamed Persona";
+        return { data: treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", title) };
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`]: {
         data: activeDetail,
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=1`]: {
-        data: historicalDetail,
-      },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=1`]: () => ({ data: { ...historicalDetail, title } }),
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=agent_page&target_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`]: {
         data: {
           versions: [
@@ -1963,6 +2101,7 @@ describe("AgentScreen", () => {
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`]}>
         <AgentScreen />
+        <AgentNavigationProbe />
       </MemoryRouter>,
     );
 
@@ -1980,7 +2119,27 @@ describe("AgentScreen", () => {
       );
     });
     await userEvent.click(screen.getByRole("tab", { name: "View" }));
-    expect(await screen.findByText("Historical body")).toBeInTheDocument();
+    await screen.findByText("Historical body");
+    const readerPanel = screen.getByRole("tabpanel", { name: "View" });
+    const navigationKey = screen.getByTestId("agent-navigation-key").textContent;
+    const detailReads = () => fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => url.includes("/agent/pages/") && url.includes("?version="))
+      .map((url) => new URL(url).searchParams.get("version"));
+    expect(detailReads()).toEqual(["active", "1"]);
+    await userEvent.click(screen.getByRole("button", { name: "Open actions for Default Persona" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const rename = screen.getByRole("dialog", { name: "Rename" });
+    await userEvent.clear(within(rename).getByLabelText("Display name"));
+    await userEvent.type(within(rename).getByLabelText("Display name"), "Renamed Persona");
+    await userEvent.click(within(rename).getByRole("button", { name: "Rename" }));
+    await screen.findByRole("treeitem", { name: "Renamed Persona" });
+    await screen.findByRole("heading", { name: "Renamed Persona" });
+    expect(detailReads()).toEqual(["active", "1", "1"]);
+    expect(screen.getByRole("tabpanel", { name: "View" })).toBe(readerPanel);
+    expect(within(readerPanel).getByText("Historical body")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-navigation-key")).toHaveTextContent(navigationKey!);
+    expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent("?version=version-1");
 
     await userEvent.click(screen.getByRole("tab", { name: /History/ }));
     const selectedV1Card = within(
@@ -1995,15 +2154,18 @@ describe("AgentScreen", () => {
 
   it("hides the previous Agent body while a newly selected page is loading", async () => {
     const secondDetail = deferredResponse();
+    const firstTree = deferredResponse();
+    const firstHistory = deferredResponse();
+    const firstCategories = deferredResponse();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = input.toString();
       if (url === `${BASE}/api/v1/workspaces`) {
         return jsonResponse({ data: { current_workspace_id: WORKSPACE_ID, workspaces: [] } });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
-        return jsonResponse({ data: [category("persona", "always")] });
+        return firstCategories.promise;
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [
             agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "First Persona"),
@@ -2015,12 +2177,7 @@ describe("AgentScreen", () => {
         });
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`) {
-        return jsonResponse({
-          data: treeResponse("agent", [
-            treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "First Persona"),
-            treeNode("node-2", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "Second Persona"),
-          ]),
-        });
+        return firstTree.promise;
       }
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1?version=active`) {
         return jsonResponse({
@@ -2031,6 +2188,7 @@ describe("AgentScreen", () => {
         return secondDetail.promise;
       }
       if (url.includes("/changesets?target_type=agent_page&target_id=")) {
+        if (url.endsWith("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")) return firstHistory.promise;
         const pageId = url.endsWith("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2") ? "version-2" : "version-1";
         return jsonResponse({
           data: {
@@ -2046,12 +2204,29 @@ describe("AgentScreen", () => {
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/agent/pages/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1`]}>
+        <Link replace to={`/workspaces/${WORKSPACE_ID}/agent`}>Show overview</Link>
         <AgentScreen />
       </MemoryRouter>,
     );
 
+    expect(screen.getByRole("button", { name: "Refresh Agent tree" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading tree…")).toBeInTheDocument();
     expect(await screen.findByText("First body")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("treeitem", { name: "Second Persona" }));
+    expect(screen.getByLabelText("Loading tree…")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(within(screen.getByRole("tabpanel", { name: "History" }))
+      .getByLabelText("Loading Agent history…")).toBeInTheDocument();
+    await act(async () => firstHistory.resolve(jsonResponse({
+      data: { versions: [agentVersion("version-1", 1, "active_snapshot")], changesets: [], review_decisions: [], diffs: null },
+    })));
+    await userEvent.click(screen.getByRole("tab", { name: "View" }));
+    firstTree.resolve(jsonResponse({
+      data: treeResponse("agent", [
+        treeNode("node-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "First Persona"),
+        treeNode("node-2", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "Second Persona"),
+      ]),
+    }));
+    await userEvent.click(await screen.findByRole("treeitem", { name: "Second Persona" }));
 
     expect(screen.queryByText("First body")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Loading Agent detail")).toBeInTheDocument();
@@ -2066,6 +2241,15 @@ describe("AgentScreen", () => {
       },
     }));
     expect(await screen.findByText("Second body")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Show overview" }));
+    const overview = screen.getByRole("heading", { name: "Agent pages" }).closest(".agent-main") as HTMLElement;
+    expect(screen.getByLabelText("Loading Agent overview…")).toBeInTheDocument();
+    expect(within(overview).getByRole("button", { name: /Second Persona/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create Persona Agent page" })).not.toBeInTheDocument();
+    await act(async () => firstCategories.resolve(jsonResponse({ data: [category("persona", "always")] })));
+    expect(screen.getByRole("button", { name: "Create Persona Agent page" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading Agent overview…")).not.toBeInTheDocument();
   });
 
   it("ignores a stale Agent diff response after another version is selected", async () => {
@@ -2079,7 +2263,7 @@ describe("AgentScreen", () => {
       if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`) {
         return jsonResponse({ data: [category("persona", "always")] });
       }
-      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`) {
+      if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`) {
         return jsonResponse({
           data: [{
             ...agentPage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "persona", "Default Persona"),
@@ -2381,7 +2565,7 @@ test("renders the shared folder card for a selected agent category (C-6)", async
     [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
       data: [category("persona", "always")],
     },
-    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
       data: [],
     },
     [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
@@ -2454,7 +2638,7 @@ test("relabels the seeded category folders with the shared category label", asyn
     [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/categories`]: {
       data: [category("agent_guide", "always")],
     },
-    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages`]: {
+    [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/agent/pages?limit=50`]: {
       data: [],
     },
     [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=agent`]: {
@@ -2498,5 +2682,10 @@ test("relabels the seeded category folders with the shared category label", asyn
 
 function AgentNavigationProbe() {
   const location = useLocation();
-  return <span data-testid="agent-navigation-key">{location.key}</span>;
+  return (
+    <>
+      <span data-testid="agent-navigation-key">{location.key}</span>
+      <span data-testid="agent-navigation-path">{location.pathname}{location.search}</span>
+    </>
+  );
 }
