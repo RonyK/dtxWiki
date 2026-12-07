@@ -140,27 +140,45 @@ class TreeProjectionService:
         """Check selected nodes without projecting their siblings or descendants."""
         if not node_ids:
             return set()
-        node = WorkspaceTreeNode
-        eligible = select_in_workspace(node, workspace_id=workspace_id)
-        if not actor_can_read_drafts(actor):
-            eligible = eligible.where(node.visibility_status == "visible")
-        ancestors = eligible.where(node.id.in_(node_ids)).cte(
-            "requested_tree_ancestors", recursive=True
+        visibility_conditions = (
+            ()
+            if actor_can_read_drafts(actor)
+            else (WorkspaceTreeNode.visibility_status == "visible",)
         )
-        parent_match = (node.id == ancestors.c.parent_id) & (
-            node.section == ancestors.c.section
+        ancestors = select_in_workspace(
+            WorkspaceTreeNode,
+            workspace_id=workspace_id,
+            conditions=(*visibility_conditions, WorkspaceTreeNode.id.in_(node_ids)),
+        ).cte("requested_tree_ancestors", recursive=True)
+        parent_match = (WorkspaceTreeNode.id == ancestors.c.parent_id) & (
+            WorkspaceTreeNode.section == ancestors.c.section
         )
         if session.get_bind().dialect.name == "postgresql":
             # Keep a large batch from hashing the workspace's whole tree.
             parent = (
-                eligible.where(parent_match).correlate(ancestors).limit(1).lateral()
+                select_in_workspace(
+                    WorkspaceTreeNode,
+                    workspace_id=workspace_id,
+                    conditions=(*visibility_conditions, parent_match),
+                )
+                .correlate(ancestors)
+                .limit(1)
+                .lateral()
             )
             parents = select(parent).select_from(ancestors.join(parent, true()))
         else:
-            parents = eligible.join(ancestors, parent_match)
+            parents = select_in_workspace(
+                WorkspaceTreeNode,
+                workspace_id=workspace_id,
+                conditions=visibility_conditions,
+            ).join(ancestors, parent_match)
         # UNION shares common ancestors and terminates on cyclic parent links.
         ancestors = ancestors.union(parents)
-        nodes = session.scalars(select(aliased(node, ancestors))).all()
+        nodes = session.scalars(
+            select_in_workspace(
+                aliased(WorkspaceTreeNode, ancestors), workspace_id=workspace_id
+            )
+        ).all()
         visible_ids = self._visible_ids(session, nodes, actor)
         by_section: dict[str, list[WorkspaceTreeNode]] = defaultdict(list)
         for tree_node in nodes:
