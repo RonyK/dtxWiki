@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import closing
 from uuid import UUID
 
 from sqlalchemy import exists, func, select, tuple_
@@ -75,7 +76,7 @@ class AskRetriever:
         )
         # Earlier turns only matter when a model is asked.
         history = (
-            self._history(session, workspace_id, turn, actor, target=binding.target)
+            self._history(session, workspace_id, turn, actor)
             if binding is not None and retrieved.pack
             else ()
         )
@@ -99,49 +100,27 @@ class AskRetriever:
         workspace_id: UUID,
         turn: AskTurn,
         actor: ActorContext | None,
-        *,
-        target: dict[str, str],
     ) -> tuple[tuple[str, str, AskEvidence], ...]:
         """Earlier answered turns to show the model, oldest first.
 
-        Only turns answered for the same model are used, so changing the model
-        starts a new history; a turn stored before evidence was recorded ends
-        it as well. Turns the asker can no longer see are left out.
+        The session carries the conversation across model changes. Each pair
+        requires evidence the current asker can read. A turn stored before
+        evidence was recorded ends the history.
         """
 
         picked: list[tuple[str, str, AskEvidence]] = []
         size = 0
-        # A replacement can run before previously reserved questions even
-        # though it was submitted later. History follows execution order.
-        executed_at = func.coalesce(AskTurn.started_at, AskTurn.created_at)
-        before = (turn.started_at or turn.created_at, turn.turn_no)
         visibility_cache: dict[tuple[str, UUID, UUID | None], bool] = {}
-        while True:
-            rows = session.scalars(
-                select_in_workspace(
-                    AskTurn,
-                    workspace_id=workspace_id,
-                    criteria=(
-                        AskTurn.ask_session_id == turn.ask_session_id,
-                        tuple_(executed_at, AskTurn.turn_no) < before,
-                        AskTurn.status == ASK_TURN_COMPLETED,
-                    ),
-                )
-                .order_by(executed_at.desc(), AskTurn.turn_no.desc())
-                .limit(_HISTORY_BATCH)
-            ).all()
+        with closing(self._history_rows(session, workspace_id, turn)) as rows:
             for row in rows:
                 if row.input_evidence is None:
-                    return tuple(reversed(picked))
+                    break
                 if not isinstance(row.generation, Mapping):
-                    return tuple(reversed(picked))
+                    break
                 generation = row.generation
-                # Only model answers continue a conversation: results without
-                # a model are skipped, and a different model's answer ends it.
+                # Only completed model answers continue a conversation.
                 if generation.get("outcome") != "completed":
                     continue
-                if generation.get("target") != target:
-                    return tuple(reversed(picked))
                 evidence = AskEvidence.from_record(row.input_evidence)
                 if evidence is None or not ask_evidence_visible(
                     session,
@@ -165,14 +144,46 @@ class AskRetriever:
                 answered = row.assistant_message or ""
                 size += len(asked) + len(answered)
                 if size > ASK_HISTORY_MAX_CHARS:
-                    return tuple(reversed(picked))
+                    break
                 picked.append((asked, answered, evidence))
                 if len(picked) == ASK_HISTORY_MAX_PAIRS:
-                    return tuple(reversed(picked))
-            if len(rows) < _HISTORY_BATCH:
-                return tuple(reversed(picked))
-            last = rows[-1]
-            before = (last.started_at or last.created_at, last.turn_no)
+                    break
+        return tuple(reversed(picked))
+
+    @staticmethod
+    def _history_rows(
+        session: Session, workspace_id: UUID, turn: AskTurn
+    ) -> Generator[AskTurn, None, None]:
+        # A replacement can run before previously reserved questions even
+        # though it was submitted later. History follows execution order.
+        executed_at = func.coalesce(AskTurn.started_at, AskTurn.created_at)
+        position = tuple_(executed_at, AskTurn.turn_no)
+        before = (turn.started_at or turn.created_at, turn.turn_no)
+        statement = select_in_workspace(
+            AskTurn,
+            workspace_id=workspace_id,
+            criteria=(
+                AskTurn.ask_session_id == turn.ask_session_id,
+                AskTurn.status == ASK_TURN_COMPLETED,
+            ),
+        ).order_by(executed_at.desc(), AskTurn.turn_no.desc())
+        # Keep the sort bounded when the recent rows contain enough history.
+        recent = session.scalars(
+            statement.where(position < before).limit(_HISTORY_BATCH)
+        ).all()
+        yield from recent
+        if len(recent) < _HISTORY_BATCH:
+            return
+
+        # The consumer needs more candidates. Read the older rows in one
+        # ordered stream so each batch does not sort the session again.
+        last = recent[-1]
+        before = (last.started_at or last.created_at, last.turn_no)
+        older = statement.where(position < before).execution_options(
+            yield_per=_HISTORY_BATCH
+        )
+        with session.execute(older) as result:
+            yield from result.scalars()
 
     def _workspace_retrieval_mode(
         self, session: Session, workspace_id: UUID

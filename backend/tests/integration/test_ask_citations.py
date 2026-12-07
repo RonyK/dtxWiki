@@ -7,6 +7,7 @@ context-page ids and never matched the library type, so citations were wrong or
 empty under the semantic/hybrid tier that Ask now prefers.
 """
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -651,6 +652,58 @@ def test_ask_session_read_redacts_evidence_for_actor_without_visibility(
     assert viewer_turn.retrieval_trace == []
     assert viewer_turn.assistant_message != editor_turn.assistant_message
     assert "access" in viewer_turn.assistant_message.lower()
+
+
+def test_ask_history_resumes_after_turns_with_the_same_execution_time(session_factory):
+    service = AskService(search_service=FakeSemanticSearch())
+    actor = _actor("editor")
+    with session_factory.begin() as session:
+        workspace = _ws(session)
+        ask_session = service.sessions.create_session(
+            session=session,
+            workspace_id=workspace.id,
+            request=AskSessionCreate(),
+            actor_kind="human",
+            actor_id=ACTOR_ID,
+            actor=actor,
+        )
+        # Search-only turns fill a page. The model answer at its edge and the
+        # older one share a timestamp, so the cursor must also use turn_no.
+        started_at = datetime.now(UTC)
+        evidence = AskEvidence()
+        answers = {1: "Older answer", 3: "Answer at the boundary", 22: "Latest answer"}
+        session.add_all(
+            AskTurn(
+                workspace_id=workspace.id,
+                ask_session_id=ask_session.id,
+                turn_no=turn_no,
+                started_at=started_at,
+                user_message=f"Question {turn_no}",
+                assistant_message=answers.get(turn_no, "Search result"),
+                input_evidence=evidence.to_record(),
+                generation={
+                    "outcome": "completed" if turn_no in answers else "evidence_pack"
+                },
+            )
+            for turn_no in range(1, 23)
+        )
+        current = AskTurn(
+            workspace_id=workspace.id,
+            ask_session_id=ask_session.id,
+            turn_no=23,
+            started_at=started_at,
+            status="pending",
+        )
+        session.add(current)
+        session.flush()
+
+        history = service.retriever._history(session, workspace.id, current, actor)
+
+    assert [(question, answer) for question, answer, _ in history] == [
+        ("Question 1", "Older answer"),
+        ("Question 3", "Answer at the boundary"),
+        ("Question 22", "Latest answer"),
+    ]
 
 
 def test_ask_turn_evidence_visible_fails_closed_on_dangling(session_factory):

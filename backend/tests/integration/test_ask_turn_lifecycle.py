@@ -133,6 +133,7 @@ def test_ask_questions_queue_stream_steer_and_survive_failures(
             await asyncio.sleep(30)
         if question.endswith("failure"):
             assert prepared.history == (
+                ("Queue evidence first\n\nContinue briefly", "Continue briefly"),
                 ("Queue evidence second\n\nadd detail", "Replacement answer"),
             )
             raise AskGenerationError(LLM_COMPOSER_RETRYABLE_WARNING)
