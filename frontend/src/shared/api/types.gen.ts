@@ -8524,8 +8524,6 @@ export interface components {
             verification_status: "unverified" | "verifying" | "ready" | "failed" | "stale";
             /** Verified At */
             verified_at: string | null;
-            /** Workspace Ids */
-            workspace_ids: string[];
         };
         /**
          * LLMCredentialReplace
@@ -11175,49 +11173,6 @@ export interface components {
             risk_level: string;
             /** Status */
             status: string;
-        };
-        /** PersonalLLMConnectionCreate */
-        PersonalLLMConnectionCreate: {
-            /** Adapter Id */
-            adapter_id: string;
-            /** Credential */
-            credential: {
-                [key: string]: string;
-            };
-            /** Endpoint Profile Id */
-            endpoint_profile_id?: string | null;
-            /** Endpoint Url */
-            endpoint_url?: string | null;
-            /** Model Profiles */
-            model_profiles: components["schemas"]["LLMModelProfile"][];
-            /** Name */
-            name: string;
-            /** Provider Options */
-            provider_options?: {
-                [key: string]: unknown;
-            };
-            /**
-             * Workspace Ids
-             * @description Workspaces selected by the personal connection owner.
-             */
-            workspace_ids: string[];
-        };
-        /** PersonalLLMConnectionUpdate */
-        PersonalLLMConnectionUpdate: {
-            /** Expected Revision */
-            expected_revision: number;
-            /** Model Profiles */
-            model_profiles?: components["schemas"]["LLMModelProfile"][] | null;
-            /** Name */
-            name?: string | null;
-            /** Provider Options */
-            provider_options?: {
-                [key: string]: unknown;
-            } | null;
-            /** Status */
-            status?: ("enabled" | "disabled") | null;
-            /** Workspace Ids */
-            workspace_ids?: string[];
         };
         /** PolicyCard */
         PolicyCard: {
@@ -18115,7 +18070,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PersonalLLMConnectionCreate"];
+                "application/json": components["schemas"]["LLMConnectionCreate"];
             };
         };
         responses: {
@@ -18349,7 +18304,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PersonalLLMConnectionUpdate"];
+                "application/json": components["schemas"]["LLMConnectionUpdate"];
             };
         };
         responses: {

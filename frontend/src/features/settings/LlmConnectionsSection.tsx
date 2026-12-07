@@ -15,15 +15,14 @@ import {
   type LlmAdapter,
   type LlmConnection,
   type LlmConnectionScope,
+  type LlmConnectionUpdate,
   type LlmModelProfile,
   type LlmVerification,
-  type PersonalLlmConnectionUpdate,
 } from "../../shared/api/llmConnections";
 import { ConfirmDialog } from "../../shared/components/ConfirmDialog";
 import { Dialog } from "../../shared/components/Dialog";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { StatusPill } from "../../shared/components/StatusPill";
-import { WorkspaceScopePicker, type WorkspaceScopeOption } from "../../shared/components/WorkspaceScopePicker";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { SettingsEmptyState, SettingsLoadingRow } from "./SettingsPaneParts";
 
@@ -232,13 +231,11 @@ export function LlmConnectionsSection({
   customEndpoints = true,
   labelledBy,
   scope,
-  workspaceOptions = [],
 }: {
   // Whether connections here may use an address entered in the form.
   customEndpoints?: boolean;
   labelledBy: string;
   scope: LlmConnectionScope;
-  workspaceOptions?: WorkspaceScopeOption[];
 }) {
   const { t, i18n } = useTranslation("settings");
   const dialogId = useId();
@@ -417,7 +414,6 @@ export function LlmConnectionsSection({
           }}
           onReload={reload}
           scope={scope}
-          workspaceOptions={workspaceOptions}
         />
       ) : null}
       {deleting ? (
@@ -612,7 +608,6 @@ function ConnectionEditor({
   onReload,
   onSaved,
   scope,
-  workspaceOptions,
 }: {
   adapters: LlmAdapter[];
   customEndpoints: boolean;
@@ -622,7 +617,6 @@ function ConnectionEditor({
   onReload: () => Promise<void>;
   onSaved: () => void;
   scope: LlmConnectionScope;
-  workspaceOptions: WorkspaceScopeOption[];
 }) {
   const { t } = useTranslation("settings");
   const id = useId();
@@ -637,7 +631,6 @@ function ConnectionEditor({
   // but fails to start the key replacement moves it, so a retry sends only
   // what is still missing, against the current revision.
   const [baseline, setBaseline] = useState(editing);
-  const [chosenWorkspaceIds, setChosenWorkspaceIds] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -674,23 +667,11 @@ function ConnectionEditor({
     [...required].every((name) => draft.credential[name]) &&
     (!endpointChanged || !editing?.has_credential || credentialEntered);
   const replaceCredential = editing === null || credentialEntered || endpointChanged;
-  const personal = scope.kind === "user";
-  const memberWorkspaceIds = new Set(workspaceOptions.map((option) => option.id));
-  const savedWorkspaceIds = baseline?.workspace_ids ?? [];
-  const selectedWorkspaceIds = (chosenWorkspaceIds ?? savedWorkspaceIds)
-    .filter((workspaceId) => memberWorkspaceIds.has(workspaceId));
-  const selectedWorkspaceSet = new Set(selectedWorkspaceIds);
-  const scopeChanged =
-    personal && chosenWorkspaceIds !== undefined && (
-      savedWorkspaceIds.length !== selectedWorkspaceIds.length ||
-      !savedWorkspaceIds.every((workspaceId) => selectedWorkspaceSet.has(workspaceId))
-    );
   const valid =
     draft.name.trim() !== "" &&
     adapter !== undefined &&
     draft.models.length > 0 &&
     draft.models.every(({ profile }) => profile.model_id.trim() !== "") &&
-    (!personal || !(editing === null || scopeChanged) || selectedWorkspaceIds.length > 0) &&
     configComplete(configSchema, draft.config) &&
     (!replaceCredential || (credentialComplete && endpointUsable));
 
@@ -713,19 +694,14 @@ function ConnectionEditor({
     );
     try {
       if (editing === null) {
-        const body = {
+        await createLlmConnection(scope, {
           name: draft.name.trim(),
           adapter_id: adapter.adapter_id,
           ...endpointChoice(draft),
           provider_options: configPayload(adapter, draft.config, {}, {}),
           model_profiles: profilesPayload(draft.models),
           credential,
-        };
-        if (scope.kind === "user") {
-          await createLlmConnection(scope, { ...body, workspace_ids: selectedWorkspaceIds });
-        } else {
-          await createLlmConnection(scope, body);
-        }
+        });
       } else if (baseline !== null) {
         let revision = baseline.revision;
         const models = profilesPayload(draft.models);
@@ -737,11 +713,8 @@ function ConnectionEditor({
         );
         // Only what changed: models or options in a request reset the
         // verification, so a rename alone must not send them.
-        const patch: PersonalLlmConnectionUpdate = {
-          expected_revision: revision,
-        };
+        const patch: LlmConnectionUpdate = { expected_revision: revision };
         if (draft.name.trim() !== baseline.name) patch.name = draft.name.trim();
-        if (scopeChanged) patch.workspace_ids = selectedWorkspaceIds;
         if (
           JSON.stringify(models) !==
           JSON.stringify(normalizedProfiles(baseline.model_profiles))
@@ -844,37 +817,6 @@ function ConnectionEditor({
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
           </label>
-          <fieldset aria-describedby={`${id}-workspace-permissions`}>
-            <legend>{t("llm.fields.workspaces")}</legend>
-            {scope.kind === "user" ? (
-              <>
-                <p className="field-hint">{t("llm.personalWorkspaceHint")}</p>
-                <WorkspaceScopePicker
-                  disabled={busy}
-                  labels={{
-                    clearAll: t("access.workspaceScope.clearAll"),
-                    defaultBadge: t("access.workspaceScope.defaultBadge"),
-                    emptySelection: t("llm.errors.llm_connection_workspace_required"),
-                    listLabel: t("llm.fields.workspaces"),
-                    membershipMissing: t("access.workspaceScope.membershipMissing"),
-                    noMatches: t("access.workspaceScope.noMatches"),
-                    searchAria: t("access.workspaceScope.searchAria"),
-                    searchClear: t("access.workspaceScope.searchClear"),
-                    searchPlaceholder: t("access.workspaceScope.searchPlaceholder"),
-                    selectAllShown: t("access.workspaceScope.selectAllShown"),
-                    selectedCount: t("access.workspaceScope.selectedCount"),
-                    toggleAllAria: t("access.workspaceScope.toggleAllAria"),
-                  }}
-                  onChange={setChosenWorkspaceIds}
-                  selectedIds={selectedWorkspaceIds}
-                  workspaces={workspaceOptions}
-                />
-              </>
-            ) : (
-              <p>{workspaceOptions.find((option) => option.id === scope.workspaceId)?.title ?? scope.workspaceId}</p>
-            )}
-            <p className="field-hint" id={`${id}-workspace-permissions`}>{t("llm.askReadAccess")}</p>
-          </fieldset>
           <label className="field-stack">
             {t("llm.fields.provider")}
             <select

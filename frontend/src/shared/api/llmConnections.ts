@@ -9,9 +9,6 @@ export type LlmVerification = components["schemas"]["LLMVerificationResult"];
 export type LlmVerificationData = components["schemas"]["LLMVerificationData"];
 export type LlmConnectionCreate = components["schemas"]["LLMConnectionCreate"];
 export type LlmConnectionUpdate = components["schemas"]["LLMConnectionUpdate"];
-/** A personal connection also names the Workspaces it is used in. */
-export type PersonalLlmConnectionCreate = components["schemas"]["PersonalLLMConnectionCreate"];
-export type PersonalLlmConnectionUpdate = components["schemas"]["PersonalLLMConnectionUpdate"];
 export type LlmCredentialReplace = components["schemas"]["LLMCredentialReplace"];
 
 /** Personal connections belong to the account; shared ones to a Workspace. */
@@ -48,16 +45,8 @@ export async function listLlmConnections(
 }
 
 export async function createLlmConnection(
-  scope: { kind: "user" },
-  body: PersonalLlmConnectionCreate,
-): Promise<LlmConnection>;
-export async function createLlmConnection(
-  scope: { kind: "workspace"; workspaceId: string },
-  body: LlmConnectionCreate,
-): Promise<LlmConnection>;
-export async function createLlmConnection(
   scope: LlmConnectionScope,
-  body: LlmConnectionCreate | PersonalLlmConnectionCreate,
+  body: LlmConnectionCreate,
 ) {
   const response = await apiRequest<{ data: LlmConnection }>(connectionPath(scope), {
     method: "POST",
@@ -69,7 +58,7 @@ export async function createLlmConnection(
 export async function updateLlmConnection(
   scope: LlmConnectionScope,
   connectionId: string,
-  body: LlmConnectionUpdate | PersonalLlmConnectionUpdate,
+  body: LlmConnectionUpdate,
 ) {
   const response = await apiRequest<{ data: LlmConnection }>(
     connectionPath(scope, connectionId),

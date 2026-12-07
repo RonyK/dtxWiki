@@ -3980,7 +3980,6 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
               <LlmConnectionsSection
                 labelledBy={SETTINGS_DESTINATION_HEADING_ID}
                 scope={{ kind: "user" }}
-                workspaceOptions={membershipScopeOptions}
               />
             ) : null}
             {activeSection === "workspace-llm" ? (
@@ -4008,7 +4007,6 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
                     customEndpoints={llmCustomEndpoints}
                     labelledBy={SETTINGS_DESTINATION_HEADING_ID}
                     scope={{ kind: "workspace", workspaceId: routeWorkspaceId }}
-                    workspaceOptions={membershipScopeOptions}
                   />
                 </>
               ) : (

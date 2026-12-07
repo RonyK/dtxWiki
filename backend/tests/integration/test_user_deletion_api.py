@@ -128,17 +128,11 @@ def test_withdrawal_retains_until_deadline_and_retries_blob_reclamation(
         session.add_all(
             [
                 UserLLMConnection(
-                    id=target_connection_id,
-                    user_id=target.user_id,
-                    workspace_ids=[str(personal_id)],
-                    **connection_fields,
+                    id=target_connection_id, user_id=target.user_id, **connection_fields
                 ),
                 UserLLMConnection(
                     id=dormant_connection_id,
                     user_id=dormant.user_id,
-                    workspace_ids=[
-                        str(_starter_workspace_id(session, dormant.user_id))
-                    ],
                     **connection_fields,
                 ),
                 WorkspaceLLMConnection(
