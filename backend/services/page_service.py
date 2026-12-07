@@ -57,7 +57,6 @@ from backend.schemas.page import (
     ContextCombineDiffRequest,
     DiscardContextEditResult,
     DraftPlacement,
-    DraftStartOffer,
     ListMyContextEditsResult,
     MyContextEditSummary,
     PageBacklink,
@@ -682,7 +681,7 @@ class PageService:
         ``for_edit`` without a version reads the version Edit opens: the
         shared draft when there is one, else the default version.
         """
-        page, version, start_offer = self.resolve_page_version_for_read(
+        page, version = self.resolve_page_version_for_read(
             session,
             page_id=page_id,
             workspace_slug=workspace_slug,
@@ -705,7 +704,6 @@ class PageService:
             can_read_drafts=actor_can_read_drafts(actor),
             parent_visibility_actor=actor,
         )
-        payload.start_offer = start_offer
         return page, version, payload
 
     def resolve_page_version_for_read(
@@ -719,8 +717,8 @@ class PageService:
         actor: ActorContext | None = None,
         for_edit: bool = False,
         start_from: UUID | None = None,
-    ) -> tuple[ContextPage, ContextPageVersion, DraftStartOffer | None]:
-        """Resolve the visible version and any offer to bring in the starting commit."""
+    ) -> tuple[ContextPage, ContextPageVersion]:
+        """Resolve the visible version, including the default for an edit."""
         from backend.services.context_drafts import load_draft_slots
 
         page = self._resolve_page(session, page_id, workspace_slug, slug)
@@ -741,7 +739,7 @@ class PageService:
                             )
                         )
                     ):
-                        return page, target, None
+                        return page, target
                     version_id = selected_version_id = start_from = None
         if for_edit and (version_id is None or start_from is not None):
             source = None
@@ -754,22 +752,13 @@ class PageService:
             if actor_can_read_drafts(actor) and context_page_visible(page, actor):
                 slots = load_draft_slots(session, page)
                 anchor_id = start_from or page.current_published_version_id
-                shared_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+                shared_id = slots.default_draft_of(anchor_id)
                 if shared_id is not None:
                     draft = self._require_page_version(session, page, shared_id)
                     if draft.version_status == "draft" and context_version_is_visible(
                         draft, actor
                     ):
-                        offer = (
-                            DraftStartOffer(
-                                commit_version_id=source.id,
-                                version_no=source.version_no,
-                            )
-                            if source is not None
-                            and not slots.is_ancestor(source.id, draft.id)
-                            else None
-                        )
-                        return page, draft, offer
+                        return page, draft
                     # The selected draft ended after the slot query.
                     session.refresh(page)
                 if source is None:
@@ -778,15 +767,15 @@ class PageService:
                     )
                     if not context_version_is_visible(version, actor):
                         raise PageNotFoundError("page version not found")
-                    return page, version, None
+                    return page, version
             if source is not None:
-                return page, source, None
+                return page, source
         if selected_version_id is None:
             selected_version_id = visible_context_version_id(page, actor)[0]
         version = self._require_page_version(session, page, selected_version_id)
         if not context_version_is_visible(version, actor):
             raise PageNotFoundError("page version not found")
-        return page, version, None
+        return page, version
 
     def read_public_page(
         self,
@@ -1726,6 +1715,7 @@ class PageService:
                     lock=True,
                 )
                 preview, destination = plan.preview, plan.destination
+                unchanged = preview.kind == "fast_forward"
                 if plan.mode == "combine" and (
                     confirmation_hash is None or result_hash is None
                 ):
@@ -1738,7 +1728,7 @@ class PageService:
                 if (
                     basis.version_status != "draft"
                     and (
-                        plan.mode != "unchanged"
+                        not unchanged
                         or result_body_md is not None
                         or result_page_metadata is not None
                     )
@@ -1785,12 +1775,12 @@ class PageService:
                         destination.editing_revision,
                     )
                 if (
-                    plan.mode == "unchanged"
+                    unchanged
                     and result_body_md is None
                     and result_page_metadata is None
                 ):
                     return self._payload_from_page(session, page, destination)
-                if plan.mode == "unchanged" and (
+                if unchanged and (
                     candidate.body_md == destination.body_md
                     and candidate.metadata == metadata_for(page, destination)
                 ):
@@ -1805,9 +1795,9 @@ class PageService:
                         actor_id=actor_id,
                     )
 
-                if plan.mode == "combine":
+                if (source_to_close := plan.source_to_close) is not None:
                     human_review_required = combined_draft_requires_human_review(
-                        session, source
+                        session, source_to_close
                     ) or any(
                         review.status == "changes_requested"
                         or (review.risk_signals or {}).get("human_review_required")
@@ -1818,7 +1808,7 @@ class PageService:
                         session,
                         action="close",
                         page=page,
-                        version=source,
+                        version=source_to_close,
                         context_version_writer=self.context_version_writer,
                         actor_kind=actor_kind,
                         actor_id=actor_id,
@@ -1832,9 +1822,9 @@ class PageService:
                         review.status = "withdrawn"
                         review.claimed_by = None
                         review.claimed_at = None
-                    if page.latest_draft_version_id == source.id:
+                    if page.latest_draft_version_id == source_to_close.id:
                         page.latest_draft_version_id = destination.id
-                    if page.current_version_id == source.id:
+                    if page.current_version_id == source_to_close.id:
                         page.current_version_id = destination.id
 
                 destination.body_md, destination.block_map = (
@@ -1843,7 +1833,7 @@ class PageService:
                 )
                 destination.content_hash = content_hash(candidate.body_md)
                 destination.page_metadata = metadata_dict(candidate.metadata)
-                if plan.mode != "unchanged":
+                if not unchanged:
                     replace_authored_document_references(
                         session,
                         version=destination,
@@ -1861,7 +1851,7 @@ class PageService:
                     actor_kind=actor_kind,
                     actor_id=actor_id,
                     reason="page.combine_drafts"
-                    if plan.mode == "combine"
+                    if plan.source_to_close is not None
                     else "page.bring_in",
                     lint_registry=self.lint_registry,
                 )
@@ -3084,7 +3074,6 @@ class PageService:
                     )
                 ):
                     raise PageValidationError("Draft starting points must be commits")
-                start_offer = None
                 explicit_start = bool(ids)
                 if source is not None:
                     combined = _combined_context_draft_destination(session, source)
@@ -3097,7 +3086,7 @@ class PageService:
                             or _is_closed_publication(session, page, combined, reason)
                         ):
                             # A published or merged successor follows the same
-                            # current slot as any other finished edit.
+                            # current publication as any other finished edit.
                             source_id = page.current_published_version_id
                             source = (
                                 self._require_page_version(session, page, source_id)
@@ -3117,7 +3106,7 @@ class PageService:
                             "Draft starting points must be commits"
                         )
                     slots = load_draft_slots(session, page)
-                    shared_id = slots.shared_draft_in_slot(slots.slot_of(source_id))
+                    shared_id = slots.default_draft_of(source_id)
                     shared = (
                         self._require_page_version(session, page, shared_id)
                         if shared_id is not None
@@ -3134,14 +3123,6 @@ class PageService:
                         raise PageValidationError(
                             "This page has no published version; pass from with "
                             "the draft or commit version_id to start from"
-                        )
-                    if (
-                        explicit_start
-                        and version.version_status == "draft"
-                        and not slots.is_ancestor(source_id, version.id)
-                    ):
-                        start_offer = DraftStartOffer(
-                            commit_version_id=source.id, version_no=source.version_no
                         )
                 result = self._payload_from_page(
                     session,
@@ -3162,7 +3143,6 @@ class PageService:
                     outcome="joined" if opened_draft else "unchanged",
                     version_no=version.version_no if opened_draft else None,
                 )
-                result.start_offer = start_offer
                 # Without a draft, the basis is a commit: the first write must
                 # name it as its starting point.
                 result.start_from_version_id = None if opened_draft else version.id
@@ -4004,7 +3984,7 @@ class PageService:
             if source_id is None:
                 from backend.services.context_drafts import load_draft_slots
 
-                source_id = load_draft_slots(session, page).shared_draft_in_slot(None)
+                source_id = load_draft_slots(session, page).default_draft_of(None)
             source = self._require_page_version(session, page, source_id)
             return self._save_page_update_in_session(
                 session,
@@ -4746,19 +4726,7 @@ class PageService:
             request_base.id if explicit_start else page.current_published_version_id
         )
         slots = load_draft_slots(session, page)
-        destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
-        if (
-            explicit_start
-            and destination_id is not None
-            and not slots.is_ancestor(request_base.id, destination_id)
-        ):
-            destination = self._require_page_version(session, page, destination_id)
-            raise PageConflictError(
-                server_version_id=destination.id,
-                server_content_hash=destination.content_hash,
-                server_editing_revision=destination.editing_revision,
-                error_code="context_start_has_shared_draft",
-            )
+        destination_id = slots.default_draft_of(anchor_id)
         return self._require_page_version(session, page, destination_id or anchor_id)
 
     def _save_to_slot(

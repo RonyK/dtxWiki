@@ -6347,11 +6347,6 @@ export interface components {
         };
         /** ContextMergeConflict */
         ContextMergeConflict: {
-            /**
-             * Alternatives
-             * @description The versions contributing to an overlap in a combination.
-             */
-            alternatives?: components["schemas"]["ContextMergeConflictAlternative"][] | null;
             /** Keep Both End */
             keep_both_end: number;
             /** Keep Both Start */
@@ -6364,17 +6359,6 @@ export interface components {
             ours: string;
             /** Theirs */
             theirs: string;
-        };
-        /** ContextMergeConflictAlternative */
-        ContextMergeConflictAlternative: {
-            /**
-             * Side
-             * @description Source draft, destination draft, or selected commit.
-             * @enum {string}
-             */
-            side: "ours" | "theirs" | "named_commit";
-            /** Text */
-            text: string;
         };
         /** ContextMergeConflictBody */
         ContextMergeConflictBody: {
@@ -6771,7 +6755,6 @@ export interface components {
             slug: string;
             /** Start From Version Id */
             start_from_version_id?: string | null;
-            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -7076,7 +7059,6 @@ export interface components {
             slug: string;
             /** Start From Version Id */
             start_from_version_id?: string | null;
-            start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
              * @default 0
@@ -7447,16 +7429,6 @@ export interface components {
             code: string;
             /** Message */
             message: string;
-        };
-        /** DraftStartOffer */
-        DraftStartOffer: {
-            /**
-             * Commit Version Id
-             * Format: uuid
-             */
-            commit_version_id: string;
-            /** Version No */
-            version_no: number;
         };
         /** EmailConflictRequestData */
         EmailConflictRequestData: {

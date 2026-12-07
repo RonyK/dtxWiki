@@ -547,7 +547,8 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         "browser_session",
     )
     multi = begin([right.version_id, merged.version_id])
-    assert multi.version_id == right.version_id
+    assert multi.version_id == brought.version_id
+    assert multi.start_from_version_id is None
     assert multi.bring_in_version_ids == [merged.version_id]
     with session_factory() as session:
         rows = read_document_references(
@@ -559,12 +560,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         assert next(row.note for row in rows if row.target_id == target_b.id) == (
             "note from the second parent"
         )
-        rows = read_document_references(
-            session,
-            version=session.get(ContextPageVersion, multi.version_id),
-            actor=ACTOR,
-        )
-        assert {row.target_id for row in rows} == {target_a.id, target_b.id}
 
     immutable = CiteRequest(
         page_id=owner.id,
@@ -580,7 +575,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         ],
     )
     with session_factory.begin() as session:
-        _, destination, _ = pages.resolve_page_version_for_read(
+        _, destination = pages.resolve_page_version_for_read(
             session, page_id=owner.id, actor=ACTOR, for_edit=True
         )
         first = cite_command(

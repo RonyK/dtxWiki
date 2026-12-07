@@ -17,14 +17,6 @@ class ContextMergeMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class ContextMergeConflictAlternative(BaseModel):
-    side: Literal["ours", "theirs", "named_commit"] = Field(
-        description="Source draft, destination draft, or selected commit."
-    )
-    text: str
-    model_config = ConfigDict(extra="forbid")
-
-
 class ContextMergeConflict(BaseModel):
     ours: str
     theirs: str
@@ -32,11 +24,6 @@ class ContextMergeConflict(BaseModel):
     keep_both_end: int
     latest_start: int
     latest_end: int
-    alternatives: list[ContextMergeConflictAlternative] | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-        description="The versions contributing to an overlap in a combination.",
-    )
     model_config = ConfigDict(extra="forbid")
 
 

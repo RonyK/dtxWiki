@@ -416,7 +416,7 @@ def get_context_page_inspector(
             request, actor, workspace_id, required_role="viewer"
         )
         with page_service.session_factory() as session:
-            page, version, _ = page_service.resolve_page_version_for_read(
+            page, version = page_service.resolve_page_version_for_read(
                 session, page_id=page_id, version_id=version_id, actor=actor
             )
             data = services.domain_read.context_page_inspector(

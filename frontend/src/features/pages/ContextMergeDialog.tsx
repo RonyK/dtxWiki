@@ -18,7 +18,6 @@ import {
   mergeSourceText,
   regionResult,
   wordChanges,
-  type ContextMergeAlternativeSide,
   type ContextMergeItem,
   type ContextMergeItemChoice,
   type ContextMergeMethod,
@@ -134,13 +133,12 @@ export function ContextMergeDialog({
   const sides = preview.sides ?? null;
   const sideName = (side: ContextMergeSide | null | undefined) => side?.saved_by?.display_name || t("merge.someone");
   const sideTime = (side: ContextMergeSide | null | undefined) => formatRelativeTimestamp(side?.last_saved_at ?? null, i18n.language);
-  const sideShort = (key: ContextMergeAlternativeSide) => {
-    if (key === "named_commit") return t("merge.sides.namedCommit");
+  const sideShort = (key: ContextMergeSideKey) => {
     if (kind === "save") return key === "ours" ? t("merge.sides.mine") : t("merge.sides.person", { name: sideName(sides?.theirs) });
     if (kind === "combine") return t(key === "theirs" ? "merge.sides.destinationDraft" : "merge.sides.sourceDraft");
     return key === "ours" ? t("merge.sides.draft") : t("merge.sides.published");
   };
-  const sideLabel = (key: ContextMergeAlternativeSide) => (
+  const sideLabel = (key: ContextMergeSideKey) => (
     kind === "combine" && key === "theirs" && preview.bring_in?.destination_version_no != null
       ? t("merge.sides.destinationVersion", { version: preview.bring_in.destination_version_no })
       : kind !== "save" && kind !== "combine" && key === "theirs" && publishedVersionNumber
@@ -169,7 +167,7 @@ export function ContextMergeDialog({
   const outcomeShort = (outcome: ContextMergeOutcome) => (
     outcome === "both" ? t(combine ? "merge.outcome.combined" : "merge.outcome.both")
       : outcome === "edit" ? t("merge.outcome.edit")
-        : outcome === "preset" ? t("merge.state.method") : sideShort(outcome)
+        : sideShort(outcome)
   );
 
   function decide(item: ContextMergeItem, next: ContextMergeItemChoice) {
@@ -183,7 +181,7 @@ export function ContextMergeDialog({
     }
   }
 
-  function pick(item: ContextMergeItem, side: ContextMergeAlternativeSide) {
+  function pick(item: ContextMergeItem, side: ContextMergeSideKey) {
     if (editing) return;
     setCurrentKey(item.key);
     // Pressing the chosen side again lets go of it: a body region keeps both
@@ -269,11 +267,11 @@ export function ContextMergeDialog({
     blocked: Boolean(editing && editing.key !== item.key),
     pageId,
     workspaceId,
-    labels: { ours: sideLabel("ours"), theirs: sideLabel("theirs"), named_commit: sideLabel("named_commit") },
-    shorts: { ours: sideShort("ours"), theirs: sideShort("theirs"), named_commit: sideShort("named_commit") },
-    metas: { ours: sideMeta("ours"), theirs: sideMeta("theirs"), named_commit: "" },
+    labels: { ours: sideLabel("ours"), theirs: sideLabel("theirs") },
+    shorts: { ours: sideShort("ours"), theirs: sideShort("theirs") },
+    metas: { ours: sideMeta("ours"), theirs: sideMeta("theirs") },
     methodName,
-    onPick: (side: ContextMergeAlternativeSide) => pick(item, side),
+    onPick: (side: ContextMergeSideKey) => pick(item, side),
     onEdit: () => startEdit(item),
     onEditChange: (value: string | null) => setEditing((current) => (current ? { ...current, value } : current)),
     onEditCancel: () => setEditing(null),
@@ -507,11 +505,11 @@ type MergeCardProps = {
   blocked: boolean;
   pageId: string;
   workspaceId: string | null;
-  labels: Record<ContextMergeAlternativeSide, string>;
-  shorts: Record<ContextMergeAlternativeSide, string>;
-  metas: Record<ContextMergeAlternativeSide, string>;
+  labels: Record<ContextMergeSideKey, string>;
+  shorts: Record<ContextMergeSideKey, string>;
+  metas: Record<ContextMergeSideKey, string>;
   methodName: (method: ContextMergeMethod) => string;
-  onPick: (side: ContextMergeAlternativeSide) => void;
+  onPick: (side: ContextMergeSideKey) => void;
   onEdit: () => void;
   onEditChange: (value: string | null) => void;
   onEditCancel: () => void;
@@ -530,28 +528,24 @@ function MergeCard(props: MergeCardProps) {
   const [stacked, setStacked] = useState(false);
   const theirsText = item.kind === "region" ? item.theirs : "";
   const oursText = item.kind === "region" ? item.ours : "";
-  const alternatives = item.kind === "region" ? item.alternatives : undefined;
-  const comparedText = alternatives?.map(({ text }) => text) ?? [theirsText, oursText];
   const lineCount = (text: string) => text.replace(/\n$/, "").split("\n").length;
-  const large = item.kind === "region" && comparedText.some((text) => lineCount(text) > LARGE_REGION_LINES);
-  const paged = bounded && comparedText.some((text) => text.length > REGION_PREVIEW_LENGTH);
-  const words = useMemo(() => (item.kind === "region" && !paged && !alternatives ? wordChanges(theirsText, oursText) : null),
-    [alternatives, item.kind, paged, theirsText, oursText]);
+  const large = item.kind === "region" && Math.max(lineCount(theirsText), lineCount(oursText)) > LARGE_REGION_LINES;
+  const paged = bounded && Math.max(theirsText.length, oursText.length) > REGION_PREVIEW_LENGTH;
+  const words = useMemo(() => (item.kind === "region" && !paged ? wordChanges(theirsText, oursText) : null), [item.kind, paged, theirsText, oursText]);
   const lines = useMemo(() => {
-    if (!large || paged || alternatives) return null;
+    if (!large || paged) return null;
     const left = theirsText.replace(/\n$/, "").split("\n");
     const right = oursText.replace(/\n$/, "").split("\n");
     const forward = lineChanges(left, right);
     const backward = lineChanges(right, left);
     return { theirs: backward?.added ?? null, ours: forward?.added ?? null };
-  }, [alternatives, large, paged, theirsText, oursText]);
+  }, [large, paged, theirsText, oursText]);
   const scroll = useSyncedScroll();
 
   const stateLabel = choice.source === "method"
     ? method === "custom" ? t("merge.state.previous") : t("merge.state.method")
     : choice.source === "edit" ? t("merge.state.edited")
-      : choice.source === "both" ? alternatives ? t("merge.state.picked", { side: t("merge.outcome.combined") })
-        : t("merge.state.pickedBoth") : t("merge.state.picked", { side: shorts[choice.source] });
+      : choice.source === "both" ? t("merge.state.pickedBoth") : t("merge.state.picked", { side: shorts[choice.source] });
   const resultLabel = editing
     ? t("merge.resultEditing")
     : choice.source === "method" && item.kind === "region" ? t("merge.resultMethod", { method: props.methodName(baseMethod) }) : t("merge.result");
@@ -559,24 +553,21 @@ function MergeCard(props: MergeCardProps) {
     : choice.source === "method" && item.kind === "field" && baseMethod === "keep_both" && (outcome === "ours" || outcome === "theirs")
       ? t("merge.scalarNote", { side: shorts[bounded ? outcome : preview.latest_side] })
       : choice.source === "method" && item.kind === "region" && outcome === "both"
-        ? alternatives ? t("merge.combineCustomHint") : t("merge.pickHint", { theirs: shorts.theirs, ours: shorts.ours })
+        ? t("merge.pickHint", { theirs: shorts.theirs, ours: shorts.ours })
         : null;
 
-  const orderedSides = (["theirs", "ours", "named_commit"] as const).filter((key) =>
-    alternatives ? alternatives.some(({ side }) => side === key) : key !== "named_commit");
-  const side = (key: ContextMergeAlternativeSide) => {
+  const side = (key: ContextMergeSideKey) => {
     const selected = outcome === key;
-    const included = outcome === "both" && !alternatives;
-    const sideText = alternatives?.find(({ side }) => side === key)?.text
-      ?? (key === "theirs" ? theirsText : oursText);
+    const included = outcome === "both";
+    const sideText = key === "theirs" ? theirsText : oursText;
     const text = item.kind === "region"
       ? paged ? <RegionExcerpt text={sideText} /> : <MarkedText marks={words ? words[key === "theirs" ? "left" : "right"] : null} text={sideText} />
-      : <FieldValue field={item.field} value={key === "named_commit" ? null : fieldValueOf(preview, item.field, key)} workspaceId={props.workspaceId} />;
+      : <FieldValue field={item.field} value={fieldValueOf(preview, item.field, key)} workspaceId={props.workspaceId} />;
     return (
       <SidePane
         blocked={blocked}
-        changedLines={lines && key !== "named_commit" ? lines[key] : null}
-        dimmed={!selected && outcome !== "both" && outcome !== "preset"}
+        changedLines={lines ? lines[key] : null}
+        dimmed={!selected && !included}
         included={included}
         key={key}
         label={labels[key]}
@@ -608,8 +599,8 @@ function MergeCard(props: MergeCardProps) {
         <span className="context-merge-chip is-static"><span className="context-merge-number" aria-hidden="true">{number}</span>{place}</span>
         <span className="context-merge-card-title">
           {item.kind === "field" ? t(`merge.fieldChanged.${item.field}`)
-            : t(alternatives ? "merge.regionChangedNamed" : "merge.regionChanged")}
-          {large && !alternatives ? ` · ${t("merge.lineCounts", { theirs: shorts.theirs, theirsCount: lineCount(theirsText), ours: shorts.ours, oursCount: lineCount(oursText) })}` : ""}
+            : t("merge.regionChanged")}
+          {large ? ` · ${t("merge.lineCounts", { theirs: shorts.theirs, theirsCount: lineCount(theirsText), ours: shorts.ours, oursCount: lineCount(oursText) })}` : ""}
         </span>
         <span className={`context-merge-state${choice.source === "method" ? "" : " is-custom"}`}>{stateLabel}</span>
         {large && !expanded ? (
@@ -625,8 +616,9 @@ function MergeCard(props: MergeCardProps) {
           </span>
         ) : null}
       </header>
-      <div className={`context-merge-sides${stacked ? " is-stacked" : ""}${expanded || (!stacked && orderedSides.length === 3) ? " is-three" : ""}`}>
-        {orderedSides.map(side)}
+      <div className={`context-merge-sides${stacked ? " is-stacked" : ""}${expanded ? " is-three" : ""}`}>
+        {side("theirs")}
+        {side("ours")}
         {expanded ? <ResultPane {...props} hint={hint} label={resultLabel} resultText={resultText} /> : null}
       </div>
       {expanded ? null : <ResultPane {...props} hint={hint} label={resultLabel} resultText={resultText} />}
@@ -761,12 +753,11 @@ function SidePane({ blocked, changedLines, children, dimmed, included, label, la
   onPick: () => void;
   scroll: SyncedScroll;
   selected: boolean;
-  side: ContextMergeAlternativeSide;
+  side: ContextMergeSideKey;
   tag: string | null;
 }) {
   const classes = ["context-merge-side", `is-${side}`, selected ? "is-selected" : "", included ? "is-included" : "", dimmed ? "is-dimmed" : ""]
     .filter(Boolean).join(" ");
-  const scrollSide = side === "named_commit" ? null : side;
   return (
     // The header button is the keyboard and screen-reader control; the whole
     // pane is only a larger target for the pointer.
@@ -788,8 +779,8 @@ function SidePane({ blocked, changedLines, children, dimmed, included, label, la
       <div className="context-merge-side-body">
         <div
           className={`context-merge-side-text${large ? " is-large" : ""}`}
-          onScroll={large && scrollSide ? () => scroll.onScroll(scrollSide) : undefined}
-          ref={large && scrollSide ? (node) => scroll.register(scrollSide, node) : undefined}
+          onScroll={large ? () => scroll.onScroll(side) : undefined}
+          ref={large ? (node) => scroll.register(side, node) : undefined}
         >
           {children}
         </div>

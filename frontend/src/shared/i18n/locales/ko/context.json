@@ -460,8 +460,7 @@
       "publishedOwner": "게시본",
       "sourceDraft": "원본 초안",
       "destinationDraft": "대상 공동 초안",
-      "destinationVersion": "대상 초안 v{{version}}",
-      "namedCommit": "지정 커밋"
+      "destinationVersion": "대상 초안 v{{version}}"
     },
     "sideMeta": "{{name}} · {{time}}",
     "notice_one": "겹치는 곳 {{count}}곳은 아래 병합 방법으로 정해집니다.",
@@ -509,7 +508,6 @@
       "placement_parent_node_id": "두 쪽이 트리 위치를 다르게 바꿨습니다"
     },
     "regionChanged": "두 쪽이 같은 곳을 다르게 바꿨습니다",
-    "regionChangedNamed": "같은 곳에 겹친 변경이 있습니다",
     "lineCounts": "{{theirs}} {{theirsCount}}줄 / {{ours}} {{oursCount}}줄",
     "placeLine": "{{line}}번째 줄",
     "placeFrontmatter": "문서 머리말",

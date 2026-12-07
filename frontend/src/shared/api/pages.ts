@@ -198,24 +198,21 @@ export type EditableEntry = {
   page: PageDetail;
   ended: PageDetail | null;
   joined: { versionNo: number | null } | null;
-  /** History start from a closed commit whose slot already has a shared
-   * draft: that draft opens, and the chosen commit is offered to merge in. */
-  startOffer: { commitVersionId: string; versionNo: number | null } | null;
 };
 
 // Opening the editor writes nothing: the first saved change starts a draft.
-// Every version has one slot (its latest published ancestor) and each slot one
-// shared draft. A named open draft is edited as it is. A version chosen to
-// start from (History) opens its slot's shared draft, or the version itself
-// when the slot has none. Every other entry -- none named, a finished version,
-// or an ended draft -- opens the published version's slot the same way.
+// Each commit has at most one shared draft: the open draft that has it as a
+// direct parent. A named open draft is edited as it is. A version chosen to
+// start from (History) opens its shared draft, or the version itself when it
+// has none. Every other entry -- none named, a finished version, or an ended
+// draft -- opens the published version's shared draft the same way.
 export async function readEditablePage(
   workspaceId: string,
   id: string,
   { versionId, startFrom }: { versionId?: string; startFrom?: string } = {},
 ): Promise<EditableEntry> {
   const named = !startFrom && versionId ? await readPage(workspaceId, id, versionId) : null;
-  if (named?.version_status === "draft") return { page: named, ended: null, joined: null, startOffer: null };
+  if (named?.version_status === "draft") return { page: named, ended: null, joined: null };
   const ended = named?.version_status === "closed" || named?.version_status === "discarded" ? named : null;
   let successor = ended?.combined_into_version_id;
   const seen = new Set([ended?.version_id]);
@@ -224,7 +221,7 @@ export async function readEditablePage(
     const destination = await readPage(workspaceId, id, successor);
     if (destination.version_status === "draft") {
       const versionNo = destination.open_drafts?.items?.find((draft) => draft.version_id === destination.version_id)?.version_no;
-      return { page: destination, ended, joined: { versionNo: versionNo ?? null }, startOffer: null };
+      return { page: destination, ended, joined: { versionNo: versionNo ?? null } };
     }
     successor = destination.combined_into_version_id;
   }
@@ -232,9 +229,7 @@ export async function readEditablePage(
   const joined = page.version_status === "draft"
     ? { versionNo: page.open_drafts?.items?.find((draft) => draft.version_id === page.version_id)?.version_no ?? null }
     : null;
-  const offer = page.start_offer;
-  const startOffer = offer ? { commitVersionId: offer.commit_version_id, versionNo: offer.version_no ?? null } : null;
-  return { page, ended, joined, startOffer };
+  return { page, ended, joined };
 }
 
 export async function submitPageForReview(

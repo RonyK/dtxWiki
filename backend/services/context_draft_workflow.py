@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from typing import Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 from sqlalchemy import func
 
@@ -347,21 +347,13 @@ class DraftMergePreview:
         return self.clean
 
     def payload(self, *, include_candidates=True):
-        def dump_conflict(conflict):
-            result = asdict(conflict)
-            if conflict.alternatives is None:
-                del result["alternatives"]
-            else:
-                result["alternatives"] = list(result["alternatives"])
-            return result
-
         def dump(name, candidate):
             result = {
                 "body_md": candidate.body_md,
                 "page_metadata": metadata_dict(candidate.metadata),
                 "block_map": candidate.block_map,
                 "result_hash": candidate.result_hash,
-                "conflicts": [dump_conflict(item) for item in candidate.conflicts],
+                "conflicts": [asdict(item) for item in candidate.conflicts],
                 "offset_unit": "unicode_code_points",
             }
             original = (self.conflict_bodies or {}).get(name)
@@ -774,6 +766,7 @@ class BringInPlan:
     mode: str
     preview: DraftMergePreview
     destination: ContextPageVersion
+    source_to_close: ContextPageVersion | None
     parents: tuple[UUID, ...]
     source_reviews: tuple
     destination_reviews: tuple
@@ -860,6 +853,17 @@ def _bring_in_review_state(session, page, source, destination, *, lock):
     )
 
 
+def _append_bring_in_parent(
+    history: HistoryGraph, parents: tuple[UUID, ...], incoming_id: UUID
+) -> tuple[UUID, ...]:
+    """Keep the first parent and retire additional keys covered by the new parent."""
+    return (
+        *parents[:1],
+        *(key for key in parents[1:] if not history.is_ancestor(key, incoming_id)),
+        incoming_id,
+    )
+
+
 def _combined_preview(
     session,
     page,
@@ -879,12 +883,7 @@ def _combined_preview(
     )
     from backend.services.document_references import deleted_document_references
 
-    extra = target_id is not None and not any(
-        history.is_ancestor(target_id, tip.id) for tip in (source, destination)
-    )
     ancestors = history.ancestors(source.id) | history.ancestors(destination.id)
-    if extra:
-        ancestors |= history.ancestors(target_id)
     snapshots = {key: snapshot(page, rows[key]) for key in ancestors}
     merger = build_context_merger()
     seed = (
@@ -900,51 +899,6 @@ def _combined_preview(
         identity_seed=seed,
     )
     clean, both, latest = outcome.clean, outcome.keep_both, outcome.latest
-    metadata_conflicts = set(outcome.metadata_conflicts)
-    base_conflicted = outcome.base_conflicted
-    virtual_id = uuid5(NAMESPACE_URL, seed)
-    if extra:
-        combined_history = history.with_node(
-            VersionNode(
-                page.workspace_id, page.id, virtual_id, (destination.id, source.id)
-            )
-        )
-
-        def import_into(candidate):
-            nonlocal base_conflicted
-            virtual = replace(
-                snapshots[destination.id],
-                version_id=virtual_id,
-                body_md=candidate.body_md,
-                metadata=candidate.metadata,
-                block_map=candidate.block_map,
-            )
-            brought = merger.merge_from_history(
-                combined_history,
-                {**snapshots, virtual_id: virtual},
-                virtual_id,
-                target_id,
-                published_side="ours",
-                identity_seed=f"{seed}:import",
-            )
-            metadata_conflicts.update(brought.metadata_conflicts)
-            base_conflicted |= brought.base_conflicted
-            return brought
-
-        imported_both = import_into(both)
-        imported_latest = imported_both if both == latest else import_into(latest)
-        clean = imported_both.clean if clean is not None else None
-        conflicts = merger.merge_import_conflicts(
-            outcome,
-            imported_both,
-            imported_latest,
-            source=snapshots[source.id],
-            destination=snapshots[destination.id],
-            named_commit=snapshots[target_id],
-        )
-        both = replace(imported_both.keep_both, conflicts=conflicts)
-        latest = replace(imported_latest.latest, conflicts=conflicts)
-
     preview = DraftMergePreview(
         source.id,
         source.editing_revision,
@@ -954,8 +908,8 @@ def _combined_preview(
         prepare(destination, clean) if clean is not None else None,
         prepare(destination, both),
         prepare(destination, latest),
-        metadata_conflicts=tuple(sorted(metadata_conflicts)),
-        base_conflicted=base_conflicted,
+        metadata_conflicts=outcome.metadata_conflicts,
+        base_conflicted=outcome.base_conflicted,
         latest_side="ours"
         if prefer_ours(snapshots[source.id], snapshots[destination.id])
         else "theirs",
@@ -977,49 +931,28 @@ def _combined_preview(
         reference_snapshot,
         prefer_source=saved_later(source, destination),
     ).rows
-    if extra:
-        from backend.models.document_reference import ContextDocumentReference
-
-        virtual_refs = {
-            row.reference.key
-            if isinstance(row, ContextDocumentReference)
-            else ("library_item", row[0].library_item_id): row
-            for row in references
-        }
-        references = merge_authored_references_from_history(
-            combined_history,
-            target_id,
-            virtual_id,
-            lambda key: virtual_refs if key == virtual_id else reference_snapshot(key),
-            prefer_source=all(
-                saved_later(rows[target_id], side) for side in (source, destination)
-            ),
-        ).rows
     # Body merges can keep inline citations whose deletion evidence belongs
     # exclusively to an incoming version. This evidence is separate from
     # authored bibliography notes and matters only if the chosen body keeps
     # the inline marker.
     destination_deletions = deleted_document_references(session, destination)
-    inherited_deletions = {}
-    incoming = [source]
-    if extra:
-        incoming.append(rows[target_id])
-    for version in incoming:
-        for key, value in deleted_document_references(session, version).items():
-            if key not in destination_deletions:
-                inherited_deletions.setdefault(key, value)
     preview = _bind_preview_references(
         session,
-        replace(preview, inherited_inline_deletions=inherited_deletions),
+        replace(
+            preview,
+            inherited_inline_deletions={
+                key: value
+                for key, value in deleted_document_references(session, source).items()
+                if key not in destination_deletions
+            },
+        ),
         destination,
         references,
         self_origins=self_origins,
     )
     parents = parents_for(session, destination)
     if not history.is_ancestor(source.id, destination.id):
-        parents += (source.id,)
-    if extra:
-        parents += (target_id,)
+        parents = _append_bring_in_parent(history, parents, source.id)
     return preview, parents
 
 
@@ -1046,75 +979,85 @@ def plan_bring_in(
     if target_id is not None and not rows[target_id].commit_oid:
         raise ReadValidationError("Merge target must be a commit from this page")
     slots = load_draft_slots(session, page)
-    old_slot = slots.slot_of(source.id)
-    new_slot = slots.resulting_slot(source.id, target_id)
-    already_included = target_id is None or history.is_ancestor(target_id, source.id)
-    immutable = source.version_status != "draft"
-    occupied_id = (
-        slots.shared_draft_in_slot(new_slot)
-        if immutable or not already_included
-        else None
+    draft_keys: dict[UUID, UUID | None] = {}
+    working_source = source
+    if source.version_status != "draft":
+        source_draft_id = slots.default_draft_of(source.id)
+        draft_keys[source.id] = source_draft_id
+        if source_draft_id is not None:
+            working_source = rows.get(source_draft_id)
+            if (
+                working_source is None
+                or working_source.version_status != "draft"
+                or source.id not in history.parents(working_source.id)
+            ):
+                raise StaleBaseVersionError(
+                    "The merge preview changed; request a new preview"
+                )
+    already_included = target_id is None or history.is_ancestor(
+        target_id, working_source.id
     )
-    if occupied_id is not None and occupied_id != source.id:
-        destination = rows[occupied_id]
-        if destination.version_status != "draft" or history.is_ancestor(
-            destination.id, source.id
-        ):
-            raise StaleBaseVersionError(
-                "The merge preview changed; request a new preview"
-            )
-        mode = "bring_in" if immutable else "combine"
-        reviews = _bring_in_review_state(session, page, source, destination, lock=lock)
-        if (
-            immutable
-            and history.is_ancestor(source.id, destination.id)
-            and (target_id is None or history.is_ancestor(target_id, destination.id))
-        ):
-            mode = "unchanged"
-            preview = preview_merge(
-                session,
-                page,
-                destination,
-                commit_version_id=target_id,
-                prepare=lambda value: prepare(destination, value),
-                self_origins=self_origins,
-            )
-            parents = preview.parent_version_ids
-        else:
-            preview, parents = _combined_preview(
-                session,
-                page,
-                source,
-                destination,
-                target_id,
-                history,
-                rows,
-                prepare=prepare,
-                self_origins=self_origins,
-            )
+    destination = working_source
+    if target_id is not None and not already_included:
+        occupied_id = slots.default_draft_of(target_id)
+        draft_keys[target_id] = occupied_id
+        if occupied_id is not None:
+            destination = rows.get(occupied_id)
+            if (
+                destination is None
+                or destination.version_status != "draft"
+                or target_id not in history.parents(destination.id)
+                or history.is_ancestor(destination.id, working_source.id)
+            ):
+                raise StaleBaseVersionError(
+                    "The merge preview changed; request a new preview"
+                )
+
+    combines_tips = destination.id != working_source.id
+    source_to_close = None
+    if combines_tips and working_source.version_status == "draft":
+        source_to_close = working_source
+    reviews = _bring_in_review_state(
+        session, page, source_to_close or source, destination, lock=lock
+    )
+    if combines_tips and (
+        source_to_close is not None
+        or not history.is_ancestor(working_source.id, destination.id)
+    ):
+        preview, parents = _combined_preview(
+            session,
+            page,
+            working_source,
+            destination,
+            target_id,
+            history,
+            rows,
+            prepare=prepare,
+            self_origins=self_origins,
+        )
     else:
-        destination = source
-        mode = "unchanged" if already_included else "bring_in"
-        reviews = _bring_in_review_state(session, page, source, source, lock=lock)
         preview = preview_merge(
             session,
             page,
-            source,
+            destination,
             commit_version_id=target_id,
-            prepare=lambda value: prepare(source, value),
+            prepare=lambda value: prepare(destination, value),
             self_origins=self_origins,
         )
-        parents = (source.id,) if immutable else preview.parent_version_ids
-        if not already_included:
-            parents = (
-                *parents[:1],
-                *(
-                    key
-                    for key in parents[1:]
-                    if not history.is_ancestor(key, target_id)
-                ),
-                target_id,
-            )
+        parents = (
+            preview.parent_version_ids
+            if destination.version_status == "draft"
+            else (destination.id,)
+        )
+        if target_id is not None and preview.kind != "fast_forward":
+            parents = _append_bring_in_parent(history, parents, target_id)
+    mode = (
+        "combine"
+        if destination.id != source.id
+        else "unchanged"
+        if already_included
+        else "bring_in"
+    )
     publication = next(
         (
             event.change_set_id
@@ -1124,7 +1067,9 @@ def plan_bring_in(
         ),
         None,
     )
-    versions = dict.fromkeys((basis.id, source.id, destination.id, target_id))
+    versions = dict.fromkeys(
+        (basis.id, source.id, working_source.id, destination.id, target_id)
+    )
     confirmation_hash = request_fingerprint(
         {
             "page": page.id,
@@ -1134,7 +1079,7 @@ def plan_bring_in(
             "destination": destination.id,
             "commit": target_id,
             "publication": (page.current_published_version_id, publication),
-            "slots": (old_slot, new_slot),
+            "draft_keys": list(draft_keys.items()),
             "reviews": reviews[2],
             "parents": parents,
             "versions": [
@@ -1154,7 +1099,13 @@ def plan_bring_in(
         preview, version_id=basis.id, editing_revision=basis.editing_revision
     )
     return BringInPlan(
-        mode, preview, destination, parents, *reviews[:2], confirmation_hash
+        mode,
+        preview,
+        destination,
+        source_to_close,
+        parents,
+        *reviews[:2],
+        confirmation_hash,
     )
 
 

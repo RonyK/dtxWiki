@@ -110,7 +110,7 @@ import {
   sendPageAutosave,
   submitPageForReview,
 } from "../../shared/api/pages";
-import type { ContextMergeConflict, ContextMergePreview, DraftBaseSnapshot, EditableEntry, PagePayload, PageSummary, PreparedMergeChoice, PreparedPagePublication, PageWriteOptions, PublishPageVersionInput } from "../../shared/api/pages";
+import type { ContextMergeConflict, ContextMergePreview, DraftBaseSnapshot, PagePayload, PageSummary, PreparedMergeChoice, PreparedPagePublication, PageWriteOptions, PublishPageVersionInput } from "../../shared/api/pages";
 import { listLibraryItems } from "../../shared/api/library";
 import type { LibraryItemSummary } from "../../shared/api/library";
 import {
@@ -271,9 +271,6 @@ type EditorConflict =
   // changes" starts from; the editor's text keeps the base it was typed on.
   | { kind: "closed"; reason: "discarded" | "rejected" | null; versionId: string;
       revision?: number; contentHash?: string }
-  // A finished version this editor started from (History, or "Keep changes")
-  // now has a shared draft in its slot that lacks it: merge it in first.
-  | { kind: "slot"; draftVersionId: string; commitVersionId: string }
   | { kind: "other" };
 type ExecuteEditorCommandOptions = {
   replaceRange?: { from: number; to: number } | null;
@@ -979,21 +976,6 @@ export function PageEditor({
   const startFromFor = useCallback((base: { version_id: string; version_status?: string | null }) => (
     isFinishedVersion(base) && base.version_id === forkSourceRef.current ? base.version_id : undefined
   ), []);
-  // The slot conflict a save just met, read right after "Keep changes" saves.
-  const startSlotTakenRef = useRef<{ draftVersionId: string; commitVersionId: string } | null>(null);
-  const takeStartSlotConflict = () => {
-    const taken = startSlotTakenRef.current;
-    startSlotTakenRef.current = null;
-    return taken;
-  };
-  // History start from a closed version whose slot has a shared draft.
-  const [startOffer, setStartOffer] = useState<EditableEntry["startOffer"]>(null);
-  // The merge of a History start into its slot's shared draft, read when the
-  // question shows so the person sees the result before merging.
-  const [startMergePreview, setStartMergePreview] = useState<
-    { key: string; status: "loading" | "ready" | "error"; value?: ContextMergePreview } | null
-  >(null);
-  const [startMergeReload, setStartMergeReload] = useState(0);
   // Counts adopted server responses: a later response decides the target.
   const adoptionSeqRef = useRef(0);
   const adoptWrittenDraftRef = useRef<(pageId: string, versionId: string, isCurrent: () => boolean,
@@ -1264,8 +1246,6 @@ export function PageEditor({
             }
           } else if (baseVersionIdRef.current !== context.editingVersionId) {
             throw error;
-          } else if (body.error_code === "context_start_has_shared_draft" && startFromVersionId) {
-            setConflict({ kind: "slot", draftVersionId: body.server_version_id ?? "", commitVersionId: startFromVersionId });
           } else if (body.error_code === "context_draft_closed") {
             setConflict({ kind: "closed", reason: abandonedDraftReason(body.closed_reason),
               versionId: body.server_version_id || context.editingVersionId,
@@ -1853,57 +1833,6 @@ export function PageEditor({
     };
   }, [imageUploadOptions]);
 
-  // Refresh the question when its references change so a removal can clear
-  // the limit. Other changes are checked when the merge is attempted.
-  const startMergeTarget = conflict?.kind === "slot"
-    ? { draftVersionId: conflict.draftVersionId, commitVersionId: conflict.commitVersionId }
-    : startOffer && !conflict && page?.version_status === "draft"
-      ? { draftVersionId: page.version_id, commitVersionId: startOffer.commitVersionId }
-      : null;
-  const startMergeKey = startMergeTarget && workspaceId && page
-    ? JSON.stringify([workspaceId, page.id, startMergeTarget.draftVersionId, startMergeTarget.commitVersionId,
-      page.references_hash, startMergeReload])
-    : null;
-  useEffect(() => {
-    if (!startMergeKey) {
-      setStartMergePreview(null);
-      return;
-    }
-    const [workspace, pageId, draftVersionId, commitVersionId] = JSON.parse(startMergeKey) as string[];
-    let current = true;
-    setStartMergePreview({ key: startMergeKey, status: "loading" });
-    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId, purpose: "bring_in", forBringIn: true, combineDiff: {} }).then(
-      (value) => { if (current) setStartMergePreview({ key: startMergeKey, status: "ready", value }); },
-      () => { if (current) setStartMergePreview({ key: startMergeKey, status: "error" }); },
-    );
-    return () => { current = false; };
-  }, [startMergeKey]);
-  const shownStartMerge = startMergePreview?.key === startMergeKey ? startMergePreview : null;
-  const startMergeReady = shownStartMerge?.status === "ready" ? shownStartMerge.value ?? null : null;
-  const startMergeReferenceLimit = startMergeReady?.reference_limit;
-  const startMergeView = shownStartMerge?.status === "error" ? (
-    <div>
-      {t("editor.startOfferLoadError")}{" "}
-      <button className="text-button" onClick={() => setStartMergeReload((value) => value + 1)} type="button">
-        {t("context:versionBar.mergeRetry")}
-      </button>
-    </div>
-  ) : startMergeReferenceLimit ? (
-    <div>{formatContextMergeReferenceLimit(tContext, startMergeReferenceLimit)}</div>
-  ) : startMergeReady?.kind === "conflict" ? (
-    <div>{startMergeReady.combine_diff
-      ? t("context:merge.combineSummaryConflict")
-      : t("editor.startOfferConflict", { count: mergeOverlapCount(startMergeReady) })}</div>
-  ) : startMergeReady?.result ? (
-    <div className="editor-merge-result">
-      <details>
-        <summary>{t("context:versionBar.mergeShowResult")}</summary>
-        <MarkdownView body={startMergeReady.result.body_md} references={startMergeReady.result_references ?? undefined}
-          workspaceId={workspaceId ?? undefined} />
-      </details>
-    </div>
-  ) : null;
-
   useLayoutEffect(() => {
     const nextAuthorityKey = uploadAuthorityKeyOf(actorId, workspaceId, page?.id);
     pageIdRef.current = page?.id ?? null;
@@ -2294,7 +2223,6 @@ export function PageEditor({
           url.searchParams.delete("start_from");
           window.history.replaceState(window.history.state, "", url);
         }
-        setStartOffer(entry?.startOffer ?? null);
         leaveReviewLinkUnlessHeld(loaded);
         const joinedNo = entry?.joined?.versionNo ?? null;
         if (!entry?.ended && entry?.joined) {
@@ -3644,14 +3572,10 @@ export function PageEditor({
       const superseded = () => adoptionSeqRef.current !== adoptedBefore
         && !isNewerServerResult(updated.version_id, updated.editing_revision, adoptedBefore);
       const stillOnWrittenDraft = () => baseVersionIdRef.current === updated.version_id;
-      // A combine can close the draft after the save committed, while its
-      // successful response naming that draft was still in flight.
-      const latest = updated.combined_into_version_id ? updated
-        : updated.version_status === "draft" && (!superseded() || stillOnWrittenDraft())
-          ? await readPage(workspaceId, updated.id, updated.version_id).catch(() => null)
-          : null;
-      if (!isCurrent()) return;
-      const combinedInto = latest?.combined_into_version_id;
+      // A combine that closes the draft after this save committed is not
+      // looked up here: the next save names the closed draft, the server
+      // routes it to the successor, and that response is followed below.
+      const combinedInto = updated.combined_into_version_id;
       if (superseded() && !(combinedInto && stillOnWrittenDraft())) {
         // An upload or reference result adopted meanwhile chose another draft
         // or a newer revision: this result changes nothing in the editor, and
@@ -3741,7 +3665,10 @@ export function PageEditor({
       }
       if (followedCombinedDraft) {
         showServerReferences(updated);
-        if (latest) setEditorReview(openReviewOf(latest));
+        const adopted = adoptionSeqRef.current;
+        const latest = await readPage(workspaceId, updated.id, updated.version_id).catch(() => null);
+        if (!isCurrent()) return;
+        if (latest && adoptionSeqRef.current === adopted) setEditorReview(openReviewOf(latest));
       }
       if (editorRevisionRef.current > acknowledgedRevisionRef.current) {
         return;
@@ -3901,17 +3828,6 @@ export function PageEditor({
       if (overlap) {
         setConflict({ kind: "merge" });
         return overlap;
-      }
-      if (exc instanceof ApiError && exc.status === 409 && exc.body.error_code === "context_start_has_shared_draft") {
-        // The version this editor started from has a shared draft in its slot
-        // now, without this version in it: it is merged in before saving.
-        const taken = {
-          draftVersionId: exc.body.server_version_id ?? "",
-          commitVersionId: targetVersionId || (page?.version_id ?? ""),
-        };
-        startSlotTakenRef.current = taken;
-        setConflict({ kind: "slot", ...taken });
-        return;
       }
       if (exc instanceof ApiError && exc.status === 409 && exc.body.error_code === "context_draft_closed") {
         // Someone decided against the draft: the editor keeps its text and
@@ -4205,7 +4121,6 @@ export function PageEditor({
     const closedId = conflict.versionId;
     resolvingClosedRef.current = true;
     setResolvingClosed(true);
-    let taken: { draftVersionId: string; commitVersionId: string } | null = null;
     try {
       editablePageRef.current = {
         ...current, version_id: closedId, version_status: "closed",
@@ -4214,94 +4129,14 @@ export function PageEditor({
       };
       sessionVersionIdRef.current = closedId;
       forkSourceRef.current = closedId;
-      takeStartSlotConflict();
       setConflict(null);
       await saveAndCombine();
-      taken = takeStartSlotConflict();
       const now = editablePageRef.current;
-      if (!taken && now?.version_status === "draft" && now.version_id !== closedId) {
+      if (now?.version_status === "draft" && now.version_id !== closedId) {
         setStatus(t("editor.restartedClosedDraft"));
       }
     } catch (error) {
       setStatus(apiErrorMessage(error, t("editor.saveFailed")));
-    } finally {
-      resolvingClosedRef.current = false;
-      setResolvingClosed(false);
-    }
-    // The closed draft's slot has a shared draft now: "Keep changes" already
-    // said to keep them, so they are merged into it.
-    if (taken) await bringStartIntoSharedDraft(taken.draftVersionId, taken.commitVersionId, { fromConflict: true });
-  }
-
-  // Merges a finished version the person started from into its slot's shared
-  // draft with the ordinary bring-in, then saves the editor's own unsaved
-  // changes onto the result. The editor's text and the base it was typed on
-  // stay as they are, so that save sends only this editor's changes. With
-  // `preview`, the merge the person saw is written as shown (an overlap
-  // through the merge dialog); "Keep changes" already said to merge, so it
-  // reads the merge at once.
-  async function bringStartIntoSharedDraft(draftVersionId: string, commitVersionId: string,
-    { fromConflict, preview }: { fromConflict: boolean; preview?: ContextMergePreview }) {
-    const pageId = pageIdRef.current ?? page?.id;
-    if (!workspaceId || !pageId || !draftVersionId || !commitVersionId || resolvingClosedRef.current) return;
-    const requestWorkspaceId = workspaceId;
-    const generation = editorGenerationRef.current;
-    const savedBase = draftBaseSnapshotRef.current;
-    const hadUnsaved = draftDiffersFromSaved(latestDraftRef.current);
-    resolvingClosedRef.current = true;
-    setResolvingClosed(true);
-    takeStartSlotConflict();
-    setConflict(null);
-    try {
-      const adoptedBefore = adoptionSeqRef.current;
-      const target = {
-        actorId: actorId ?? "preview", workspaceId: requestWorkspaceId, pageId, versionId: draftVersionId,
-        commitVersionId,
-        canWrite: () => isEditorMountedRef.current && workspaceIdRef.current === requestWorkspaceId
-          && editorGenerationRef.current === generation && pageIdRef.current === pageId,
-      };
-      const merged = await (preview
-        ? merge.runBringIn({ ...target, preview })
-        : merge.runBringIn({
-          ...target,
-          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, {
-            commitVersionId, purpose: "bring_in", forBringIn: true, combineDiff: {},
-          }),
-        }));
-      if (!isEditorMountedRef.current || workspaceIdRef.current !== requestWorkspaceId ||
-          editorGenerationRef.current !== generation || pageIdRef.current !== pageId) return;
-      forkSourceRef.current = undefined;
-      setStartOffer(null);
-      // A save that landed after the merge already holds it.
-      if (!isNewerServerResult(merged.version_id, merged.editing_revision, adoptedBefore)) {
-        setStatus(t("editor.startMerged"));
-        return;
-      }
-      adoptEditablePage(merged);
-      setPublicationState(readPagePublicationState(merged).state);
-      // Text typed while the merge was pending is unsaved too. Pending images
-      // alone keep the editor's base: their insertion saves, or removing the
-      // last one shows the merged text.
-      const unsavedText = hadUnsaved || draftDiffersFromSaved(latestDraftRef.current);
-      if (unsavedText || hasPendingUploadSlots()) {
-        if (savedBase) draftBaseSnapshotRef.current = savedBase;
-        if (unsavedText) {
-          lastSavedFingerprintRef.current = null;
-          await saveAndCombine();
-        }
-      } else {
-        const content = editorContentOf(serverDraftOf(merged), contextTree);
-        showEditorContent(content);
-        markEditorContentSaved(content.draft);
-      }
-      setStatus(t("editor.startMerged"));
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setStatus(mergeErrorMessage(error, t("editor.saveFailed")));
-      }
-      // Nothing was merged: the question stays, with the merge read again.
-      if (fromConflict) setConflict({ kind: "slot", draftVersionId, commitVersionId });
-      setStartMergeReload((value) => value + 1);
     } finally {
       resolvingClosedRef.current = false;
       setResolvingClosed(false);
@@ -4995,11 +4830,6 @@ export function PageEditor({
   // Edit continues now (revision and references), keeping the editor's text
   // and its base; the person adds or removes again.
   async function rereadAfterReferenceConflict(base: PagePayload, cause: ApiError, isCurrent: () => boolean) {
-    if (cause.body.error_code === "context_start_has_shared_draft") {
-      const taken = { draftVersionId: cause.body.server_version_id ?? "", commitVersionId: base.version_id };
-      setConflict({ kind: "slot", ...taken });
-      return;
-    }
     if (cause.body.combined_into_version_id) {
       await adoptCombinedSuccessor(base.version_id, isCurrent);
       return;
@@ -6330,32 +6160,6 @@ export function PageEditor({
           onRetry={retryContextImageUpload}
           onRetryFailed={retryFailedContextImageUploads}
         />
-        {startOffer && !conflict && page?.version_status === "draft" ? (
-          <StatusBanner
-            tone="info"
-            action={
-              <span className="banner-actions">
-                <button
-                  className="inline-action"
-                  disabled={isSaving || resolvingClosed || !startMergeReady || startMergeReferenceLimit != null}
-                  onClick={() => startMergeReady && void bringStartIntoSharedDraft(page.version_id,
-                    startOffer.commitVersionId, { fromConflict: false, preview: startMergeReady })}
-                  type="button"
-                >
-                  {t("editor.startOfferMerge")}
-                </button>
-                <button className="inline-action" onClick={() => setStartOffer(null)} type="button">
-                  {t("editor.startOfferDismiss")}
-                </button>
-              </span>
-            }
-          >
-            {startOffer.versionNo != null
-              ? t("editor.startOffer", { version: startOffer.versionNo })
-              : t("editor.startOfferUnnumbered")}
-            {startMergeView}
-          </StatusBanner>
-        ) : null}
         {conflict ? (
           <StatusBanner
             tone="warning"
@@ -6366,18 +6170,15 @@ export function PageEditor({
                     {t("editor.combineChanges")}
                   </button>
                 ) : null}
-                {conflict.kind === "closed" || conflict.kind === "slot" ? (
+                {conflict.kind === "closed" ? (
                   <>
                     <button
                       className="inline-action"
-                      disabled={isSaving || resolvingClosed || (conflict.kind === "slot" && (!startMergeReady || startMergeReferenceLimit != null))}
-                      onClick={() => void (conflict.kind === "slot"
-                        ? startMergeReady && bringStartIntoSharedDraft(conflict.draftVersionId, conflict.commitVersionId,
-                          { fromConflict: true, preview: startMergeReady })
-                        : keepChangesAfterClose())}
+                      disabled={isSaving || resolvingClosed}
+                      onClick={() => void keepChangesAfterClose()}
                       type="button"
                     >
-                      {conflict.kind === "slot" ? t("editor.startOfferMerge") : t("editor.keepUnsavedChanges")}
+                      {t("editor.keepUnsavedChanges")}
                     </button>
                     <button className="inline-action" disabled={isSaving || resolvingClosed} onClick={() => void discardChangesAfterClose()} type="button">
                       {t("editor.discardUnsavedChangesAction")}
@@ -6404,12 +6205,10 @@ export function PageEditor({
               ? t("editor.conflictOverlap")
               : conflict.kind === "closed"
                 ? t(`editor.draftClosed.${conflict.reason ?? "other"}`)
-                : conflict.kind === "slot"
-                ? <>{t("editor.startSlotTaken")}{startMergeView}</>
                 : t("editor.conflictBannerMessage", {
                     defaultValue: "Someone else updated this page. A newer version is available.",
                   })}
-            {reloadDiscardWarning && conflict.kind !== "closed" && conflict.kind !== "slot"
+            {reloadDiscardWarning && conflict.kind !== "closed"
               ? <div id={reloadDiscardWarningId}>{reloadDiscardWarning}</div>
               : null}
           </StatusBanner>

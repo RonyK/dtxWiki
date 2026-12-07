@@ -5,9 +5,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable
 from datetime import datetime
-from graphlib import TopologicalSorter
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -18,7 +17,6 @@ from backend.models.change import ChangeOperation
 from backend.models.context import ContextPage, ContextPageVersion, ContextVersionParent
 from backend.models.review import ReviewItem
 from backend.policy.trust_boundaries import actor_can_read_drafts
-from backend.repositories.context_visibility import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.repositories.workspace_scoped import (
     get_in_workspace,
     select_in_workspace,
@@ -40,7 +38,6 @@ from backend.services.context_version_refs import (
 )
 from backend.services.list_pagination import keyset_utc_timestamp
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
-from backend.services.temporal_read import TimelineEvent, publish_timeline
 
 
 def _reviews_for_versions(session, workspace_id, versions):
@@ -350,100 +347,34 @@ def list_context_drafts(session, *, workspace_id, page_id, actor, limit=5, curso
 
 
 def shared_context_draft_id(session, page, actor) -> UUID | None:
-    """The draft Edit continues: the most recently saved open draft that
-    already contains the published version, under the open-draft list's
-    rules (draft readers, pages in ordinary discovery)."""
+    """The default Edit draft for actors allowed to discover the page's drafts."""
     from backend.services.actor_visible_read import context_page_visible
 
     if not actor_can_read_drafts(actor) or not context_page_visible(
         page, actor, workspace_id=page.workspace_id
     ):
         return None
-    return latest_shared_draft_id(session, page)
-
-
-def latest_shared_draft_id(session, page) -> UUID | None:
-    """Select the shared draft for callers that already authorized access."""
-    parents = _topology(session, page.workspace_id, [page.id])
-    for version_id in session.scalars(
-        _select_open_drafts(
-            session, page.workspace_id, page.id, None
-        ).with_only_columns(ContextPageVersion.id)
-    ):
-        if _behind(page, version_id, parents) is False:
-            return version_id
-    return None
-
-
-def _slots_by_version(
-    versions: Mapping[UUID, tuple[str, int]],
-    parents: Mapping[UUID, Sequence[UUID]],
-    timeline: Sequence[TimelineEvent],
-) -> dict[UUID, UUID | None]:
-    """Find the most recently published ancestor of each version, including itself."""
-    return _assign_draft_slots(
-        versions, parents, _publication_ranks(versions, timeline)
+    return load_draft_slots(session, page).default_draft_of(
+        page.current_published_version_id
     )
 
 
-def _publication_ranks(versions, timeline):
-    ranks: dict[UUID | None, tuple[int, int]] = {None: (0, 0)}
-    for version_id, (status, version_no) in versions.items():
-        if status in PUBLISHED_CONTEXT_VERSION_STATUSES:
-            ranks[version_id] = (1, version_no)
-    # The timeline is already in publication order, including its tie-breaks.
-    for order, event in enumerate(timeline):
-        if event.is_publish and event.version_id in versions:
-            ranks[event.version_id] = (2, order)
-    return ranks
-
-
-def _assign_draft_slots(versions, parents, ranks):
-    graph = {
-        version_id: [
-            parent for parent in parents.get(version_id, ()) if parent in versions
-        ]
-        for version_id in versions
-    }
-    slots: dict[UUID, UUID | None] = {}
-    # An existing draft can bring in a commit with a higher version_no.
-    for version_id in TopologicalSorter(graph).static_order():
-        slot = version_id if version_id in ranks else None
-        for parent in graph[version_id]:
-            ancestor_slot = slots[parent]
-            if ranks[ancestor_slot] > ranks[slot]:
-                slot = ancestor_slot
-        slots[version_id] = slot
-    return slots
-
-
 class ContextDraftSlots:
-    """A page's version slots and default drafts from one set of reads."""
+    """Default drafts keyed by direct parent, with None as the page's root."""
 
     def __init__(
         self,
-        slots: dict[UUID, UUID | None],
-        shared_drafts: dict[UUID | None, UUID],
         parents: dict[UUID, list[UUID]],
-        ranks: dict[UUID | None, tuple[int, int]],
+        drafts_in_save_order: Iterable[UUID],
     ) -> None:
-        self._slots = slots
-        self._shared_drafts = shared_drafts
         self._parents = parents
-        self._ranks = ranks
+        self._defaults: dict[UUID | None, UUID] = {}
+        for draft_id in drafts_in_save_order:
+            for parent_id in parents[draft_id] or (None,):
+                self._defaults.setdefault(parent_id, draft_id)
 
-    def slot_of(self, version_id: UUID | None) -> UUID | None:
-        """Return the slot of a version on this page. None denotes the root."""
-        return self._slots[version_id] if version_id is not None else None
-
-    def shared_draft_in_slot(self, slot: UUID | None) -> UUID | None:
-        return self._shared_drafts.get(slot)
-
-    def resulting_slot(self, source: UUID, commit: UUID | None) -> UUID | None:
-        """Rank the union of both sides' ancestry in actual publication order."""
-        return max(
-            (self.slot_of(source), self.slot_of(commit)), key=self._ranks.__getitem__
-        )
+    def default_draft_of(self, commit_id: UUID | None) -> UUID | None:
+        return self._defaults.get(commit_id)
 
     def is_ancestor(self, ancestor: UUID, descendant: UUID) -> bool:
         """Check ancestry, including the version itself, using the loaded edges."""
@@ -460,10 +391,9 @@ class ContextDraftSlots:
 
 
 def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
-    """Read slot ancestry and eligible draft IDs with five page-scoped queries."""
-    versions: dict[UUID, tuple[str, int]] = {}
+    """Read parent edges and eligible draft IDs with four page-scoped queries."""
     parents: dict[UUID, list[UUID]] = {}
-    for version_id, parent_id, status, version_no in session.execute(
+    for version_id, parent_id in session.execute(
         select_in_workspace(
             ContextPageVersion,
             workspace_id=page.workspace_id,
@@ -471,35 +401,22 @@ def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
         ).with_only_columns(
             ContextPageVersion.id,
             ContextPageVersion.parent_version_id,
-            ContextPageVersion.version_status,
-            ContextPageVersion.version_no,
         )
     ):
-        versions[version_id] = (status, version_no)
         parents[version_id] = [parent_id] if parent_id is not None else []
     for version_id, parent_id in session.execute(
         select_in_workspace(
             ContextVersionParent,
             workspace_id=page.workspace_id,
             conditions=(ContextVersionParent.page_id == page.id,),
-        ).with_only_columns(
+        )
+        .with_only_columns(
             ContextVersionParent.version_id, ContextVersionParent.parent_version_id
         )
+        .order_by(ContextVersionParent.version_id, ContextVersionParent.ordinal)
     ):
         if version_id in parents:
             parents[version_id].append(parent_id)
-    timeline = publish_timeline(
-        session,
-        page.id,
-        published_status_ids={
-            version_id
-            for version_id, (status, _) in versions.items()
-            if status in PUBLISHED_CONTEXT_VERSION_STATUSES
-        },
-    )
-    ranks = _publication_ranks(versions, timeline)
-    slots = _assign_draft_slots(versions, parents, ranks)
-
     # Lint repairs and restores start their own drafts for review; those are
     # opened by name, never chosen as a slot's shared draft.
     separate_ids = {
@@ -517,11 +434,14 @@ def load_draft_slots(session: Session, page: ContextPage) -> ContextDraftSlots:
     candidates = _select_open_drafts(
         session, page.workspace_id, page.id, None
     ).with_only_columns(ContextPageVersion.id)
-    shared_drafts: dict[UUID | None, UUID] = {}
-    for version_id in session.scalars(candidates):
-        if version_id in slots and version_id not in separate_ids:
-            shared_drafts.setdefault(slots[version_id], version_id)
-    return ContextDraftSlots(slots, shared_drafts, parents, ranks)
+    return ContextDraftSlots(
+        parents,
+        (
+            version_id
+            for version_id in session.scalars(candidates)
+            if version_id in parents and version_id not in separate_ids
+        ),
+    )
 
 
 def count_drafts_in_review(session, page, actor) -> int:

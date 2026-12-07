@@ -116,13 +116,6 @@ class DraftPlacement(BaseModel):
     ended_reason: Literal["published", "merged", "combined"] | None = None
 
 
-class DraftStartOffer(BaseModel):
-    commit_version_id: UUID
-    version_no: int
-
-    model_config = ConfigDict(extra="forbid")
-
-
 class PagePayload(PageSummary):
     _draft_info: ContextDraftInfo | None = PrivateAttr(default=None)
     references: list[ReferenceView] = Field(default_factory=list)
@@ -154,7 +147,6 @@ class PagePayload(PageSummary):
     page_metadata: dict[str, Any] = Field(default_factory=dict)
     autosave_merged: bool = False
     draft_placement: DraftPlacement | None = None
-    start_offer: DraftStartOffer | None = None
     start_from_version_id: UUID | None = None
     bring_in_version_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime

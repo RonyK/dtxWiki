@@ -1,6 +1,6 @@
 """Small capabilities; callers receive only the operations they need."""
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Protocol
@@ -85,10 +85,6 @@ class TextMerger(Protocol):
     def merge(
         self, base: str, ours: str, theirs: str, *, prefer_ours: bool
     ) -> TextMergeResult: ...
-
-    def range_mapper(
-        self, before: str, after: str
-    ) -> Callable[[int, int], tuple[int, int]]: ...
 
 
 class BlockIdAssigner(Protocol):

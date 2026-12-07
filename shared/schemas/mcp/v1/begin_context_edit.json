@@ -476,17 +476,6 @@
             "default": null,
             "title": "Start From Version Id"
           },
-          "start_offer": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/DraftStartOffer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
           "tags": {
             "items": {
               "type": "string"
@@ -728,26 +717,6 @@
           "message"
         ],
         "title": "DraftReviewReason",
-        "type": "object"
-      },
-      "DraftStartOffer": {
-        "additionalProperties": false,
-        "properties": {
-          "commit_version_id": {
-            "format": "uuid",
-            "title": "Commit Version Id",
-            "type": "string"
-          },
-          "version_no": {
-            "title": "Version No",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "commit_version_id",
-          "version_no"
-        ],
-        "title": "DraftStartOffer",
         "type": "object"
       },
       "EnvelopeWarning": {

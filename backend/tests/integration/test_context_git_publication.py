@@ -47,7 +47,6 @@ from backend.tests.integration.test_context_review_publish import (
     _detail,
     _published_page_with_draft,
 )
-from backend.utils.block_identity import block_map_is_stale
 from backend.utils.content_hash import content_hash
 
 
@@ -129,14 +128,36 @@ def test_combining_a_shared_draft_rolls_back_and_replays_one_confirmation(
             result_hash=publication_preview["result"]["result_hash"],
             **actor,
         ).page
-        named = save(publication, "Paragraph 06.", "가져온 단락 🙂\n\nParagraph 06.")
+        named = save(
+            original,
+            "Paragraph 06.",
+            "가져온 단락 🙂\n\nParagraph 06.",
+            historical=True,
+        )
         named = save(named, "Paragraph 07.", "Named commit contribution.")
-        named = save(named, "Paragraph 16.", "Named triple alternative.")
         service.discard_context_edit(
             original.id,
             named.version_id,
             workspace_id,
             idempotency_key="freeze-named-commit",
+            **{key: actor[key] for key in ("actor_kind", "actor_id")},
+        )
+        source_basis = save(
+            named, "Paragraph 08.", "Source baseline edit.", historical=True
+        )
+        service.discard_context_edit(
+            original.id,
+            source_basis.version_id,
+            workspace_id,
+            idempotency_key="freeze-source-basis",
+            **{key: actor[key] for key in ("actor_kind", "actor_id")},
+        )
+        sibling = save(publication, "Paragraph 09.", "Sibling commit contribution.")
+        service.discard_context_edit(
+            original.id,
+            sibling.version_id,
+            workspace_id,
+            idempotency_key="freeze-sibling-commit",
             **{key: actor[key] for key in ("actor_kind", "actor_id")},
         )
         removed_library_id = uuid4()
@@ -146,7 +167,7 @@ def test_combining_a_shared_draft_rolls_back_and_replays_one_confirmation(
         long_edit = (
             "Source contribution. " + "가" * 24_000 + f" End of edit. {inline_citation}"
         )
-        source = save(original, "Paragraph 11.", long_edit, historical=True)
+        source = save(source_basis, "Paragraph 11.", long_edit, historical=True)
         with factory.begin() as session:
             session.add(
                 LibraryItemTombstone(
@@ -195,6 +216,35 @@ def test_combining_a_shared_draft_rolls_back_and_replays_one_confirmation(
         destination = max((first, second), key=lambda saved: saved.editing_revision)
         assert "Destination contribution." in destination.body_md
         assert "Other destination contribution." in destination.body_md
+        independent = save(
+            sibling, "Paragraph 10.", "Independent draft edit.", historical=True
+        )
+        # Both drafts descend from v2, but X is unoccupied and only F has v2
+        # as a direct parent. Adding X keeps both drafts open.
+        named_pin = {"commit_version_id": named.version_id}
+        imported = preview(destination, bring_in=True, **named_pin)
+        assert imported["bring_in"]["mode"] == "bring_in"
+        applied = service.bring_in_context_version(
+            original.id,
+            destination.version_id,
+            workspace_id,
+            destination.editing_revision,
+            "bring-named-commit-into-destination",
+            confirmation_hash=imported["bring_in"]["confirmation_hash"],
+            result_hash=imported["result"]["result_hash"],
+            **named_pin,
+            **actor,
+        )
+        assert applied.version_id == destination.version_id
+        assert applied.parent_version_ids == [publication.version_id, named.version_id]
+        assert "Named commit contribution." in applied.body_md
+        assert "Independent draft edit." not in applied.body_md
+        with factory() as session:
+            untouched = session.get(ContextPageVersion, independent.version_id)
+            assert untouched.version_status == "draft"
+            assert untouched.editing_revision == independent.editing_revision
+        destination = applied
+
         request = service.submit_context_edit_for_review(
             original.id,
             source.version_id,
@@ -299,99 +349,16 @@ def test_combining_a_shared_draft_rolls_back_and_replays_one_confirmation(
                 combined_context_draft_target_id(session, frozen)
                 == destination.version_id
             )
-            assert source.version_id in combined.parent_version_ids
+            # The source already contains the destination's additional parent.
+            assert combined.parent_version_ids == [
+                publication.version_id,
+                source.version_id,
+            ]
             assert session.get(ReviewItem, request.review_item_id).status == "withdrawn"
             assert combined_draft_requires_human_review(
                 session, session.get(ContextPageVersion, destination.version_id)
             )
 
-        # F/D conflict before a named commit introduces earlier Unicode lines.
-        # The import has no additional overlap until D also edits its paragraph.
-        source = save(original, "Paragraph 11.", "Source alternative.", historical=True)
-        original_conflict = preview(source, bring_in=True)
-        named_pin = {"commit_version_id": named.version_id}
-        imported = preview(source, bring_in=True, **named_pin)
-        left, right = imported["keep_both"], imported["latest"]
-        first = original_conflict["keep_both"]["conflicts"]
-        assert len(first) == len(left["conflicts"]) == len(right["conflicts"]) == 1
-        region = left["conflicts"][0]
-        assert region["ours"] == first[0]["ours"] == "Source alternative.\n"
-        assert region["theirs"] == first[0]["theirs"]
-        assert "alternatives" not in region
-        assert region["keep_both_start"] > first[0]["keep_both_start"]
-
-        destination = save(combined, "Paragraph 07.", "Destination alternative.")
-        destination = save(
-            destination, "Paragraph 16.", "Destination triple alternative."
-        )
-        source = save(source, "Paragraph 16.", "Source triple alternative.")
-        imported = preview(source, bring_in=True, **named_pin)
-        left, right = imported["keep_both"], imported["latest"]
-        extra, original_region, triple = left["conflicts"]
-        assert extra["alternatives"] == [
-            {"side": "theirs", "text": "Destination alternative.\n"},
-            {"side": "named_commit", "text": "Named commit contribution.\n"},
-        ]
-        assert extra["ours"] == "Paragraph 07.\n"
-        assert extra["theirs"] == "Destination alternative.\n"
-        assert original_region["ours"] == region["ours"]
-        assert original_region["theirs"] == region["theirs"]
-        assert "alternatives" not in original_region
-        assert triple["alternatives"] == [
-            {"side": "ours", "text": "Source triple alternative.\n"},
-            {"side": "theirs", "text": "Destination triple alternative.\n"},
-            {"side": "named_commit", "text": "Named triple alternative.\n"},
-        ]
-        assert extra["keep_both_end"] <= original_region["keep_both_start"]
-        assert extra["latest_end"] <= original_region["latest_start"]
-        assert original_region["keep_both_end"] <= triple["keep_both_start"]
-        assert original_region["latest_end"] <= triple["latest_start"]
-        for candidate in (left, right):
-            assert not block_map_is_stale(candidate["block_map"], candidate["body_md"])
-        raw = left.get("conflict_body_md", left["body_md"])
-        triple_start, triple_end = triple["keep_both_start"], triple["keep_both_end"]
-        raw = raw[:triple_start] + triple["alternatives"][0]["text"] + raw[triple_end:]
-        start, end = (
-            original_region["keep_both_start"],
-            original_region["keep_both_end"],
-        )
-        assert "Source contribution." in raw[start:end]
-        manual = raw[:start] + original_region["ours"] + raw[end:]
-        extra_start, extra_end = extra["keep_both_start"], extra["keep_both_end"]
-        manual = (
-            manual[:extra_start] + extra["alternatives"][0]["text"] + manual[extra_end:]
-        )
-        chosen = preview(
-            source,
-            bring_in=True,
-            on_conflict="keep_both",
-            body_md=manual,
-            **named_pin,
-        )
-        applied = service.bring_in_context_version(
-            original.id,
-            source.version_id,
-            workspace_id,
-            source.editing_revision,
-            "confirm-import-conflicts",
-            confirmation_hash=chosen["bring_in"]["confirmation_hash"],
-            result_hash=chosen["result"]["result_hash"],
-            on_conflict="keep_both",
-            result_body_md=manual,
-            **named_pin,
-            **actor,
-        )
-        assert applied.version_id == destination.version_id
-        assert applied.body_md == chosen["result"]["body_md"]
-        assert "Source alternative." in applied.body_md
-        assert "Source contribution." not in applied.body_md
-        assert "가져온 단락 🙂\n\nParagraph 06." in applied.body_md
-        assert "Destination alternative.\n\nParagraph 08." in applied.body_md
-        assert "Named commit contribution." not in applied.body_md
-        assert "Named triple alternative." not in applied.body_md
-        assert "Source triple alternative.\n\nParagraph 17." in applied.body_md
-        assert "Destination triple alternative." not in applied.body_md
-        assert "Paragraph 17." in applied.body_md
     finally:
         engine.dispose()
 

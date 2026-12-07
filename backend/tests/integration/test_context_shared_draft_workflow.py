@@ -710,44 +710,22 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     keep = save(
         owner, before_close, unsaved, start_from_version_id=before_close["version_id"]
     )
-    assert keep.status_code == 409, keep.text
-    assert keep.json()["error_code"] == "context_start_has_shared_draft"
-    merge_target = {
-        "version_id": keep.json()["server_version_id"],
-        "commit_version_id": before_close["version_id"],
-    }
-    assert merge_target["version_id"] == independent["version_id"]
-    preview = owner.post(
-        f"{page_url}/merge-preview", json={**merge_target, "for_bring_in": True}
-    )
-    assert preview.status_code == 200, preview.text
-    preview = preview.json()["data"]
-    assert preview["result"] is not None
-    brought = owner.post(
-        f"{page_url}/bring-in",
-        json={
-            **merge_target,
-            "expected_editing_revision": preview["editing_revision"],
-            "result_hash": preview["result"]["result_hash"],
-            "confirmation_hash": preview["bring_in"]["confirmation_hash"],
-            "idempotency_key": str(uuid4()),
-        },
-    )
-    assert brought.status_code == 200, brought.text
-    brought = brought.json()["data"]
-    kept = save(
+    assert keep.status_code == 200, keep.text
+    kept = keep.json()["data"]
+    assert kept["version_id"] != independent["version_id"]
+    assert kept["parent_version_ids"] == [before_close["version_id"]]
+    assert "Late peer save." in kept["body_md"]
+    assert "Unsaved owner changes." in kept["body_md"]
+    assert "Independent D edit." not in kept["body_md"]
+
+    joined = save(
         owner,
         before_close,
         unsaved,
-        version_id=brought["version_id"],
-        expected_editing_revision=brought["editing_revision"],
+        start_from_version_id=before_close["version_id"],
     )
-    assert kept.status_code == 200, kept.text
-    kept = kept.json()["data"]
-    assert kept["version_id"] == independent["version_id"]
-    assert "Late peer save." in kept["body_md"]
-    assert "Unsaved owner changes." in kept["body_md"]
-    assert "Independent D edit." in kept["body_md"]
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["data"]["version_id"] == kept["version_id"]
 
 
 def test_finished_version_saves_continue_the_latest_shared_draft(
@@ -996,7 +974,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     # a newer slot and a draft of its own.
     historical = open_from(initial)
     assert historical["version_id"] == fork["version_id"]
-    assert historical["start_offer"] is None
     historical = save(
         initial,
         original.replace("Last paragraph.", "Saved from the old publication."),
@@ -1008,7 +985,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     post("discard-edit", version_id=fork["version_id"], status=204)
     empty_slot = open_from(historical)
     assert empty_slot["version_id"] == historical["version_id"]
-    assert empty_slot["start_offer"] is None
     before = versions()
     no_change = save(
         empty_slot,
@@ -1025,23 +1001,16 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         client=peer,
     )
     assert arrived["parent_version_id"] == initial["version_id"]
-    offered = open_from(historical)
-    assert offered["version_id"] == arrived["version_id"]
-    assert offered["start_offer"] == {
-        "commit_version_id": historical["version_id"],
-        "version_no": before[historical["version_id"]][1],
-    }
-    refused = save(
+    selected = open_from(historical)
+    assert selected["version_id"] == historical["version_id"]
+    restarted_history = save(
         empty_slot,
         empty_slot["body_md"] + "\nAn unsaved edit.\n",
         start_from_version_id=historical["version_id"],
-        status=409,
     )
-    assert refused["error_code"] == "context_start_has_shared_draft"
-    assert refused["envelope"]["result_status"] == "conflict"
-    assert refused["server_version_id"] == arrived["version_id"]
-    assert refused["server_content_hash"] == arrived["content_hash"]
-    assert refused["server_editing_revision"] == arrived["editing_revision"]
+    assert restarted_history["version_id"] != arrived["version_id"]
+    assert restarted_history["parent_version_ids"] == [historical["version_id"]]
+    assert open_from(historical)["version_id"] == restarted_history["version_id"]
     save(initial, original, start_from_version_id=historical["version_id"], status=422)
     save(
         initial,

@@ -460,8 +460,7 @@
       "publishedOwner": "the published version",
       "sourceDraft": "Source draft",
       "destinationDraft": "Destination shared draft",
-      "destinationVersion": "Destination draft v{{version}}",
-      "namedCommit": "Named commit"
+      "destinationVersion": "Destination draft v{{version}}"
     },
     "sideMeta": "{{name}} · {{time}}",
     "notice_one": "{{count}} overlapping place is decided by the merge method below.",
@@ -509,7 +508,6 @@
       "placement_parent_node_id": "Both sides moved the page differently in the tree"
     },
     "regionChanged": "Both sides changed the same place differently",
-    "regionChangedNamed": "These versions changed the same place",
     "lineCounts": "{{theirs}} {{theirsCount}} lines / {{ours}} {{oursCount}} lines",
     "placeLine": "Line {{line}}",
     "placeFrontmatter": "Front matter",
