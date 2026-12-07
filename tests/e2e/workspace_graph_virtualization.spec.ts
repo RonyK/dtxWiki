@@ -315,27 +315,28 @@ async function expectFilteredResults(page: Page, requests: { count: number }) {
   const matching = syntheticScene.nodes.filter((node) => node.label.includes(query));
   expect(matching.length).toBeGreaterThan(1_000);
   expect(matching.length).toBeLessThan(NODE_COUNT);
-  const requestCount = requests.count;
-  const nativeCanvas = page.getByTestId("graph-canvas").locator("canvas");
-  const nativeCount = await nativeCanvas.count();
-  const native = nativeCount ? await nativeCanvas.first().elementHandle() : null;
+  const canvas = page.getByTestId("graph-canvas");
+  const frame = page.locator(".graph-canvas-frame").filter({ has: canvas });
+  const nativeCanvas = canvas.locator("canvas");
+  await expect(frame).toHaveAttribute("data-renderer-status", "ready", { timeout: 60_000 });
+  await expect(nativeCanvas).toHaveCount(1);
   const savedViewports = () => page.evaluate(() => Object.keys(sessionStorage)
     .filter((key) => key.startsWith("dtxwiki:workspace-graph:v2:") && key.endsWith(":latest"))
     .sort().map((key) => ({ key, viewport: JSON.parse(sessionStorage.getItem(key)!).state.viewport })));
   // The canvas saves its first framing on its own; compare against that, not the empty slot before it.
   await expect.poll(async () => (await savedViewports()).some((entry) => entry.viewport !== null)).toBe(true);
   const viewportBefore = await savedViewports();
+  const requestCount = requests.count;
+  const native = await nativeCanvas.evaluateHandle((element) => element);
   await search.fill(query);
   await expect(list).toHaveAttribute("data-total-count", String(matching.length));
   await expect(list).toHaveAttribute("data-shown-count", "10");
   await expect(list.locator("li[data-graph-node-id]")).toHaveCount(10);
   await search.clear();
   await expect(list).toHaveAttribute("data-total-count", String(NODE_COUNT));
-  await expect(page.getByTestId("graph-canvas").locator("canvas")).toHaveCount(nativeCount);
-  if (native) {
-    expect(await native.evaluate((element) => element === document.querySelector('[data-testid="graph-canvas"] canvas'))).toBe(true);
-    await native.dispose();
-  }
+  await expect(nativeCanvas).toHaveCount(1);
+  expect(await nativeCanvas.evaluate((element, previous) => element === previous, native)).toBe(true);
+  await native.dispose();
   expect(await savedViewports()).toEqual(viewportBefore);
   expect(requests.count).toBe(requestCount);
 }
