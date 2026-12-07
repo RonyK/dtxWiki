@@ -439,7 +439,9 @@ def _require_upload_basis(
     base = session.scalar(statement)
     if base is None:
         raise ContextMediaNotFoundError("editing version not found")
-    if conflict := _context_combined_draft_conflict(session, base):
+    if conflict := _context_combined_draft_conflict(
+        session, base, explicit_start=explicit_start
+    ):
         raise conflict
     if explicit_start and (base.version_status == "draft" or not base.commit_oid):
         raise PageValidationError("Draft starting points must be commits")

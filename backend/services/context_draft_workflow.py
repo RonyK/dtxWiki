@@ -1052,11 +1052,7 @@ def plan_bring_in(
         if target_id is not None and preview.kind != "fast_forward":
             parents = _append_bring_in_parent(history, parents, target_id)
     mode = (
-        "combine"
-        if destination.id != source.id
-        else "unchanged"
-        if already_included
-        else "bring_in"
+        "combine" if combines_tips else "unchanged" if already_included else "bring_in"
     )
     publication = next(
         (

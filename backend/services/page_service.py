@@ -541,8 +541,15 @@ def _combined_context_draft_destination(
 
 
 def _context_combined_draft_conflict(
-    session: Session, version: ContextPageVersion
+    session: Session, version: ContextPageVersion, *, explicit_start: bool = False
 ) -> PageConflictError | None:
+    """Refuse a write that names a combined draft; its successor holds it now.
+
+    An explicit start from that commit is an ordinary start: it continues the
+    commit's own shared draft, or starts one.
+    """
+    if explicit_start:
+        return None
     target = _combined_context_draft_destination(session, version)
     if target is None:
         return None
@@ -723,9 +730,16 @@ class PageService:
 
         page = self._resolve_page(session, page_id, workspace_slug, slug)
         selected_version_id = version_id
-        requested = start_from or version_id
-        if for_edit and requested is not None and actor_can_read_drafts(actor):
-            source = self._require_page_version(session, page, requested)
+        # A named draft that was combined continues in its successor. A start
+        # from a commit (even a combined draft's) uses that commit's own
+        # shared draft, as any other start does.
+        if (
+            for_edit
+            and version_id is not None
+            and start_from is None
+            and actor_can_read_drafts(actor)
+        ):
+            source = self._require_page_version(session, page, version_id)
             if context_version_is_visible(source, actor):
                 target = _combined_context_draft_destination(session, source)
                 if target is not None and context_version_is_visible(target, actor):
@@ -1363,7 +1377,10 @@ class PageService:
         basis = self._require_page_version(session, page, version_id)
         if start_from_version_id is not None and start_from_version_id != basis.id:
             raise PageValidationError("start_from_version_id must match version_id")
-        if combined_context_draft_target_id(session, basis) is not None:
+        if (
+            start_from_version_id is None
+            and combined_context_draft_target_id(session, basis) is not None
+        ):
             self._require_named_open_edit(session, page, basis.id, actor_kind, actor_id)
         if start_from_version_id is not None:
             if basis.version_status == "draft" or not basis.commit_oid:
@@ -1774,17 +1791,22 @@ class PageService:
                         destination.content_hash,
                         destination.editing_revision,
                     )
-                if (
-                    unchanged
-                    and result_body_md is None
-                    and result_page_metadata is None
-                ):
-                    return self._payload_from_page(session, page, destination)
                 if unchanged and (
-                    candidate.body_md == destination.body_md
-                    and candidate.metadata == metadata_for(page, destination)
+                    (result_body_md is None and result_page_metadata is None)
+                    or (
+                        candidate.body_md == destination.body_md
+                        and candidate.metadata == metadata_for(page, destination)
+                    )
                 ):
-                    return self._payload_from_page(session, page, destination)
+                    result = self._payload_from_page(session, page, destination)
+                    # Nothing changed: an explicit start is still a start, so
+                    # the next write names it again, as autosave reports.
+                    if (
+                        start_from_version_id is not None
+                        and destination.version_status != "draft"
+                    ):
+                        result.start_from_version_id = destination.id
+                    return result
 
                 if destination.version_status != "draft":
                     destination = self._start_draft_from_commit(
@@ -3074,30 +3096,9 @@ class PageService:
                     )
                 ):
                     raise PageValidationError("Draft starting points must be commits")
+                # A start from a commit, a combined draft's included, joins
+                # that commit's own shared draft like any other start.
                 explicit_start = bool(ids)
-                if source is not None:
-                    combined = _combined_context_draft_destination(session, source)
-                    if combined is not None:
-                        reason = _context_draft_closed_reason(session, combined)
-                        if (
-                            combined.version_status
-                            in PUBLISHED_CONTEXT_VERSION_STATUSES
-                            or reason == "merged"
-                            or _is_closed_publication(session, page, combined, reason)
-                        ):
-                            # A published or merged successor follows the same
-                            # current publication as any other finished edit.
-                            source_id = page.current_published_version_id
-                            source = (
-                                self._require_page_version(session, page, source_id)
-                                if source_id is not None
-                                else None
-                            )
-                            explicit_start = False
-                        elif combined.version_status == "draft":
-                            source = combined
-                        else:
-                            raise _closed_context_draft_conflict(combined, reason)
                 if source is not None and source.version_status == "draft":
                     version = source
                 else:
@@ -3639,9 +3640,11 @@ class PageService:
                 if page is None or page.workspace_id != workspace_id:
                     raise PageNotFoundError("page not found")
                 version = self._require_page_version(session, page, version_id)
-                if conflict := _context_combined_draft_conflict(session, version):
-                    raise conflict
                 explicit_start = start_from_version_id is not None
+                if conflict := _context_combined_draft_conflict(
+                    session, version, explicit_start=explicit_start
+                ):
+                    raise conflict
                 closed_publication = False
                 if not explicit_start and version.version_status in {
                     "closed",
@@ -4093,7 +4096,9 @@ class PageService:
             )
         closed_publication = False
         if not is_draft:
-            if conflict := _context_combined_draft_conflict(session, source):
+            if conflict := _context_combined_draft_conflict(
+                session, source, explicit_start=explicit_start
+            ):
                 raise conflict
             closed_reason = _context_draft_closed_reason(session, source)
             if (
@@ -4776,11 +4781,13 @@ class PageService:
 
         current = request_base
         needs_destination = request_base.version_status != "draft"
-        combined_target = _combined_context_draft_destination(session, request_base)
+        combined_target = (
+            None
+            if explicit_start
+            else _combined_context_draft_destination(session, request_base)
+        )
         if combined_target is not None and (
-            explicit_start
-            or base_snapshot is None
-            or actor_provenance != "browser_session"
+            base_snapshot is None or actor_provenance != "browser_session"
         ):
             raise _context_combined_draft_conflict(session, request_base)
         if explicit_start and (not needs_destination or not request_base.commit_oid):

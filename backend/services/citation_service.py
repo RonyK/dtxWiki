@@ -101,8 +101,9 @@ class CitationService:
             session.refresh(base)
             if not context_version_is_visible(base, actor):
                 raise ReadNotFoundError("context page version not found")
-            combined = _context_combined_draft_conflict(session, base)
-            if combined is not None:
+            if combined := _context_combined_draft_conflict(
+                session, base, explicit_start=explicit_start
+            ):
                 raise combined
             ended_reason = None
             if explicit_start and (
