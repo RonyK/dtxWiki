@@ -1,0 +1,1082 @@
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+
+import type { TreeListData, TreeNodePayload } from "../api/workspace";
+import {
+  resolveExpandedNodeIds,
+  writeExpandedNodeIdsToStorage,
+  type TreeExpansionStorageKey,
+} from "./treeRouteState";
+
+/**
+ * One owner for the data a TreeRail screen shows: its tree, its overview
+ * list, and the reads the screen declares (route, detail, History, auxiliary
+ * data). Every read registers a ticket before it starts, and its answer lands
+ * only while that ticket is still the resource's latest one. A late,
+ * superseded, or other-scope answer therefore never replaces newer data, and
+ * each resource lands on its own: a failed list does not hold back the tree.
+ *
+ * Writes end when the server confirms them. The screen then reports what the
+ * write changed with `confirmedChange`, which patches what is known and
+ * re-reads what the write made stale. A later read failure is that resource's
+ * error and Retry, never the write's.
+ */
+
+export type PageWindow<Row> = Readonly<{
+  rows: readonly Row[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total: number | null;
+}>;
+
+/** The server caps every overview list request at 100 rows. */
+export const LIST_REQUEST_LIMIT = 100;
+
+type BaseValues<Row> = { tree: TreeListData; list: PageWindow<Row> };
+export type ScreenValues<Row, Extra extends object> = Omit<Extra, "tree" | "list"> & BaseValues<Row>;
+export type Slot<V> = Extract<keyof V, string>;
+
+export type ReadContext<V> = {
+  /** Whether this read is still the latest one for its resource. */
+  isCurrent(): boolean;
+  /**
+   * Another resource's current value: its pending read, its answer, or a new
+   * read. If that resource is read again, this read starts again with it.
+   */
+  need<K extends Slot<V>>(slot: K): Promise<V[K]>;
+};
+
+export type ReadConfig<V, T> = {
+  /** Identifies the data; a new key reads afresh, null reads nothing. */
+  key: string | null;
+  /** The target this read belongs to, so a write can invalidate it by id. */
+  target?: string | null;
+  load(context: ReadContext<V>): Promise<T>;
+};
+
+export type ReadConfigs<V> = {
+  [K in Exclude<Slot<V>, "tree" | "list">]: ReadConfig<V, V[K]>;
+};
+
+export type ReadState<T> = Readonly<{
+  value: T | null;
+  status: "idle" | "pending" | "ready" | "error";
+  error: unknown;
+}>;
+
+export type Origin = Readonly<{
+  /** Same owner lifetime: authority, workspace and section, still mounted. */
+  sameScope(): boolean;
+  /** Same visit as when the action started; A → B → A is a new visit. */
+  sameVisit(): boolean;
+}>;
+
+export type ScreenChange<V> = Readonly<{
+  invalidate?: readonly ("tree" | "list")[];
+  /** Re-read these resources of the target, if the screen still reads them. */
+  target?: Readonly<{ id: string; invalidate: readonly Slot<V>[] }>;
+  /**
+   * A target that is gone (deleted, or answered as unavailable): its reads
+   * stop and drop their values, and the tree and list no longer show it.
+   */
+  removedTarget?: string;
+  insertedNode?: TreeNodePayload;
+  removedNodeIds?: readonly string[];
+  /** A node the write moved; its folders open once a later tree answers. */
+  revealNodeId?: string;
+}>;
+
+export type RefreshRun =
+  | Readonly<{ id: number; status: "running" }>
+  | Readonly<{ id: number; status: "settled"; announce: boolean }>;
+
+type ResourceRecord = {
+  key: string | null;
+  generation: number;
+  value: unknown;
+  status: ReadState<unknown>["status"];
+  error: unknown;
+};
+
+type Reveal = { id: string; minGeneration: number };
+
+type Expansion = {
+  workspaceId: string;
+  section: TreeExpansionStorageKey;
+  initialized: boolean;
+  ids: string[];
+  /** Counts changes after initialization; only those are stored. */
+  changes: number;
+  reveals: Reveal[];
+};
+
+type ScopeInput = { key: string; workspaceId: string; section: TreeExpansionStorageKey };
+
+type State = {
+  scope: string;
+  records: Record<string, ResourceRecord>;
+  append: { pending: boolean; error: unknown };
+  expansion: Expansion;
+  refreshRun: RefreshRun | null;
+};
+
+type Action =
+  | { type: "scope"; scope: ScopeInput }
+  | { type: "start"; slot: string; key: string; generation: number; seed: { value: unknown } | null }
+  | { type: "stop"; slot: string }
+  | {
+      type: "settle";
+      slot: string;
+      key: string;
+      generation: number;
+      ok: boolean;
+      value?: unknown;
+      error?: unknown;
+      initialExpansion?: string[];
+    }
+  | { type: "appendStart" }
+  | { type: "appendSettle"; key: string; generation: number; cursor: string; value?: PageWindow<unknown>; error?: unknown }
+  | { type: "patch"; tree?: { key: string; value: TreeListData }; list?: { key: string; value: PageWindow<unknown> } }
+  | { type: "reveal"; reveal: Reveal }
+  | { type: "route"; visit: boolean; revealId: string | null; param: string | null | undefined }
+  | { type: "expanded"; ids: string[] }
+  | { type: "run"; run: RefreshRun };
+
+const EMPTY_RECORD: ResourceRecord = { key: null, generation: 0, value: null, status: "idle", error: null };
+
+function emptyState(scope: ScopeInput): State {
+  return {
+    scope: scope.key,
+    records: {},
+    append: { pending: false, error: null },
+    expansion: {
+      workspaceId: scope.workspaceId,
+      section: scope.section,
+      initialized: false,
+      ids: [],
+      changes: 0,
+      reveals: [],
+    },
+    refreshRun: null,
+  };
+}
+
+function sameIds(left: string[], right: string[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+/** Opens the folders above each reveal the tree of this generation can answer. */
+function applyReveals(state: State, ids: string[], reveals: Reveal[]): State {
+  const record = state.records.tree;
+  const tree = (record?.value as TreeListData | null | undefined) ?? null;
+  let next = ids;
+  const pending: Reveal[] = [];
+  for (const reveal of reveals) {
+    // A move reveal needs a tree answered after the move; an entry reveal
+    // uses the tree the rail shows, even while it is read again.
+    const answered =
+      tree &&
+      state.expansion.initialized &&
+      (reveal.minGeneration === 0 ||
+        (record.status === "ready" && record.generation >= reveal.minGeneration)) &&
+      tree.nodes.some((node) => node.id === reveal.id || node.target_id === reveal.id);
+    if (!answered) {
+      pending.push(reveal);
+      continue;
+    }
+    next = resolveExpandedNodeIds(tree.nodes, next.join(","), reveal.id, { defaultMode: "none" });
+  }
+  const changed = !sameIds(next, state.expansion.ids);
+  return {
+    ...state,
+    expansion: {
+      ...state.expansion,
+      ids: changed ? next : state.expansion.ids,
+      changes: changed && state.expansion.initialized ? state.expansion.changes + 1 : state.expansion.changes,
+      reveals: pending,
+    },
+  };
+}
+
+function reducer(state: State, action: Action): State {
+  if (action.type === "scope") {
+    return action.scope.key === state.scope ? state : emptyState(action.scope);
+  }
+  const records = state.records;
+  switch (action.type) {
+    case "start": {
+      const current = records[action.slot] ?? EMPTY_RECORD;
+      const sameKey = current.key === action.key;
+      // A read of the same data keeps what is shown; returning to data
+      // answered before shows that answer while it is read again.
+      const value = sameKey ? current.value : (action.seed?.value ?? null);
+      return {
+        ...state,
+        records: {
+          ...records,
+          [action.slot]: {
+            key: action.key,
+            generation: action.generation,
+            value,
+            status: "pending",
+            error: sameKey ? current.error : null,
+          },
+        },
+        // A new list read retires the append started from the old one.
+        append: action.slot === "list" ? { pending: false, error: null } : state.append,
+      };
+    }
+    case "stop":
+      return records[action.slot]
+        ? { ...state, records: { ...records, [action.slot]: EMPTY_RECORD } }
+        : state;
+    case "settle": {
+      const current = records[action.slot];
+      if (!current || current.key !== action.key || current.generation !== action.generation) {
+        return state;
+      }
+      const next: State = {
+        ...state,
+        records: {
+          ...records,
+          [action.slot]: action.ok
+            ? { ...current, value: action.value, status: "ready", error: null }
+            : { ...current, status: "error", error: action.error },
+        },
+      };
+      if (action.slot !== "tree" || !action.ok) {
+        return next;
+      }
+      const nodes = (action.value as TreeListData).nodes;
+      const valid = new Set(nodes.map((node) => node.id));
+      const expansion = state.expansion;
+      const baseline = expansion.initialized ? expansion.ids : (action.initialExpansion ?? []);
+      const pruned = baseline.filter((id) => valid.has(id));
+      const initialized: State = {
+        ...next,
+        expansion: {
+          ...expansion,
+          initialized: true,
+          ids: sameIds(pruned, expansion.ids) ? expansion.ids : pruned,
+          changes:
+            expansion.initialized && !sameIds(pruned, expansion.ids)
+              ? expansion.changes + 1
+              : expansion.changes,
+        },
+      };
+      return applyReveals(initialized, initialized.expansion.ids, expansion.reveals);
+    }
+    case "appendStart":
+      return { ...state, append: { pending: true, error: null } };
+    case "appendSettle": {
+      const current = records.list;
+      const value = current?.value as PageWindow<unknown> | null | undefined;
+      if (
+        !current ||
+        current.key !== action.key ||
+        current.generation !== action.generation ||
+        value?.nextCursor !== action.cursor
+      ) {
+        return state;
+      }
+      if (!action.value) {
+        return { ...state, append: { pending: false, error: action.error } };
+      }
+      return {
+        ...state,
+        records: { ...records, list: { ...current, value: action.value } },
+        append: { pending: false, error: null },
+      };
+    }
+    case "patch": {
+      let nextRecords = records;
+      if (action.tree && records.tree?.key === action.tree.key) {
+        nextRecords = { ...nextRecords, tree: { ...records.tree, value: action.tree.value } };
+      }
+      if (action.list && records.list?.key === action.list.key) {
+        nextRecords = { ...nextRecords, list: { ...records.list, value: action.list.value } };
+      }
+      return nextRecords === records ? state : { ...state, records: nextRecords };
+    }
+    case "reveal":
+      return applyReveals(state, state.expansion.ids, [...state.expansion.reveals, action.reveal]);
+    case "route": {
+      let ids = state.expansion.ids;
+      const record = records.tree;
+      // An explicit URL expansion applies to the answered tree even while it
+      // is read again; before the first answer, initialization reads it.
+      if (
+        action.param !== undefined &&
+        action.param !== null &&
+        state.expansion.initialized &&
+        record?.value
+      ) {
+        ids = resolveExpandedNodeIds((record.value as TreeListData).nodes, action.param, null, {
+          defaultMode: "none",
+        });
+      }
+      // Entering a visit replaces reveals left from the previous one.
+      const reveals = action.visit
+        ? action.revealId
+          ? [{ id: action.revealId, minGeneration: 0 }]
+          : []
+        : state.expansion.reveals;
+      const changed = !sameIds(ids, state.expansion.ids);
+      const withIds: State = changed
+        ? {
+            ...state,
+            expansion: {
+              ...state.expansion,
+              ids,
+              changes: state.expansion.initialized ? state.expansion.changes + 1 : state.expansion.changes,
+            },
+          }
+        : state;
+      return applyReveals(withIds, withIds.expansion.ids, reveals);
+    }
+    case "expanded":
+      return sameIds(action.ids, state.expansion.ids)
+        ? state
+        : {
+            ...state,
+            expansion: {
+              ...state.expansion,
+              ids: action.ids,
+              changes: state.expansion.initialized ? state.expansion.changes + 1 : state.expansion.changes,
+            },
+          };
+    case "run":
+      return { ...state, refreshRun: action.run };
+  }
+}
+
+type Ticket = {
+  slot: string;
+  key: string;
+  generation: number;
+  state: "pending" | "ok" | "error";
+  /** Settles with this read; other reads of the owner wait on it. */
+  promise: Promise<unknown>;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+  /** Reads this one waited on; reading them again restarts this one. */
+  dependencies: Set<Ticket>;
+};
+type Committed = { key: string; generation: number; value: unknown };
+type RunMembership = { id: number; pending: Set<string>; treeAccepted: boolean };
+
+export type TreeScreenInput<Row, Extra extends object> = {
+  scope: Readonly<{
+    workspaceId: string;
+    section: TreeExpansionStorageKey;
+    authorityKey: string;
+  }>;
+  /** Changes when the screen enters another target (or returns to one). */
+  visitKey: string;
+  /** The URL's explicit expansion, read when the tree first lands and on change. */
+  expandedParam: string | null;
+  /** The node (or target id) whose folders open once on entering the visit. */
+  entryRevealId: string | null;
+  defaultExpandMode?: "none" | "active-path" | "roots" | "all";
+  reads: ReadConfigs<ScreenValues<Row, Extra>>;
+  tree: { load(): Promise<TreeListData> };
+  list: {
+    key: string | null;
+    pageSize: number;
+    rowId(row: Row): string;
+    load(cursor: string | null, limit: number): Promise<PageWindow<Row>>;
+  };
+};
+
+export type TreeScreenResources<Row, Extra extends object> = {
+  records: { [K in keyof ScreenValues<Row, Extra>]: ReadState<ScreenValues<Row, Extra>[K]> };
+  expandedIds: readonly string[];
+  setExpanded(ids: readonly string[]): void;
+  append: Readonly<{ pending: boolean; error: unknown }>;
+  loadMore(): void;
+  /** Reads resources again with their current keys, keeping what is shown. */
+  read(slots: readonly Slot<ScreenValues<Row, Extra>>[]): void;
+  refresh(slots: readonly Slot<ScreenValues<Row, Extra>>[]): void;
+  refreshRun: RefreshRun | null;
+  captureOrigin(): Origin;
+  confirmedChange(origin: Origin, change: ScreenChange<ScreenValues<Row, Extra>>): void;
+};
+
+class ListCursorError extends Error {}
+
+function invalidContinuation(hasMore: boolean, cursor: string | null, seen: Set<string>) {
+  return hasMore && (!cursor || seen.has(cursor));
+}
+
+/**
+ * Reads the list again as deep as it was loaded: up to 100 rows at once, then
+ * further steps of up to 100 rows from the returned cursor. The caller
+ * commits the window only if every step succeeds.
+ */
+async function readListWindow<Row>(
+  load: (cursor: string | null, limit: number) => Promise<PageWindow<Row>>,
+  depth: number,
+  rowId: (row: Row) => string,
+  isCurrent: () => boolean,
+): Promise<PageWindow<Row>> {
+  const rows: Row[] = [];
+  const seenRows = new Set<string>();
+  const cursors = new Set<string>();
+  const take = (page: PageWindow<Row>) => {
+    for (const row of page.rows) {
+      const id = rowId(row);
+      if (!seenRows.has(id)) {
+        seenRows.add(id);
+        rows.push(row);
+      }
+    }
+  };
+  let page = await load(null, Math.min(LIST_REQUEST_LIMIT, depth));
+  take(page);
+  let total = page.total;
+  while (true) {
+    if (invalidContinuation(page.hasMore, page.nextCursor, cursors)) {
+      throw new ListCursorError("The list did not advance");
+    }
+    if (!page.hasMore || rows.length >= depth || !isCurrent()) {
+      break;
+    }
+    const cursor = page.nextCursor as string;
+    cursors.add(cursor);
+    page = await load(cursor, Math.min(LIST_REQUEST_LIMIT, depth - rows.length));
+    take(page);
+    total = page.total ?? total;
+  }
+  return { rows, nextCursor: page.nextCursor, hasMore: page.hasMore, total };
+}
+
+function withoutHidden<Row>(
+  slot: string,
+  value: unknown,
+  hidden: Set<string>,
+  rowId: (row: Row) => string,
+): unknown {
+  if (hidden.size === 0) {
+    return value;
+  }
+  if (slot === "tree") {
+    const tree = value as TreeListData;
+    return { ...tree, nodes: tree.nodes.filter((node) => !node.target_id || !hidden.has(node.target_id)) };
+  }
+  if (slot === "list") {
+    const list = value as PageWindow<Row>;
+    return { ...list, rows: list.rows.filter((row) => !hidden.has(rowId(row))) };
+  }
+  return value;
+}
+
+export function useTreeScreenResources<Row, Extra extends object>(
+  input: TreeScreenInput<Row, Extra>,
+): TreeScreenResources<Row, Extra> {
+  type V = ScreenValues<Row, Extra>;
+  const { workspaceId, section, authorityKey } = input.scope;
+  const scopeKey = JSON.stringify([authorityKey, workspaceId, section]);
+  const [state, dispatch] = useReducer(
+    reducer,
+    { key: scopeKey, workspaceId, section },
+    emptyState,
+  );
+
+  // Synchronous bookkeeping, read and written only in callbacks and effects.
+  const inputRef = useRef(input);
+  const scopeRef = useRef(scopeKey);
+  // Opaque tokens: replaced on every scope change, visit, and unmount, so an
+  // origin captured before cannot match again.
+  const lifetimeRef = useRef<object>({});
+  const visitRef = useRef<object>({});
+  const ticketsRef = useRef(new Map<string, Ticket>());
+  const committedRef = useRef(new Map<string, Committed>());
+  const listDepthRef = useRef<{ key: string; depth: number } | null>(null);
+  const hiddenRef = useRef(new Set<string>());
+  const generationRef = useRef(0);
+  const appendRef = useRef<object | null>(null);
+  const runRef = useRef<RunMembership | null>(null);
+
+  const effectiveKey = useCallback((slot: string): string | null => {
+    const current = inputRef.current;
+    const key =
+      slot === "tree"
+        ? "tree"
+        : slot === "list"
+          ? current.list.key
+          : (current.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.key ?? null;
+    return key === null ? null : JSON.stringify([scopeRef.current, slot, key]);
+  }, []);
+
+  const settleRunMember = useCallback((slot: string, treeAccepted: boolean) => {
+    const run = runRef.current;
+    if (!run || !run.pending.has(slot)) {
+      return;
+    }
+    run.pending.delete(slot);
+    if (slot === "tree" && treeAccepted) {
+      run.treeAccepted = true;
+    }
+    if (run.pending.size === 0) {
+      runRef.current = null;
+      dispatch({ type: "run", run: { id: run.id, status: "settled", announce: run.treeAccepted } });
+    }
+  }, []);
+
+  const retire = useCallback(
+    (slot: string) => {
+      ticketsRef.current.delete(slot);
+      if (slot === "list") {
+        appendRef.current = null;
+      }
+      settleRunMember(slot, false);
+    },
+    [settleRunMember],
+  );
+
+  // `startBatch` and `need` call each other; the ref breaks the cycle.
+  const startBatchRef = useRef<(slots: readonly string[], run?: RunMembership) => Map<string, Ticket>>(
+    () => new Map(),
+  );
+
+  /** The ticket is its resource's latest, for the key the screen shows now. */
+  const isLive = useCallback(
+    (ticket: Ticket) => ticketsRef.current.get(ticket.slot) === ticket && ticket.key === effectiveKey(ticket.slot),
+    [effectiveKey],
+  );
+
+  const need = useCallback(
+    (reader: Ticket, slot: string): Promise<unknown> => {
+      // A superseded or unmounted read starts nothing.
+      if (!isLive(reader)) {
+        return Promise.reject(new Error(`The ${reader.slot} read was superseded`));
+      }
+      const key = effectiveKey(slot);
+      if (key === null) {
+        return Promise.reject(new Error(`No ${slot} to read`));
+      }
+      let ticket = ticketsRef.current.get(slot);
+      if (!ticket || ticket.key !== key || ticket.state === "error") {
+        // A removed target's resources are not read again on another read's
+        // behalf; a new visit to that target reads them itself.
+        const target = (inputRef.current.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.target;
+        if (target && hiddenRef.current.has(target)) {
+          return Promise.reject(new Error(`The ${slot} target was removed`));
+        }
+        ticket = startBatchRef.current([slot]).get(slot);
+      }
+      if (!ticket) {
+        return Promise.reject(new Error(`No ${slot} to read`));
+      }
+      reader.dependencies.add(ticket);
+      return ticket.promise.then((value) => {
+        if (!isLive(reader)) {
+          throw new Error(`The ${reader.slot} read was superseded`);
+        }
+        return value;
+      });
+    },
+    [effectiveKey, isLive],
+  );
+
+  const accept = useCallback(
+    (ticket: Ticket, value: unknown) => {
+      const current = inputRef.current;
+      const shown = withoutHidden(ticket.slot, value, hiddenRef.current, current.list.rowId);
+      committedRef.current.set(ticket.slot, { key: ticket.key, generation: ticket.generation, value: shown });
+      let initialExpansion: string[] | undefined;
+      if (ticket.slot === "tree") {
+        initialExpansion = resolveExpandedNodeIds((shown as TreeListData).nodes, current.expandedParam, null, {
+          defaultMode: current.defaultExpandMode ?? "none",
+          storageKey: current.scope.section,
+          workspaceId: current.scope.workspaceId,
+        });
+      }
+      if (ticket.slot === "list") {
+        listDepthRef.current = { key: ticket.key, depth: (shown as PageWindow<Row>).rows.length };
+      }
+      dispatch({
+        type: "settle",
+        slot: ticket.slot,
+        key: ticket.key,
+        generation: ticket.generation,
+        ok: true,
+        value: shown,
+        initialExpansion,
+      });
+    },
+    [],
+  );
+
+  const startBatch = useCallback(
+    (slots: readonly string[], run?: RunMembership): Map<string, Ticket> => {
+      const current = inputRef.current;
+      const configs = current.reads as Record<string, ReadConfig<V, unknown>>;
+      const registered = new Map<string, Ticket>();
+      const queue = [...new Set(slots)];
+      while (queue.length > 0) {
+        const slot = queue.shift() as string;
+        if (registered.has(slot)) {
+          continue;
+        }
+        const key = effectiveKey(slot);
+        if (key === null) {
+          continue;
+        }
+        const previous = ticketsRef.current.get(slot);
+        // A newer read supersedes this resource's pending one.
+        retire(slot);
+        generationRef.current += 1;
+        let resolve!: (value: unknown) => void;
+        let reject!: (error: unknown) => void;
+        const promise = new Promise<unknown>((onResolve, onReject) => {
+          resolve = onResolve;
+          reject = onReject;
+        });
+        // A read nobody waits on must not surface as an unhandled rejection.
+        promise.catch(() => undefined);
+        const ticket: Ticket = {
+          slot,
+          key,
+          generation: generationRef.current,
+          state: "pending",
+          promise,
+          resolve,
+          reject,
+          dependencies: new Set(),
+        };
+        ticketsRef.current.set(slot, ticket);
+        registered.set(slot, ticket);
+        const committed = committedRef.current.get(slot);
+        dispatch({
+          type: "start",
+          slot,
+          key,
+          generation: ticket.generation,
+          seed: committed?.key === key ? { value: committed.value } : null,
+        });
+        run?.pending.add(slot);
+        // Reads that waited on the superseded read start again with this one.
+        if (previous) {
+          for (const other of ticketsRef.current.values()) {
+            if (other !== ticket && other.state === "pending" && other.dependencies.has(previous)) {
+              queue.push(other.slot);
+            }
+          }
+        }
+      }
+      // Every ticket is registered before any request starts, so a read can
+      // wait on another read of the same batch.
+      for (const ticket of registered.values()) {
+        const isCurrent = () => isLive(ticket);
+        const context: ReadContext<V> = {
+          isCurrent,
+          need: (slot) => need(ticket, slot) as Promise<never>,
+        };
+        let load: () => Promise<unknown>;
+        if (ticket.slot === "tree") {
+          load = () => current.tree.load();
+        } else if (ticket.slot === "list") {
+          const remembered = listDepthRef.current;
+          const depth = Math.max(
+            current.list.pageSize,
+            remembered?.key === ticket.key ? remembered.depth : 0,
+          );
+          listDepthRef.current = { key: ticket.key, depth };
+          load = () => readListWindow(current.list.load, depth, current.list.rowId, isCurrent);
+        } else {
+          load = () => configs[ticket.slot].load(context);
+        }
+        let promise: Promise<unknown>;
+        try {
+          promise = load();
+        } catch (error) {
+          promise = Promise.reject(error);
+        }
+        promise.then(
+          (value) => {
+            ticket.state = "ok";
+            ticket.resolve(value);
+            if (!isCurrent()) {
+              return;
+            }
+            accept(ticket, value);
+            settleRunMember(ticket.slot, ticket.slot === "tree");
+          },
+          (error: unknown) => {
+            ticket.state = "error";
+            ticket.reject(error);
+            if (!isCurrent()) {
+              return;
+            }
+            dispatch({ type: "settle", slot: ticket.slot, key: ticket.key, generation: ticket.generation, ok: false, error });
+            settleRunMember(ticket.slot, false);
+          },
+        );
+      }
+      return registered;
+    },
+    [accept, effectiveKey, isLive, need, retire, settleRunMember],
+  );
+
+  /**
+   * Stops resources without replacing them. All of them stop before any read
+   * that waited on them starts again, so a restarted read cannot register a
+   * stopped resource anew, and none finishes with a stopped answer.
+   */
+  const stop = useCallback(
+    (slots: readonly string[]) => {
+      const stopped = new Set(slots);
+      const previous: Ticket[] = [];
+      for (const slot of stopped) {
+        const ticket = ticketsRef.current.get(slot);
+        if (ticket) {
+          previous.push(ticket);
+        }
+        retire(slot);
+        committedRef.current.delete(slot);
+        dispatch({ type: "stop", slot });
+      }
+      const dependents = [...ticketsRef.current.values()]
+        .filter(
+          (other) =>
+            !stopped.has(other.slot) &&
+            other.state === "pending" &&
+            previous.some((ticket) => other.dependencies.has(ticket)),
+        )
+        .map((other) => other.slot);
+      if (dependents.length > 0) {
+        startBatch(dependents);
+      }
+    },
+    [retire, startBatch],
+  );
+
+  // Publish the committed inputs before effects use them.
+  useLayoutEffect(() => {
+    inputRef.current = input;
+    startBatchRef.current = startBatch;
+  });
+
+  useLayoutEffect(() => {
+    if (scopeRef.current === scopeKey) {
+      return;
+    }
+    // Another authority, workspace or section: nothing of the old scope lands.
+    scopeRef.current = scopeKey;
+    lifetimeRef.current = {};
+    visitRef.current = {};
+    ticketsRef.current.clear();
+    committedRef.current.clear();
+    listDepthRef.current = null;
+    hiddenRef.current = new Set();
+    appendRef.current = null;
+    runRef.current = null;
+    dispatch({ type: "scope", scope: { key: scopeKey, workspaceId, section } });
+  }, [scopeKey, section, workspaceId]);
+
+  // One transition for entering a visit and an explicit URL expansion, so the
+  // entry reveal applies on top of the URL's baseline.
+  const visitKey = JSON.stringify([scopeKey, input.visitKey]);
+  const routeRef = useRef<{ visitKey: string | null; param: string | null }>({
+    visitKey: null,
+    param: input.expandedParam,
+  });
+  useLayoutEffect(() => {
+    const previous = routeRef.current;
+    const visit = previous.visitKey !== visitKey;
+    const paramChanged = previous.param !== input.expandedParam;
+    routeRef.current = { visitKey, param: input.expandedParam };
+    if (visit) {
+      visitRef.current = {};
+    }
+    if (visit || paramChanged) {
+      dispatch({
+        type: "route",
+        visit,
+        revealId: input.entryRevealId,
+        param: paramChanged ? input.expandedParam : undefined,
+      });
+    }
+  }, [input.entryRevealId, input.expandedParam, visitKey]);
+
+  // Read every declared resource whose key changed; stop those without a key.
+  const slotKeys: Array<[string, string | null]> = ["tree", "list", ...Object.keys(input.reads)].map((slot) => {
+    const key =
+      slot === "tree"
+        ? "tree"
+        : slot === "list"
+          ? input.list.key
+          : (input.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.key ?? null;
+    return [slot, key === null ? null : JSON.stringify([scopeKey, slot, key])];
+  });
+  const readSignature = JSON.stringify(slotKeys);
+  // A layout effect: the ledger follows a key change before any callback of
+  // the new render (Load more, a write) can act on the old key.
+  useLayoutEffect(() => {
+    const changed: string[] = [];
+    const stopped: string[] = [];
+    for (const [slot, key] of JSON.parse(readSignature) as Array<[string, string | null]>) {
+      const ticket = ticketsRef.current.get(slot);
+      if (key === null) {
+        if (ticket || committedRef.current.has(slot)) {
+          stopped.push(slot);
+        }
+        continue;
+      }
+      if (ticket?.key !== key) {
+        changed.push(slot);
+      }
+    }
+    if (stopped.length > 0) {
+      stop(stopped);
+    }
+    if (changed.length > 0) {
+      startBatch(changed);
+    }
+  }, [readSignature, startBatch, stop]);
+
+  // Nothing started by an unmounted owner lands, and no origin outlives it.
+  // StrictMode remounts with fresh tokens and the read effect above
+  // registers fresh tickets.
+  useLayoutEffect(() => {
+    const tickets = ticketsRef.current;
+    lifetimeRef.current = {};
+    visitRef.current = {};
+    return () => {
+      tickets.clear();
+      appendRef.current = null;
+      runRef.current = null;
+      lifetimeRef.current = {};
+      visitRef.current = {};
+    };
+  }, []);
+
+  // Store the expansion under the scope it belongs to, only after a change.
+  const { expansion } = state;
+  useEffect(() => {
+    if (!expansion.initialized || expansion.changes === 0) {
+      return;
+    }
+    writeExpandedNodeIdsToStorage(expansion.section, expansion.ids, expansion.workspaceId);
+  }, [expansion.changes, expansion.ids, expansion.initialized, expansion.section, expansion.workspaceId]);
+
+  const loadMore = useCallback(() => {
+    const current = inputRef.current;
+    const ticket = ticketsRef.current.get("list");
+    const committed = committedRef.current.get("list");
+    // Only from the list that is shown, with no replacement under way. After
+    // a failed replacement the shown list still pages on.
+    if (
+      !ticket ||
+      ticket.key !== effectiveKey("list") ||
+      ticket.state === "pending" ||
+      !committed ||
+      committed.key !== ticket.key ||
+      appendRef.current
+    ) {
+      return;
+    }
+    const loaded = committed.value as PageWindow<Row>;
+    const cursor = loaded.nextCursor;
+    if (!loaded.hasMore || !cursor) {
+      return;
+    }
+    const append = {};
+    appendRef.current = append;
+    dispatch({ type: "appendStart" });
+    const stillCurrent = () => appendRef.current === append && ticketsRef.current.get("list") === ticket;
+    let request: Promise<PageWindow<Row>>;
+    try {
+      request = current.list.load(cursor, current.list.pageSize);
+    } catch (error) {
+      request = Promise.reject(error);
+    }
+    request.then(
+      (page) => {
+        if (!stillCurrent()) {
+          return;
+        }
+        if (invalidContinuation(page.hasMore, page.nextCursor, new Set([cursor]))) {
+          dispatch({
+            type: "appendSettle",
+            key: ticket.key,
+            generation: ticket.generation,
+            cursor,
+            error: new ListCursorError("The list did not advance"),
+          });
+          appendRef.current = null;
+          return;
+        }
+        // Append to the list as it is now: a removal while the page was
+        // loading stays removed.
+        const base = committedRef.current.get("list");
+        const baseWindow = base?.value as PageWindow<Row> | undefined;
+        if (!base || base.key !== ticket.key || baseWindow?.nextCursor !== cursor) {
+          appendRef.current = null;
+          return;
+        }
+        const hidden = hiddenRef.current;
+        const seen = new Set<string>();
+        const rows: Row[] = [];
+        for (const row of [...baseWindow.rows, ...page.rows]) {
+          const id = current.list.rowId(row);
+          if (!seen.has(id) && !hidden.has(id)) {
+            seen.add(id);
+            rows.push(row);
+          }
+        }
+        const value: PageWindow<Row> = {
+          rows,
+          nextCursor: page.nextCursor,
+          hasMore: page.hasMore,
+          total: page.total ?? baseWindow.total,
+        };
+        committedRef.current.set("list", { ...base, value });
+        listDepthRef.current = { key: ticket.key, depth: rows.length };
+        dispatch({ type: "appendSettle", key: ticket.key, generation: ticket.generation, cursor, value });
+        // Released only once the new cursor is committed above.
+        appendRef.current = null;
+      },
+      (error: unknown) => {
+        if (!stillCurrent()) {
+          return;
+        }
+        dispatch({ type: "appendSettle", key: ticket.key, generation: ticket.generation, cursor, error });
+        appendRef.current = null;
+      },
+    );
+  }, [effectiveKey]);
+
+  const read = useCallback((slots: readonly string[]) => {
+    startBatch(slots);
+  }, [startBatch]);
+
+  const refresh = useCallback(
+    (slots: readonly string[]) => {
+      generationRef.current += 1;
+      const run: RunMembership = { id: generationRef.current, pending: new Set(), treeAccepted: false };
+      // A new run replaces the previous one; the previous one never announces.
+      runRef.current = run;
+      dispatch({ type: "run", run: { id: run.id, status: "running" } });
+      startBatch(slots, run);
+      if (run.pending.size === 0 && runRef.current === run) {
+        runRef.current = null;
+        dispatch({ type: "run", run: { id: run.id, status: "settled", announce: false } });
+      }
+    },
+    [startBatch],
+  );
+
+  const captureOrigin = useCallback((): Origin => {
+    const lifetime = lifetimeRef.current;
+    const visit = visitRef.current;
+    return {
+      sameScope: () => lifetimeRef.current === lifetime,
+      sameVisit: () => lifetimeRef.current === lifetime && visitRef.current === visit,
+    };
+  }, []);
+
+  const confirmedChange = useCallback(
+    (origin: Origin, change: ScreenChange<V>) => {
+      if (!origin.sameScope()) {
+        return;
+      }
+      const current = inputRef.current;
+      const configs = current.reads as Record<string, ReadConfig<V, unknown>>;
+      const rowId = current.list.rowId;
+      if (change.removedTarget) {
+        hiddenRef.current.add(change.removedTarget);
+        stop(
+          Object.entries(configs)
+            .filter(([, config]) => config.target === change.removedTarget)
+            .map(([slot]) => slot),
+        );
+      }
+      // Patch what is known now; the reads below confirm it.
+      const removedNodes = new Set(change.removedNodeIds ?? []);
+      const treeEntry = committedRef.current.get("tree");
+      const tree = treeEntry?.key === effectiveKey("tree") ? treeEntry : undefined;
+      // Rows of every target under a removed node leave the list too.
+      const removedTargets = new Set(
+        (tree ? (tree.value as TreeListData).nodes : [])
+          .filter((node) => removedNodes.has(node.id) && node.target_id)
+          .map((node) => node.target_id as string),
+      );
+      let patchedTree: TreeListData | undefined;
+      if (tree && (change.insertedNode || removedNodes.size > 0 || change.removedTarget)) {
+        const value = withoutHidden("tree", tree.value, hiddenRef.current, rowId) as TreeListData;
+        const nodes = value.nodes.filter(
+          (node) => !removedNodes.has(node.id) && node.id !== change.insertedNode?.id,
+        );
+        patchedTree = { ...value, nodes: change.insertedNode ? [...nodes, change.insertedNode] : nodes };
+        tree.value = patchedTree;
+      }
+      const listEntry = committedRef.current.get("list");
+      const list = listEntry?.key === effectiveKey("list") ? listEntry : undefined;
+      let patchedList: PageWindow<Row> | undefined;
+      if (list && (removedNodes.size > 0 || change.removedTarget)) {
+        const value = withoutHidden("list", list.value, hiddenRef.current, rowId) as PageWindow<Row>;
+        const rows = value.rows.filter((row) => !removedTargets.has(rowId(row)));
+        patchedList = {
+          ...value,
+          rows,
+          total: value.total === null ? null : Math.max(0, value.total - ((list.value as PageWindow<Row>).rows.length - rows.length)),
+        };
+        list.value = patchedList;
+      }
+      if ((tree && patchedTree) || (list && patchedList)) {
+        dispatch({
+          type: "patch",
+          tree: tree && patchedTree ? { key: tree.key, value: patchedTree } : undefined,
+          list: list && patchedList ? { key: list.key, value: patchedList as PageWindow<unknown> } : undefined,
+        });
+      }
+      const slots: string[] = [...(change.invalidate ?? [])];
+      if (change.target) {
+        for (const slot of change.target.invalidate) {
+          if (configs[slot]?.target === change.target.id) {
+            slots.push(slot);
+          }
+        }
+      }
+      const tickets = startBatch(slots);
+      if (change.revealNodeId && origin.sameVisit()) {
+        // Only a tree read registered after the write can show where it landed.
+        const minGeneration =
+          tickets.get("tree")?.generation ?? (ticketsRef.current.get("tree")?.generation ?? 0) + 1;
+        dispatch({ type: "reveal", reveal: { id: change.revealNodeId, minGeneration } });
+      }
+    },
+    [effectiveKey, startBatch, stop],
+  );
+
+  const setExpanded = useCallback((ids: readonly string[]) => {
+    dispatch({ type: "expanded", ids: [...ids] });
+  }, []);
+
+  // Only records whose key is the current one are shown.
+  const scoped = state.scope === scopeKey;
+  const records = {} as Record<string, ReadState<unknown>>;
+  for (const [slot, key] of slotKeys) {
+    const record = scoped ? state.records[slot] : undefined;
+    records[slot] =
+      record && key !== null && record.key === key
+        ? { value: record.value, status: record.status, error: record.error }
+        : { value: null, status: key === null ? "idle" : "pending", error: null };
+  }
+  const listKey = slotKeys[1][1];
+  const listShown = scoped && listKey !== null && state.records.list?.key === listKey;
+
+  return {
+    records: records as TreeScreenResources<Row, Extra>["records"],
+    expandedIds: scoped ? state.expansion.ids : [],
+    setExpanded,
+    append: listShown ? state.append : { pending: false, error: null },
+    loadMore,
+    read,
+    refresh,
+    refreshRun: scoped ? state.refreshRun : null,
+    captureOrigin,
+    confirmedChange,
+  };
+}

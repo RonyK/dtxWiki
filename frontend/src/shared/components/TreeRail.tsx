@@ -33,6 +33,9 @@ import {
   type TreeFavoriteScope,
 } from "../api/treeFavorites";
 import { CountChip } from "./CountChip";
+import { RouteLoading } from "./RouteLoading";
+import { StatusBanner } from "./StatusBanner";
+import type { RefreshRun } from "./useTreeScreenResources";
 import { useTreeCreation, type TreeCreationActions } from "./useTreeCreation";
 import { TreeNodeContextMenu } from "./TreeNodeContextMenu";
 import type { TreeNodeContextMenuAction } from "./TreeNodeContextMenu";
@@ -200,6 +203,13 @@ type TreeRailProps = {
   onRefresh?: () => Promise<void> | void;
   /** When true, marks the Refresh button as busy for assistive tech. */
   refreshing?: boolean;
+  /**
+   * The screen's current Refresh run. When given, it drives the busy state,
+   * and the rail announces a run once, when it settles with an answered tree.
+   */
+  refreshRun?: RefreshRun | null;
+  /** The tree read's state, when the rail has no answered tree or its read failed. */
+  treeStatus?: TreeRailStatus;
   onSelectTarget?: (node: TreeNodePayload) => void;
   uploadAction?: {
     ariaLabel: string;
@@ -211,6 +221,16 @@ type TreeRailProps = {
   };
   headerSlot?: ReactNode;
 };
+
+export type TreeRailStatus =
+  | { kind: "loading" }
+  | {
+      kind: "error";
+      message: string;
+      onRetry: () => void;
+      /** Whether the rail still shows the last answered tree below the error. */
+      retained: boolean;
+    };
 
 export function TreeRail({
   title,
@@ -236,6 +256,8 @@ export function TreeRail({
   onRenameNode,
   onRefresh,
   refreshing = false,
+  refreshRun,
+  treeStatus,
   onSelectTarget,
   uploadAction,
   headerSlot,
@@ -304,6 +326,13 @@ export function TreeRail({
   const dropPointRef = useRef<{ x: number; y: number } | null>(null);
   const [refreshAnnouncement, setRefreshAnnouncement] = useState("");
   const [dragAnnouncement, setDragAnnouncement] = useState("");
+  const dragSequenceRef = useRef(0);
+  // A drop still pending in another workspace or for another actor is not
+  // announced in this one.
+  useEffect(() => {
+    dragSequenceRef.current += 1;
+    setDragAnnouncement("");
+  }, [favoriteScopeKey]);
   const [focusedNodeId, setFocusedNodeId] = useState("");
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const revealRevisionRef = useRef(0);
@@ -325,6 +354,30 @@ export function TreeRail({
     }
     return undefined;
   }, [refreshing, t, title]);
+  const refreshBusy = refreshRun === undefined ? refreshing : refreshRun?.status === "running";
+  // A migrated screen's run is announced once per successful run id. The
+  // message is set after an empty render, so two successes in a row each
+  // reach assistive tech, and only the current successful run shows it.
+  const [runAnnouncement, setRunAnnouncement] = useState<{ id: number; text: string } | null>(null);
+  const announcedRunId = refreshRun?.status === "settled" && refreshRun.announce ? refreshRun.id : null;
+  useEffect(() => {
+    if (announcedRunId === null) {
+      return undefined;
+    }
+    setRunAnnouncement({ id: announcedRunId, text: "" });
+    const timer = window.setTimeout(() => {
+      setRunAnnouncement({ id: announcedRunId, text: t("refreshed", { title }) });
+    }, 0);
+    const clearTimer = window.setTimeout(() => {
+      setRunAnnouncement({ id: announcedRunId, text: "" });
+    }, 2000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [announcedRunId, t, title]);
+  const runAnnouncementText =
+    runAnnouncement && runAnnouncement.id === announcedRunId ? runAnnouncement.text : "";
   const orderedNodes = useMemo(() => orderTreeNodes(resolvedNodes), [resolvedNodes]);
   const nodeById = useMemo(
     () => new Map(orderedNodes.map((node) => [node.id, node])),
@@ -754,7 +807,8 @@ export function TreeRail({
       placement: null,
       touch: dragPointerTypeRef.current !== "mouse",
     });
-    setDragAnnouncement(t("moving", { title: node.title }));
+    // A new drag owns the live region from its start.
+    beginDragAnnouncement()(t("moving", { title: node.title }));
   }
 
   function handleRowDragOver(
@@ -809,6 +863,18 @@ export function TreeRail({
     );
   }
 
+  // The latest drag owns the live region: an older drag that ends later does
+  // not replace its feedback.
+  function beginDragAnnouncement() {
+    dragSequenceRef.current += 1;
+    const sequence = dragSequenceRef.current;
+    return (message: string) => {
+      if (dragSequenceRef.current === sequence) {
+        setDragAnnouncement(message);
+      }
+    };
+  }
+
   async function performAnchoredReorder(
     node: TreeNodePayload,
     anchorNode: TreeNodePayload,
@@ -817,17 +883,18 @@ export function TreeRail({
     if (!onReorderNodeAt) {
       return;
     }
-    setDragAnnouncement(t("moving", { title: node.title }));
+    const announce = beginDragAnnouncement();
+    announce(t("moving", { title: node.title }));
     try {
       await onReorderNodeAt(node, anchorNode, placement);
-      setDragAnnouncement(
+      announce(
         t(placement === "before" ? "landedBefore" : "landedAfter", {
           anchor: anchorNode.title,
           title: node.title,
         }),
       );
     } catch {
-      setDragAnnouncement(t("moveFailed", { title: node.title }));
+      announce(t("moveFailed", { title: node.title }));
     }
   }
 
@@ -835,14 +902,15 @@ export function TreeRail({
     node: TreeNodePayload,
     parentNode: TreeNodePayload,
   ) {
-    setDragAnnouncement(t("moving", { title: node.title }));
+    const announce = beginDragAnnouncement();
+    announce(t("moving", { title: node.title }));
     try {
       await onDropNode?.(node, parentNode);
-      setDragAnnouncement(
+      announce(
         t("landedInside", { parent: parentNode.title, title: node.title }),
       );
     } catch {
-      setDragAnnouncement(t("moveFailed", { title: node.title }));
+      announce(t("moveFailed", { title: node.title }));
     }
   }
 
@@ -1126,7 +1194,7 @@ export function TreeRail({
         aria-live="polite"
         aria-atomic="true"
       >
-        {(favoriteFailure?.scope === favoriteScopeKey ? favoriteFailure.message : "") || refreshAnnouncement || dragAnnouncement}
+        {(favoriteFailure?.scope === favoriteScopeKey ? favoriteFailure.message : "") || refreshAnnouncement || runAnnouncementText || dragAnnouncement}
       </span>
       <div className="tree-rail-header">
         <div className="panel-title-with-count">
@@ -1170,11 +1238,11 @@ export function TreeRail({
             refresh={
               onRefresh
                 ? {
-                    label: refreshing
+                    label: refreshBusy
                       ? t("refreshing", { title })
                       : t("refresh", { title }),
                     onRefresh: () => onRefresh(),
-                    refreshing,
+                    refreshing: refreshBusy,
                   }
                 : undefined
             }
@@ -1284,7 +1352,23 @@ export function TreeRail({
             <span>{t("favorite.all")}</span>
           </div>
         ) : null}
-        {displayNodes.length === 0 ? (
+        {treeStatus?.kind === "error" ? (
+          <StatusBanner
+            tone="warning"
+            action={
+              <button className="icon-button text-button" type="button" onClick={treeStatus.onRetry}>
+                {t("shell:actions.retry")}
+              </button>
+            }
+          >
+            {treeStatus.message}
+          </StatusBanner>
+        ) : null}
+        {treeStatus?.kind === "loading" ? (
+          <div className="tree-empty">
+            <RouteLoading label={t("loading")} />
+          </div>
+        ) : treeStatus?.kind === "error" && !treeStatus.retained ? null : displayNodes.length === 0 ? (
           <div className="tree-empty">{emptyLabel}</div>
         ) : visibleNodes.length === 0 ? (
           <div className="tree-empty">{t("noMatches")}</div>

@@ -1,3 +1,4 @@
+import type { Origin } from "./useTreeScreenResources";
 import {
   moveTreeNode,
   reorderTreeNodeAt,
@@ -25,22 +26,7 @@ export type TreeEditRefresh = {
 // TreeService.update_node); a Library item keeps its own title.
 const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
 
-/**
- * The tree edits every TreeRail screen offers: rename, the Move dialog, and
- * the rail's drag and drop and Move up/down.
- *
- * A tree edit only changes the tree: the screen refreshes the tree and keeps
- * what it shows. `refresh` therefore receives no node to select, only what
- * else the edit changed.
- */
-export function treeNodeActions({
-  workspaceId,
-  dropReason,
-  failureMessages,
-  clearError,
-  showError,
-  refresh,
-}: {
+type TreeEditOptions = {
   workspaceId: string | null | undefined;
   /** Audit reason recorded for a drag-and-drop move. */
   dropReason: string;
@@ -48,8 +34,36 @@ export function treeNodeActions({
   failureMessages: Record<TreeRailFailure, string>;
   clearError: () => void;
   showError: (error: unknown, fallback: string) => void;
-  refresh: (change: TreeEditRefresh) => Promise<void> | void;
-}) {
+} & (
+  | {
+      /** Screens that refresh themselves: the edit waits for the refresh. */
+      refresh: (change: TreeEditRefresh) => Promise<void> | void;
+      captureOrigin?: never;
+      confirmed?: never;
+    }
+  | {
+      /**
+       * Screens whose resources have one owner: the edit ends once the server
+       * confirms it and the owner records what it changed. A later read
+       * failure is that read's error, not the edit's.
+       */
+      refresh?: never;
+      captureOrigin: () => Origin;
+      confirmed: (origin: Origin, change: TreeEditRefresh) => void;
+    }
+);
+
+/**
+ * The tree edits every TreeRail screen offers: rename, the Move dialog, and
+ * the rail's drag and drop and Move up/down.
+ *
+ * A tree edit only changes the tree: the screen refreshes the tree and keeps
+ * what it shows. The screen therefore receives no node to select, only what
+ * else the edit changed.
+ */
+export function treeNodeActions(options: TreeEditOptions) {
+  const { workspaceId, dropReason, failureMessages, clearError, showError } = options;
+
   async function write(
     request: (workspaceId: string) => Promise<TreeNodePayload>,
     change: (node: TreeNodePayload) => TreeEditRefresh,
@@ -58,17 +72,27 @@ export function treeNodeActions({
       return;
     }
     clearError();
-    await refresh(change(await request(workspaceId)));
+    if (options.captureOrigin) {
+      const origin = options.captureOrigin();
+      options.confirmed(origin, change(await request(workspaceId)));
+      return;
+    }
+    await options.refresh(change(await request(workspaceId)));
   }
 
   // Dialog actions let failures reach the dialog, which stays open. Rail
   // actions report them in the screen's banner and rethrow, so the rail's live
   // region announces a failed move rather than a landing.
+  // A failure that ends after the actor moved on is not shown on the new
+  // visit; the rail still announces it.
   async function reported(failure: TreeRailFailure, action: () => Promise<void>) {
+    const origin = options.captureOrigin?.();
     try {
       await action();
     } catch (exc) {
-      showError(exc, failureMessages[failure]);
+      if (!origin || origin.sameVisit()) {
+        showError(exc, failureMessages[failure]);
+      }
       throw exc;
     }
   }

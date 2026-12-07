@@ -163,5 +163,7 @@
     "noContentTime": "내용 변경 시각 없음",
     "reviewTime": "리뷰 요청 {{time}}",
     "contentTime": "마지막 내용 변경 {{time}}"
-  }
+  },
+  "loading": "트리를 불러오는 중…",
+  "loadFailed": "트리를 불러오지 못했습니다."
 }

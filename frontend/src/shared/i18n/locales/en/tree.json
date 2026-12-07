@@ -163,5 +163,7 @@
     "noContentTime": "Content change time unavailable",
     "reviewTime": "Review requested {{time}}",
     "contentTime": "Last content change {{time}}"
-  }
+  },
+  "loading": "Loading tree…",
+  "loadFailed": "Could not load the tree."
 }
