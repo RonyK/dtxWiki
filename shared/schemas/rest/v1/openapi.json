@@ -4368,7 +4368,7 @@
       },
       "BeginContextEditRequest": {
         "additionalProperties": false,
-        "description": "Join a named draft, or start a new draft from selected commits.",
+        "description": "Read the shared draft or commit that will be the basis of the first write.",
         "properties": {
           "base_content_hash": {
             "anyOf": [
@@ -4433,6 +4433,8 @@
                 "type": "null"
               }
             ],
+            "deprecated": true,
+            "description": "Deprecated. Retained to replay saved begin receipts.",
             "title": "On Conflict"
           },
           "retry_only": {
@@ -4542,6 +4544,18 @@
             ],
             "title": "Commit Version Id"
           },
+          "confirmation_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Hash"
+          },
           "expected_editing_revision": {
             "minimum": 1.0,
             "title": "Expected Editing Revision",
@@ -4606,6 +4620,23 @@
                 "type": "null"
               }
             ]
+          },
+          "retry_only": {
+            "default": false,
+            "title": "Retry Only",
+            "type": "boolean"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start From Version Id"
           },
           "version_id": {
             "format": "uuid",
@@ -5075,6 +5106,247 @@
           "app_version_too_old"
         ],
         "type": "string"
+      },
+      "ContextBringInPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Hash"
+          },
+          "destination_editing_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Editing Revision"
+          },
+          "destination_open_review_count": {
+            "default": 0,
+            "title": "Destination Open Review Count",
+            "type": "integer"
+          },
+          "destination_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Version Id"
+          },
+          "destination_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Version No"
+          },
+          "matches_target": {
+            "default": false,
+            "title": "Matches Target",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "unchanged",
+              "bring_in",
+              "combine"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "source_open_review_count": {
+            "default": 0,
+            "title": "Source Open Review Count",
+            "type": "integer"
+          },
+          "target_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version Id"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ContextBringInPreview",
+        "type": "object"
+      },
+      "ContextCombineDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "body_changed": {
+            "title": "Body Changed",
+            "type": "boolean"
+          },
+          "granularity": {
+            "enum": [
+              "line",
+              "range"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ContextCombineDiffLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "metadata_changes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metadata Changes",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "references_changed": {
+            "title": "References Changed",
+            "type": "boolean"
+          },
+          "result_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Hash"
+          }
+        },
+        "required": [
+          "result_hash",
+          "granularity",
+          "body_changed",
+          "metadata_changes",
+          "references_changed",
+          "lines",
+          "next_cursor"
+        ],
+        "title": "ContextCombineDiff",
+        "type": "object"
+      },
+      "ContextCombineDiffLine": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "description": "One-based Unicode code-point offset.",
+            "minimum": 1.0,
+            "title": "Column",
+            "type": "integer"
+          },
+          "line": {
+            "minimum": 1.0,
+            "title": "Line",
+            "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "before",
+              "after"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "line",
+          "column",
+          "text"
+        ],
+        "title": "ContextCombineDiffLine",
+        "type": "object"
+      },
+      "ContextCombineDiffRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Hash"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^1\\.[0-9]+\\.[0-9]+\\.[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "result_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Hash"
+          }
+        },
+        "title": "ContextCombineDiffRequest",
+        "type": "object"
       },
       "ContextDraftAuthor": {
         "additionalProperties": false,
@@ -5943,7 +6215,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -6773,7 +7046,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -6782,6 +7056,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "envelope": {
             "$ref": "#/components/schemas/RESTResultEnvelope"
@@ -6962,6 +7248,26 @@
           "base_conflicted": {
             "title": "Base Conflicted",
             "type": "boolean"
+          },
+          "bring_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextBringInPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "combine_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextCombineDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "content_hash": {
             "description": "Content hash of version_id.",
@@ -7151,6 +7457,16 @@
             ],
             "title": "Body Md"
           },
+          "combine_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextCombineDiffRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commit_version_id": {
             "anyOf": [
               {
@@ -7162,6 +7478,11 @@
               }
             ],
             "title": "Commit Version Id"
+          },
+          "for_bring_in": {
+            "default": false,
+            "title": "For Bring In",
+            "type": "boolean"
           },
           "on_conflict": {
             "anyOf": [
@@ -7205,6 +7526,18 @@
             ],
             "description": "Selects the reference preview. Defaults to bring_in when commit_version_id is set and publish otherwise.",
             "title": "Purpose"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start From Version Id"
           },
           "version_id": {
             "format": "uuid",
@@ -7485,6 +7818,14 @@
             "title": "Body Md",
             "type": "string"
           },
+          "bring_in_version_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Bring In Version Ids",
+            "type": "array"
+          },
           "can_submit_for_review": {
             "default": false,
             "description": "Whether the caller may submit this exact version for review now: an editable shared draft without an existing open review request.",
@@ -7521,7 +7862,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -7530,6 +7872,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "content_hash": {
             "pattern": "^[a-f0-9]{64}$",
@@ -7879,6 +8233,18 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start From Version Id"
           },
           "start_offer": {
             "anyOf": [
@@ -8251,6 +8617,14 @@
             "title": "Body Md",
             "type": "string"
           },
+          "bring_in_version_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Bring In Version Ids",
+            "type": "array"
+          },
           "can_submit_for_review": {
             "default": false,
             "description": "Whether the caller may submit this exact version for review now: an editable shared draft without an existing open review request.",
@@ -8287,7 +8661,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -8296,6 +8671,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "content_hash": {
             "pattern": "^[a-f0-9]{64}$",
@@ -8626,6 +9013,18 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start From Version Id"
           },
           "start_offer": {
             "anyOf": [
@@ -9524,7 +9923,8 @@
               {
                 "enum": [
                   "published",
-                  "merged"
+                  "merged",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -19998,6 +20398,19 @@
             ],
             "title": "Page Type"
           },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Continue the slot of this commit. Must match base_version_id.",
+            "title": "Start From Version Id"
+          },
           "tags": {
             "anyOf": [
               {
@@ -20212,7 +20625,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -20221,6 +20635,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "content_hash": {
             "pattern": "^[a-f0-9]{64}$",
@@ -21448,7 +21874,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -21457,6 +21884,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "envelope": {
             "$ref": "#/components/schemas/RESTResultEnvelope"
@@ -26858,7 +27297,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -26867,6 +27307,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "created_at": {
             "anyOf": [
@@ -27120,7 +27572,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -27129,6 +27582,18 @@
               }
             ],
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combined Into Version Id"
           },
           "content_hash": {
             "anyOf": [
@@ -42110,7 +42575,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/context/pages/{page_id}/begin-edit": {
       "post": {
-        "description": "Idempotently join a named draft or start a draft from commits.",
+        "description": "Return an editing basis. The first actual write creates a draft if needed.",
         "operationId": "begin_context_edit_api_v1_workspaces__workspace_id__context_pages__page_id__begin_edit_post",
         "parameters": [
           {

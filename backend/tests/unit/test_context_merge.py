@@ -8,6 +8,7 @@ from backend.context_versions.adapters.git_merge import Libgit2TextMerge
 from backend.context_versions.application import ContextMergeService
 from backend.context_versions.domain import MergeSnapshot, PageMetadata, VersionNode
 from backend.context_versions.history import HistoryGraph
+from backend.services.context_combine_diff import build_combine_diff
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.block_map import compute_blocks
 
@@ -177,3 +178,59 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
         == result
     )
     assert result.keep_both.result_hash != result.latest.result_hash
+
+
+def test_large_combine_comparison_pages_both_ends_of_changed_ranges():
+    unchanged = [f"Unchanged line {number:04d}" for number in range(3_000)]
+
+    def body(label):
+        return "\n".join(
+            [
+                *(f"{label} opening {number:02d}" for number in range(70)),
+                *unchanged,
+                *(f"{label} closing {number:02d}" for number in range(70)),
+            ]
+        )
+
+    before, after = body("Before"), body("After")
+    cursor = None
+    rows = []
+    for _ in range(12):
+        page = build_combine_diff(
+            before,
+            after,
+            cursor=cursor,
+            result_hash="a" * 64,
+            metadata_changes=["title"],
+            references_changed=True,
+        )
+        assert page.granularity == "range" and 0 < len(page.lines) <= 60
+        rows.extend(page.lines)
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+
+    assert cursor is None
+    assert (rows[0].side, rows[0].text) == ("before", "Before opening 00")
+    assert (rows[-1].side, rows[-1].text) == ("after", "After closing 69")
+    assert all(row.text != "Unchanged line 1500" for row in rows)
+
+    # A changed line larger than one page continues at a character offset.
+    long_line = "Edited " + "가" * 9_000
+    cursor, fragments, pages = None, [], 0
+    for _ in range(4):
+        pages += 1
+        page = build_combine_diff(
+            "Kept\nOld line",
+            f"Kept\n{long_line}",
+            cursor=cursor,
+            result_hash="a" * 64,
+            metadata_changes=[],
+            references_changed=False,
+        )
+        fragments.extend(row.text for row in page.lines if row.side == "after")
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert cursor is None and pages > 1
+    assert "".join(fragments) == long_line

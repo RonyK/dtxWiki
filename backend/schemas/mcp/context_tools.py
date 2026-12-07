@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.schemas.common import WIRE_EXPLICIT_FIELD, MCPResultEnvelope
+from backend.schemas.context_drafts import ContextDraftInfo
 from backend.schemas.context_edit import EditOperation
 from backend.schemas.context_merge import (
     ContextMergeCandidate,
@@ -27,6 +28,7 @@ from backend.schemas.page import (
     PAGE_LIST_CURSOR_PATTERN,
     PAGE_LIST_LIMIT_MAX,
     BeginContextEditCommand,
+    ContextBringInPreview,
     ContextPageCreateRequest,
     DiscardContextEditCommand,
     DiscardContextEditResult,
@@ -135,6 +137,7 @@ class ContextEditResult(_ContextEditLinks):
     review_item_id: UUID | None = None
     change_set_id: UUID | None = None
     draft_placement: DraftPlacement | None = None
+    start_from_version_id: UUID | None = None
     publish_blocked_reasons: list[DraftReviewReason] = Field(default_factory=list)
     lint_report: dict[str, Any] = Field(
         default_factory=lambda: {"fixes": [], "findings": []},
@@ -176,12 +179,11 @@ class BeginContextEditInput(BeginContextEditCommand):
 
 
 class BeginContextEditResult(PagePayload, _ContextEditLinks):
-    """The complete open edit, with the MCP page identity spelling."""
+    """The observed basis for editing, with the MCP page identity spelling."""
 
-    # The shared REST model keeps these fields until its UI cleanup.
-    # They are absent from the current MCP contract.
+    # The shared REST model keeps this field for its UI.
     superseded_review_count: ClassVar[int] = 0
-    start_offer: ClassVar[None] = None
+    draft: ContextDraftInfo | None = None
     id: UUID = Field(alias="page_id")
     replayed: bool = False
 
@@ -272,15 +274,18 @@ class ListMyContextEditsToolOutput(BaseModel):
 # public JSON schema "description", and citing source paths there trips
 # tests/static/test_public_schema_path_leak.py.
 class PatchContextEditInput(BaseModel):
-    """Apply typed block/section edit operations to the named shared draft.
+    """Apply typed block/section edit operations to an observed version.
 
-    `operations` is the typed union of block/section edit operations; this
-    tool always targets the row's own current body.
+    Operations address the observed body, then the edit is saved to its shared draft.
     """
 
     workspace_id: UUID
     page_id: MCPPageInput
     version_id: UUID
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description="Pass the commit basis returned by begin, when present.",
+    )
     operations: list[EditOperation] = Field(
         min_length=1,
         max_length=20,
@@ -355,6 +360,8 @@ class _ContextMergeInput(InputRequest):
 
 class PreviewContextMergeInput(_ContextMergeInput):
     commit_version_id: UUID | None = _COMMIT_VERSION_ID_FIELD
+    for_bring_in: bool = False
+    start_from_version_id: UUID | None = None
     purpose: Literal["publish", "bring_in"] | None = Field(
         default=None,
         description=(
@@ -389,6 +396,7 @@ class PreviewContextMergeResult(BaseModel):
     base_conflicted: bool
     latest_side: Literal["ours", "theirs"]
     offset_unit: Literal["unicode_code_points"]
+    bring_in: ContextBringInPreview | None = None
     reference_limit: ContextMergeReferenceLimit | None = None
     result_references: list[ReferenceView] | None = None
 
@@ -404,10 +412,15 @@ class PreviewContextMergeToolOutput(BaseModel):
 
 class BringInContextVersionInput(_ContextMergeInput):
     commit_version_id: UUID | None = _COMMIT_VERSION_ID_FIELD
+    start_from_version_id: UUID | None = None
     expected_editing_revision: int = Field(
         ge=1, description="The draft's editing_revision from your last read or write."
     )
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
+    result_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+    confirmation_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+    result_body_md: str | None = Field(default=None, max_length=BODY_MD_MAX_LENGTH)
+    result_page_metadata: PageMetadataPatch | None = None
 
 
 class BringInContextVersionToolOutput(BaseModel):

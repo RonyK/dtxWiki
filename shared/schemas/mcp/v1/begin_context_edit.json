@@ -84,6 +84,8 @@
           }
         ],
         "default": null,
+        "deprecated": true,
+        "description": "Deprecated. Retained to replay saved begin receipts.",
         "title": "On Conflict"
       },
       "page_id": {
@@ -112,7 +114,7 @@
     "$defs": {
       "BeginContextEditResult": {
         "additionalProperties": false,
-        "description": "The complete open edit, with the MCP page identity spelling.",
+        "description": "The observed basis for editing, with the MCP page identity spelling.",
         "properties": {
           "aliases": {
             "items": {
@@ -136,6 +138,14 @@
             "title": "Body Md",
             "type": "string"
           },
+          "bring_in_version_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Bring In Version Ids",
+            "type": "array"
+          },
           "change_set_id": {
             "anyOf": [
               {
@@ -155,7 +165,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -165,6 +176,19 @@
             ],
             "default": null,
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Combined Into Version Id"
           },
           "content_hash": {
             "pattern": "^[a-f0-9]{64}$",
@@ -201,6 +225,17 @@
             ],
             "default": null,
             "title": "Current Version Id"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextDraftInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "draft_placement": {
             "anyOf": [
@@ -428,6 +463,30 @@
             "title": "Stable Url",
             "x-wire-explicit": true
           },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start From Version Id"
+          },
+          "start_offer": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DraftStartOffer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -496,6 +555,114 @@
         "title": "BeginContextEditResult",
         "type": "object"
       },
+      "ContextDraftAuthor": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "actor_kind": {
+            "title": "Actor Kind",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Name"
+          }
+        },
+        "required": [
+          "actor_kind",
+          "actor_id"
+        ],
+        "title": "ContextDraftAuthor",
+        "type": "object"
+      },
+      "ContextDraftInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/$defs/ContextDraftAuthor"
+          },
+          "is_behind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the current published version is absent from this draft's ancestry; null for incomplete or cyclic ancestry.",
+            "title": "Is Behind",
+            "x-wire-explicit": true
+          },
+          "is_editing": {
+            "title": "Is Editing",
+            "type": "boolean"
+          },
+          "last_saved_at": {
+            "format": "date-time",
+            "title": "Last Saved At",
+            "type": "string"
+          },
+          "parent_version_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Parent Version Ids",
+            "type": "array"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextDraftReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "author",
+          "last_saved_at",
+          "is_editing"
+        ],
+        "title": "ContextDraftInfo",
+        "type": "object"
+      },
+      "ContextDraftReview": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ContextDraftReview",
+        "type": "object"
+      },
       "DraftPlacement": {
         "properties": {
           "ended_reason": {
@@ -503,7 +670,8 @@
               {
                 "enum": [
                   "published",
-                  "merged"
+                  "merged",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -560,6 +728,26 @@
           "message"
         ],
         "title": "DraftReviewReason",
+        "type": "object"
+      },
+      "DraftStartOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "commit_version_id": {
+            "format": "uuid",
+            "title": "Commit Version Id",
+            "type": "string"
+          },
+          "version_no": {
+            "title": "Version No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commit_version_id",
+          "version_no"
+        ],
+        "title": "DraftStartOffer",
         "type": "object"
       },
       "EnvelopeWarning": {

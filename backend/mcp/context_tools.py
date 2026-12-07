@@ -195,6 +195,24 @@ _REREAD_SERVER_VERSION = (
 def _stale_base_details(exc: PageConflictError) -> list[MCPErrorDetail]:
     """Name the server version and revision for a stale write."""
 
+    if exc.combined_into_version_id is not None:
+        return [
+            MCPErrorDetail(
+                field="version_id",
+                code=exc.error_code,
+                message=f"Destination version_id={exc.combined_into_version_id}.",
+                fix=_REREAD_SERVER_VERSION,
+            )
+        ]
+    if exc.error_code == "context_draft_combine_required":
+        return [
+            MCPErrorDetail(
+                field="confirmation_hash",
+                code=exc.error_code,
+                message=f"Shared destination version_id={exc.server_version_id}.",
+                fix="Preview the bring-in with for_bring_in=true and confirm it.",
+            )
+        ]
     if exc.no_open_edit:
         return [
             MCPErrorDetail(
@@ -230,11 +248,19 @@ def _stale_base_details(exc: PageConflictError) -> list[MCPErrorDetail]:
 
 def _stale_base_envelope(actor, exc: PageConflictError):
     if exc.error_code == "context_draft_closed":
-        reason = f" ({exc.closed_reason})" if exc.closed_reason else ""
+        if exc.combined_into_version_id is not None:
+            message = (
+                "The requested draft was combined into "
+                f"version_id={exc.combined_into_version_id}."
+            )
+        else:
+            reason = f" ({exc.closed_reason})" if exc.closed_reason else ""
+            message = f"Draft version_id={exc.server_version_id} is closed{reason}."
         return error_envelope(
             actor,
             exc.error_code,
-            message=f"Draft version_id={exc.server_version_id} is closed{reason}.",
+            message=message,
+            details=_stale_base_details(exc) if exc.combined_into_version_id else [],
         )
     return error_envelope(
         actor,
@@ -290,6 +316,7 @@ def _begin_edit_result(
             ),
             **_edit_links(data, ctx),
             "page_id": data.id,
+            "draft": data._draft_info,
             "replayed": data._replayed,
         }
     )
@@ -437,6 +464,7 @@ def update_context_edit(
             destination_node_id=request.placement_parent_node_id,
             with_edit_receipt=True,
             version_id=request.version_id,
+            start_from_version_id=request.start_from_version_id,
         )
         data = _edit_result(data, ctx)
     except ValidationError as exc:
@@ -588,6 +616,7 @@ def patch_context_edit(
             expected_editing_revision=request.expected_editing_revision,
             idempotency_key=request.idempotency_key,
             chat_session_id=_chat_session_id(ctx),
+            start_from_version_id=request.start_from_version_id,
         )
         data = _edit_result(data, ctx)
     except ValidationError as exc:
@@ -621,6 +650,8 @@ def preview_context_merge(
             page_metadata=_metadata_patch(request.page_metadata),
             commit_version_id=request.commit_version_id,
             purpose=request.purpose,
+            for_bring_in=request.for_bring_in,
+            start_from_version_id=request.start_from_version_id,
         )
     except ValidationError as exc:
         return PreviewContextMergeToolOutput(
@@ -657,7 +688,12 @@ def bring_in_context_version(
                 actor_id=actor.actor_id,
                 actor_provenance=actor.provenance,
                 commit_version_id=request.commit_version_id,
+                start_from_version_id=request.start_from_version_id,
                 on_conflict=request.on_conflict,
+                result_hash=request.result_hash,
+                confirmation_hash=request.confirmation_hash,
+                result_body_md=request.result_body_md,
+                result_page_metadata=_metadata_patch(request.result_page_metadata),
             ),
             ctx,
         )

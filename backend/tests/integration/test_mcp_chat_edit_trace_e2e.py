@@ -444,11 +444,13 @@ def test_published_page_edit_traces_withhold_draft_content_from_viewers(
         },
     )
     assert updated["envelope"]["result_status"] == "succeeded", updated
+    saved = updated["data"]
     stale = call(
         "update_context_edit",
         {
             **update_arguments,
-            "expected_editing_revision": 1,
+            "version_id": saved["version_id"],
+            "expected_editing_revision": saved["editing_revision"] - 1,
             "idempotency_key": f"u-{uuid4()}",
         },
     )
@@ -457,8 +459,8 @@ def test_published_page_edit_traces_withhold_draft_content_from_viewers(
         "patch_context_edit",
         {
             "page_id": str(published.id),
-            "version_id": editing["version_id"],
-            "expected_editing_revision": updated["data"]["editing_revision"],
+            "version_id": saved["version_id"],
+            "expected_editing_revision": saved["editing_revision"],
             "idempotency_key": f"p-{uuid4()}",
             "operations": [
                 {

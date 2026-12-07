@@ -284,6 +284,7 @@ ERROR_CODES = (
     # Merging two Context versions needs an explicit keep_both or latest choice.
     "context_merge_conflict",
     "context_draft_closed",
+    "context_draft_combine_required",
     # A merge would cite more documents than one page may hold.
     "reference_limit_exceeded",
     # patch_draft push semantics (design doc section 5): `base` names
@@ -399,10 +400,8 @@ ERROR_CODES = (
     "request_too_large",
 )
 
-# Why a closed (ended) draft ended, from recorded facts: its review was
-# rejected, a later version merged it in (it was published by a merge), or
-# else it was discarded.
-ContextClosedReason = Literal["discarded", "merged", "rejected"]
+# Why a draft ended, from its recorded review, publication, or combination.
+ContextClosedReason = Literal["discarded", "merged", "rejected", "combined"]
 
 ContextHistoryStatus = Literal[
     "closed",
@@ -740,6 +739,7 @@ class RESTConflictErrorBody(RESTErrorBody):
     server_content_hash: str | None = None
     server_editing_revision: int | None = None
     closed_reason: ContextClosedReason | None = None
+    combined_into_version_id: UUID | None = None
     limit_bytes: int | None = None
     settings_link: str | None = None
     candidates: list[PageNameDisambiguationCandidate] | None = None

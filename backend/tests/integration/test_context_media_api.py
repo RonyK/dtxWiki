@@ -1093,7 +1093,7 @@ def test_withdrawn_draft_upload_can_be_reused_from_its_retained_commit(
     )
     assert reopened.status_code == 200, reopened.text
     reopened_page = reopened.json()["data"]
-    assert reopened_page["version_id"] != editing_page["version_id"]
+    assert reopened_page["version_id"] == editing_page["version_id"]
 
     late_association = client.post(
         f"{_pages_url(client)}/{reopened_page['id']}/autosave",
@@ -1105,9 +1105,11 @@ def test_withdrawn_draft_upload_can_be_reused_from_its_retained_commit(
             "base_content_hash": reopened_page["content_hash"],
             "expected_editing_revision": reopened_page["editing_revision"],
             "version_id": reopened_page["version_id"],
+            "start_from_version_id": reopened_page["start_from_version_id"],
         },
     )
     assert late_association.status_code == 200, late_association.text
+    assert late_association.json()["data"]["version_id"] != reopened_page["version_id"]
 
 
 def test_security_blocker_hides_context_private_public_and_editing_content(
@@ -1420,7 +1422,7 @@ def test_page_media_listing_shares_another_authors_editing_uploads(
     )
     assert editing.status_code == 200, editing.text
     editing_page = editing.json()["data"]
-    assert editing_page["version_status"] == "draft"
+    assert editing_page["version_status"] == "published_snapshot"
     media_url = f"{pages_url}/{page_id}/media"
     upload_response = owner.post(
         media_url,
@@ -1432,6 +1434,7 @@ def test_page_media_listing_shares_another_authors_editing_uploads(
     )
     assert upload_response.status_code == 200, upload_response.text
     asset = upload_response.json()["data"]
+    assert asset["version_id"] != editing_page["version_id"]
 
     editor = TestClient(owner.app)
     authenticate_test_client_in_workspace(
@@ -1453,7 +1456,7 @@ def test_page_media_listing_shares_another_authors_editing_uploads(
     assert foreign_items[0]["can_delete"] is True
     serialized = foreign_listing.text
     assert "owner-private-secret.png" in serialized
-    assert editing_page["version_id"] in serialized
+    assert asset["version_id"] in serialized
 
     used_listing = editor.get(f"{media_url}?usage=used")
     assert used_listing.status_code == 200, used_listing.text

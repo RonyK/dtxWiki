@@ -103,6 +103,10 @@
         "label": "Merged",
         "description": "A draft merged into another version, as when it was published by a merge. Its changes are in that version."
       },
+      "closed_combined": {
+        "label": "Combined",
+        "description": "This draft was combined into another shared draft. It stays in History."
+      },
       "closed_rejected": {
         "label": "Rejected",
         "description": "A draft whose review was rejected. You can start again from it."
@@ -286,6 +290,7 @@
     "syncPillStartsFromVersion": "Earlier version · your first change starts a draft",
     "endedDraftReason": {
       "merged": "was merged",
+      "combined": "was combined into another shared draft",
       "rejected": "was rejected in review",
       "discarded": "was discarded"
     },
@@ -473,6 +478,7 @@
     "startOfferLoadError": "Could not check the merged result.",
     "startOfferDismiss": "Not now",
     "startMerged": "Merged into the shared draft.",
+    "combinedActionRetry": "The earlier draft was combined. Check the destination draft, then try the action again.",
     "publishHeldShared": "Saved into the shared draft others are editing. Check the combined content, then publish again."
   },
   "blocks": {

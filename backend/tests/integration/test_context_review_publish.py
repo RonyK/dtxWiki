@@ -203,6 +203,7 @@ def _start_draft(
         idempotency_key=str(uuid4()),
         expected_editing_revision=draft.editing_revision,
         version_id=draft.version_id,
+        start_from_version_id=draft.start_from_version_id,
         **metadata,
         **actor,
     )
@@ -293,7 +294,7 @@ def test_rejected_commit_can_start_a_new_independent_draft(
             workspace.id,
             created.page_id,
             closed.id,
-            closed.body_md,
+            closed.body_md + "\nResubmitted with a clarification.\n",
             actor_kind=restart_actor_kind,
             reason="start from rejected commit",
         )

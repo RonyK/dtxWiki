@@ -125,24 +125,25 @@ class ToolMeta:
 TOOL_META = {
     "preview_context_merge": (
         "Preview context merge",
-        "Show what publish_context_edit would publish for this draft: the draft "
-        "merged with the current published version, or with commit_version_id "
-        "what bring_in_context_version would save. Set purpose to publish or "
-        "bring_in to select the matching reference list. Saves nothing. result "
-        "carries the result_hash to publish and result_references lists the "
-        "references in the selected result. A body conflict returns keep_both "
-        "and latest, and result follows on_conflict once you choose. If "
-        "reference_limit is present, remove excess references before merging. Pass "
+        "Preview publication or use for_bring_in=true to preview bringing in "
+        "the current publication or a named commit. A bring-in preview names "
+        "its destination and confirms the input with confirmation_hash. "
+        "Pass start_from_version_id when begin returns it. Saves nothing. "
+        "result carries the result_hash and result_references lists the "
+        "references in the selected result. A body conflict returns "
+        "keep_both and latest. A candidate with reference_limit needs its "
+        "references reduced before merging. Pass "
         "body_md/page_metadata to preview an edited result.",
         True,
     ),
     "bring_in_context_version": (
         "Merge context version",
-        "Merge a commit of this page into the named draft (default: the current "
-        "published version) and return the draft's new editing_revision. A draft "
-        "that already contains it is not saved. A conflict saves nothing until "
-        "on_conflict is chosen. Requires conversation_token: echo one from an "
-        "earlier envelope or pass the literal new.",
+        "Bring a commit of this page into a shared draft. Omit commit_version_id "
+        "for the current publication. Send the preview's revision, "
+        "confirmation_hash and result_hash. When the destination has an open "
+        "shared draft, confirm the combination explicitly. Continue with the "
+        "version_id and editing_revision returned. Requires conversation_token: "
+        "echo one from an earlier envelope or pass the literal new.",
         False,
         False,
         True,
@@ -281,21 +282,22 @@ TOOL_META = {
     ),
     "begin_context_edit": (
         "Begin context edit",
-        "Omit from or name the current published version to continue the same "
-        "shared draft people edit in the browser. Start one only if no shared draft "
-        "is open. Naming an open draft joins it. An older commit starts a separate "
-        "draft. A list of commits starts a merged draft; on_conflict selects "
-        "keep_both or latest when needed. The response includes the "
-        "body, version_id and editing_revision. Requires conversation_token: "
+        "Read the shared draft or starting commit. Omit from for the current "
+        "published slot. Name a draft to read it or a commit to read its slot. "
+        "If from lists commits, the first selects the slot and "
+        "bring_in_version_ids lists the other commits. The first actual write "
+        "creates a draft if needed. The response includes the body, version_id "
+        "and editing_revision. Pass start_from_version_id to the first write "
+        "when returned. Requires conversation_token: "
         "echo one from an earlier envelope or pass the literal new. ",
-        False,
+        True,
     ),
     "update_context_edit": (
         "Update context edit",
         "Save a whole body using page_id, version_id and expected_editing_revision "
         "from the last read/write. A stale revision or overlapping edit returns "
         "a conflict. A published or merged draft continues the latest shared draft. "
-        "A discarded or rejected draft returns context_draft_closed. "
+        "A discarded, rejected or combined draft returns context_draft_closed. "
         "Use the returned version_id for the next edit. Prefer "
         "patch_context_edit for local changes. Request review once the task is "
         "ready; the draft remains editable afterward. "
@@ -321,8 +323,8 @@ TOOL_META = {
         "Discard context edit",
         "End the named shared draft. The same version_id becomes a closed Git "
         "commit retained in History; its review request is withdrawn. Published "
-        "content remains available. Start another draft from that commit with "
-        "begin_context_edit(from=version_id). This is terminal for the draft "
+        "content remains available. Use begin_context_edit(from=version_id) "
+        "to read the basis for another edit. This is terminal for the draft "
         "and never deletes the retained commit. Requires conversation_token: "
         "echo one from an earlier envelope or pass the literal new. ",
         False,
@@ -330,12 +332,11 @@ TOOL_META = {
     ),
     "patch_context_edit": (
         "Patch context edit",
-        "Apply typed block/section edit operations to the named shared "
-        "draft in place "
+        "Apply typed block/section edit operations to the observed draft or commit "
         "(replace_block/insert_after/insert_row/delete_block/replace_text/"
         "insert_text/replace_section/insert_section/delete_section/"
         "replace_document/append_document). All operations "
-        "in one call resolve against the draft's current body and apply "
+        "in one call resolve against the observed version's body and apply "
         "atomically as "
         "one revision: if any operation is refused, or two target "
         "overlapping text, nothing changes and error_details names the "
@@ -358,8 +359,8 @@ TOOL_META = {
         "stored, including a forgiven copy slip or a server format fix, so "
         "do not re-read to check the result. Read with the same version_id "
         "only when text or a target hash needed for your next task was omitted. "
-        "Keeps the same draft version; use "
-        "submit_context_edit_for_review for that. "
+        "Continue with the version_id and editing_revision the save returns. "
+        "Use submit_context_edit_for_review for the saved draft. "
         f"{CONTEXT_LINKING_INSTRUCTION} "
         "Requires conversation_token: echo one from an earlier envelope or "
         "pass the literal 'new'.",

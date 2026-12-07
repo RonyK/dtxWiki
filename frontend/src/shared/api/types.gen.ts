@@ -2000,7 +2000,7 @@ export interface paths {
         put?: never;
         /**
          * Begin Context Edit
-         * @description Idempotently join a named draft or start a draft from commits.
+         * @description Return an editing basis. The first actual write creates a draft if needed.
          */
         post: operations["begin_context_edit_api_v1_workspaces__workspace_id__context_pages__page_id__begin_edit_post"];
         delete?: never;
@@ -5363,7 +5363,7 @@ export interface components {
         };
         /**
          * BeginContextEditRequest
-         * @description Join a named draft, or start a new draft from selected commits.
+         * @description Read the shared draft or commit that will be the basis of the first write.
          */
         BeginContextEditRequest: {
             /** Base Content Hash */
@@ -5377,7 +5377,11 @@ export interface components {
              * @description 24-hour retry key scoped to actor, workspace, and command. Generate and hold it before the first send.
              */
             idempotency_key: string;
-            /** On Conflict */
+            /**
+             * On Conflict
+             * @deprecated
+             * @description Deprecated. Retained to replay saved begin receipts.
+             */
             on_conflict?: ("keep_both" | "latest") | null;
             /**
              * Retry Only
@@ -5422,6 +5426,8 @@ export interface components {
         BringInContextVersionRequest: {
             /** Commit Version Id */
             commit_version_id?: string | null;
+            /** Confirmation Hash */
+            confirmation_hash?: string | null;
             /** Expected Editing Revision */
             expected_editing_revision: number;
             /**
@@ -5439,6 +5445,13 @@ export interface components {
             /** Result Hash */
             result_hash?: string | null;
             result_page_metadata?: components["schemas"]["PageMetadataPatch"] | null;
+            /**
+             * Retry Only
+             * @default false
+             */
+            retry_only: boolean;
+            /** Start From Version Id */
+            start_from_version_id?: string | null;
             /**
              * Version Id
              * Format: uuid
@@ -5615,6 +5628,85 @@ export interface components {
         };
         /** @enum {string} */
         CompatibilityReasonCode: "catalog_app_unavailable" | "transport_unavailable" | "server_oauth_unavailable" | "endpoint_unreachable" | "platform_required" | "platform_unsupported" | "shell_required" | "shell_unsupported" | "app_version_required" | "app_version_too_old";
+        /** ContextBringInPreview */
+        ContextBringInPreview: {
+            /** Confirmation Hash */
+            confirmation_hash?: string | null;
+            /** Destination Editing Revision */
+            destination_editing_revision?: number | null;
+            /**
+             * Destination Open Review Count
+             * @default 0
+             */
+            destination_open_review_count: number;
+            /** Destination Version Id */
+            destination_version_id?: string | null;
+            /** Destination Version No */
+            destination_version_no?: number | null;
+            /**
+             * Matches Target
+             * @default false
+             */
+            matches_target: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "unchanged" | "bring_in" | "combine";
+            /**
+             * Source Open Review Count
+             * @default 0
+             */
+            source_open_review_count: number;
+            /** Target Version Id */
+            target_version_id?: string | null;
+        };
+        /** ContextCombineDiff */
+        ContextCombineDiff: {
+            /** Body Changed */
+            body_changed: boolean;
+            /**
+             * Granularity
+             * @enum {string}
+             */
+            granularity: "line" | "range";
+            /** Lines */
+            lines: components["schemas"]["ContextCombineDiffLine"][];
+            /** Metadata Changes */
+            metadata_changes: string[];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** References Changed */
+            references_changed: boolean;
+            /** Result Hash */
+            result_hash: string | null;
+        };
+        /** ContextCombineDiffLine */
+        ContextCombineDiffLine: {
+            /**
+             * Column
+             * @description One-based Unicode code-point offset.
+             */
+            column: number;
+            /** Line */
+            line: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "before" | "after";
+            /** Text */
+            text: string;
+        };
+        /** ContextCombineDiffRequest */
+        ContextCombineDiffRequest: {
+            /** Confirmation Hash */
+            confirmation_hash?: string | null;
+            /** Cursor */
+            cursor?: string | null;
+            /** Result Hash */
+            result_hash?: string | null;
+        };
         /** ContextDraftAuthor */
         ContextDraftAuthor: {
             /** Actor Id */
@@ -5920,7 +6012,7 @@ export interface components {
          */
         ContextMediaAssetVersionUsagePayload: {
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
             /**
              * Created At
              * Format: date-time
@@ -6277,7 +6369,9 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -6326,6 +6420,8 @@ export interface components {
         ContextMergePreviewData: {
             /** Base Conflicted */
             base_conflicted: boolean;
+            bring_in?: components["schemas"]["ContextBringInPreview"] | null;
+            combine_diff?: components["schemas"]["ContextCombineDiff"] | null;
             /**
              * Content Hash
              * @description Content hash of version_id.
@@ -6384,8 +6480,14 @@ export interface components {
         ContextMergePreviewRequest: {
             /** Body Md */
             body_md?: string | null;
+            combine_diff?: components["schemas"]["ContextCombineDiffRequest"] | null;
             /** Commit Version Id */
             commit_version_id?: string | null;
+            /**
+             * For Bring In
+             * @default false
+             */
+            for_bring_in: boolean;
             /** On Conflict */
             on_conflict?: ("keep_both" | "latest") | null;
             /** Page Metadata */
@@ -6397,6 +6499,8 @@ export interface components {
              * @description Selects the reference preview. Defaults to bring_in when commit_version_id is set and publish otherwise.
              */
             purpose?: ("publish" | "bring_in") | null;
+            /** Start From Version Id */
+            start_from_version_id?: string | null;
             /**
              * Version Id
              * Format: uuid
@@ -6494,6 +6598,8 @@ export interface components {
             block_map_stale: boolean;
             /** Body Md */
             body_md: string;
+            /** Bring In Version Ids */
+            bring_in_version_ids?: string[];
             /**
              * Can Submit For Review
              * @description Whether the caller may submit this exact version for review now: an editable shared draft without an existing open review request.
@@ -6508,7 +6614,9 @@ export interface components {
              */
             children_count?: number | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             /** Content Hash */
             content_hash: string;
             /**
@@ -6645,6 +6753,8 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            /** Start From Version Id */
+            start_from_version_id?: string | null;
             start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
@@ -6800,6 +6910,8 @@ export interface components {
             block_map_stale: boolean;
             /** Body Md */
             body_md: string;
+            /** Bring In Version Ids */
+            bring_in_version_ids?: string[];
             /**
              * Can Submit For Review
              * @description Whether the caller may submit this exact version for review now: an editable shared draft without an existing open review request.
@@ -6814,7 +6926,9 @@ export interface components {
              */
             children_count?: number | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             /** Content Hash */
             content_hash: string;
             /**
@@ -6944,6 +7058,8 @@ export interface components {
             review_item_id?: string | null;
             /** Slug */
             slug: string;
+            /** Start From Version Id */
+            start_from_version_id?: string | null;
             start_offer?: components["schemas"]["DraftStartOffer"] | null;
             /**
              * Superseded Review Count
@@ -7293,7 +7409,7 @@ export interface components {
         /** DraftPlacement */
         DraftPlacement: {
             /** Ended Reason */
-            ended_reason?: ("published" | "merged") | null;
+            ended_reason?: ("published" | "merged" | "combined") | null;
             /**
              * Outcome
              * @enum {string}
@@ -10915,6 +11031,11 @@ export interface components {
             on_stale: "conflict";
             /** Page Type */
             page_type?: ("overview" | "source" | "entity" | "concept" | "synthesis" | "comparison" | "decision" | "contradiction" | "query" | "guide") | null;
+            /**
+             * Start From Version Id
+             * @description Continue the slot of this commit. Must match base_version_id.
+             */
+            start_from_version_id?: string | null;
             /** Tags */
             tags?: string[] | null;
             /**
@@ -10973,7 +11094,9 @@ export interface components {
             /** Actor Type */
             actor_type: string;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             /** Content Hash */
             content_hash: string;
             /**
@@ -11461,7 +11584,9 @@ export interface components {
             /** Candidates */
             candidates?: components["schemas"]["PageNameDisambiguationCandidate"][] | null;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             envelope: components["schemas"]["RESTResultEnvelope"];
             /** Error Code */
             error_code: string;
@@ -13322,7 +13447,9 @@ export interface components {
             /** Actor Type */
             actor_type: string;
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Graph Status */
@@ -13419,7 +13546,9 @@ export interface components {
         /** VersionInfo */
         VersionInfo: {
             /** Closed Reason */
-            closed_reason?: ("discarded" | "merged" | "rejected") | null;
+            closed_reason?: ("discarded" | "merged" | "rejected" | "combined") | null;
+            /** Combined Into Version Id */
+            combined_into_version_id?: string | null;
             /** Content Hash */
             content_hash?: string | null;
             /** Created At */

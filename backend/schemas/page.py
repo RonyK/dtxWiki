@@ -90,6 +90,7 @@ class PageSummary(BaseModel):
     history_status: ContextHistoryStatus | None = None
     # history_status="closed" only: why the draft ended.
     closed_reason: ContextClosedReason | None = None
+    combined_into_version_id: UUID | None = None
     # Set only with history_status="state_inconsistent": which invariant
     # failed, as stable codes.
     inconsistency_reasons: list[str] = Field(default_factory=list)
@@ -112,7 +113,7 @@ class PageSummary(BaseModel):
 class DraftPlacement(BaseModel):
     outcome: Literal["joined", "started", "unchanged"]
     version_no: int | None = None
-    ended_reason: Literal["published", "merged"] | None = None
+    ended_reason: Literal["published", "merged", "combined"] | None = None
 
 
 class DraftStartOffer(BaseModel):
@@ -123,6 +124,7 @@ class DraftStartOffer(BaseModel):
 
 
 class PagePayload(PageSummary):
+    _draft_info: ContextDraftInfo | None = PrivateAttr(default=None)
     references: list[ReferenceView] = Field(default_factory=list)
     references_hash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     # Explicit permalinks (`/p/{workspace_id}/{page_id}`) can open while a
@@ -153,6 +155,8 @@ class PagePayload(PageSummary):
     autosave_merged: bool = False
     draft_placement: DraftPlacement | None = None
     start_offer: DraftStartOffer | None = None
+    start_from_version_id: UUID | None = None
+    bring_in_version_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime
     change_set_id: UUID | None = None
     review_item_id: UUID | None = None
@@ -360,6 +364,7 @@ class PageVersionEntry(BaseModel):
     history_status: ContextHistoryStatus
     # history_status="closed" only: why the draft ended.
     closed_reason: ContextClosedReason | None = None
+    combined_into_version_id: UUID | None = None
     graph_status: str
     actor_type: str
     actor_display_name: str | None = None
@@ -467,6 +472,10 @@ class PageUpdateRequest(InputRequest):
     # still applies.
     expected_editing_revision: int | None = Field(default=None, ge=1)
     destination_node_id: UUID | None = None
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description="Continue the slot of this commit. Must match base_version_id.",
+    )
     on_stale: Literal["conflict"] = "conflict"
 
     model_config = ConfigDict(extra="forbid")
@@ -510,7 +519,7 @@ class PageAutosaveRequest(PageUpdateRequest):
 
 
 class UpdateContextEditRequest(InputRequest):
-    """Replace the named shared draft body with a revision check."""
+    """Save a whole body from an observed shared draft or commit."""
 
     title: str | None = Field(default=None, min_length=1)
     body_md: str = Field(min_length=1, max_length=BODY_MD_MAX_LENGTH)
@@ -538,6 +547,10 @@ class UpdateContextEditRequest(InputRequest):
         ),
     )
     placement_parent_node_id: UUID | None = None
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description="Pass the commit basis returned by begin, when present.",
+    )
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
 
     model_config = ConfigDict(extra="forbid")
@@ -604,10 +617,14 @@ class PageRestoreRequest(BaseModel):
 
 
 class BeginContextEditCommand(BaseModel):
-    """Join a named draft, or start a new draft from selected commits."""
+    """Read the shared draft or commit that will be the basis of the first write."""
 
     from_version_id: UUID | list[UUID] | None = Field(default=None, alias="from")
-    on_conflict: Literal["keep_both", "latest"] | None = None
+    on_conflict: Literal["keep_both", "latest"] | None = Field(
+        default=None,
+        description="Deprecated. Retained to replay saved begin receipts.",
+        json_schema_extra={"deprecated": True},
+    )
     base_version_id: UUID | None = None
     base_content_hash: str | None = None
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
@@ -785,6 +802,41 @@ class ContextMergeSides(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ContextBringInPreview(BaseModel):
+    mode: Literal["unchanged", "bring_in", "combine"]
+    target_version_id: UUID | None = None
+    destination_version_id: UUID | None = None
+    destination_version_no: int | None = None
+    destination_editing_revision: int | None = None
+    source_open_review_count: int = 0
+    destination_open_review_count: int = 0
+    confirmation_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+    matches_target: bool = False
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ContextCombineDiffLine(BaseModel):
+    side: Literal["before", "after"]
+    line: int = Field(ge=1)
+    column: int = Field(ge=1, description="One-based Unicode code-point offset.")
+    text: str
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ContextCombineDiff(BaseModel):
+    result_hash: str | None = Field(pattern=CONTENT_HASH_PATTERN)
+    granularity: Literal["line", "range"]
+    body_changed: bool
+    metadata_changes: list[str]
+    references_changed: bool
+    lines: list[ContextCombineDiffLine]
+    next_cursor: str | None
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class ContextMergePreviewData(BaseModel):
     page_id: UUID
     version_id: UUID
@@ -808,8 +860,10 @@ class ContextMergePreviewData(BaseModel):
         )
     )
     sides: ContextMergeSides | None
+    bring_in: ContextBringInPreview | None = None
     reference_limit: ContextMergeReferenceLimit | None = None
     result_references: list[ReferenceView] | None = None
+    combine_diff: ContextCombineDiff | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -913,10 +967,30 @@ class PageInlineCommentListResponse(RESTResponseBase):
     model_config = ConfigDict(extra="forbid")
 
 
+class ContextCombineDiffRequest(BaseModel):
+    cursor: str | None = Field(
+        default=None, max_length=64, pattern=r"^1\.[0-9]+\.[0-9]+\.[0-9]+$"
+    )
+    confirmation_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+    result_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def cursor_requires_pins(self):
+        if self.cursor is not None and (
+            self.confirmation_hash is None or self.result_hash is None
+        ):
+            raise ValueError("combine diff cursor requires both preview hashes")
+        return self
+
+
 class ContextMergePreviewRequest(BaseModel):
     version_id: UUID
     # Omitted: the current published version, as publication merges it.
     commit_version_id: UUID | None = None
+    for_bring_in: bool = False
+    start_from_version_id: UUID | None = None
     purpose: Literal["publish", "bring_in"] | None = Field(
         default=None,
         description=(
@@ -927,22 +1001,38 @@ class ContextMergePreviewRequest(BaseModel):
     on_conflict: Literal["keep_both", "latest"] | None = None
     body_md: str | None = Field(default=None, max_length=BODY_MD_MAX_LENGTH)
     page_metadata: dict[str, Any] | None = None
+    combine_diff: ContextCombineDiffRequest | None = None
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def combine_diff_requires_bring_in(self):
+        if self.combine_diff is not None and not self.for_bring_in:
+            raise ValueError("combine_diff requires for_bring_in")
+        return self
 
 
 class BringInContextVersionRequest(InputRequest):
     version_id: UUID
     commit_version_id: UUID | None = None
+    start_from_version_id: UUID | None = None
     expected_editing_revision: int = Field(ge=1)
     on_conflict: Literal["keep_both", "latest"] | None = None
     result_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
+    confirmation_hash: str | None = Field(default=None, pattern=CONTENT_HASH_PATTERN)
     result_body_md: str | None = Field(default=None, max_length=BODY_MD_MAX_LENGTH)
     result_page_metadata: PageMetadataPatch | None = None
     idempotency_key: str = CONTEXT_COMMAND_IDEMPOTENCY_KEY_FIELD
+    retry_only: bool = False
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="after")
     def result_requires_commit_pin(self):
-        if self.result_hash is not None and self.commit_version_id is None:
-            raise ValueError("result_hash requires commit_version_id")
+        if (
+            self.result_hash is not None
+            and self.commit_version_id is None
+            and self.confirmation_hash is None
+        ):
+            raise ValueError(
+                "result_hash requires commit_version_id or confirmation_hash"
+            )
         return self

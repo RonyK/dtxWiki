@@ -220,7 +220,7 @@ def _published_page(page_service, slug, title, body_md):
 
 
 def _begin(page_service, page):
-    """Start a shared draft from the page's published version."""
+    """Read the basis for a shared edit of the published page."""
     return page_service.begin_context_edit(
         page_id=page.id,
         workspace_id=page.workspace_id,
@@ -892,6 +892,7 @@ def test_draft_review_measures_whole_document_replace_as_full_rewrite_risk(
         "# Replace Section Whole Doc\n\nOriginal body.",
     )
     draft = _begin(page_service, published)
+    draft = _save(page_service, draft, draft.body_md + "\n\nInitial draft note.")
     replacement_body = "# Replace Section Whole Doc\n\n" + (
         "Completely different content. " * 100
     )
@@ -912,6 +913,7 @@ def test_draft_review_small_append_stays_low_risk(session_factory, page_service)
         page_service, "small-append", "Small Append", "# Small Append\n\nOriginal body."
     )
     draft = _begin(page_service, published)
+    draft = _save(page_service, draft, draft.body_md + "\n\nInitial draft note.")
     submitted = _submit(page_service, draft)
     _save(page_service, submitted, draft.body_md + "\n\n## Added\n\nA short addition.")
 
@@ -928,6 +930,7 @@ def test_draft_review_large_append_over_strict_threshold_becomes_medium(
         page_service, "large-append", "Large Append", "# Large Append\n\nOriginal body."
     )
     draft = _begin(page_service, published)
+    draft = _save(page_service, draft, draft.body_md + "\n\nInitial draft note.")
     large_addition = "## Added\n\n" + ("x" * 8300)
     submitted = _submit(page_service, draft)
     _save(page_service, submitted, draft.body_md + "\n\n" + large_addition)
@@ -1224,13 +1227,14 @@ def test_draft_metadata_reject_leaves_page_untouched(session_factory, page_servi
         )
     with session_factory() as session:
         page = session.get(ContextPage, published.id)
-        draft_version = session.get(ContextPageVersion, draft.version_id)
+        draft_version = session.get(ContextPageVersion, saved.version_id)
         title_after_reject = page.title
         page_type_after_reject = page.page_type
         tags_after_reject = list(page.tags or [])
         published_after_reject = page.current_published_version_id
 
-    assert draft.version_id != published.version_id
+    assert draft.version_id == published.version_id
+    assert saved.version_id != published.version_id
     assert draft_version.version_status == "closed"
     assert draft_version.page_metadata["title"] == "Rejected Title"
     assert title_after_reject == "Reject Patch Target"

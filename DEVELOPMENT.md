@@ -1212,13 +1212,19 @@ MCP revision does not add that metadata to read responses.
 
 <!-- mcp-tool-catalog:end -->
 
-For partial edits, read the structure with `read_structure_map`, open an edit
-with `begin_context_edit`, and apply `patch_context_edit`. Use
+For partial edits, call `begin_context_edit` for the editing basis, read that
+version with `read_structure_map`, and apply `patch_context_edit`. Use
 `update_context_edit` for a full body replacement or page metadata changes.
 Keep one draft version for the task and submit it once. `begin_context_edit`
-accepts `from`: an open draft joins that shared row, a commit starts a new draft,
-and omission starts from the published version. A submitted draft remains
-editable at the same `version_id`; it does not need to be reopened.
+reads a named open draft, the shared slot of a selected commit, or the current
+published slot when `from` is omitted. A slot without a draft returns its
+commit. The first actual write creates a draft if needed. Forward
+`start_from_version_id` when supplied, then use the saved `version_id` and
+`editing_revision` returned by the write. If `from` lists multiple commits,
+the first selects the slot and `bring_in_version_ids` lists the remaining
+commits. Begin accepts the deprecated `on_conflict` field for legacy receipt
+replay. Send merge choices when previewing and writing a merge. A submitted
+draft remains editable at the same `version_id`.
 MCP editing commands use `page_id`, `version_id`, `expected_editing_revision`,
 and `idempotency_key` to detect conflicting updates. Partial reads require a
 top-level `page_id` (UUID or relative `/p/` path). Optional
@@ -1299,15 +1305,18 @@ caller that needs a person gets `human_approval_required`. A merge publication
 returns a new `version_id`. Review approval can be undone only while no
 other version descends from its published version.
 
-`bring_in_context_version` merges a commit of the page (by default the current
-published version) into a draft with the draft's `expected_editing_revision`. A
-draft that already contains it is not saved; a conflict saves nothing until
-`on_conflict` is chosen, and `preview_context_merge` with the same
-`commit_version_id` shows both choices. Both writes are keyed and recoverable
-through `get_operation_status`. Chats records a preview as a reference and each
-write against the version it produced, and a publication, like a submission,
-offers the chat's cumulative diff; like the other edit tools, capture keeps a
-digest of a submitted body.
+To bring in a commit, call `preview_context_merge` with `for_bring_in=true`
+and the commit's `commit_version_id`. Omit the commit to bring in the current
+publication. Forward `start_from_version_id` to both requests when begin
+returns it. Send the preview's `editing_revision` as
+`expected_editing_revision` along with `bring_in.confirmation_hash` and
+`result.result_hash` to `bring_in_context_version`. Confirm a combination with
+the destination shown in the preview. Continue with the saved `version_id`
+and revision. A changed preview requires new confirmation. Both writes are
+keyed and recoverable through `get_operation_status`. Chats records a preview
+as a reference and attributes each write to the version it produced. Publication
+and submission offer the chat's cumulative diff. Capture keeps a digest of the
+submitted body.
 
 An MCP call that names a Context page, in any accepted form, is refused as
 `not_found` unless the page belongs to the authorized workspace, the same

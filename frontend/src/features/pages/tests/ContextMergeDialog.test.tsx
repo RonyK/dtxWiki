@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 
 import type { ContextMergePreview } from "../../../shared/api/pages";
+import { ContextCombineDialog } from "../ContextCombineDialog";
 import { ContextMergeDialog } from "../ContextMergeDialog";
 
 vi.mock("../../../shared/api/workspace", async (importOriginal) => ({
@@ -55,6 +56,7 @@ function conflictPreview(): ContextMergePreview {
     parent_version_ids: ["base-1"],
     kind: "conflict",
     result: null,
+    reference_limit: null,
     keep_both: candidate(keepBothBody, "Draft title"),
     latest: candidate(latestBody, "Draft title"),
     metadata_conflicts: ["title"],
@@ -87,6 +89,54 @@ function renderDialog(onConfirm = vi.fn()) {
   );
   return onConfirm;
 }
+
+it("requires an explicit conflict choice before confirming a compact combination", async () => {
+  const user = userEvent.setup();
+  const confirmationHash = "d".repeat(64);
+  const initial: ContextMergePreview = {
+    ...conflictPreview(),
+    keep_both: null,
+    latest: null,
+    bring_in: {
+      mode: "combine", target_version_id: "pub-1", destination_version_id: "draft-2",
+      destination_editing_revision: 4, destination_version_no: 13, confirmation_hash: confirmationHash,
+      source_open_review_count: 1, destination_open_review_count: 0, matches_target: false,
+    },
+    combine_diff: {
+      result_hash: "a".repeat(64), granularity: "range", body_changed: true, metadata_changes: [],
+      references_changed: false, lines: [{ side: "before", line: 900, column: 1, text: "Default unchosen text" }], next_cursor: null,
+    },
+  };
+  const overLimit = { ...initial, reference_limit: { count: 501, limit: 500 },
+    combine_diff: { ...initial.combine_diff, result_hash: null, lines: [] } };
+  const chosen = { ...initial, combine_diff: { ...initial.combine_diff, result_hash: "b".repeat(64),
+    lines: [{ side: "before", line: 905, column: 1, text: "Chosen range text" }] } };
+  const response = (data: object) => new Response(JSON.stringify({ data }), { headers: { "Content-Type": "application/json" } });
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(overLimit)).mockResolvedValueOnce(response(chosen));
+  const onConfirm = vi.fn();
+  try {
+    render(<ContextCombineDialog preview={initial} workspaceId="ws-1" pageId="page-1" busy={false}
+      onCancel={vi.fn()} onChanged={vi.fn()} onResolve={vi.fn()} onConfirm={onConfirm} />);
+    const dialog = screen.getByRole("dialog", { name: "Combine into shared draft?" });
+    const confirm = within(dialog).getByRole("button", { name: "Confirm combination" });
+    expect(confirm).toBeDisabled();
+    expect(within(dialog).queryByText("Default unchosen text")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Keep both changes" }));
+    expect(await within(dialog).findByText(/501 references/)).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Prefer the latest change" }));
+    expect(await within(dialog).findByText("Chosen range text")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/501 references/)).not.toBeInTheDocument();
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({
+      on_conflict: "latest", for_bring_in: true, combine_diff: { confirmation_hash: confirmationHash },
+    });
+    await user.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith(chosen, { onConflict: "latest" });
+  } finally {
+    fetch.mockRestore();
+  }
+});
 
 it("shows each overlapping place once, with both sides, and writes the method's own result", async () => {
   const user = userEvent.setup();

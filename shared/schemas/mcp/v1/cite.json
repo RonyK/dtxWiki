@@ -374,7 +374,8 @@
               {
                 "enum": [
                   "published",
-                  "merged"
+                  "merged",
+                  "combined"
                 ],
                 "type": "string"
               },

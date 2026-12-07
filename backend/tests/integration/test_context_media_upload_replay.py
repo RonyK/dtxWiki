@@ -12,7 +12,10 @@ from sqlalchemy import func, select
 from backend.app.container import assemble
 from backend.app.db import make_engine, make_session_factory
 from backend.app.settings import Settings
-from backend.context_media.domain import CONTEXT_MEDIA_POLICY_REVISION
+from backend.context_media.domain import (
+    CONTEXT_MEDIA_POLICY_REVISION,
+    ContextMediaNotFoundError,
+)
 from backend.media.ports.contracts import IdempotencyConflictError
 from backend.models import Base
 from backend.models.context import ContextPage, ContextPageVersion
@@ -616,6 +619,8 @@ def test_missing_operation_binding_does_not_adopt_another_editing_target(
         )
         assert request is not None
         session.delete(request)
+    page_service = PageService(session_factory)
+    other_page = _publish_upload_draft(page_service, _create_upload_draft(page_service))
     residue_before = _residue_snapshot(
         session_factory,
         workspace_id=workspace_id,
@@ -627,6 +632,16 @@ def test_missing_operation_binding_does_not_adopt_another_editing_target(
         match="upload marker already identifies a different Context asset",
     ):
         service.register(**{**arguments, "editing_version_id": uuid4()})
+
+    with pytest.raises(ContextMediaNotFoundError, match="editing version not found"):
+        service.register(
+            **{
+                **arguments,
+                "asset_id": uuid4(),
+                "editing_version_id": other_page.version_id,
+                "start_from_version_id": other_page.version_id,
+            }
+        )
 
     assert (
         _residue_snapshot(
@@ -683,7 +698,7 @@ def test_editing_submitted_during_install_attaches_to_current_slot(
     )
     original = _publish_upload_draft(page_service, _create_upload_draft(page_service))
 
-    def begin(*sources):
+    def begin(source=None):
         return page_service.begin_context_edit(
             original.id,
             workspace_id,
@@ -691,7 +706,7 @@ def test_editing_submitted_during_install_attaches_to_current_slot(
             ACTOR_ID,
             "browser_session",
             str(uuid4()),
-            from_version_id=list(sources) or None,
+            from_version_id=source,
         )
 
     def save(draft, body):
@@ -706,6 +721,7 @@ def test_editing_submitted_during_install_attaches_to_current_slot(
             base_version_id=draft.version_id,
             base_content_hash=draft.content_hash,
             expected_editing_revision=draft.editing_revision,
+            start_from_version_id=draft.start_from_version_id,
             title=draft.title,
             body_md=body,
         )
@@ -714,9 +730,9 @@ def test_editing_submitted_during_install_attaches_to_current_slot(
     head = _publish_upload_draft(
         page_service, save(seed, seed.body_md.replace("stays readable", "is published"))
     )
-    draft = begin(head.version_id, original.version_id)
+    draft = begin(original.version_id)
     draft = save(draft, draft.body_md.replace("can go here", "will go here"))
-    competing = begin(head.version_id, original.version_id)
+    competing = begin(head.version_id)
     competing = save(competing, competing.body_md.replace("A page", "A note"))
     marker_uuid = uuid4()
     arguments = _upload_arguments(

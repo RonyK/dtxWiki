@@ -28,11 +28,12 @@ import {
   type ContextMergeSide,
   type ContextMergeSideKey,
 } from "./contextMerge";
+import { ContextCombineSummary } from "./ContextCombineSummary";
 import { MarkdownView } from "./MarkdownView";
 import { PAGE_TYPE_OPTIONS } from "./pageFrontmatter";
 
 /** The write the merge belongs to: it names the two sides and the confirm action. */
-export type ContextMergeDialogKind = "publish" | "approve" | "bring_in" | "save";
+export type ContextMergeDialogKind = "publish" | "approve" | "bring_in" | "combine" | "save";
 
 type Method = ContextMergeMethod | "custom";
 type BodyItem = Extract<ContextMergeItem, { part: "body" }>;
@@ -44,6 +45,7 @@ type Editing = { key: string; value: string | null; newline: boolean };
 const CONTEXT_LINES = 2;
 /** A side longer than this scrolls inside its card and offers the larger views. */
 const LARGE_REGION_LINES = 12;
+const REGION_PREVIEW_LENGTH = 4_000;
 
 type ContextMergeDialogProps = {
   kind: ContextMergeDialogKind;
@@ -84,6 +86,7 @@ export function ContextMergeDialog({
 }: ContextMergeDialogProps) {
   const { t, i18n } = useTranslation("context");
   const titleId = useId();
+  const combine = kind === "combine";
   const [method, setMethod] = useState<Method>("keep_both");
   const [baseMethod, setBaseMethod] = useState<ContextMergeMethod>("keep_both");
   const [choices, setChoices] = useState<Record<string, ContextMergeItemChoice>>({});
@@ -98,7 +101,7 @@ export function ContextMergeDialog({
   const [readOurs, setReadOurs] = useState<{ key: string; body: string } | null>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
 
-  const previewKey = `${preview.version_id}:${preview.editing_revision}:${preview.target_version_id ?? ""}:${preview.keep_both?.result_hash ?? ""}:${preview.latest?.result_hash ?? ""}`;
+  const previewKey = `${preview.version_id}:${preview.editing_revision}:${preview.target_version_id ?? ""}:${preview.keep_both?.result_hash ?? ""}:${preview.latest?.result_hash ?? ""}:${preview.bring_in?.confirmation_hash ?? ""}`;
   const items = useMemo(() => mergeItems(preview), [preview]);
   useEffect(() => {
     // A new preview means new content: earlier answers no longer apply to it.
@@ -117,30 +120,34 @@ export function ContextMergeDialog({
   // compared with the draft (or the person's own text for a save).
   const oursKey = `${preview.version_id}:${preview.editing_revision}`;
   useEffect(() => {
-    if (oursBody != null || kind === "save" || !workspaceId) return;
+    if (oursBody != null || kind === "save" || combine || !workspaceId) return;
     let active = true;
     void readPage(workspaceId, pageId, preview.version_id)
       .then((page) => { if (active) setReadOurs({ key: oursKey, body: page.body_md }); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [kind, oursBody, oursKey, pageId, preview.version_id, workspaceId]);
+  }, [combine, kind, oursBody, oursKey, pageId, preview.version_id, workspaceId]);
   const oursText = oursBody ?? (readOurs?.key === oursKey ? readOurs.body : null);
-  const document = useMemo(() => buildDocument(preview, items, oursText), [preview, items, oursText]);
+  const document = useMemo(() => combine ? null : buildDocument(preview, items, oursText), [combine, preview, items, oursText]);
 
   const sides = preview.sides ?? null;
   const sideName = (side: ContextMergeSide | null | undefined) => side?.saved_by?.display_name || t("merge.someone");
   const sideTime = (side: ContextMergeSide | null | undefined) => formatRelativeTimestamp(side?.last_saved_at ?? null, i18n.language);
   const sideShort = (key: ContextMergeSideKey) => {
     if (kind === "save") return key === "ours" ? t("merge.sides.mine") : t("merge.sides.person", { name: sideName(sides?.theirs) });
+    if (kind === "combine" && key === "theirs") return t("merge.sides.destinationDraft");
     return key === "ours" ? t("merge.sides.draft") : t("merge.sides.published");
   };
   const sideLabel = (key: ContextMergeSideKey) => (
-    kind !== "save" && key === "theirs" && publishedVersionNumber
+    kind === "combine" && key === "theirs" && preview.bring_in?.destination_version_no != null
+      ? t("merge.sides.destinationVersion", { version: preview.bring_in.destination_version_no })
+      : kind !== "save" && kind !== "combine" && key === "theirs" && publishedVersionNumber
       ? t("merge.sides.publishedVersion", { version: publishedVersionNumber })
       : sideShort(key)
   );
   // Who brought the automatic changes, as the owner of a change.
-  const theirsOwner = kind === "save" ? t("merge.sides.personOwner", { name: sideName(sides?.theirs) }) : t("merge.sides.publishedOwner");
+  const theirsOwner = kind === "save" ? t("merge.sides.personOwner", { name: sideName(sides?.theirs) })
+    : kind === "combine" ? t("merge.sides.destinationDraft") : t("merge.sides.publishedOwner");
   const sideMeta = (key: ContextMergeSideKey) => (sides ? t("merge.sideMeta", { name: sideName(sides[key]), time: sideTime(sides[key]) }) : "");
   const methodName = (value: ContextMergeMethod) => (value === "keep_both" ? t("merge.keepBoth") : t("merge.latest"));
 
@@ -226,6 +233,7 @@ export function ContextMergeDialog({
   }
 
   const currentIndex = Math.max(0, items.findIndex((item) => item.key === currentKey));
+  const currentItem = items[currentIndex];
   const resolution = (): ContextMergeResolution | null => {
     if (method === "custom") return customMergeResolution(preview, items, choices, baseMethod);
     const candidate = preview[method];
@@ -251,6 +259,7 @@ export function ContextMergeDialog({
     baseMethod,
     preview,
     editing: editing?.key === item.key ? editing : null,
+    bounded: combine,
     blocked: Boolean(editing && editing.key !== item.key),
     pageId,
     workspaceId,
@@ -270,10 +279,10 @@ export function ContextMergeDialog({
     },
   });
   const compareItem = items.find((item) => item.key === compareKey) ?? null;
-  const resultBody = (() => {
+  const resultBody = showResult && !combine ? (() => {
     const value = resolution();
     return value ? value.bodyMd ?? value.candidate.body_md : "";
-  })();
+  })() : "";
   const editedPlaces = items.filter((item) => choiceOf(item).source === "edit");
 
   return (
@@ -282,7 +291,7 @@ export function ContextMergeDialog({
       dismissible={!busy}
       labelledBy={titleId}
       onClose={onClose}
-      title={<span id={titleId}>{t("merge.title")}</span>}
+      title={<span id={titleId}>{kind === "combine" ? t("merge.combineTitle") : t("merge.title")}</span>}
       footer={(
         <div className="context-merge-footer">
           {error ? <p className="form-error" role="alert">{error}</p> : null}
@@ -290,13 +299,13 @@ export function ContextMergeDialog({
             <p className={`context-merge-status${ready ? " is-ready" : ""}`} role="status">{status}</p>
             {items.length > 1 ? (
               <div className="context-merge-footer-nav">
-                <button aria-label={t("merge.previous")} className="icon-button text-button" disabled={currentIndex <= 0} onClick={() => goTo(items[currentIndex - 1])} type="button">↑</button>
+                <button aria-label={t("merge.previous")} className="icon-button text-button" disabled={currentIndex <= 0 || (combine && Boolean(editing))} onClick={() => goTo(items[currentIndex - 1])} type="button">↑</button>
                 <span>{t("merge.position", { current: currentIndex + 1, total: items.length })}</span>
-                <button aria-label={t("merge.next")} className="icon-button text-button" disabled={currentIndex >= items.length - 1} onClick={() => goTo(items[currentIndex + 1])} type="button">↓</button>
+                <button aria-label={t("merge.next")} className="icon-button text-button" disabled={currentIndex >= items.length - 1 || (combine && Boolean(editing))} onClick={() => goTo(items[currentIndex + 1])} type="button">↓</button>
               </div>
             ) : null}
             <div className="dialog-actions">
-              <button className="text-button context-merge-preview-button" disabled={busy || !ready} onClick={() => setShowResult(true)} type="button">{t("merge.previewResult")}</button>
+              {!combine ? <button className="text-button context-merge-preview-button" disabled={busy || !ready} onClick={() => setShowResult(true)} type="button">{t("merge.previewResult")}</button> : null}
               <button className="text-button" disabled={busy} onClick={onClose} type="button">{t("shell:dialog.close")}</button>
               <button
                 className={kind === "publish" || kind === "approve" ? "icon-button success" : "icon-button primary"}
@@ -304,13 +313,15 @@ export function ContextMergeDialog({
                 onClick={() => { const value = resolution(); if (value) onConfirm(value); }}
                 type="button"
               >
-                {busy ? t(`merge.confirming.${kind}`) : t(`merge.confirm.${kind}`)}
+                {combine ? t(busy ? "merge.combineDiffLoading" : "merge.combineInspectResult")
+                  : busy ? t(`merge.confirming.${kind}`) : t(`merge.confirm.${kind}`)}
               </button>
             </div>
           </div>
         </div>
       )}
     >
+      {kind === "combine" ? <ContextCombineSummary preview={preview} /> : null}
       {/* While the answer is being written nothing in it can change: what was
           confirmed is what is written. */}
       <div className="context-merge-body" inert={busy} aria-busy={busy}>
@@ -323,7 +334,7 @@ export function ContextMergeDialog({
           {refreshed ? <p className="context-merge-refreshed" role="status">{t("merge.refreshed")}</p> : null}
           <p className="context-merge-notice">
             {t("merge.notice", { count: Math.max(1, items.length) })}
-            {document.autoCount ? ` ${t("merge.noticeAuto", { count: document.autoCount })}` : ""}
+            {document?.autoCount ? ` ${t("merge.noticeAuto", { count: document.autoCount })}` : ""}
           </p>
           <SegmentedControl
             className="context-merge-methods"
@@ -353,7 +364,7 @@ export function ContextMergeDialog({
             <p className="context-merge-switched" role="status">{t("merge.switched", { number: switchedAt, method: methodName(baseMethod) })}</p>
           ) : null}
         </div>
-        <div className="context-merge-nav">
+        {!combine ? <div className="context-merge-nav">
           {items.length > 0 ? (
             <div aria-label={t("merge.places")} className="context-merge-chips" role="group">
               {items.map((item) => (
@@ -386,12 +397,13 @@ export function ContextMergeDialog({
             options={[{ key: "places", label: t("merge.viewPlaces") }, { key: "document", label: t("merge.viewDocument") }]}
             value={view}
           />
-        </div>
+        </div> : null}
         <div className="context-merge-places">
           {items.length === 0 ? <p className="context-merge-hint">{t("merge.noPlaces")}</p> : null}
           {/* The frontmatter first, as the document has it: properties, then its other lines. */}
-          {items.filter((item) => item.kind === "field" || item.part === "frontmatter").map((item) => <MergeCard key={item.key} {...cardProps(item)} />)}
-          {document.blocks.map((block) => (
+          {combine && currentItem ? <MergeCard key={currentItem.key} {...cardProps(currentItem)} /> : null}
+          {!combine ? items.filter((item) => item.kind === "field" || item.part === "frontmatter").map((item) => <MergeCard key={item.key} {...cardProps(item)} />) : null}
+          {document?.blocks.map((block) => (
             block.kind === "card"
               ? <MergeCard key={block.item.key} {...cardProps(block.item)} />
               : (
@@ -412,7 +424,7 @@ export function ContextMergeDialog({
           <MergeCard {...cardProps(compareItem)} expanded />
         </CompareDialog>
       ) : null}
-      {showResult ? (
+      {showResult && !combine ? (
         <CompareDialog onClose={() => setShowResult(false)} title={t("merge.previewTitle")}>
           <div className="context-merge-result-document"><MarkdownView body={resultBody} workspaceId={workspaceId} /></div>
         </CompareDialog>
@@ -498,6 +510,7 @@ type MergeCardProps = {
   onEditDone: () => void;
   onCompare: () => void;
   cardRef: (node: HTMLElement | null) => void;
+  bounded?: boolean;
   /** The full-screen comparison: three columns, no height limit. */
   expanded?: boolean;
 };
@@ -505,21 +518,22 @@ type MergeCardProps = {
 /** One place: both sides (press one to use it), then the result and its editor. */
 function MergeCard(props: MergeCardProps) {
   const { t } = useTranslation("context");
-  const { item, number, place, current, choice, outcome, method, baseMethod, preview, editing, blocked, labels, shorts, metas, expanded = false } = props;
+  const { item, number, place, current, choice, outcome, method, baseMethod, preview, editing, blocked, labels, shorts, metas, expanded = false, bounded = false } = props;
   const [stacked, setStacked] = useState(false);
   const theirsText = item.kind === "region" ? item.theirs : "";
   const oursText = item.kind === "region" ? item.ours : "";
   const lineCount = (text: string) => text.replace(/\n$/, "").split("\n").length;
   const large = item.kind === "region" && Math.max(lineCount(theirsText), lineCount(oursText)) > LARGE_REGION_LINES;
-  const words = useMemo(() => (item.kind === "region" ? wordChanges(theirsText, oursText) : null), [item.kind, theirsText, oursText]);
+  const paged = bounded && Math.max(theirsText.length, oursText.length) > REGION_PREVIEW_LENGTH;
+  const words = useMemo(() => (item.kind === "region" && !paged ? wordChanges(theirsText, oursText) : null), [item.kind, paged, theirsText, oursText]);
   const lines = useMemo(() => {
-    if (!large) return null;
+    if (!large || paged) return null;
     const left = theirsText.replace(/\n$/, "").split("\n");
     const right = oursText.replace(/\n$/, "").split("\n");
     const forward = lineChanges(left, right);
     const backward = lineChanges(right, left);
     return { theirs: backward?.added ?? null, ours: forward?.added ?? null };
-  }, [large, theirsText, oursText]);
+  }, [large, paged, theirsText, oursText]);
   const scroll = useSyncedScroll();
 
   const stateLabel = choice.source === "method"
@@ -537,8 +551,9 @@ function MergeCard(props: MergeCardProps) {
   const side = (key: ContextMergeSideKey) => {
     const selected = outcome === key;
     const included = outcome === "both";
+    const sideText = key === "theirs" ? theirsText : oursText;
     const text = item.kind === "region"
-      ? <MarkedText marks={words ? words[key === "theirs" ? "left" : "right"] : null} text={key === "theirs" ? theirsText : oursText} />
+      ? paged ? <RegionExcerpt text={sideText} /> : <MarkedText marks={words ? words[key === "theirs" ? "left" : "right"] : null} text={sideText} />
       : <FieldValue field={item.field} value={fieldValueOf(preview, item.field, key)} workspaceId={props.workspaceId} />;
     return (
       <SidePane
@@ -548,7 +563,7 @@ function MergeCard(props: MergeCardProps) {
         included={included}
         key={key}
         label={labels[key]}
-        large={large && !expanded}
+        large={large && !expanded && !paged}
         meta={metas[key]}
         onPick={() => props.onPick(key)}
         scroll={scroll}
@@ -588,7 +603,7 @@ function MergeCard(props: MergeCardProps) {
               options={[{ key: "side", label: t("merge.layoutSide") }, { key: "stacked", label: t("merge.layoutStacked") }]}
               value={stacked ? "stacked" : "side"}
             />
-            <button className="icon-button text-button" onClick={props.onCompare} type="button">{t("merge.compareFull")}</button>
+            {!bounded ? <button className="icon-button text-button" onClick={props.onCompare} type="button">{t("merge.compareFull")}</button> : null}
           </span>
         ) : null}
       </header>
@@ -647,7 +662,8 @@ function ResultPane(props: MergeCardProps & { hint: string | null; label: string
             : <p className="context-merge-hint">{item.kind === "region" ? t("merge.editHint") : t("merge.editFieldHint")}</p>}
         </>
       ) : item.kind === "region" ? (
-        <pre className="context-merge-result-text">{resultText || " "}</pre>
+        props.bounded && (resultText?.length ?? 0) > REGION_PREVIEW_LENGTH ? <RegionExcerpt text={resultText ?? ""} />
+          : <pre className="context-merge-result-text">{resultText || " "}</pre>
       ) : (
         <div className="context-merge-result-text"><FieldValue field={item.field} value={resultText} workspaceId={props.workspaceId} /></div>
       )}
@@ -774,6 +790,29 @@ function SidePane({ blocked, changedLines, children, dimmed, included, label, la
 function MarkedText({ marks, text }: { marks: Array<[string, boolean]> | null; text: string }) {
   if (!marks) return <pre>{text}</pre>;
   return <pre>{marks.map(([token, changed], index) => (changed ? <mark key={index}>{token}</mark> : <Fragment key={index}>{token}</Fragment>))}</pre>;
+}
+
+function RegionExcerpt({ text }: { text: string }) {
+  const { t } = useTranslation("context");
+  const [index, setIndex] = useState(0);
+  const pages = Math.max(1, Math.ceil(text.length / REGION_PREVIEW_LENGTH));
+  const current = Math.min(index, pages - 1);
+  const boundary = (position: number) => {
+    const code = text.charCodeAt(position);
+    return code >= 0xdc00 && code <= 0xdfff ? position + 1 : position;
+  };
+  return (
+    <div className="context-merge-region-excerpt">
+      <pre>{text.slice(boundary(current * REGION_PREVIEW_LENGTH), boundary((current + 1) * REGION_PREVIEW_LENGTH)) || " "}</pre>
+      {pages > 1 ? (
+        <div className="context-combine-controls" aria-label={t("merge.combineRegionExcerpt")} role="group">
+          <button className="icon-button text-button" type="button" disabled={current === 0} onClick={() => setIndex(current - 1)}>{t("merge.previous")}</button>
+          <span>{t("merge.position", { current: current + 1, total: pages })}</span>
+          <button className="icon-button text-button" type="button" disabled={current >= pages - 1} onClick={() => setIndex(current + 1)}>{t("merge.next")}</button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function FieldValue({ field, value, workspaceId }: { field: ContextMergeMetadataField; value: string | null; workspaceId: string | null }) {

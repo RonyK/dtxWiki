@@ -498,10 +498,11 @@ def test_repeated_browser_autosaves_keep_one_row_and_preserve_published_bytes(
         assert published.body_md == original_body
         assert published.content_hash == original_hash
         assert published_links == original_links
+        # The five saves are changes. Reading the basis creates no page audit.
         assert tuple(
             after - before
             for after, before in zip(after_ledger, before_ledger, strict=True)
-        ) == (5, 5, 6, 0)
+        ) == (5, 5, 5, 0)
 
 
 def test_ai_semantic_noop_skips_ledger_but_material_revision_records(page_service):

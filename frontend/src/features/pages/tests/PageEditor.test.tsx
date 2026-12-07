@@ -411,6 +411,7 @@ describe("PageEditor", () => {
     const href = `/p/${page.workspace_id}/${targetId}`;
     let finishReference: (() => void) | undefined;
     let referenceAttempts = 0;
+    let destinationReadAttempts = 0;
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/search")) {
@@ -429,9 +430,21 @@ describe("PageEditor", () => {
         referenceAttempts += 1;
         finishReference = () => reject(new TypeError("Connection lost after the server committed"));
       });
-      // The command landed in the shared draft v2, where another editor
-      // also saved a line; the shown version itself is unchanged.
-      if (url.endsWith(`?version_id=${page.version_id}`)) return jsonResponse({ data: { ...page, references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source", state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }] } });
+      if (url.endsWith(`?version_id=${page.version_id}`)) return jsonResponse({ data: {
+        ...page, version_status: "closed", closed_reason: "combined", combined_into_version_id: "v2",
+      } });
+      if (url.endsWith("?version_id=v2")) {
+        destinationReadAttempts += 1;
+        if (destinationReadAttempts === 1) return jsonResponse({
+          error_code: "internal_error", message: "The destination could not be loaded.", warnings: [],
+        }, 500);
+        return jsonResponse({ data: {
+          ...page, version_id: "v2", version_status: "draft", editing_revision: 3,
+          body_md: "# Hello\n\nWriting from another editor.",
+          references: [{ target_kind: "context_page", target_id: targetId, number: 1, href, title: "Research source",
+            state: "available", note: "Background", inline_count: 0, metadata_present: true, occurrences: [] }],
+        } });
+      }
       return baseFetch(input, init);
     });
     renderWithRouter("/pages/hello/edit", <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
@@ -469,14 +482,17 @@ describe("PageEditor", () => {
     replaceEditorSelection(codeMirrorView(), newerBody);
     expect(publicationActions().getByRole("button", { name: "Save draft" })).toHaveAttribute("aria-disabled", "true");
     await typist().click(await screen.findByRole("button", { name: "Check status and finish reference request" }));
+    await screen.findByText(/Could not check reference status/);
+    expect(publicationActions().getByRole("button", { name: "Save draft" })).toHaveAttribute("aria-disabled", "true");
+    await typist().click(screen.getByRole("button", { name: "Check status and finish reference request" }));
+    await screen.findByText(/Reference status checked/);
     expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
     await waitFor(() => expect(publicationActions().getByRole("button", { name: "Save draft" })).toBeEnabled());
     await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
     const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
-    // Saved from the shown version, based on what the editor showed: the
-    // server merges it into the shared draft and keeps the other line there.
-    expect(saved).toMatchObject({ version_id: page.version_id, expected_editing_revision: page.editing_revision });
+    // Save to the combined destination, using the basis of the preserved text.
+    expect(saved).toMatchObject({ version_id: "v2", expected_editing_revision: 3 });
     expect(saved.base_snapshot.body_md).toBe(page.body_md);
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/begin-edit"))).toBe(false);
     expect(parsePageDocument(saved.body_md).body).toBe(newerBody);
@@ -535,6 +551,60 @@ describe("PageEditor", () => {
       { version_id: "v2", expected_editing_revision: 3 }, { version_id: "v2", expected_editing_revision: 4 },
     ]);
     expect(request).toBeDisabled();
+  });
+
+  it("follows a successful reference write into the combined destination without losing newer writing", async () => {
+    const fetchMock = mockPublicationFlow();
+    const baseFetch = fetchMock.getMockImplementation()!;
+    const referenceId = "44444444-4444-4444-8444-444444444444";
+    const published = { ...page, current_published_version_id: page.version_id, version_status: "published_snapshot",
+      references: [{ target_kind: "context_page", target_id: null, metadata_id: referenceId, number: 1,
+        state: "unavailable", metadata_present: false, occurrences: [] }] };
+    const closed = { ...page, version_id: "v2", editing_revision: 3, version_status: "closed",
+      closed_reason: "combined", combined_into_version_id: "v3", references: [] };
+    const destination = { ...page, version_id: "v3", editing_revision: 6, version_status: "draft",
+      current_published_version_id: page.version_id, body_md: "# Hello\n\nSaved by the other editor.",
+      references_hash: "d".repeat(64), references: [] };
+    let releaseRead!: () => void;
+    const waitForRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/references")) return jsonResponse({ data: {
+        page_id: page.id, version_id: closed.version_id, editing_revision: closed.editing_revision,
+        references_hash: "c".repeat(64), publication_state: "draft", references: [],
+      } });
+      if (url.endsWith("?version_id=v2")) {
+        await waitForRead;
+        return jsonResponse({ data: closed });
+      }
+      if (url.endsWith("?version_id=v3")) return jsonResponse({ data: destination });
+      if (url.endsWith("/autosave")) return jsonResponse({ data: {
+        ...destination, editing_revision: 7, body_md: JSON.parse(String(init?.body)).body_md,
+      } });
+      if (url.includes(`/context/pages/${page.id}`)) {
+        const parsed = new URL(url);
+        if (parsed.pathname.endsWith(`/context/pages/${page.id}`)) return jsonResponse({ data: published });
+      }
+      return baseFetch(input, init);
+    });
+    renderWithRouter("/pages/hello/edit", <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
+    await findTitleEditor();
+    await typist().click(screen.getByRole("button", { name: /^References \(1\)/ }));
+    await typist().click(screen.getByRole("button", { name: /Remove reference/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("?version_id=v2"))).toBe(true));
+    const newerBody = "# Hello\n\nWriting while the saved reference is loading.";
+    replaceEditorSelection(codeMirrorView(), newerBody);
+    await act(async () => releaseRead());
+
+    await screen.findByText("Reference registration removed. In-text citations remain until you remove them.");
+    expect(screen.queryByText(/then try the action again/)).not.toBeInTheDocument();
+    expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
+    await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    const saved = JSON.parse(String(autosaveCalls(fetchMock)[0][1]?.body));
+    expect(saved).toMatchObject({ version_id: "v3", expected_editing_revision: 6,
+      base_snapshot: { body_md: page.body_md } });
+    expect(parsePageDocument(saved.body_md).body).toBe(newerBody);
   });
 
   it.each([
@@ -2798,7 +2868,7 @@ describe("PageEditor", () => {
       init?.method === "POST" && String(request).endsWith(suffix)).map(([, init]) => JSON.parse(String(init?.body)));
     // What is written is the merge that was shown, not one read again at the click.
     expect(bodies("/merge-preview").filter((body) => body.commit_version_id === "v3")).toEqual([
-      expect.objectContaining({ version_id: "v5", commit_version_id: "v3", purpose: "bring_in" })]);
+      expect.objectContaining({ version_id: "v5", commit_version_id: "v3", purpose: "bring_in", for_bring_in: true })]);
     expect(bodies("/bring-in")).toEqual([expect.objectContaining({ version_id: "v5", commit_version_id: "v3",
       expected_editing_revision: 1, result_hash: "c".repeat(64) })]);
   });

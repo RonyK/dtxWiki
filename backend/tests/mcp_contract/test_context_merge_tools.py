@@ -46,7 +46,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
 
     initial, reference = create("merge-tools"), create("merge-reference")
 
-    def changed(text, from_versions):
+    def changed(text, from_version=None, *, tags=None):
         draft = page_service.begin_context_edit(
             initial.id,
             workspace_id,
@@ -54,13 +54,14 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             str(actor.user_id),
             "browser_session",
             str(uuid4()),
-            from_version_id=from_versions,
+            from_version_id=from_version,
         )
         return page_service.autosave_page(
             page_id=initial.id,
             workspace_id=workspace_id,
             title=draft.title,
             body_md=text,
+            tags=tags,
             actor_kind="human",
             actor_id=str(actor.user_id),
             actor_provenance="browser_session",
@@ -68,6 +69,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             expected_editing_revision=draft.editing_revision,
             base_version_id=draft.version_id,
             base_content_hash=draft.content_hash,
+            start_from_version_id=draft.start_from_version_id,
             idempotency_key=str(uuid4()),
         )
 
@@ -90,10 +92,10 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             idempotency_key=key,
         ).page
 
-    seed = publish(changed(initial.body_md, initial.version_id), "merge-seed")
-    sources = [seed.version_id, initial.version_id]
+    seed = publish(changed(initial.body_md, tags=["baseline"]), "merge-seed")
     draft = changed(
-        initial.body_md.replace("Last paragraph.", "Draft contribution."), sources
+        initial.body_md.replace("Last paragraph.", "Draft contribution."),
+        initial.version_id,
     )
     cited = dispatch(
         "cite",
@@ -109,9 +111,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         page_service=page_service,
     )
     assert cited.envelope.result_status == "succeeded", cited.envelope
-    head = changed(
-        initial.body_md.replace("First paragraph.", "Published contribution."), sources
-    )
+    head = changed(seed.body_md.replace("First paragraph.", "Published contribution."))
     publish(head, "merge-head")
     token = "new"
     common = {
@@ -165,9 +165,11 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     assert "Draft contribution." in preview["result"]["body_md"]
     with page_service.session_factory() as session:
         assert session.scalar(select(McpChatSession.write_count)) == 0
+    import_preview = call("preview_context_merge", for_bring_in=True)
     bring_arguments = {
-        "expected_editing_revision": preview["editing_revision"],
-        "commit_version_id": preview["published_version_id"],
+        "expected_editing_revision": import_preview["editing_revision"],
+        "confirmation_hash": import_preview["bring_in"]["confirmation_hash"],
+        "result_hash": import_preview["result"]["result_hash"],
         "idempotency_key": "merge-bring",
     }
     brought = call("bring_in_context_version", **bring_arguments)
@@ -179,7 +181,6 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     again = call(
         "bring_in_context_version",
         **{
-            **bring_arguments,
             "expected_editing_revision": brought["editing_revision"],
             "idempotency_key": "merge-again",
         },
@@ -190,7 +191,6 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         "bring_in_context_version",
         expect_error="not_found",
         **{
-            **bring_arguments,
             "expected_editing_revision": brought["editing_revision"],
             "commit_version_id": str(reference.version_id),
             "idempotency_key": "merge-foreign",
@@ -263,7 +263,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         assert "Prepared final result." in stored.body_md
         assert missing_citation in stored.body_md
         assert stored.page_metadata["tags"] == ["merge-result"]
-        assert stored.parent_version_id == seed.version_id
+        assert stored.parent_version_id == initial.version_id
         from backend.services.document_references import read_document_references
 
         references = read_document_references(session, version=stored)

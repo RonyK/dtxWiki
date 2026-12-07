@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.context_media.domain.image_formats import ContextImageMediaType
-from backend.schemas.common import RESTResponseBase
+from backend.schemas.common import ContextClosedReason, RESTResponseBase
 from backend.schemas.page import CONTENT_HASH_PATTERN
 
 
@@ -254,7 +254,7 @@ class ContextMediaAssetVersionUsagePayload(BaseModel):
         "superseded_snapshot",
     ]
     # history_status="closed" only: why the draft ended.
-    closed_reason: Literal["discarded", "merged", "rejected"] | None = None
+    closed_reason: ContextClosedReason | None = None
     reference_count: int = Field(ge=1)
     """How many times this version's body references the asset."""
     created_at: datetime

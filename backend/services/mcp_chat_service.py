@@ -120,8 +120,7 @@ ERROR_STATUSES = {"failed", "rejected_by_policy", "conflict"}
 PRESENTATION_ELIGIBLE_STATUSES = frozenset(
     {"accepted", "succeeded", "partial", "needs_review"}
 )
-# The Context editing commands. Each one creates, changes, submits or closes
-# a draft, so each counts as a write.
+# Include begin for the editing reads and visibility of recorded Context chats.
 CONTEXT_EDIT_TOOLS = frozenset(
     {
         "create_context_page",
@@ -139,7 +138,7 @@ WRITE_TOOLS = {
     "cite",
     "write_agent_page_draft",
     "build_agent_input_bundle",
-    *CONTEXT_EDIT_TOOLS,
+    *(CONTEXT_EDIT_TOOLS - {"begin_context_edit"}),
 }
 IDLE_CLOSE_MINUTES = 30
 

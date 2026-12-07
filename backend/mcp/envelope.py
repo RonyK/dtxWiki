@@ -76,9 +76,13 @@ ERROR_CODE_GUIDANCE = {
         "commit_version_id shows both) and send a new request with that choice."
     ),
     "context_draft_closed": (
-        "Call begin_context_edit again with a new idempotency_key: omit from to "
-        "continue the page's latest shared draft, or pass this version_id as "
-        "from to start a new draft with the closed draft's content."
+        "If the draft was combined, read the named destination before issuing a "
+        "new command. For other closed drafts, call begin_context_edit with a "
+        "new idempotency_key to read the current shared draft or a named commit."
+    ),
+    "context_draft_combine_required": (
+        "Preview with for_bring_in=true. Confirm the shared destination and "
+        "send the returned confirmation_hash and result_hash in a new request."
     ),
     "human_approval_required": (
         "A person must approve this publication under workspace policy. Leave "
@@ -338,6 +342,7 @@ RETRYABLE_BY_CODE = {
     "stale_base_version": False,
     "context_merge_conflict": False,
     "context_draft_closed": False,
+    "context_draft_combine_required": False,
     "human_approval_required": False,
     "text_occurrence_mismatch": False,
     "text_match_not_found": False,
@@ -372,6 +377,7 @@ CONFLICT_ERROR_CODES = {
     "stale_context_draft",
     "context_merge_conflict",
     "context_draft_closed",
+    "context_draft_combine_required",
 }
 
 POLICY_ERROR_CODES = {

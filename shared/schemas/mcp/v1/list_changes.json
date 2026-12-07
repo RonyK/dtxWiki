@@ -718,7 +718,8 @@
                 "enum": [
                   "discarded",
                   "merged",
-                  "rejected"
+                  "rejected",
+                  "combined"
                 ],
                 "type": "string"
               },
@@ -728,6 +729,19 @@
             ],
             "default": null,
             "title": "Closed Reason"
+          },
+          "combined_into_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Combined Into Version Id"
           },
           "created_at": {
             "anyOf": [

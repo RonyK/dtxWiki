@@ -548,7 +548,7 @@ class ReferenceLimitError(ReadValidationError):
 
 
 def merged_document_references_hash(
-    session, *, version, rows, body_md, self_origins=None
+    session, *, version, rows, body_md, self_origins=None, inline_deletions=None
 ):
     """Hash a prospective bibliography without saving or disclosing its targets."""
     metadata = []
@@ -573,33 +573,46 @@ def merged_document_references_hash(
     count = len(keys | inline.keys() | {ref.key for _row, ref in legacy})
     if count > MAX_DOCUMENT_REFERENCES:
         raise ReferenceLimitError(count)
-    return _reference_digest(
-        {
-            "metadata": metadata,
-            "inline": sorted(
-                (kind, str(target), entry["occurrences"])
-                for (kind, target), entry in inline.items()
-            ),
-            "legacy": sorted(
+    payload = {
+        "metadata": metadata,
+        "inline": sorted(
+            (kind, str(target), entry["occurrences"])
+            for (kind, target), entry in inline.items()
+        ),
+        "legacy": sorted(
+            (
                 (
-                    (
-                        row.citation_type,
-                        ref.target_kind,
-                        str(ref.target_id),
-                        row.location,
-                        row.snippet,
-                        row.verification_status,
-                    )
-                    for row, ref in legacy
-                ),
-                key=lambda value: json.dumps(value, sort_keys=True),
+                    row.citation_type,
+                    ref.target_kind,
+                    str(ref.target_id),
+                    row.location,
+                    row.snippet,
+                    row.verification_status,
+                )
+                for row, ref in legacy
             ),
-        }
-    )
+            key=lambda value: json.dumps(value, sort_keys=True),
+        ),
+    }
+    if inline_deletions:
+        surviving = sorted(
+            (str(key[1]), str(stone.id))
+            for key, (stone, _entry) in inline_deletions.items()
+            if key in inline
+        )
+        if surviving:
+            payload["inline_deletions"] = surviving
+    return _reference_digest(payload)
 
 
 def replace_authored_document_references(
-    session, *, version, rows, self_origins=None, inherit_deleted_from=None
+    session,
+    *,
+    version,
+    rows,
+    self_origins=None,
+    inherit_deleted_from=None,
+    inherited_inline_deletions=None,
 ) -> None:
     """Replace one editing version's authored set after a semantic merge.
 
@@ -608,6 +621,7 @@ def replace_authored_document_references(
     their separate ownership; unchanged live registration IDs remain stable.
     A new version can inherit deletion snapshots for its surviving inline
     citations from its source version without copying the source's metadata.
+    An occupied draft merge carries the same snapshots selected at preview.
     """
     if version.version_status != "draft":
         raise ValueError("Published bibliography metadata is immutable")
@@ -678,6 +692,13 @@ def replace_authored_document_references(
         if inherit_deleted_from is not None and inherit_deleted_from.id != version.id
         else {}
     )
+    for key, value in (inherited_inline_deletions or {}).items():
+        if value[0].workspace_id != version.workspace_id:
+            raise ValueError(
+                "Deletion snapshots can only be copied within their workspace"
+            )
+        if key in inline:
+            snapshots[key] = value
     snapshots.update(deleted)
     snapshots.update(
         {key: value for key, value in desired.items() if isinstance(value, tuple)}

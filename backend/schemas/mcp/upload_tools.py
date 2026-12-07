@@ -35,6 +35,12 @@ class UploadImageInput(BaseModel):
             "continues the shared draft for the current publication."
         ),
     )
+    start_from_version_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Pass the commit basis returned by begin_context_edit, when present."
+        ),
+    )
     alt_text: str | None = Field(default=None, max_length=1000)
     conversation_token: str = Field(
         min_length=1,

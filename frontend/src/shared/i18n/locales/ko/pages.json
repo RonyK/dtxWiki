@@ -103,6 +103,10 @@
         "label": "병합됨",
         "description": "다른 버전에 병합된 초안입니다. 게시할 때 병합된 경우처럼, 변경 내용은 그 버전에 들어 있습니다."
       },
+      "closed_combined": {
+        "label": "합쳐짐",
+        "description": "다른 공동 초안에 합친 초안입니다. 히스토리에 남습니다."
+      },
       "closed_rejected": {
         "label": "거절됨",
         "description": "리뷰에서 거절된 초안입니다. 이 버전에서 다시 시작할 수 있습니다."
@@ -286,6 +290,7 @@
     "syncPillStartsFromVersion": "이전 버전에서 시작 · 고치면 새 초안이 생깁니다",
     "endedDraftReason": {
       "merged": "병합되어 끝났습니다",
+      "combined": "다른 공동 초안에 합쳐져 끝났습니다",
       "rejected": "리뷰에서 거절되어 끝났습니다",
       "discarded": "폐기되어 끝났습니다"
     },
@@ -473,6 +478,7 @@
     "startOfferLoadError": "병합 결과를 확인하지 못했습니다.",
     "startOfferDismiss": "나중에",
     "startMerged": "공동 초안에 병합했습니다.",
+    "combinedActionRetry": "이전 초안이 합쳐졌습니다. 대상 초안을 확인하고 다시 시도하세요.",
     "publishHeldShared": "다른 사람도 쓰는 공동 초안에 합쳐 저장했습니다. 합쳐진 내용을 확인한 뒤 다시 게시하세요."
   },
   "blocks": {

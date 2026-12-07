@@ -4,7 +4,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime
-from threading import Event
+from threading import Barrier, Event
 from uuid import uuid4
 
 import pygit2
@@ -20,15 +20,26 @@ from backend.context_versions.application import ContextVersionWriter
 from backend.context_versions.codecs import MarkdownCodec
 from backend.context_versions.domain import ContextVersionStorageError
 from backend.models.context import ContextPage, ContextPageVersion
+from backend.models.library import LibraryItemTombstone
+from backend.models.mcp_trace import MCPWriteIdempotency
+from backend.models.review import ReviewItem
 from backend.repositories.context_page_repo import get_page_by_id_for_update
+from backend.schemas.page import ContextCombineDiffRequest
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_lifecycle import apply_context_publication
+from backend.services.context_draft_workflow import parents_for
+from backend.services.context_lifecycle import (
+    apply_context_publication,
+    combined_context_draft_target_id,
+    combined_draft_requires_human_review,
+)
 from backend.services.context_version_storage import (
     ContextStorageServiceError,
     align_publication,
     verify_context_storage,
 )
 from backend.services.db_write_intent import acquire_write_intent
+from backend.services.document_references import deleted_document_references
+from backend.services.page_service import PageConflictError, PageService
 from backend.services.review_service import ReviewService
 from backend.tests.integration.test_context_review_publish import (
     ACTOR_UUID,
@@ -37,6 +48,252 @@ from backend.tests.integration.test_context_review_publish import (
     _published_page_with_draft,
 )
 from backend.utils.content_hash import content_hash
+
+
+def test_combining_a_shared_draft_rolls_back_and_replays_one_confirmation(
+    _empty_sqlite_schema,
+    tmp_path,
+    monkeypatch,
+):
+    database = tmp_path / "combine.sqlite"
+    with sqlite3.connect(database) as connection:
+        _empty_sqlite_schema.backup(connection)
+    engine = make_engine(f"sqlite+pysqlite:///{database}")
+    store = GitSnapshotStore(tmp_path / "repositories")
+    writer = ContextVersionWriter(store, store)
+    factory = sessionmaker(
+        engine,
+        expire_on_commit=False,
+        info={"context_snapshot_store": store, "context_version_writer": writer},
+    )
+    try:
+        with factory.begin() as session:
+            workspace_id = seed_default_workspace(session).id
+        service = PageService(factory)
+        actor = {
+            "actor_kind": "human",
+            "actor_id": str(uuid4()),
+            "actor_provenance": "browser_session",
+        }
+        body = (
+            "# Shared draft\n\n"
+            + "\n\n".join(f"Paragraph {number:02d}." for number in range(14))
+            + "\n"
+        )
+        original = service.write_page(
+            workspace_slug="default",
+            slug="draft-combine",
+            title="Shared draft",
+            body_md=body,
+            **actor,
+        )
+
+        def save(base, before, after, *, historical=False, author=actor):
+            return service.autosave_page(
+                page_id=original.id,
+                workspace_id=workspace_id,
+                version_id=base.version_id,
+                base_version_id=base.version_id,
+                base_content_hash=base.content_hash,
+                expected_editing_revision=base.editing_revision,
+                title=base.title,
+                body_md=base.body_md.replace(before, after),
+                idempotency_key=str(uuid4()),
+                start_from_version_id=base.version_id if historical else None,
+                **author,
+            )
+
+        def preview(draft, *, bring_in=False, combine_diff=None):
+            return service.preview_context_merge(
+                original.id,
+                draft.version_id,
+                workspace_id,
+                for_bring_in=bring_in,
+                combine_diff=combine_diff,
+                rest=combine_diff is not None,
+                **actor,
+            )
+
+        publication_draft = save(original, "Paragraph 05.", "Published contribution.")
+        publication_preview = preview(publication_draft)
+        publication = service.publish_draft(
+            page_id=original.id,
+            version_id=publication_draft.version_id,
+            reason="Set the new head",
+            workspace_id=workspace_id,
+            publish_despite_findings=False,
+            expected_editing_revision=publication_preview["editing_revision"],
+            expected_published_version_id=original.version_id,
+            result_hash=publication_preview["result"]["result_hash"],
+            **actor,
+        ).page
+        removed_library_id = uuid4()
+        inline_citation = (
+            f"@cite{{/workspaces/{workspace_id}/library/items/{removed_library_id}}}"
+        )
+        long_edit = (
+            "Source contribution. " + "가" * 24_000 + f" End of edit. {inline_citation}"
+        )
+        source = save(original, "Paragraph 11.", long_edit, historical=True)
+        with factory.begin() as session:
+            session.add(
+                LibraryItemTombstone(
+                    workspace_id=workspace_id,
+                    library_item_id=removed_library_id,
+                    uri="upload://combined-source",
+                    title="Deleted source evidence",
+                    citations=[
+                        {
+                            "citation_type": "document_reference",
+                            "target_id": str(source.version_id),
+                            "registration_origin": "inline",
+                            "metadata_present": False,
+                        }
+                    ],
+                )
+            )
+        first_save = Barrier(2, timeout=10)
+
+        def save_to_destination(before, after, author):
+            begun = service.begin_context_edit(
+                original.id,
+                workspace_id,
+                author["actor_kind"],
+                author["actor_id"],
+                author["actor_provenance"],
+                str(uuid4()),
+            )
+            assert begun.version_id == publication.version_id
+            assert begun.start_from_version_id == publication.version_id
+            first_save.wait()
+            return save(begun, before, after, historical=True, author=author)
+
+        with ThreadPoolExecutor(max_workers=2) as writers:
+            editor_a = writers.submit(
+                save_to_destination, "Paragraph 00.", "Destination contribution.", actor
+            )
+            editor_b = writers.submit(
+                save_to_destination,
+                "Paragraph 03.",
+                "Other destination contribution.",
+                {**actor, "actor_id": str(uuid4())},
+            )
+            first, second = editor_a.result(timeout=15), editor_b.result(timeout=15)
+        assert first.version_id == second.version_id
+        destination = max((first, second), key=lambda saved: saved.editing_revision)
+        assert "Destination contribution." in destination.body_md
+        assert "Other destination contribution." in destination.body_md
+        request = service.submit_context_edit_for_review(
+            original.id,
+            source.version_id,
+            workspace_id,
+            expected_editing_revision=source.editing_revision,
+            idempotency_key="review-source",
+            **actor,
+        )
+        # A person's change request on F must follow the bytes into D (G10).
+        with factory.begin() as session:
+            session.get(ReviewItem, request.review_item_id).status = "changes_requested"
+        old = preview(source, bring_in=True, combine_diff=ContextCombineDiffRequest())
+        assert old["bring_in"]["destination_version_id"] == destination.version_id
+        assert old["bring_in"]["source_open_review_count"] == 1
+        assert old["result"] is None and old["keep_both"] is None
+        assert old["combine_diff"]["next_cursor"] is not None
+        assert old["combine_diff"]["references_changed"] is True
+
+        destination = save(
+            destination, "Paragraph 02.", "Newer destination contribution."
+        )
+        with pytest.raises(PageConflictError) as stale_diff:
+            preview(
+                source,
+                bring_in=True,
+                combine_diff=ContextCombineDiffRequest(
+                    cursor=old["combine_diff"]["next_cursor"],
+                    confirmation_hash=old["bring_in"]["confirmation_hash"],
+                    result_hash=old["combine_diff"]["result_hash"],
+                ),
+            )
+        assert stale_diff.value.server_editing_revision == destination.editing_revision
+
+        def combine(seen, *, key):
+            return service.bring_in_context_version(
+                original.id,
+                source.version_id,
+                workspace_id,
+                source.editing_revision,
+                key,
+                confirmation_hash=seen["bring_in"]["confirmation_hash"],
+                result_hash=seen["combine_diff"]["result_hash"],
+                **actor,
+            )
+
+        with pytest.raises(PageConflictError) as stale:
+            combine(old, key="stale")
+        assert stale.value.server_editing_revision == destination.editing_revision
+        seen = preview(source, bring_in=True, combine_diff=ContextCombineDiffRequest())
+        full = preview(source, bring_in=True)
+        assert seen["combine_diff"]["result_hash"] == full["result"]["result_hash"]
+        assert [
+            (item["state"], item["title"], item["metadata_present"])
+            for item in full["result_references"]
+        ] == [("deleted", "Deleted source evidence", False)]
+        heads = store.list_heads(workspace_id)
+
+        def fail_after_save(*_args, **_kwargs):
+            raise RuntimeError("projection stopped")
+
+        with monkeypatch.context() as patches:
+            patches.setattr(service, "_refresh_page_links", fail_after_save)
+            with pytest.raises(RuntimeError, match="projection stopped"):
+                combine(seen, key="combine-once")
+        assert store.list_heads(workspace_id) == heads
+        with factory() as session:
+            rolled_back = session.get(ContextPageVersion, source.version_id)
+            saved = session.get(ContextPageVersion, destination.version_id)
+            assert (
+                rolled_back.version_status == "draft" and rolled_back.commit_oid is None
+            )
+            assert saved.editing_revision == destination.editing_revision
+            assert source.version_id not in parents_for(session, saved)
+            assert not deleted_document_references(session, saved)
+            assert (
+                session.get(ReviewItem, request.review_item_id).status
+                == "changes_requested"
+            )
+            receipt = select(MCPWriteIdempotency.id).where(
+                MCPWriteIdempotency.idempotency_key == "combine-once"
+            )
+            assert session.scalar(receipt) is None
+
+        combined = combine(seen, key="combine-once")
+        assert combined.version_id == destination.version_id
+        assert combined.editing_revision == destination.editing_revision + 1
+        assert "Source contribution." in combined.body_md
+        assert "Newer destination contribution." in combined.body_md
+        assert [
+            (item.state, item.title, item.metadata_present)
+            for item in combined.references
+        ] == [("deleted", "Deleted source evidence", False)]
+        replayed = combine(seen, key="combine-once")
+        assert replayed._replayed
+        assert replayed.model_dump() == combined.model_dump()
+        assert store.list_heads(workspace_id) == heads
+        with factory() as session:
+            frozen = session.get(ContextPageVersion, source.version_id)
+            assert frozen.version_status == "closed" and frozen.commit_oid is not None
+            assert frozen.body_md == source.body_md
+            assert (
+                combined_context_draft_target_id(session, frozen)
+                == destination.version_id
+            )
+            assert source.version_id in combined.parent_version_ids
+            assert session.get(ReviewItem, request.review_item_id).status == "withdrawn"
+            assert combined_draft_requires_human_review(
+                session, session.get(ContextPageVersion, destination.version_id)
+            )
+    finally:
+        engine.dispose()
 
 
 def test_same_context_publication_failure_rolls_back_before_waiting_retry(

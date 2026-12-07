@@ -19,6 +19,15 @@
   return the version they changed. REST autosave and begin-edit no longer
   accept `new_draft_key`, and Context page responses omit
   `preserved_as_alternative`.
+- REST and MCP Context begin return the editing basis. The first actual change
+  creates a shared draft when needed. Forward `start_from_version_id` when
+  supplied and continue with the saved version and revision. To bring in
+  additional commits, use `bring_in_version_ids` from begin. Merge choices
+  belong to bring-in and publication requests.
+- Context bring-in previews show the destination and provide a confirmation
+  hash. When bringing changes into an occupied slot, confirm combining them
+  into its shared draft. The browser shows the changes a page at a time, and
+  History links the original version to the draft it was combined into.
 - Context merge previews for publication, approval, and bring-in show the
   resulting references. Each document has one entry. A change to an entry
   takes precedence over an unchanged entry, and the later save decides when

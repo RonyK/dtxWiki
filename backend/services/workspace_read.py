@@ -134,14 +134,16 @@ REQUIRED_WORKFLOW = [
         "instead of re-reading. PATCH, update and patch only save to a draft. "
         "Explicitly request review with submit_context_edit_for_review once "
         "when done, or preview the merge and then publish. "
-        "Continue editing submitted drafts by version_id. Use begin_context_edit "
-        "with from to join an existing draft or start from a commit."
+        "Continue editing submitted drafts by version_id. Begin reads the shared "
+        "draft or commit basis. The first actual write creates a draft if needed; "
+        "pass the returned start_from_version_id when present."
     ),
     (
         "publish (only when asked): call preview_context_merge, then send its "
         "editing_revision, published_version_id and result.result_hash to "
         "publish_context_edit; workspace review policy decides. "
-        "bring_in_context_version merges a commit into a draft."
+        "To bring in a commit, preview with for_bring_in=true and confirm "
+        "with bring_in_context_version."
     ),
     (
         "place a new page: walk get_index(format='nodes') from /context and "

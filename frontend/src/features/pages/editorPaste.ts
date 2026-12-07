@@ -29,6 +29,7 @@ import {
   addEditorUploadSlotsAtRange,
   editorUploadSlotWasResolved,
   editorUploadSlotsExtension,
+  getEditorUploadSlot,
   getEditorUploadSlots,
   hasEditorUploadSlot,
   removeEditorUploadSlot,
@@ -485,6 +486,22 @@ export function retryImageUpload(
     const batchId = editorUploadBatchIdForMarker(options, upload.marker);
     startImageUploads(view, [upload], options, batchId);
   }
+  return true;
+}
+
+export function restartImageUpload(
+  view: EditorViewType,
+  upload: ImageUploadPlaceholder,
+  options: EditorPasteOptions,
+) {
+  const slot = getEditorUploadSlot(view.state, upload.marker);
+  if (!slot) return false;
+  const selection = selectImageUploads([upload.file], options);
+  const replacement = selection.placeholders[0];
+  if (!replacement) return false;
+  removeImageUpload(view, upload, options);
+  addEditorUploadSlotsAtRange(view, slot, [{ group: slot.group, id: replacement.marker, ordinal: slot.ordinal }]);
+  startImageUploads(view, [replacement], options, selection.batchId);
   return true;
 }
 

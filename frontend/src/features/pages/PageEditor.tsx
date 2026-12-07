@@ -93,7 +93,6 @@ import {
 } from "../../shared/api/operations";
 import {
   autosavePage,
-  bringInPageVersion,
   createPage,
   createPageComment,
   listPageTags,
@@ -224,6 +223,7 @@ import {
   invalidateAllImageUploads,
   insertImageFilesAtRange,
   removeImageUpload,
+  restartImageUpload,
   type EditorPasteOptions,
   type ImageUploadLifecycleStatus,
   type ImageUploadPlaceholder,
@@ -998,6 +998,8 @@ export function PageEditor({
   const adoptionSeqRef = useRef(0);
   const adoptWrittenDraftRef = useRef<(pageId: string, versionId: string, isCurrent: () => boolean,
     adoptedBefore: number, dispatchedRevision?: number) => Promise<void>>(async () => undefined);
+  const adoptCombinedSuccessorRef = useRef<(sourceVersionId: string, isCurrent: () => boolean) => Promise<boolean>>(async () => false);
+  const uploadsForCombinedDraftRef = useRef(new Map<string, string>());
   // Adopt server concurrency metadata immediately, including before React renders.
   const adoptEditablePage = useCallback((updated: PagePayload) => {
     adoptionSeqRef.current += 1;
@@ -1249,17 +1251,23 @@ export function PageEditor({
         pageId: context.pageId,
         policyRevision: context.targetSnapshot.policyRevision,
         signal: context.signal,
-      }).catch((error: unknown) => {
+      }).catch(async (error: unknown) => {
         // Refused for where the image would go: the same question a save
         // asks, while the editor still writes there. Once the start is
         // merged in, retrying reaches that draft.
-        if (error instanceof ApiError && error.status === 409 && isCurrentUploadTarget(context.targetSnapshot) &&
-            baseVersionIdRef.current === context.editingVersionId) {
+        if (error instanceof ApiError && error.status === 409 && isCurrentUploadTarget(context.targetSnapshot)) {
           const body = error.body;
-          if (body.error_code === "context_start_has_shared_draft" && startFromVersionId) {
+          if (body.combined_into_version_id) {
+            uploadsForCombinedDraftRef.current.set(context.marker, context.editingVersionId);
+            if (baseVersionIdRef.current === context.editingVersionId) {
+              await adoptCombinedSuccessorRef.current(context.editingVersionId, () => isCurrentUploadTarget(context.targetSnapshot));
+            }
+          } else if (baseVersionIdRef.current !== context.editingVersionId) {
+            throw error;
+          } else if (body.error_code === "context_start_has_shared_draft" && startFromVersionId) {
             setConflict({ kind: "slot", draftVersionId: body.server_version_id ?? "", commitVersionId: startFromVersionId });
           } else if (body.error_code === "context_draft_closed") {
-            setConflict({ kind: "closed", reason: body.closed_reason ?? null,
+            setConflict({ kind: "closed", reason: abandonedDraftReason(body.closed_reason),
               versionId: body.server_version_id || context.editingVersionId,
               revision: body.server_editing_revision, contentHash: body.server_content_hash });
           }
@@ -1845,8 +1853,8 @@ export function PageEditor({
     };
   }, [imageUploadOptions]);
 
-  // Read once per question: a merge the draft moved past since is refused
-  // and read again, so nothing is read on every save meanwhile.
+  // Refresh the question when its references change so a removal can clear
+  // the limit. Other changes are checked when the merge is attempted.
   const startMergeTarget = conflict?.kind === "slot"
     ? { draftVersionId: conflict.draftVersionId, commitVersionId: conflict.commitVersionId }
     : startOffer && !conflict && page?.version_status === "draft"
@@ -1864,7 +1872,7 @@ export function PageEditor({
     const [workspace, pageId, draftVersionId, commitVersionId] = JSON.parse(startMergeKey) as string[];
     let current = true;
     setStartMergePreview({ key: startMergeKey, status: "loading" });
-    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId, purpose: "bring_in" }).then(
+    previewPageMerge(workspace, pageId, draftVersionId, { commitVersionId, purpose: "bring_in", forBringIn: true, combineDiff: {} }).then(
       (value) => { if (current) setStartMergePreview({ key: startMergeKey, status: "ready", value }); },
       () => { if (current) setStartMergePreview({ key: startMergeKey, status: "error" }); },
     );
@@ -1883,7 +1891,9 @@ export function PageEditor({
   ) : startMergeReferenceLimit ? (
     <div>{formatContextMergeReferenceLimit(tContext, startMergeReferenceLimit)}</div>
   ) : startMergeReady?.kind === "conflict" ? (
-    <div>{t("editor.startOfferConflict", { count: mergeOverlapCount(startMergeReady) })}</div>
+    <div>{startMergeReady.combine_diff
+      ? t("context:merge.combineSummaryConflict")
+      : t("editor.startOfferConflict", { count: mergeOverlapCount(startMergeReady) })}</div>
   ) : startMergeReady?.result ? (
     <div className="editor-merge-result">
       <details>
@@ -1912,6 +1922,7 @@ export function PageEditor({
       actorIdRef.current = actorId;
     }
     editorGenerationRef.current += 1;
+    uploadsForCombinedDraftRef.current.clear();
     uploadAuthorityKeyRef.current = nextAuthorityKey;
     pageCreationPromiseRef.current = null;
     invalidateAllImageUploads(imageUploadOptions);
@@ -3644,6 +3655,7 @@ export function PageEditor({
       // the page's latest shared draft, else one new draft. A save with
       // nothing to add returns where the page stands without a new draft.
       const startedDraft = !isFinishedVersion(updated);
+      const followedCombinedDraft = updated.draft_placement?.ended_reason === "combined";
       // A different version, or the same one published in place meanwhile.
       const moved = updated.version_id !== targetVersionId || updated.version_status !== saveBase.version_status;
       if (startedDraft || moved) adoptEditablePage(updated);
@@ -3697,6 +3709,13 @@ export function PageEditor({
         };
         lastSavedFingerprintRef.current = dispatchedFingerprint;
       }
+      if (followedCombinedDraft) {
+        showServerReferences(updated);
+        const adopted = adoptionSeqRef.current;
+        const latest = await readPage(workspaceId, updated.id, updated.version_id).catch(() => null);
+        if (!isCurrentSaveRequest(requestId, saveRequestIdRef) || !isEditorMountedRef.current) return;
+        if (latest && adoptionSeqRef.current === adopted) setEditorReview(openReviewOf(latest));
+      }
       if (editorRevisionRef.current > acknowledgedRevisionRef.current) {
         return;
       }
@@ -3715,7 +3734,7 @@ export function PageEditor({
         }
         return;
       }
-      if ((updated.autosave_merged && !sameShownText(draftBaseSnapshotOf(updated), {
+      if (followedCombinedDraft || (updated.autosave_merged && !sameShownText(draftBaseSnapshotOf(updated), {
         body_md: payload.body_md,
         page_metadata: { title: submittedDraft.title, page_type: submittedDraft.pageType,
           tags: submittedDraft.tags, aliases: submittedDraft.aliases },
@@ -3775,6 +3794,11 @@ export function PageEditor({
       }
       if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
       if (!isEditorMountedRef.current) return;
+      const failedVersionId = targetVersionId ?? page?.version_id;
+      if (exc instanceof ApiError && exc.body.combined_into_version_id && failedVersionId) {
+        await adoptCombinedSuccessor(failedVersionId, () => isEditorMountedRef.current && isCurrentSaveRequest(requestId, saveRequestIdRef));
+        return;
+      }
       if (exc instanceof ContextMergeReferenceLimitError
         || (exc instanceof ApiError && exc.body.error_code === "reference_limit_exceeded")) {
         setStatus(mergeErrorMessage(exc, t("editor.saveFailed")));
@@ -3867,7 +3891,7 @@ export function PageEditor({
         // asks whether to keep the unsaved changes.
         setConflict({
           kind: "closed",
-          reason: exc.body.closed_reason ?? null,
+          reason: abandonedDraftReason(exc.body.closed_reason),
           versionId: exc.body.server_version_id || targetVersionId || (page?.version_id ?? ""),
           revision: exc.body.server_editing_revision,
           contentHash: exc.body.server_content_hash,
@@ -4203,14 +4227,18 @@ export function PageEditor({
     setConflict(null);
     try {
       const adoptedBefore = adoptionSeqRef.current;
-      const target = { kind: "bring_in" as const, workspaceId: requestWorkspaceId, pageId };
-      const write = (choice: PreparedMergeChoice) => bringInPageVersion(requestWorkspaceId, pageId, draftVersionId, choice);
+      const target = {
+        actorId: actorId ?? "preview", workspaceId: requestWorkspaceId, pageId, versionId: draftVersionId,
+        canWrite: () => isEditorMountedRef.current && workspaceIdRef.current === requestWorkspaceId
+          && editorGenerationRef.current === generation && pageIdRef.current === pageId,
+      };
       const merged = await (preview
-        ? merge.runMergeWrite({ ...target, preview, write })
-        : merge.runMergeWrite({
+        ? merge.runBringIn({ ...target, preview })
+        : merge.runBringIn({
           ...target,
-          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, { commitVersionId, purpose: "bring_in" }),
-          write,
+          loadPreview: () => previewPageMerge(requestWorkspaceId, pageId, draftVersionId, {
+            commitVersionId, purpose: "bring_in", forBringIn: true, combineDiff: {},
+          }),
         }));
       if (!isEditorMountedRef.current || workspaceIdRef.current !== requestWorkspaceId ||
           editorGenerationRef.current !== generation || pageIdRef.current !== pageId) return;
@@ -4772,6 +4800,11 @@ export function PageEditor({
       setStatus(t("editor.reviewRequested"));
     } catch (cause) {
       if (!isCurrent()) return;
+      if (cause instanceof ApiError && cause.body.combined_into_version_id) {
+        reviewSubmissionRef.current = null;
+        await adoptCombinedSuccessor(page.version_id, isCurrent);
+        return;
+      }
       const draftChanged = cause instanceof ApiError && cause.status === 409 &&
         (cause.body.error_code === "editing_revision_conflict" || cause.body.error_code === "context_draft_closed");
       // The draft moved on or ended meanwhile: read it again, unless the
@@ -4907,7 +4940,14 @@ export function PageEditor({
   async function adoptWrittenDraft(pageId: string, versionId: string, isCurrent: () => boolean,
     adoptedBefore: number, dispatchedRevision?: number) {
     const written = await readPage(workspaceIdRef.current ?? "", pageId, versionId);
-    if (!isCurrent() || !isNewerServerResult(written.version_id, written.editing_revision, adoptedBefore)) return;
+    if (!isCurrent()) return;
+    if (written.combined_into_version_id) {
+      if (adoptionSeqRef.current === adoptedBefore || baseVersionIdRef.current === written.version_id) {
+        await adoptCombinedSuccessor(written.version_id, isCurrent, { notifyRetry: false, dispatchedRevision });
+      }
+      return;
+    }
+    if (!isNewerServerResult(written.version_id, written.editing_revision, adoptedBefore)) return;
     const keptBase = draftBaseSnapshotRef.current;
     adoptEditablePage(written);
     const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||
@@ -4932,9 +4972,13 @@ export function PageEditor({
       setConflict({ kind: "slot", ...taken });
       return;
     }
+    if (cause.body.combined_into_version_id) {
+      await adoptCombinedSuccessor(base.version_id, isCurrent);
+      return;
+    }
     // The draft was discarded or rejected: the same question a save asks.
     if (cause.body.error_code === "context_draft_closed") {
-      setConflict({ kind: "closed", reason: cause.body.closed_reason ?? null, versionId: base.version_id,
+      setConflict({ kind: "closed", reason: abandonedDraftReason(cause.body.closed_reason), versionId: base.version_id,
         revision: cause.body.server_editing_revision, contentHash: cause.body.server_content_hash });
       return;
     }
@@ -4950,6 +4994,44 @@ export function PageEditor({
       // The refusal message stays; the next command reads again.
     }
   }
+
+  async function adoptCombinedSuccessor(sourceVersionId: string, isCurrent: () => boolean,
+    { notifyRetry = true, dispatchedRevision }: { notifyRetry?: boolean; dispatchedRevision?: number } = {}) {
+    const requestWorkspace = workspaceIdRef.current;
+    const requestPage = pageIdRef.current;
+    const adoptedBefore = adoptionSeqRef.current;
+    if (!requestWorkspace || !requestPage || !isCurrent()) return false;
+    let destination: PagePayload;
+    try {
+      const entry = await readEditablePage(requestWorkspace, requestPage, { versionId: sourceVersionId });
+      destination = entry.page;
+    } catch {
+      if (isCurrent() && notifyRetry) setStatus(t("editor.combinedActionRetry"));
+      return false;
+    }
+    if (!isCurrent() || destination.version_id === sourceVersionId
+      || (adoptionSeqRef.current !== adoptedBefore && !isNewerServerResult(destination.version_id, destination.editing_revision, adoptedBefore))) {
+      return false;
+    }
+    const previousBase = draftBaseSnapshotRef.current;
+    const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||
+      draftDiffersFromSaved(latestDraftRef.current) || hasPendingUploadSlots();
+    adoptEditablePage(destination);
+    setEditorReview(openReviewOf(destination));
+    setPublicationState(readPagePublicationState(destination).state);
+    if (unsaved) {
+      if (previousBase) draftBaseSnapshotRef.current = previousBase;
+      showServerReferences(destination);
+    } else {
+      showServerDraft(destination);
+    }
+    setConflict(null);
+    if (notifyRetry) setStatus(t("editor.combinedActionRetry"));
+    return true;
+  }
+  useLayoutEffect(() => {
+    adoptCombinedSuccessorRef.current = adoptCombinedSuccessor;
+  });
 
   async function reconcileReferenceCommand() {
     const pending = pendingReferenceCommandRef.current;
@@ -4967,9 +5049,18 @@ export function PageEditor({
       // request remains in CodeMirror and retains its unacknowledged revision.
       // The editor's text stays based on what it saved: the refreshed
       // version can hold others' text it does not show.
-      const keptBase = draftBaseSnapshotRef.current;
-      adoptEditablePage(refreshed);
-      if (keptBase) draftBaseSnapshotRef.current = keptBase;
+      if (refreshed.combined_into_version_id) {
+        const followed = await adoptCombinedSuccessor(refreshed.version_id, isCurrent, { notifyRetry: false });
+        if (!isCurrent()) return;
+        if (!followed) {
+          setStatus(t("references.reconcileFailed"));
+          return;
+        }
+      } else {
+        const keptBase = draftBaseSnapshotRef.current;
+        adoptEditablePage(refreshed);
+        if (keptBase) draftBaseSnapshotRef.current = keptBase;
+      }
       pendingReferenceCommandRef.current = null;
       setReferenceRetryAvailable(false);
       setStatus(t("references.reconciled"));
@@ -5357,6 +5448,20 @@ export function PageEditor({
       return;
     }
     setStatus(null);
+    const combinedSource = uploadsForCombinedDraftRef.current.get(marker);
+    if (combinedSource) {
+      const retryInDestination = async () => {
+        const generation = editorGenerationRef.current;
+        const isCurrent = () => isEditorMountedRef.current && generation === editorGenerationRef.current;
+        if (baseVersionIdRef.current === combinedSource) await adoptCombinedSuccessor(combinedSource, isCurrent);
+        if (!isCurrent() || baseVersionIdRef.current === combinedSource) return;
+        if (!restartImageUpload(view, upload, imageUploadOptions)) return;
+        uploadsForCombinedDraftRef.current.delete(marker);
+        setImageUploadEntries((current) => current.filter((entry) => entry.marker !== marker));
+      };
+      void retryInDestination();
+      return;
+    }
     if (!canRetryImageUpload(imageUploadOptions, marker)) {
       setStatus(t("editor.imageUploadPolicyRetryBlocked", {
         defaultValue: "The original batch must pass the refreshed upload limits before this item can retry.",
@@ -5384,7 +5489,8 @@ export function PageEditor({
     for (const upload of imageUploadEntries) {
       if (upload.status === "failed" && upload.insertionSlotAvailable !== false &&
           canRetryImageUpload(imageUploadOptions, upload.marker)) {
-        retryImageUpload(view, upload, imageUploadOptions);
+        if (uploadsForCombinedDraftRef.current.has(upload.marker)) retryContextImageUpload(upload.marker);
+        else retryImageUpload(view, upload, imageUploadOptions);
       }
     }
   }
@@ -5394,6 +5500,7 @@ export function PageEditor({
     const view = editorViewRef.current;
     if (!upload || !view) return;
     if (removeImageUpload(view, upload, imageUploadOptions)) {
+      uploadsForCombinedDraftRef.current.delete(marker);
       setImageUploadEntries((current) =>
         current.filter((entry) => entry.marker !== marker),
       );
@@ -7714,6 +7821,10 @@ function openReviewOf(page: PagePayload): { versionId: string; reviewId: string 
     && page.pending_draft_version_id === page.version_id
     ? { versionId: page.version_id, reviewId: review.review_item_id }
     : null;
+}
+
+function abandonedDraftReason(reason: string | null | undefined): "discarded" | "rejected" | null {
+  return reason === "discarded" || reason === "rejected" ? reason : null;
 }
 
 type EditorPublicationAction = "publish" | "review" | "save";

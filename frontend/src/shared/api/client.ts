@@ -19,7 +19,8 @@ export type ApiErrorBody = {
   server_content_hash?: string;
   server_editing_revision?: number;
   // context_draft_closed only: why the draft a save named was closed.
-  closed_reason?: "discarded" | "rejected" | null;
+  closed_reason?: "discarded" | "rejected" | "combined" | null;
+  combined_into_version_id?: string | null;
   // PURGE_AUTHZ_PLAN S-7: only present on the workspace-delete route's 409,
   // and only when the refusal is purge-recoverable (non-empty blockers).
   purge_grant?: string | null;

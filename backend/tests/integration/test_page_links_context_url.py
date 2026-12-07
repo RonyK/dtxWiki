@@ -36,6 +36,25 @@ def _write_page(
     )
 
 
+def _stage_link_draft(page_service, source, workspace_id, *, actor_id, idempotency_key):
+    # Start a draft with a real metadata edit so the link text stays the same.
+    return page_service.autosave_page(
+        page_id=source.id,
+        workspace_id=workspace_id,
+        title=source.title,
+        body_md=source.body_md,
+        tags=[*source.tags, "link-draft-fixture"],
+        actor_kind="human",
+        actor_id=actor_id,
+        actor_provenance="browser_session",
+        base_version_id=source.version_id,
+        base_content_hash=source.content_hash,
+        expected_editing_revision=source.editing_revision,
+        session_version_id=source.version_id,
+        idempotency_key=idempotency_key,
+    )
+
+
 def _links_for_source(page_service, source_page_id: UUID) -> list[PageLink]:
     with page_service.session_factory() as session:
         return list(
@@ -820,13 +839,12 @@ def test_private_edit_link_rows_follow_create_begin_and_discard(page_service):
         body_md=link_body,
     )
     edge_version_before_edits = _workspace_edge_version(page_service, workspace_id)
-    first_edit = page_service.begin_context_edit(
-        page_id=published.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    first_edit = _stage_link_draft(
+        page_service,
+        published,
+        workspace_id,
         actor_id="private-editor-a",
-        actor_provenance="browser_session",
-        idempotency_key="private-edit-a",
+        idempotency_key="private-first-save-a",
     )
     second_edit = page_service.begin_context_edit(
         page_id=published.id,
@@ -958,13 +976,12 @@ def test_editing_link_sync_reconciles_rows_in_place(page_service):
         ),
     )
     workspace_id = _workspace_id(page_service)
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="page-link-reconcile-editor",
-        actor_provenance="browser_session",
-        idempotency_key="page-link-reconcile-begin",
+        idempotency_key="page-link-reconcile-first-save",
     )
     before = {
         link.target_page_id: link
@@ -1135,13 +1152,12 @@ def test_editing_link_sync_creates_relation_when_url_target_changes(page_service
         body_md=f"# Source\n\n[original](/context?target={original.id})",
     )
     workspace_id = _workspace_id(page_service)
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="page-link-retarget-editor",
-        actor_provenance="browser_session",
-        idempotency_key="page-link-retarget-begin",
+        idempotency_key="page-link-retarget-first-save",
     )
     before_rows = _links_for_version(page_service, source.id, editing.version_id)
     assert len(before_rows) == 1
@@ -1199,13 +1215,12 @@ def test_context_url_target_slug_rename_preserves_row_identity(page_service):
         body_md=f"# Source\n\n[target](/context?target={target.id})",
     )
     workspace_id = _workspace_id(page_service)
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="context-url-rename-editor",
-        actor_provenance="browser_session",
-        idempotency_key="context-url-rename-begin",
+        idempotency_key="context-url-rename-first-save",
     )
     before_rows = _links_for_version(page_service, source.id, editing.version_id)
     assert len(before_rows) == 1
@@ -1262,13 +1277,12 @@ def test_context_url_target_slug_swap_preserves_both_row_identities(page_service
         ),
     )
     workspace_id = _workspace_id(page_service)
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="context-url-swap-editor",
-        actor_provenance="browser_session",
-        idempotency_key="context-url-swap-begin",
+        idempotency_key="context-url-swap-first-save",
     )
     before = {
         link.target_page_id: link
@@ -1362,13 +1376,12 @@ def test_context_url_tree_node_retarget_replaces_row_identity(page_service):
         slug="node-retarget-source",
         body_md=f"# Source\n\n[target](/context?target={reference_id})",
     )
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="context-node-retarget-editor",
-        actor_provenance="browser_session",
-        idempotency_key="context-node-retarget-begin",
+        idempotency_key="context-node-retarget-first-save",
     )
     before_rows = _links_for_version(page_service, source.id, editing.version_id)
     assert len(before_rows) == 1
@@ -1417,13 +1430,12 @@ def test_context_url_stale_legacy_locator_rows_are_removed(page_service):
         body_md=f"# Source\n\n[target](/context?target={target.id})",
     )
     workspace_id = _workspace_id(page_service)
-    editing = page_service.begin_context_edit(
-        page_id=source.id,
-        workspace_id=workspace_id,
-        actor_kind="human",
+    editing = _stage_link_draft(
+        page_service,
+        source,
+        workspace_id,
         actor_id="context-url-duplicate-editor",
-        actor_provenance="browser_session",
-        idempotency_key="context-url-duplicate-begin",
+        idempotency_key="context-url-duplicate-first-save",
     )
     original_rows = _links_for_version(page_service, source.id, editing.version_id)
     assert len(original_rows) == 1

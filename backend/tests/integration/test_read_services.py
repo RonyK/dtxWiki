@@ -483,7 +483,7 @@ def test_workspace_read_service_lists_details_and_guide_payload():
     assert "edit_receipt instead of re-reading" in write_flow
     assert "submit_context_edit_for_review once when done" in write_flow
     assert "submitted drafts by version_id" in write_flow
-    assert "join an existing draft" in write_flow
+    assert "pass the returned start_from_version_id when present" in write_flow
     assert (
         normal.required_workflow
         == detailed.required_workflow
