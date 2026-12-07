@@ -439,7 +439,7 @@ export function ContextVersionBar({
   }
 
   async function mergePublished() {
-    if (!draftVersionId || !shownBringIn || !bringInReady || draftSettling) return;
+    if (!draftVersionId || !publishedId || !shownBringIn || !bringInReady || draftSettling) return;
     begin("merge");
     setMergeNotice(null);
     const origin = captureOrigin();
@@ -452,6 +452,7 @@ export function ContextVersionBar({
           workspaceId,
           pageId: detail.id,
           versionId: draftVersionId,
+          commitVersionId: publishedId,
           publishedVersionNumber: publishedNo,
           preview: brought,
           canWrite: isCurrent,

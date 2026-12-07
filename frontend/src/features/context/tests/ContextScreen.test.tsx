@@ -6519,7 +6519,7 @@ describe("ContextScreen", () => {
       cursor, result_hash: "c".repeat(64), confirmation_hash: "d".repeat(64),
     })));
     expect(submitted).toEqual([]);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm combination" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Combine" }));
     await screen.findByText("Destination draft content");
     expect(screen.getByRole("link", { name: "Open the editor to request review" })).toHaveAttribute("href",
       `/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/edit?version_id=destination`);

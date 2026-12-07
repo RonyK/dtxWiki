@@ -141,9 +141,9 @@ export function ContextCombineDialog({
       {selectingPreset ? (
         <>
           <p>{t("merge.combineSummaryConflict")}</p>
-          <div className="context-combine-controls" aria-label={t("merge.methodLabel")} role="group">
+          <div className="context-combine-controls" aria-label={t("merge.combineMethodLabel")} role="group">
             <button aria-pressed={chosen.selection?.onConflict === "keep_both"} className="icon-button text-button"
-              disabled={busy} onClick={() => choose("keep_both")} type="button">{t("merge.keepBoth")}</button>
+              disabled={busy} onClick={() => choose("keep_both")} type="button">{t("merge.keepCombined")}</button>
             <button aria-pressed={chosen.selection?.onConflict === "latest"} className="icon-button text-button"
               disabled={busy} onClick={() => choose("latest")} type="button">{t("merge.latest")}</button>
             <button className="icon-button text-button" disabled={busy} onClick={resolveIndividually} type="button">

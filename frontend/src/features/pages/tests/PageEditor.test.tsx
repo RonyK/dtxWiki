@@ -4848,6 +4848,70 @@ describe("PageEditor", () => {
     await expectEditorTitle("Other");
   });
 
+  it("takes a late successful body save to the combined destination with newer input and the saved basis", async () => {
+    const draft = { ...page, version_id: "v2", version_status: "draft", editing_revision: 2 };
+    const fetchMock = mockPublicationFlow({ initialPage: draft });
+    const baseFetch = fetchMock.getMockImplementation()!;
+    const destination = { ...draft, version_id: "v3", editing_revision: 6,
+      body_md: "# Hello\n\nAnother editor's saved paragraph.",
+      references_hash: "d".repeat(64),
+      references: [{
+        target_kind: "context_page", target_id: "33333333-3333-4333-8333-333333333333",
+        number: 1, title: "Destination reference", state: "available",
+        inline_count: 0, metadata_present: true, occurrences: [],
+      }],
+    };
+    let releaseReceipt!: (response: Response) => void;
+    const pendingReceipt = new Promise<Response>((resolve) => { releaseReceipt = resolve; });
+    let releaseDestination!: () => void;
+    const pendingDestination = new Promise<void>((resolve) => { releaseDestination = resolve; });
+    let savedBody = "";
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/autosave")) {
+        const payload = JSON.parse(String(init?.body));
+        if (payload.version_id === draft.version_id && !savedBody) {
+          savedBody = payload.body_md;
+          return pendingReceipt;
+        }
+        return jsonResponse({ data: { ...destination, body_md: payload.body_md, editing_revision: 7 } });
+      }
+      if (url.endsWith("?version_id=v2")) return jsonResponse({ data: {
+        ...draft, editing_revision: 3, body_md: savedBody, version_status: "closed",
+        closed_reason: "combined", combined_into_version_id: destination.version_id,
+      } });
+      if (url.endsWith("?version_id=v3")) {
+        await pendingDestination;
+        return jsonResponse({ data: destination });
+      }
+      return baseFetch(input, init);
+    });
+    renderWithRouter("/pages/hello/edit",
+      <Route path="/workspaces/:workspaceId/context/pages/:pageId/edit" element={<RoutedPageEditor mode="edit" />} />);
+    await findTitleEditor();
+    replaceEditorSelection(codeMirrorView(), "# Hello\n\nSaved during the first request.");
+    await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    await act(async () => releaseReceipt(jsonResponse({ data: {
+      ...draft, editing_revision: 3, content_hash: "c".repeat(64), body_md: savedBody,
+    } })));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("?version_id=v3"))).toBe(true));
+    const newerBody = "# Hello\n\nSaved during the first request.\n\nNew text during the follow-up read.";
+    replaceEditorSelection(codeMirrorView(), newerBody);
+    await act(async () => releaseDestination());
+
+    await screen.findByText("Destination reference");
+    expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
+    expect(screen.queryByText(/then try the action again/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("?version_id=v2"))).toHaveLength(1);
+    await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
+    const next = JSON.parse(String(autosaveCalls(fetchMock)[1][1]?.body));
+    expect(next).toMatchObject({ version_id: destination.version_id, expected_editing_revision: 6,
+      base_snapshot: { body_md: savedBody } });
+    expect(parsePageDocument(next.body_md).body).toBe(newerBody);
+  });
+
   it("keeps a late autosave response scoped to the page that dispatched it", async () => {
     let resolveHelloAutosave!: (response: Response) => void;
     const helloAutosave = new Promise<Response>((resolve) => {

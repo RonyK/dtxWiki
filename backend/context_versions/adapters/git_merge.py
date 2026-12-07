@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from hashlib import sha256
+from itertools import accumulate
 from tempfile import TemporaryDirectory
 
 import pygit2
-from pygit2.enums import FileMode, MergeFavor
+from pygit2.enums import DiffOption, FileMode, MergeFavor
 
 from backend.context_versions.domain import (
     ContextMergeError,
@@ -45,6 +48,54 @@ class Libgit2TextMerge:
             raise ContextMergeError("context_merge_unavailable") from exc
         except (KeyError, ValueError, UnicodeError) as exc:
             raise ContextMergeError("context_merge_invalid_result") from exc
+
+    @staticmethod
+    def range_mapper(before: str, after: str) -> Callable[[int, int], tuple[int, int]]:
+        """Map code-point spans through Git's edits without quadratic Python diffs."""
+        if before == after:
+            return lambda start, end: (start, end)
+
+        old = list(accumulate(map(len, _lines(before)), initial=0))
+        new = list(accumulate(map(len, _lines(after)), initial=0))
+        patch = pygit2.Patch.create_from(
+            before.encode("utf-8"),
+            after.encode("utf-8"),
+            flag=DiffOption.FORCE_TEXT,
+            context_lines=0,
+        )
+        changes = []
+        for hunk in patch.hunks:
+            # A nonempty hunk starts at its first line, an empty side at the line
+            # before the insertion/deletion.
+            a = hunk.old_start - bool(hunk.old_lines)
+            b = hunk.new_start - bool(hunk.new_lines)
+            changes.append(
+                (old[a], old[a + hunk.old_lines], new[b], new[b + hunk.new_lines])
+            )
+        if not changes:
+            raise ContextMergeError("context_merge_invalid_result")
+        ends = [item[1] for item in changes]
+
+        def boundary(offset, *, is_start):
+            index = bisect_left(ends, offset)
+            if index == len(changes):
+                return offset + len(after) - len(before)
+            a1, a2, b1, b2 = changes[index]
+            if offset < a1:
+                return offset + b1 - a1
+            if a1 == a2:
+                return b2 if is_start else b1
+            if offset == a2:
+                return b2
+            if offset == a1:
+                return b1
+            return b1 if is_start else b2
+
+        def span(start, end):
+            first = boundary(start, is_start=True)
+            return first, max(first, boundary(end, is_start=False))
+
+        return span
 
     def _merge(
         self,

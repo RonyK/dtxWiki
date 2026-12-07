@@ -6959,6 +6959,21 @@
       "ContextMergeConflict": {
         "additionalProperties": false,
         "properties": {
+          "alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ContextMergeConflictAlternative"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The versions contributing to an overlap in a combination.",
+            "title": "Alternatives"
+          },
           "keep_both_end": {
             "title": "Keep Both End",
             "type": "integer"
@@ -6993,6 +7008,31 @@
           "latest_end"
         ],
         "title": "ContextMergeConflict",
+        "type": "object"
+      },
+      "ContextMergeConflictAlternative": {
+        "additionalProperties": false,
+        "properties": {
+          "side": {
+            "description": "Source draft, destination draft, or selected commit.",
+            "enum": [
+              "ours",
+              "theirs",
+              "named_commit"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "text"
+        ],
+        "title": "ContextMergeConflictAlternative",
         "type": "object"
       },
       "ContextMergeConflictBody": {

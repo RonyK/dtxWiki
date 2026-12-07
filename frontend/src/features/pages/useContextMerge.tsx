@@ -68,7 +68,7 @@ export function useContextMerge() {
   const [combineAsk, setCombineAsk] = useState<CombineAsk | null>(null);
   const [busy, setBusy] = useState(false);
   const currentRef = useRef<Merge | null>(null);
-  const pendingBringIn = useRef<{ storageKey: string; command: PreparedPageBringIn } | null>(null);
+  const pendingBringIn = useRef(new Map<string, PreparedPageBringIn>());
   const bringInRunning = useRef(false);
 
   const end = useCallback((merge: Merge) => {
@@ -223,46 +223,57 @@ export function useContextMerge() {
   async function runBringIn(target: Omit<MergeTarget, "kind"> & MergePreviewSource & {
     actorId: string;
     versionId: string;
+    commitVersionId: string;
     canWrite?: () => boolean;
   }) {
     if (bringInRunning.current) throw mergeClosed();
-    const { actorId, workspaceId, pageId, versionId, canWrite } = target;
-    const storageKey = `${reviewDraftKey(actorId, workspaceId, `context:${pageId}:${versionId}`)}.bring-in`;
-    const readPending = () => {
-      if (pendingBringIn.current?.storageKey === storageKey) return pendingBringIn.current.command;
+    const { actorId, workspaceId, pageId, versionId, commitVersionId, canWrite } = target;
+    const legacyKey = `${reviewDraftKey(actorId, workspaceId, `context:${pageId}:${versionId}`)}.bring-in`;
+    const storageKey = `${legacyKey}.${commitVersionId}`;
+    const readPending = (key: string) => {
       try {
-        const saved = JSON.parse(readReviewDraft(storageKey) || "null") as PreparedPageBringIn | null;
-        return saved?.version_id === versionId && saved.idempotency_key ? saved : null;
+        const saved = JSON.parse(readReviewDraft(key) || "null") as PreparedPageBringIn | null;
+        return saved?.version_id === versionId && saved.commit_version_id === commitVersionId
+          && saved.idempotency_key ? saved : null;
       } catch {
         return null;
       }
     };
-    const forget = () => {
-      if (pendingBringIn.current?.storageKey === storageKey) pendingBringIn.current = null;
+    const forget = (command: PreparedPageBringIn) => {
+      pendingBringIn.current.delete(storageKey);
       writeReviewDraft(storageKey, "");
+      if (readPending(legacyKey)?.idempotency_key === command.idempotency_key) {
+        writeReviewDraft(legacyKey, "");
+      }
     };
     const send = async (command: PreparedPageBringIn, retryOnly: boolean) => {
       if (canWrite && !canWrite()) throw mergeClosed();
-      pendingBringIn.current = { storageKey, command };
+      pendingBringIn.current.set(storageKey, command);
       writeReviewDraft(storageKey, JSON.stringify(command));
       try {
         const result = await bringInPageVersion(workspaceId, pageId, command, { retryOnly });
-        forget();
+        forget(command);
         return result;
       } catch (error) {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500) forget();
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) forget(command);
         throw error;
       }
     };
 
     bringInRunning.current = true;
     try {
-      const pending = readPending();
+      // The receipt describes the original write, even if that write closed
+      // the source or the preview has moved since. Only replay its target.
+      const pending = pendingBringIn.current.get(storageKey) ?? readPending(storageKey) ?? readPending(legacyKey);
       if (pending) return await send(pending, true);
       return await runMergeWrite({
         ...target,
         kind: "bring_in",
-        write: (choice) => send(preparePageBringIn(versionId, choice), false),
+        write: (choice) => {
+          const command = preparePageBringIn(versionId, choice);
+          if (command.commit_version_id !== commitVersionId) throw new ContextMergePreviewChanged();
+          return send(command, false);
+        },
       });
     } finally {
       bringInRunning.current = false;

@@ -123,6 +123,15 @@ class VersionNode:
     parents: tuple[UUID, ...] = ()
 
 
+TextConflictSide = Literal["ours", "theirs", "named_commit"]
+
+
+@dataclass(frozen=True)
+class TextConflictAlternative:
+    side: TextConflictSide
+    text: str
+
+
 @dataclass(frozen=True)
 class TextConflict:
     ours: str
@@ -131,6 +140,7 @@ class TextConflict:
     keep_both_end: int
     latest_start: int
     latest_end: int
+    alternatives: tuple[TextConflictAlternative, ...] | None = None
 
 
 @dataclass(frozen=True)

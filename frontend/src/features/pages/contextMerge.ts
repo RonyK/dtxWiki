@@ -12,6 +12,8 @@ export type ContextMergeSide = components["schemas"]["ContextMergeSide"];
 export type ContextMergeMetadataField = "title" | "page_type" | "placement_parent_node_id";
 /** The draft (or the person's own save) is "ours"; what it merges with is "theirs". */
 export type ContextMergeSideKey = "ours" | "theirs";
+type ContextMergeAlternative = components["schemas"]["ContextMergeConflictAlternative"];
+export type ContextMergeAlternativeSide = ContextMergeAlternative["side"];
 
 /** Metadata the person changed in the merge dialog; omitted fields keep the merge result. */
 export type ContextMergeMetadataEdit = Pick<ContextMergeMetadataInput, ContextMergeMetadataField>;
@@ -145,6 +147,8 @@ type RegionPlace = {
   /** Each side's text at this place. */
   ours: string;
   theirs: string;
+  /** Exact alternatives for a conflict that involved the named commit. */
+  alternatives?: ContextMergeAlternative[];
 };
 
 /**
@@ -160,6 +164,9 @@ export type ContextMergeItem =
     part: "frontmatter";
     /** The kept lines of the keep-both front matter. */
     both: string;
+    /** Individual conflicts with named alternatives replace these frontmatter lines. */
+    headSpan?: [number, number];
+    latestHead?: string;
   })
   | (RegionPlace & {
     part: "body";
@@ -186,7 +193,10 @@ export function mergeItems(preview: Pick<ContextMergePreview, "keep_both" | "lat
   const lines = text.split("\n");
   const body: ContextMergeItem[] = [];
   // The frontmatter part of each region: its keep-both lines and each side's.
-  const heads: Array<{ span: [number, number]; ours: string[]; theirs: string[] }> = [];
+  const heads: Array<{
+    span: [number, number]; ours: string[]; theirs: string[];
+    alternatives?: Array<{ side: ContextMergeAlternativeSide; head: string[] }>; latest?: string[];
+  }> = [];
   candidate.conflicts.forEach((conflict, index) => {
     const begin = codePointOffsetToIndex(text, conflict.keep_both_start);
     const end = codePointOffsetToIndex(text, conflict.keep_both_end);
@@ -194,19 +204,29 @@ export function mergeItems(preview: Pick<ContextMergePreview, "keep_both" | "lat
     // A region at the very top holds the opening delimiter of a side that has one.
     const ours = splitSide(conflict.ours, inFrontmatter, begin === 0);
     const theirs = splitSide(conflict.theirs, inFrontmatter, begin === 0);
+    const alternatives = conflict.alternatives?.map(({ side, text: alternative }) => ({
+      side, ...splitSide(alternative, inFrontmatter, begin === 0),
+    }));
+    const latestRange: [number, number] | null = latestText === null ? null : [
+      codePointOffsetToIndex(latestText, conflict.latest_start),
+      codePointOffsetToIndex(latestText, conflict.latest_end),
+    ];
     if (inFrontmatter) {
       const [first, last] = lineSpan(text, begin, Math.min(end, frontmatter.length));
       // Lines between the delimiters, 0-based.
       const span: [number, number] = [Math.max(first - 1, 1), Math.min(last - 1, frontmatter.lines - 2)];
-      if (span[0] <= span[1]) heads.push({ span, ours: ours.head, theirs: theirs.head });
+      if (span[0] <= span[1]) heads.push({
+        span, ours: ours.head, theirs: theirs.head, alternatives,
+        latest: latestText !== null && latestRange
+          ? splitSide(latestText.slice(...latestRange), latestRange[0] < latestFrontmatter, latestRange[0] === 0).head
+          : undefined,
+      });
     }
     if (end <= frontmatter.length) return;
     const start = inFrontmatter ? frontmatter.length : begin;
-    let latest: [number, number] | null = null;
-    if (latestText !== null) {
-      const latestEnd = codePointOffsetToIndex(latestText, conflict.latest_end);
-      latest = [Math.min(latestEnd, Math.max(latestFrontmatter, codePointOffsetToIndex(latestText, conflict.latest_start))), latestEnd];
-    }
+    const latest: [number, number] | null = latestRange
+      ? [Math.min(latestRange[1], Math.max(latestFrontmatter, latestRange[0])), latestRange[1]]
+      : null;
     const [startLine, endLine] = lineSpan(text, start, end);
     body.push({
       key: `region:${index}`,
@@ -214,6 +234,7 @@ export function mergeItems(preview: Pick<ContextMergePreview, "keep_both" | "lat
       part: "body",
       ours: ours.body,
       theirs: theirs.body,
+      alternatives: alternatives?.map(({ side, body }) => ({ side, text: body })),
       keepBoth: [start, end],
       latest,
       startLine,
@@ -221,7 +242,23 @@ export function mergeItems(preview: Pick<ContextMergePreview, "keep_both" | "lat
       headings: headingsAbove(lines, frontmatter.lines, startLine),
     });
   });
-  if (heads.length > 0) {
+  if (heads.some(({ alternatives }) => alternatives != null)) {
+    // A role can be absent from one region and present in the next. Keep
+    // these regions distinct so each card only offers the versions involved.
+    const headLines = lines.slice(0, frontmatter.lines - 1);
+    for (const [index, head] of heads.entries()) {
+      const kept = (fragment: string[]) => asLines(keptFrontmatterRegion(headLines, head.span, fragment));
+      const choices = head.alternatives ?? [{ side: "ours" as const, head: head.ours }, { side: "theirs" as const, head: head.theirs }];
+      const alternatives = choices.map(({ side, head: fragment }) => ({ side, text: kept(fragment) }));
+      if (new Set(alternatives.map(({ text }) => text)).size < 2) continue;
+      items.push({
+        key: `frontmatter:${index}`, kind: "region", part: "frontmatter",
+        ours: kept(head.ours), theirs: kept(head.theirs), alternatives,
+        both: kept(headLines.slice(head.span[0], head.span[1] + 1)),
+        headSpan: head.span, latestHead: head.latest ? kept(head.latest) : undefined,
+      });
+    }
+  } else if (heads.length > 0) {
     // Each side's whole front matter (the shared lines plus its own at every
     // region), classified as a whole by the server's rule: what one side
     // renamed decides whose continuation lines follow it.
@@ -253,6 +290,11 @@ export function mergeItems(preview: Pick<ContextMergePreview, "keep_both" | "lat
     }
   }
   return [...items, ...body];
+}
+
+function keptFrontmatterRegion(lines: string[], [start, end]: [number, number], fragment: string[]) {
+  const owned = serverLines([...lines.slice(0, start), ...fragment, ...lines.slice(end + 1)]);
+  return fragment.filter((_, index) => !owned[start + index]);
 }
 
 function asLines(lines: string[]): string {
@@ -316,13 +358,13 @@ export type ContextMergeMethod = ContextMergeChoice;
 /** The person's own answer for one place; "method" follows the method that decided it. */
 export type ContextMergeItemChoice =
   | { source: "method" }
-  | { source: ContextMergeSideKey }
+  | { source: ContextMergeAlternativeSide }
   | { source: "both" }
   /** `newline`: the result the edit started from ended its line; the edit keeps that. */
   | { source: "edit"; value: string | null; newline?: boolean };
 
 /** What a place resolves to: one side, both (a body region only), or the person's text. */
-export type ContextMergeOutcome = ContextMergeSideKey | "both" | "edit";
+export type ContextMergeOutcome = ContextMergeAlternativeSide | "both" | "edit" | "preset";
 
 export function itemOutcome(
   preview: ContextMergePreview,
@@ -331,12 +373,18 @@ export function itemOutcome(
   method: ContextMergeMethod,
 ): ContextMergeOutcome {
   if (choice.source !== "method") return choice.source;
-  if (item.kind === "region") return method === "keep_both" ? "both" : preview.latest_side;
+  if (item.kind === "region") {
+    if (method === "keep_both") return "both";
+    if (!item.alternatives) return preview.latest_side;
+    const result = regionResult(preview, item, choice, method);
+    const matches = item.alternatives.filter(({ text }) => text === result);
+    return matches.length === 1 ? matches[0].side : "preset";
+  }
   const value = metadataValue(preview[method]?.page_metadata ?? {}, item.field);
   const sides = preview.sides;
   if (sides && value === metadataValue(sides.ours.metadata, item.field)) return "ours";
   if (sides && value === metadataValue(sides.theirs.metadata, item.field)) return "theirs";
-  return preview.latest_side;
+  return preview.bring_in?.mode === "combine" ? "preset" : preview.latest_side;
 }
 
 /** The text a region place contributes to the result. */
@@ -352,10 +400,12 @@ export function regionResult(
     const value = choice.value ?? "";
     return choice.newline ? `${value}\n` : value;
   }
-  if (choice.source === "ours") return item.ours;
-  if (choice.source === "theirs") return item.theirs;
+  const selected = item.alternatives?.find(({ side }) => side === choice.source);
+  if (selected) return selected.text;
+  if (!item.alternatives && (choice.source === "ours" || choice.source === "theirs")) return item[choice.source];
   if (item.part === "frontmatter") {
-    return choice.source === "both" || method === "keep_both" ? item.both : item[preview.latest_side];
+    if (choice.source === "both" || method === "keep_both") return item.both;
+    return item.latestHead ?? (item.alternatives ? item.both : item[preview.latest_side]);
   }
   const keepBoth = preview.keep_both ? mergeSourceText(preview.keep_both) : "";
   const both = keepBoth.slice(item.keepBoth[0], item.keepBoth[1]);
@@ -402,16 +452,28 @@ export function customMergeResolution(
   for (const region of regions) body = body.slice(0, region.start) + region.text + body.slice(region.end);
   const prepared = frontmatterExtent(candidate.body_md);
   let head = candidate.body_md.slice(0, prepared.length);
-  const headPlace = items.find((item): item is Extract<ContextMergeRegionItem, { part: "frontmatter" }> => item.kind === "region" && item.part === "frontmatter");
-  if (head && headPlace) {
+  const heads = items.filter((item): item is Extract<ContextMergeRegionItem, { part: "frontmatter" }> => item.kind === "region" && item.part === "frontmatter");
+  if (head && heads.length) {
     // The server's own lines as it prepared them, then the kept lines the
     // place answered (a typed server key is the server's to write, so dropped).
-    const answer = regionResult(preview, headPlace, choiceOf(headPlace), method).replace(/\n$/, "");
+    const answer = (item: typeof heads[number]) => regionResult(preview, item, choiceOf(item), method).replace(/\n$/, "");
+    const lines = heads[0].headSpan ? text.split("\n").slice(1, frontmatter.lines - 1) : [];
+    if (heads[0].headSpan) {
+      for (const place of [...heads].reverse()) {
+        if (!place.headSpan) continue;
+        const [start, end] = place.headSpan;
+        const value = answer(place);
+        lines.splice(start - 1, end - start + 1, ...(value ? value.split("\n") : []));
+      }
+    } else {
+      const value = answer(heads[0]);
+      if (value) lines.push(...value.split("\n"));
+    }
     const preparedLines = head.split("\n").slice(0, prepared.lines - 1);
     const preparedOwned = serverLines(preparedLines);
     const out = ["---"];
     preparedLines.forEach((line, at) => { if (at > 0 && preparedOwned[at]) out.push(line); });
-    if (answer) for (const line of keptLines(answer.split("\n"))) out.push(line);
+    out.push(...keptLines(lines));
     out.push("---", "");
     head = out.join("\n");
   }

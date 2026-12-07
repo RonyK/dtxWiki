@@ -3634,13 +3634,25 @@ export function PageEditor({
         on_stale: "conflict" as const,
         retry_only: false,
       };
+      const generation = editorGenerationRef.current;
+      const isCurrent = () => isEditorMountedRef.current && editorGenerationRef.current === generation
+        && isCurrentSaveRequest(requestId, saveRequestIdRef);
       const updated = await autosavePage(workspaceId, page.id, payload, {
         signal: controller.signal,
       });
-      if (!isCurrentSaveRequest(requestId, saveRequestIdRef)) return;
-      if (!isEditorMountedRef.current) return;
-      if (adoptionSeqRef.current !== adoptedBefore &&
-          !isNewerServerResult(updated.version_id, updated.editing_revision, adoptedBefore)) {
+      if (!isCurrent()) return;
+      const superseded = () => adoptionSeqRef.current !== adoptedBefore
+        && !isNewerServerResult(updated.version_id, updated.editing_revision, adoptedBefore);
+      const stillOnWrittenDraft = () => baseVersionIdRef.current === updated.version_id;
+      // A combine can close the draft after the save committed, while its
+      // successful response naming that draft was still in flight.
+      const latest = updated.combined_into_version_id ? updated
+        : updated.version_status === "draft" && (!superseded() || stillOnWrittenDraft())
+          ? await readPage(workspaceId, updated.id, updated.version_id).catch(() => null)
+          : null;
+      if (!isCurrent()) return;
+      const combinedInto = latest?.combined_into_version_id;
+      if (superseded() && !(combinedInto && stillOnWrittenDraft())) {
         // An upload or reference result adopted meanwhile chose another draft
         // or a newer revision: this result changes nothing in the editor, and
         // its text is saved again where the editor writes now, on the base the
@@ -3658,11 +3670,13 @@ export function PageEditor({
       const followedCombinedDraft = updated.draft_placement?.ended_reason === "combined";
       // A different version, or the same one published in place meanwhile.
       const moved = updated.version_id !== targetVersionId || updated.version_status !== saveBase.version_status;
-      if (startedDraft || moved) adoptEditablePage(updated);
-      if (!startedDraft && moved) setPublicationState(readPagePublicationState(updated).state);
-      const placementNotice = draftPlacementNotice(updated, saveBase.version_status === "draft", moved, t);
-      if (placementNotice) setStatus(placementNotice);
-      else if (startedDraft && isFinishedVersion(saveBase)) setStatus(t("editor.draftStarted"));
+      if (!combinedInto) {
+        if (startedDraft || moved) adoptEditablePage(updated);
+        if (!startedDraft && moved) setPublicationState(readPagePublicationState(updated).state);
+        const placementNotice = draftPlacementNotice(updated, saveBase.version_status === "draft", moved, t);
+        if (placementNotice) setStatus(placementNotice);
+        else if (startedDraft && isFinishedVersion(saveBase)) setStatus(t("editor.draftStarted"));
+      }
       // Preserve the withdrawal notice if another operation superseded the review.
       const supersededReviewByEdit =
         fromReview &&
@@ -3691,14 +3705,14 @@ export function PageEditor({
       // body on the next load; the explicit "Format now" button is how an
       // author pulls normalization into the live buffer.
       const hasLaterInput = hasInputSince(dispatchedRevision) || hasPendingUploadSlots();
-      draftBaseSnapshotRef.current = updated.autosave_merged && hasLaterInput
+      draftBaseSnapshotRef.current = updated.autosave_merged && (hasLaterInput || combinedInto)
         ? { body_md: payload.body_md, page_metadata: {
           title: submittedDraft.title, page_type: submittedDraft.pageType,
           tags: submittedDraft.tags, aliases: submittedDraft.aliases,
           placement_parent_node_id: submittedDraft.destinationNodeId || null,
         } }
         : draftBaseSnapshotOf(updated);
-      if (updated.autosave_merged && !hasLaterInput) {
+      if (updated.autosave_merged && !hasLaterInput && !combinedInto) {
         const merged = editorContentOf(serverDraftOf(updated), contextTree);
         showEditorContent(merged);
         markEditorContentSaved(merged.draft);
@@ -3709,12 +3723,25 @@ export function PageEditor({
         };
         lastSavedFingerprintRef.current = dispatchedFingerprint;
       }
+      if (combinedInto) {
+        // Acknowledge the write's own basis before following so that text
+        // typed while the successor loads is still based on what was saved.
+        const followed = await adoptCombinedSuccessor(updated.version_id, isCurrent, {
+          successorVersionId: combinedInto, notifyRetry: false, dispatchedRevision,
+        });
+        if (!isCurrent()) return;
+        const queuedPublish = pendingPublishRef.current?.publish;
+        if (queuedPublish) pendingPublishRef.current = null;
+        if (!followed && (stillOnWrittenDraft() || !superseded())) {
+          setStatus(t("editor.reloadLatestFailed"));
+        } else if (options.publish || queuedPublish) {
+          setStatus(t("editor.publishHeldShared"));
+        }
+        return;
+      }
       if (followedCombinedDraft) {
         showServerReferences(updated);
-        const adopted = adoptionSeqRef.current;
-        const latest = await readPage(workspaceId, updated.id, updated.version_id).catch(() => null);
-        if (!isCurrentSaveRequest(requestId, saveRequestIdRef) || !isEditorMountedRef.current) return;
-        if (latest && adoptionSeqRef.current === adopted) setEditorReview(openReviewOf(latest));
+        if (latest) setEditorReview(openReviewOf(latest));
       }
       if (editorRevisionRef.current > acknowledgedRevisionRef.current) {
         return;
@@ -4229,6 +4256,7 @@ export function PageEditor({
       const adoptedBefore = adoptionSeqRef.current;
       const target = {
         actorId: actorId ?? "preview", workspaceId: requestWorkspaceId, pageId, versionId: draftVersionId,
+        commitVersionId,
         canWrite: () => isEditorMountedRef.current && workspaceIdRef.current === requestWorkspaceId
           && editorGenerationRef.current === generation && pageIdRef.current === pageId,
       };
@@ -4996,22 +5024,25 @@ export function PageEditor({
   }
 
   async function adoptCombinedSuccessor(sourceVersionId: string, isCurrent: () => boolean,
-    { notifyRetry = true, dispatchedRevision }: { notifyRetry?: boolean; dispatchedRevision?: number } = {}) {
+    { notifyRetry = true, dispatchedRevision, successorVersionId }: {
+      notifyRetry?: boolean; dispatchedRevision?: number; successorVersionId?: string;
+    } = {}) {
     const requestWorkspace = workspaceIdRef.current;
     const requestPage = pageIdRef.current;
     const adoptedBefore = adoptionSeqRef.current;
     if (!requestWorkspace || !requestPage || !isCurrent()) return false;
     let destination: PagePayload;
     try {
-      const entry = await readEditablePage(requestWorkspace, requestPage, { versionId: sourceVersionId });
+      const entry = await readEditablePage(requestWorkspace, requestPage, { versionId: successorVersionId ?? sourceVersionId });
       destination = entry.page;
     } catch {
       if (isCurrent() && notifyRetry) setStatus(t("editor.combinedActionRetry"));
       return false;
     }
-    if (!isCurrent() || destination.version_id === sourceVersionId
-      || (adoptionSeqRef.current !== adoptedBefore && !isNewerServerResult(destination.version_id, destination.editing_revision, adoptedBefore))) {
-      return false;
+    if (!isCurrent() || destination.version_id === sourceVersionId) return false;
+    if (adoptionSeqRef.current !== adoptedBefore && baseVersionIdRef.current !== sourceVersionId
+      && !isNewerServerResult(destination.version_id, destination.editing_revision, adoptedBefore)) {
+      return baseVersionIdRef.current === destination.version_id;
     }
     const previousBase = draftBaseSnapshotRef.current;
     const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||

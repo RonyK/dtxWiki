@@ -1615,6 +1615,10 @@ textarea.context-merge-editor {
   display: none;
 }
 
+.context-merge-footer-nav.is-combine {
+  display: inline-flex;
+}
+
 .context-merge-status {
   margin: 0;
   color: #92400e;

@@ -6347,6 +6347,11 @@ export interface components {
         };
         /** ContextMergeConflict */
         ContextMergeConflict: {
+            /**
+             * Alternatives
+             * @description The versions contributing to an overlap in a combination.
+             */
+            alternatives?: components["schemas"]["ContextMergeConflictAlternative"][] | null;
             /** Keep Both End */
             keep_both_end: number;
             /** Keep Both Start */
@@ -6359,6 +6364,17 @@ export interface components {
             ours: string;
             /** Theirs */
             theirs: string;
+        };
+        /** ContextMergeConflictAlternative */
+        ContextMergeConflictAlternative: {
+            /**
+             * Side
+             * @description Source draft, destination draft, or selected commit.
+             * @enum {string}
+             */
+            side: "ours" | "theirs" | "named_commit";
+            /** Text */
+            text: string;
         };
         /** ContextMergeConflictBody */
         ContextMergeConflictBody: {

@@ -119,10 +119,10 @@ it("requires an explicit conflict choice before confirming a compact combination
     render(<ContextCombineDialog preview={initial} workspaceId="ws-1" pageId="page-1" busy={false}
       onCancel={vi.fn()} onChanged={vi.fn()} onResolve={vi.fn()} onConfirm={onConfirm} />);
     const dialog = screen.getByRole("dialog", { name: "Combine into shared draft?" });
-    const confirm = within(dialog).getByRole("button", { name: "Confirm combination" });
+    const confirm = within(dialog).getByRole("button", { name: "Combine" });
     expect(confirm).toBeDisabled();
     expect(within(dialog).queryByText("Default unchosen text")).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Keep both changes" }));
+    await user.click(within(dialog).getByRole("button", { name: "Keep all changes" }));
     expect(await within(dialog).findByText(/501 references/)).toBeInTheDocument();
     expect(confirm).toBeDisabled();
     await user.click(within(dialog).getByRole("button", { name: "Prefer the latest change" }));
@@ -164,6 +164,66 @@ it("shows each overlapping place once, with both sides, and writes the method's 
   expect(body.querySelector(".context-merge-result-text")?.textContent).toBe("ours\n");
   await user.click(within(dialog).getByRole("button", { name: "Publish this result" }));
   expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ choice: "latest", bodyMd: null, pageMetadata: null }));
+});
+
+it("uses the exact destination and source alternatives in a named-commit combination", async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  const seed = conflictPreview();
+  const firstBoth = "Destination one\nNamed one\n";
+  const secondBoth = "Source two\nDestination two\nNamed two\n";
+  const firstLatest = "Named one\n";
+  const secondLatest = "Named two\n";
+  const separation = "\nSeparate context.\n\n";
+  const prefix = "# Shared work\n\n";
+  const firstEnd = (first: string) => prefix.length + first.length;
+  const secondStart = (first: string) => firstEnd(first) + separation.length;
+  const conflicts = [
+    {
+      ours: "Interim first\n", theirs: "Second-stage first\n",
+      alternatives: [{ side: "theirs" as const, text: "Destination one\n" }, { side: "named_commit" as const, text: firstLatest }],
+      keep_both_start: prefix.length, keep_both_end: firstEnd(firstBoth),
+      latest_start: prefix.length, latest_end: firstEnd(firstLatest),
+    },
+    {
+      ours: "Interim second\n", theirs: "Second-stage second\n",
+      alternatives: [{ side: "ours" as const, text: "Source two\n" }, { side: "theirs" as const, text: "Destination two\n" },
+        { side: "named_commit" as const, text: secondLatest }],
+      keep_both_start: secondStart(firstBoth), keep_both_end: secondStart(firstBoth) + secondBoth.length,
+      latest_start: secondStart(firstLatest), latest_end: secondStart(firstLatest) + secondLatest.length,
+    },
+  ];
+  render(<MemoryRouter><ContextMergeDialog kind="combine" onClose={vi.fn()} onConfirm={onConfirm} pageId="page-1"
+    workspaceId="ws-1" preview={{
+      ...seed, metadata_conflicts: [],
+      keep_both: { ...seed.keep_both!, body_md: prefix + firstBoth + separation + secondBoth, conflicts },
+      latest: { ...seed.latest!, body_md: prefix + firstLatest + separation + secondLatest, conflicts },
+      bring_in: {
+        mode: "combine", target_version_id: "pub-1", destination_version_id: "draft-2", destination_editing_revision: 4,
+        destination_version_no: 13, confirmation_hash: "d".repeat(64), source_open_review_count: 0, destination_open_review_count: 0, matches_target: false,
+      },
+    }} /></MemoryRouter>);
+
+  const dialog = screen.getByRole("dialog", { name: "Combine into shared draft?" });
+  expect(within(dialog).getByRole("radio", { name: /Keep all changes/ })).toBeInTheDocument();
+  expect(within(dialog).getByText("Result · Keep all changes")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("radio", { name: /Prefer the latest change/ }));
+  const first = within(dialog).getByRole("region", { name: /Overlapping place 1/ });
+  expect(within(first).queryByRole("button", { name: /^Source draft/ })).not.toBeInTheDocument();
+  expect(within(first).getByRole("button", { name: /^Named commit/ })).toHaveAttribute("aria-pressed", "true");
+  const destination = within(first).getByRole("button", { name: /^Destination draft v13/ });
+  expect(destination.closest(".context-merge-side")?.querySelector("pre")?.textContent).toBe("Destination one\n");
+  await user.click(destination);
+  expect(first.querySelector(".context-merge-result-text")?.textContent).toBe("Destination one\n");
+
+  await user.click(within(dialog).getByRole("button", { name: "Next" }));
+  const second = within(dialog).getByRole("region", { name: /Overlapping place 2/ });
+  await user.click(within(second).getByRole("button", { name: /^Source draft/ }));
+  expect(second.querySelector(".context-merge-result-text")?.textContent).toBe("Source two\n");
+  await user.click(within(dialog).getByRole("button", { name: "Review result" }));
+  expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+    bodyMd: prefix + "Destination one\n" + separation + "Source two\n",
+  }));
 });
 
 it("turns a choice at one place into Custom, keeps the other places, and asks before discarding an edit", async () => {

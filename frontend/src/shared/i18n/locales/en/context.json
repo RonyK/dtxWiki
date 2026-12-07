@@ -424,9 +424,9 @@
     "combineReviewWithdrawn_one": "{{count}} open review of the current draft will be withdrawn.",
     "combineReviewWithdrawn_other": "{{count}} open reviews of the current draft will be withdrawn.",
     "combineReviewUpdated": "Open reviews of the destination draft will use the updated draft.",
-    "combineSummaryConflict": "These drafts overlap. Choose how to combine them to preview the changes.",
+    "combineSummaryConflict": "Choose how to handle overlapping changes.",
     "combineResolveIndividually": "Resolve individually",
-    "combineInspectResult": "Review combined changes",
+    "combineInspectResult": "Review result",
     "combineDiffLabel": "Changes to the destination draft",
     "combineDiffLines": "Changed lines",
     "combineDiffLoading": "Loading changes…",
@@ -458,8 +458,10 @@
       "publishedVersion": "Published v{{version}}",
       "personOwner": "{{name}}",
       "publishedOwner": "the published version",
+      "sourceDraft": "Source draft",
       "destinationDraft": "Destination shared draft",
-      "destinationVersion": "Destination draft v{{version}}"
+      "destinationVersion": "Destination draft v{{version}}",
+      "namedCommit": "Named commit"
     },
     "sideMeta": "{{name}} · {{time}}",
     "notice_one": "{{count}} overlapping place is decided by the merge method below.",
@@ -467,12 +469,17 @@
     "noticeAuto_one": "{{count}} change that does not overlap was merged automatically.",
     "noticeAuto_other": "{{count}} changes that do not overlap were merged automatically.",
     "methodLabel": "Merge method",
+    "combineMethodLabel": "How to combine",
     "keepBoth": "Keep both changes",
+    "keepCombined": "Keep all changes",
     "keepBothHint": "Keeps both versions where they overlap",
+    "combineKeepHint": "Keeps all overlapping text changes",
     "latest": "Prefer the latest change",
     "latestHint": "Uses the later save where they overlap ({{side}} · {{time}})",
+    "combineLatestHint": "Uses the latest changes where they overlap",
     "custom": "Custom",
     "customHint": "Choose {{theirs}} or {{ours}} at each place",
+    "combineCustomHint": "Choose or edit the result at each overlap",
     "customPicked_one": "{{count}} of {{total}} chosen by you",
     "customPicked_other": "{{count}} of {{total}} chosen by you",
     "switched": "You decided place {{number}}, so the merge method is now Custom. The other places keep the result of the previous method ({{method}}). Choosing another method decides every place again.",
@@ -502,12 +509,14 @@
       "placement_parent_node_id": "Both sides moved the page differently in the tree"
     },
     "regionChanged": "Both sides changed the same place differently",
+    "regionChangedNamed": "These versions changed the same place",
     "lineCounts": "{{theirs}} {{theirsCount}} lines / {{ours}} {{oursCount}} lines",
     "placeLine": "Line {{line}}",
     "placeFrontmatter": "Front matter",
     "cardLabel": "Overlapping place {{number}} · {{place}}",
     "outcome": {
       "both": "Both",
+      "combined": "All changes",
       "edit": "Edited"
     },
     "state": {
@@ -546,7 +555,7 @@
       "publish": "Publish this result",
       "approve": "Approve and publish this result",
       "bring_in": "Merge this result",
-      "combine": "Confirm combination",
+      "combine": "Combine",
       "save": "Save this result"
     },
     "confirming": {
@@ -561,6 +570,8 @@
     "switchBody": {
       "keep_both_one": "Switching to Keep both changes decides the {{count}} overlapping place again with that method.",
       "keep_both_other": "Switching to Keep both changes decides all {{count}} overlapping places again with that method.",
+      "keep_combined_one": "Switching to “Keep all changes” resets the result for {{count}} overlap.",
+      "keep_combined_other": "Switching to “Keep all changes” resets the results for all {{count}} overlaps.",
       "latest_one": "Switching to Prefer the latest change decides the {{count}} overlapping place again with that method.",
       "latest_other": "Switching to Prefer the latest change decides all {{count}} overlapping places again with that method."
     },

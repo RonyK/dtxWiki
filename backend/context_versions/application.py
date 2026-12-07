@@ -1,6 +1,6 @@
 """Snapshot preparation and merge calculation; publication stays with callers."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -15,6 +15,9 @@ from backend.context_versions.domain import (
     MergeSnapshot,
     PageMetadata,
     SnapshotRecord,
+    TextConflict,
+    TextConflictAlternative,
+    TextConflictSide,
     VersionNode,
 )
 from backend.context_versions.history import HistoryGraph
@@ -182,6 +185,209 @@ class ContextMergeService:
         return _HistoryMerge(self, history, snapshots, identity_seed).preview(
             ours, theirs, published_side
         )
+
+    def merge_import_conflicts(
+        self,
+        drafts: MergeOutcome,
+        imported_both: MergeOutcome,
+        imported_latest: MergeOutcome,
+        *,
+        source: MergeSnapshot,
+        destination: MergeSnapshot,
+        named_commit: MergeSnapshot,
+    ) -> tuple[TextConflict, ...]:
+        """Keep each conflict's authors while rebasing both preset coordinates."""
+        both = imported_both.keep_both.body_md
+        latest = imported_latest.latest.body_md
+        bodies: dict[TextConflictSide, str] = {
+            "ours": source.body_md,
+            "theirs": destination.body_md,
+            "named_commit": named_commit.body_md,
+        }
+        maps: dict[TextConflictSide, Callable[[int, int], tuple[int, int]]] = {}
+        draft_sides: tuple[TextConflictSide, ...] = ("ours", "theirs")
+
+        def project(side: TextConflictSide, span: tuple[int, int]) -> tuple[int, int]:
+            if side not in maps:
+                maps[side] = self.text_merger.range_mapper(both, bodies[side])
+            return _align_conflict_separators(
+                both, bodies[side], span, maps[side](*span)
+            )
+
+        def actual(side: TextConflictSide, span: tuple[int, int]) -> str:
+            start, end = project(side, span)
+            return bodies[side][start:end]
+
+        regions = []
+        rounds = [(imported_both, True), (drafts, False)]
+        if imported_latest is not imported_both:
+            rounds.append((imported_latest, True))
+        for outcome, is_import in rounds:
+            candidate = outcome.keep_both
+            if not candidate.conflicts:
+                continue
+            map_both = self.text_merger.range_mapper(candidate.body_md, both)
+            map_latest = self.text_merger.range_mapper(outcome.latest.body_md, latest)
+            for conflict in candidate.conflicts:
+                original = (conflict.keep_both_start, conflict.keep_both_end)
+                kept = map_both(*original)
+                newest = map_latest(conflict.latest_start, conflict.latest_end)
+                exact = (
+                    both[kept[0] : kept[1]]
+                    == candidate.body_md[original[0] : original[1]]
+                )
+                choices: dict[TextConflictSide, str | None]
+                if is_import:
+                    # The import's left side is a virtual draft. Only label it
+                    # as an actual draft if that draft supplies those bytes.
+                    choices = {}
+                    for side in draft_sides:
+                        start, end = project(side, kept)
+                        if end - start == len(conflict.ours) and bodies[
+                            side
+                        ].startswith(conflict.ours, start, end):
+                            choices[side] = conflict.ours
+                    # Neither original draft supplies the entire virtual
+                    # fragment when its lines came from both contributors.
+                    if not choices:
+                        choices = dict.fromkeys(draft_sides)
+                    choices["named_commit"] = conflict.theirs if exact else None
+                else:
+                    choices = {
+                        "ours": conflict.ours if exact else None,
+                        "theirs": conflict.theirs if exact else None,
+                    }
+                regions.append(_ImportConflictRegion(kept, newest, choices))
+
+        places: list[_ImportConflictRegion] = []
+        for region in sorted(regions, key=lambda item: item.kept):
+            while places and places[-1].overlaps(region):
+                region = places.pop().combine(region)
+            places.append(region)
+
+        conflicts = []
+        for place in places:
+            choices = {
+                side: value if value is not None else actual(side, place.kept)
+                for side in bodies
+                if side in place.choices
+                for value in (place.choices[side],)
+            }
+            if len(set(choices.values())) < 2:
+                continue
+            alternatives = (
+                tuple(
+                    TextConflictAlternative(side, value)
+                    for side, value in choices.items()
+                )
+                if "named_commit" in choices
+                else None
+            )
+            conflicts.append(
+                TextConflict(
+                    choices["ours"]
+                    if "ours" in choices
+                    else actual("ours", place.kept),
+                    choices["theirs"]
+                    if "theirs" in choices
+                    else actual("theirs", place.kept),
+                    *place.kept,
+                    *place.newest,
+                    alternatives=alternatives,
+                )
+            )
+        return tuple(conflicts)
+
+
+@dataclass(frozen=True)
+class _ImportConflictRegion:
+    kept: tuple[int, int]
+    newest: tuple[int, int]
+    # None is unresolved provenance for an enlarged span, not deleted text.
+    choices: dict[TextConflictSide, str | None]
+
+    def overlaps(self, other: "_ImportConflictRegion") -> bool:
+        # Two cards at the same insertion slot would both replace that slot.
+        return (
+            self.kept[0] == other.kept[0]
+            or self.kept[1] > other.kept[0]
+            or self.newest[1] > other.newest[0]
+        )
+
+    def combine(self, other: "_ImportConflictRegion") -> "_ImportConflictRegion":
+        kept = (self.kept[0], max(self.kept[1], other.kept[1]))
+        newest = (
+            min(self.newest[0], other.newest[0]),
+            max(self.newest[1], other.newest[1]),
+        )
+        choices = dict.fromkeys(self.choices.keys() | other.choices.keys())
+        # Reuse literal merge-engine fragments only if the resulting region
+        # has exactly their extent. Broader regions include their real shoulders.
+        for region in (other, self):
+            if region.kept == kept:
+                choices.update(
+                    {
+                        side: text
+                        for side, text in region.choices.items()
+                        if text is not None
+                    }
+                )
+        return _ImportConflictRegion(kept, newest, choices)
+
+
+def _align_conflict_separators(
+    candidate: str, actual: str, span: tuple[int, int], mapped: tuple[int, int]
+) -> tuple[int, int]:
+    """Keep Git's equivalent blank-line matches outside the replacement."""
+    start, end = mapped
+
+    def shoulder(text: str, offset: int, *, left: bool) -> tuple[str, str]:
+        blanks = offset
+        edge = offset
+        while edge > 0 if left else edge < len(text):
+            if left:
+                line_start = text.rfind("\n", 0, edge - 1) + 1
+                line_end = edge
+            else:
+                line_start = edge
+                newline = text.find("\n", edge)
+                line_end = len(text) if newline < 0 else newline + 1
+            line = text[line_start:line_end]
+            if line.strip(" \t\r\n"):
+                anchor = line
+                break
+            edge = line_start if left else line_end
+        else:
+            anchor = ""
+        return (text[edge:blanks] if left else text[blanks:edge]), anchor
+
+    for left, outer, inner in ((True, span[0], start), (False, span[1], end)):
+        if (outer and candidate[outer - 1] != "\n") or (
+            inner and actual[inner - 1] != "\n"
+        ):
+            continue
+        expected, anchor = shoulder(candidate, outer, left=left)
+        if not expected or not anchor:
+            continue
+        existing, actual_anchor = shoulder(actual, inner, left=left)
+        if anchor != actual_anchor or len(expected) <= len(existing):
+            continue
+        missing = len(expected) - len(existing)
+        if left and expected.startswith(existing):
+            if (
+                start + missing <= end
+                and actual[start : start + missing] == expected[len(existing) :]
+            ):
+                start += missing
+        elif not left and expected.endswith(existing):
+            adjusted = end - missing
+            if (
+                adjusted >= start
+                and (not adjusted or actual[adjusted - 1] == "\n")
+                and actual[adjusted:end] == expected[:missing]
+            ):
+                end = adjusted
+    return start, end
 
 
 @dataclass(frozen=True)

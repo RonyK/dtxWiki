@@ -347,13 +347,21 @@ class DraftMergePreview:
         return self.clean
 
     def payload(self, *, include_candidates=True):
+        def dump_conflict(conflict):
+            result = asdict(conflict)
+            if conflict.alternatives is None:
+                del result["alternatives"]
+            else:
+                result["alternatives"] = list(result["alternatives"])
+            return result
+
         def dump(name, candidate):
             result = {
                 "body_md": candidate.body_md,
                 "page_metadata": metadata_dict(candidate.metadata),
                 "block_map": candidate.block_map,
                 "result_hash": candidate.result_hash,
-                "conflicts": [asdict(item) for item in candidate.conflicts],
+                "conflicts": [dump_conflict(item) for item in candidate.conflicts],
                 "offset_unit": "unicode_code_points",
             }
             original = (self.conflict_bodies or {}).get(name)
@@ -902,7 +910,7 @@ def _combined_preview(
             )
         )
 
-        def import_into(candidate, choice):
+        def import_into(candidate):
             nonlocal base_conflicted
             virtual = replace(
                 snapshots[destination.id],
@@ -921,14 +929,21 @@ def _combined_preview(
             )
             metadata_conflicts.update(brought.metadata_conflicts)
             base_conflicted |= brought.base_conflicted
-            return getattr(brought, choice)
+            return brought
 
-        # For a named commit outside both draft lineages, the per-place cards
-        # reflect only the import. If the drafts conflicted, keep_both still
-        # carries both sides.
-        clean = import_into(clean, "clean") if clean is not None else None
-        both = import_into(both, "keep_both")
-        latest = import_into(latest, "latest")
+        imported_both = import_into(both)
+        imported_latest = imported_both if both == latest else import_into(latest)
+        clean = imported_both.clean if clean is not None else None
+        conflicts = merger.merge_import_conflicts(
+            outcome,
+            imported_both,
+            imported_latest,
+            source=snapshots[source.id],
+            destination=snapshots[destination.id],
+            named_commit=snapshots[target_id],
+        )
+        both = replace(imported_both.keep_both, conflicts=conflicts)
+        latest = replace(imported_latest.latest, conflicts=conflicts)
 
     preview = DraftMergePreview(
         source.id,
