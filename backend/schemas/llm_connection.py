@@ -25,6 +25,7 @@ ConnectionLabel = Annotated[
     ),
 ]
 PositiveInt = Annotated[int, Field(strict=True, ge=1)]
+LegacyWorkspaceIds = Annotated[list[UUID], Field(min_length=1)]
 
 
 class LLMModelProfile(BaseModel):
@@ -79,6 +80,17 @@ class LLMConnectionCreate(BaseModel):
     _validate_endpoint = model_validator(mode="after")(_one_endpoint)
 
 
+class PersonalLLMConnectionCreate(LLMConnectionCreate):
+    workspace_ids: LegacyWorkspaceIds = Field(
+        default_factory=list,
+        description=(
+            "Accepted for existing clients. Personal connections are available "
+            "in every member Workspace with Ask enabled."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
+
+
 class LLMConnectionUpdate(BaseModel):
     expected_revision: PositiveInt
     name: ConnectionLabel | None = None
@@ -95,6 +107,17 @@ class LLMConnectionUpdate(BaseModel):
         if not changes or any(getattr(self, field) is None for field in changes):
             raise ValueError("provide at least one non-null change")
         return self
+
+
+class PersonalLLMConnectionUpdate(LLMConnectionUpdate):
+    workspace_ids: LegacyWorkspaceIds = Field(
+        default_factory=list,
+        description=(
+            "Accepted for existing clients. This field does not change "
+            "connection access."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
 
 
 class LLMCredentialReplace(BaseModel):
@@ -148,6 +171,13 @@ class LLMVerificationResult(BaseModel):
 class LLMConnectionView(BaseModel):
     id: UUID
     name: str
+    workspace_ids: list[UUID] = Field(
+        deprecated=True,
+        description=(
+            "Current member Workspaces for personal connections "
+            "or the owning Workspace for shared connections."
+        ),
+    )
     adapter_id: str
     adapter_implementation_version: str
     config_schema_version: int

@@ -14,6 +14,8 @@ from backend.tests.utils.postgres import drop_reflected_postgres_metadata
 
 _PARENT = "002398e0fcdc"
 _REVISION = "dafc5339b3b1"
+_SCOPED_HEAD = "916a6162b789"
+_UNSCOPED_HEAD = "4e7b7717f77a"
 _PERSONAL = UserLLMConnection.__tablename__
 _WORKSPACE = WorkspaceLLMConnection.__tablename__
 
@@ -74,6 +76,11 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
         }
         assert inspector.get_foreign_keys(_PERSONAL)[0]["referred_table"] == "users"
         assert inspector.get_foreign_keys(_WORKSPACE) == []
+        personal_columns = {
+            column["name"]: column for column in inspector.get_columns(_PERSONAL)
+        }
+        assert personal_columns["workspace_ids"]["nullable"] is False
+        assert personal_columns["workspace_ids"]["default"] is None
         assert {
             tuple(item["column_names"])
             for item in inspector.get_unique_constraints(_WORKSPACE)
@@ -83,23 +90,52 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
             uuid4() for _ in range(3)
         )
         with engine.begin() as connection:
-            for table, scope, scope_id, identifier in (
-                (_PERSONAL, "user_id", user_id, personal_id),
-                (_PERSONAL, "user_id", user_id, second_personal_id),
-                (_WORKSPACE, "workspace_id", workspace_id, workspace_connection_id),
-            ):
-                connection.execute(
-                    sa.text(
-                        f"INSERT INTO {table} (id, {scope}, name, adapter_id, "
-                        "adapter_implementation_version, config_schema_version, "
-                        "endpoint_profile, created_at, updated_at) VALUES "
-                        "(:id, :owner, 'Example', 'builtin.openai', '1', 1, '{}', "
-                        "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                    ).bindparams(
-                        sa.bindparam("id", identifier, type_=sa.Uuid()),
-                        sa.bindparam("owner", scope_id, type_=sa.Uuid()),
-                    )
+            metadata = sa.MetaData()
+            # Supply UUID types explicitly because SQLite reflects them as CHAR.
+            personal_table = sa.Table(
+                _PERSONAL,
+                metadata,
+                sa.Column("id", sa.Uuid(), primary_key=True),
+                sa.Column("user_id", sa.Uuid()),
+                autoload_with=connection,
+                resolve_fks=False,
+            )
+            workspace_table = sa.Table(
+                _WORKSPACE,
+                metadata,
+                sa.Column("id", sa.Uuid(), primary_key=True),
+                sa.Column("workspace_id", sa.Uuid()),
+                autoload_with=connection,
+            )
+            common_fields = {
+                "name": "Example",
+                "adapter_id": "builtin.openai",
+                "adapter_implementation_version": "1",
+                "config_schema_version": 1,
+                "endpoint_profile": {},
+                "created_at": sa.func.now(),
+                "updated_at": sa.func.now(),
+            }
+            connection.execute(
+                personal_table.insert().values(
+                    user_id=user_id, workspace_ids=[str(workspace_id)], **common_fields
+                ),
+                [{"id": personal_id}, {"id": second_personal_id}],
+            )
+            connection.execute(
+                workspace_table.insert().values(
+                    id=workspace_connection_id,
+                    workspace_id=workspace_id,
+                    **common_fields,
                 )
+            )
+
+        # A database already stamped before the scope removal must still upgrade.
+        command.upgrade(config, _SCOPED_HEAD)
+        command.upgrade(config, _UNSCOPED_HEAD)
+        assert "workspace_ids" not in {
+            column["name"] for column in sa.inspect(engine).get_columns(_PERSONAL)
+        }
 
         with Session(engine) as session:
             # An existing Workspace allows entered endpoint URLs.
@@ -117,18 +153,63 @@ def test_llm_connection_migration_traversal(tmp_path, dialect):
                 common.allowed_roles,
             ) == ({}, [], [])
             personal = session.get(UserLLMConnection, personal_id)
-            assert len(session.scalars(sa.select(UserLLMConnection)).all()) == 2
+            assert {
+                row.id: (row.user_id, row.name)
+                for row in session.scalars(sa.select(UserLLMConnection))
+            } == {
+                personal_id: (user_id, "Example"),
+                second_personal_id: (user_id, "Example"),
+            }
             personal.active_credential = {"ciphertext": "fixture"}
             personal.status = "deleted"
             with pytest.raises(sa.exc.DBAPIError, match="deleted_credentials"):
                 session.flush()
+
+        with Session(engine) as session, session.begin():
+            created = UserLLMConnection(
+                user_id=user_id,
+                name="New connection",
+                adapter_id="builtin.openai",
+                adapter_implementation_version="1",
+                config_schema_version=1,
+                endpoint_profile={},
+            )
+            session.add(created)
+            session.flush()
+            created_id = created.id
+
+        command.downgrade(config, _SCOPED_HEAD)
+        assert sa.inspect(engine).get_foreign_keys(_PERSONAL)[0]["referred_table"] == (
+            "users"
+        )
+        with engine.connect() as connection:
+            restored = sa.Table(
+                _PERSONAL,
+                sa.MetaData(),
+                sa.Column("id", sa.Uuid(), primary_key=True),
+                autoload_with=connection,
+                resolve_fks=False,
+            )
+            assert restored.c.workspace_ids.nullable is False
+            assert restored.c.workspace_ids.server_default is None
+            rows = connection.execute(
+                sa.select(restored.c.id, restored.c.name, restored.c.workspace_ids)
+            ).all()
+            restored_connections = {
+                identifier: (name, scopes) for identifier, name, scopes in rows
+            }
+            assert restored_connections == {
+                personal_id: ("Example", []),
+                second_personal_id: ("Example", []),
+                created_id: ("New connection", []),
+            }
 
         command.downgrade(config, _PARENT)
         assert set(sa.inspect(engine).get_table_names()) == parent_tables
         assert "llm_custom_endpoints_enabled" not in {
             column["name"] for column in sa.inspect(engine).get_columns("workspace")
         }
-        command.upgrade(config, _REVISION)
+        command.upgrade(config, _UNSCOPED_HEAD)
         with Session(engine) as session:
             assert session.get(User, user_id).display_name == "Existing account"
             assert session.get(Workspace, workspace_id).title == "Existing Wiki"

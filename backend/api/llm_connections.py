@@ -20,6 +20,7 @@ from backend.api.deps import (
     WorkspaceSessionFactoryDep,
 )
 from backend.app.errors import build_rest_error_response
+from backend.policy.rbac import list_user_workspaces
 from backend.schemas.common import RESTErrorBody
 from backend.schemas.llm_connection import (
     LLMAdapterListResponse,
@@ -30,6 +31,8 @@ from backend.schemas.llm_connection import (
     LLMCredentialReplace,
     LLMVerificationRequest,
     LLMVerificationResponse,
+    PersonalLLMConnectionCreate,
+    PersonalLLMConnectionUpdate,
 )
 from backend.services.llm_connection_service import LLMConnectionError
 from backend.services.settings_service import llm_custom_endpoints_enabled
@@ -135,10 +138,30 @@ def list_llm_adapters(_actor: RestActorDep, services: ServicesDep):
     return {"data": services.llm_connections.catalog()}
 
 
+def _response_workspace_ids(session: Session, owner: ConnectionOwner) -> list[UUID]:
+    if owner.scope == "workspace":
+        return [owner.owner_id]
+    return [
+        workspace.id
+        for workspace, _ in list_user_workspaces(session, owner.owner_id)
+        if workspace.account_deletion_user_id is None
+    ]
+
+
 def add_connection_routes(
-    path: str, resolve_owner: Callable[..., ConnectionOwner], *, name: str
+    path: str,
+    resolve_owner: Callable[..., ConnectionOwner],
+    *,
+    name: str,
+    personal_compat: bool = False,
 ) -> None:
     OwnerDep = Annotated[ConnectionOwner, Depends(resolve_owner)]
+    create_request = (
+        PersonalLLMConnectionCreate if personal_compat else LLMConnectionCreate
+    )
+    update_request = (
+        PersonalLLMConnectionUpdate if personal_compat else LLMConnectionUpdate
+    )
 
     def authorize(owner: ConnectionOwner, services, *, personal: bool = False) -> None:
         # Workspace writes check the account and role on the control plane
@@ -171,6 +194,10 @@ def add_connection_routes(
                 owner_id=owner.owner_id,
                 custom_endpoints=owner.custom_endpoints,
             )
+            if records:
+                workspace_ids = _response_workspace_ids(session, owner)
+                for record in records:
+                    record["workspace_ids"] = workspace_ids
         return {"data": records}
 
     def get_connection(connection_id: UUID, owner: OwnerDep, services: ServicesDep):
@@ -182,10 +209,11 @@ def add_connection_routes(
                 custom_endpoints=owner.custom_endpoints,
                 connection_id=connection_id,
             )
+            record["workspace_ids"] = _response_workspace_ids(session, owner)
         return {"data": record}
 
     def create_connection(
-        request: LLMConnectionCreate,
+        request: create_request,
         owner: OwnerDep,
         services: ServicesDep,
     ):
@@ -199,11 +227,12 @@ def add_connection_routes(
                 actor=owner.actor,
                 request=request,
             )
+            record["workspace_ids"] = _response_workspace_ids(session, owner)
         return {"data": record}
 
     def update_connection(
         connection_id: UUID,
-        request: LLMConnectionUpdate,
+        request: update_request,
         owner: OwnerDep,
         services: ServicesDep,
     ):
@@ -218,6 +247,7 @@ def add_connection_routes(
                 connection_id=connection_id,
                 request=request,
             )
+            record["workspace_ids"] = _response_workspace_ids(session, owner)
         return {"data": record}
 
     def delete_connection(
@@ -237,6 +267,7 @@ def add_connection_routes(
                 connection_id=connection_id,
                 expected_revision=expected_revision,
             )
+            record["workspace_ids"] = _response_workspace_ids(session, owner)
         return {"data": record}
 
     def verify_connection(
@@ -250,6 +281,8 @@ def add_connection_routes(
         It never enables the connection. The provider may charge for it.
         """
         authorize(owner, services, personal=True)
+        with owner.session_factory() as session:
+            workspace_ids = _response_workspace_ids(session, owner)
         connection, verification = services.llm_verifications.verify(
             owner.session_factory,
             scope=owner.scope,
@@ -260,6 +293,7 @@ def add_connection_routes(
             expected_revision=request.expected_revision,
             before_write=lambda: authorize(owner, services, personal=True),
         )
+        connection["workspace_ids"] = workspace_ids
         return {"data": {"connection": connection, "verification": verification}}
 
     def replace_credential(
@@ -270,6 +304,8 @@ def add_connection_routes(
     ):
         """Verify a new credential first; it is stored only if it works."""
         authorize(owner, services, personal=True)
+        with owner.session_factory() as session:
+            workspace_ids = _response_workspace_ids(session, owner)
         connection, verification = services.llm_verifications.replace_credential(
             owner.session_factory,
             scope=owner.scope,
@@ -280,6 +316,7 @@ def add_connection_routes(
             request=request,
             before_write=lambda: authorize(owner, services, personal=True),
         )
+        connection["workspace_ids"] = workspace_ids
         return {"data": {"connection": connection, "verification": verification}}
 
     item_path = f"{path}/{{connection_id}}"
@@ -320,7 +357,9 @@ def add_connection_routes(
         )
 
 
-add_connection_routes("/me/llm-connections", account_owner, name="personal")
+add_connection_routes(
+    "/me/llm-connections", account_owner, name="personal", personal_compat=True
+)
 add_connection_routes(
     "/workspaces/{workspace_id}/llm-connections", workspace_owner, name="workspace"
 )

@@ -85,6 +85,13 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
             workspace_id=UUID(workspace_id),
             role="editor",
         )
+        owner_id = session.scalar(select(User.id).where(User.email == owner_email))
+        grant_workspace_membership(
+            session,
+            user_id=owner_id,
+            workspace_id=UUID(other_workspace_id),
+            role="viewer",
+        )
     personal_path = "/api/v1/me/llm-connections"
     workspace_path = f"/api/v1/workspaces/{workspace_id}/llm-connections"
     marker = "credential-value-which-must-stay-private"
@@ -136,7 +143,9 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
         bind=page_service.session_factory.kw["bind"], class_=WorkspaceOnlySession
     )
     app.dependency_overrides[get_workspace_session_factory] = lambda: shard_factory
-    personal = owner.post(personal_path, json=payload)
+    legacy_create = {**payload, "workspace_ids": [workspace_id]}
+    assert owner.post(workspace_path, json=legacy_create).status_code == 422
+    personal = owner.post(personal_path, json=legacy_create)
     workspace = owner.post(workspace_path, json=payload)
     assert personal.status_code == workspace.status_code == 201, (
         personal.text,
@@ -150,6 +159,9 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
     assert marker not in personal.text + workspace.text
     personal_record = personal.json()["data"]
     workspace_record = workspace.json()["data"]
+    member_workspace_ids = {workspace_id, other_workspace_id}
+    assert set(personal_record["workspace_ids"]) == member_workspace_ids
+    assert workspace_record["workspace_ids"] == [workspace_id]
     assert personal_record["has_credential"] is True
     assert personal_record["status"] == "disabled"
     assert personal_record["verification_status"] == "unverified"
@@ -210,6 +222,14 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
     assert "requires a user session" in bearer_denied.json()["message"]
 
     revision = personal_record["revision"]
+    legacy_scope_change = {
+        "expected_revision": revision,
+        "workspace_ids": [other_workspace_id],
+    }
+    legacy_noop = owner.patch(personal_item, json=legacy_scope_change)
+    assert legacy_noop.status_code == 200, legacy_noop.text
+    assert legacy_noop.json()["data"] == personal_record
+    assert owner.patch(workspace_item, json=legacy_scope_change).status_code == 422
     duplicate_profiles = owner.patch(
         personal_item,
         json={
@@ -235,12 +255,14 @@ def test_browser_connection_crud_preserves_ownership_and_secret_boundary(
         owner.get(personal_path).json()["data"][0]["adapter_implementation_version"]
         == "0.0.0"
     )
-    change = {"expected_revision": revision, "name": "Renamed connection"}
+    change = {**legacy_scope_change, "name": "Renamed connection"}
     updated = owner.patch(personal_item, json=change)
     assert updated.status_code == 200, updated.text
     assert updated.json()["data"]["name"] == change["name"]
     assert updated.json()["data"]["adapter_implementation_version"] == "0.0.0"
     assert updated.json()["data"]["verification_status"] == "ready"
+    assert set(updated.json()["data"]["workspace_ids"]) == member_workspace_ids
+    assert owner.patch(personal_item, json=legacy_scope_change).status_code == 409
     assert owner.patch(personal_item, json=change).status_code == 409
     with page_service.session_factory.begin() as session:
         stored = session.get(UserLLMConnection, UUID(personal_record["id"]))

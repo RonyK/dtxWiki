@@ -12894,11 +12894,22 @@
               }
             ],
             "title": "Verified At"
+          },
+          "workspace_ids": {
+            "deprecated": true,
+            "description": "Current member Workspaces for personal connections or the owning Workspace for shared connections.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Workspace Ids",
+            "type": "array"
           }
         },
         "required": [
           "id",
           "name",
+          "workspace_ids",
           "adapter_id",
           "adapter_implementation_version",
           "config_schema_version",
@@ -20619,6 +20630,175 @@
           "risk_level"
         ],
         "title": "PendingReviewInfo",
+        "type": "object"
+      },
+      "PersonalLLMConnectionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Adapter Id",
+            "type": "string"
+          },
+          "credential": {
+            "additionalProperties": {
+              "format": "password",
+              "minLength": 1,
+              "type": "string",
+              "writeOnly": true
+            },
+            "title": "Credential",
+            "type": "object",
+            "writeOnly": true
+          },
+          "endpoint_profile_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Profile Id"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "model_profiles": {
+            "items": {
+              "$ref": "#/components/schemas/LLMModelProfile"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Model Profiles",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "provider_options": {
+            "additionalProperties": true,
+            "title": "Provider Options",
+            "type": "object"
+          },
+          "workspace_ids": {
+            "deprecated": true,
+            "description": "Accepted for existing clients. Personal connections are available in every member Workspace with Ask enabled.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Workspace Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "adapter_id",
+          "model_profiles",
+          "credential"
+        ],
+        "title": "PersonalLLMConnectionCreate",
+        "type": "object"
+      },
+      "PersonalLLMConnectionUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "model_profiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LLMModelProfile"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profiles"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "provider_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Options"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "enabled",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "workspace_ids": {
+            "deprecated": true,
+            "description": "Accepted for existing clients. This field does not change connection access.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Workspace Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "PersonalLLMConnectionUpdate",
         "type": "object"
       },
       "PolicyCard": {
@@ -34779,7 +34959,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LLMConnectionCreate"
+                "$ref": "#/components/schemas/PersonalLLMConnectionCreate"
               }
             }
           },
@@ -35089,7 +35269,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LLMConnectionUpdate"
+                "$ref": "#/components/schemas/PersonalLLMConnectionUpdate"
               }
             }
           },

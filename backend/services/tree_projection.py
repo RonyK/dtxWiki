@@ -12,11 +12,12 @@ policy that belongs to the index renderer, not the projection.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, true
+from sqlalchemy.orm import Session, aliased
 
 from backend.models.agent import AgentPage
 from backend.models.context import ContextPage
@@ -28,6 +29,7 @@ from backend.policy.trust_boundaries import (
     actor_can_read_sensitive_agent_pages,
 )
 from backend.repositories.context_visibility import visible_context_version_expression
+from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.actor_visible_read import (
     agent_page_requires_sensitive_access,
     library_item_visible,
@@ -128,6 +130,47 @@ class TreeProjectionService:
             projection._children.setdefault(node.parent_id, []).append(node)
         return projection
 
+    def visible_requested_node_ids(
+        self,
+        session: Session,
+        workspace_id: UUID,
+        node_ids: set[UUID],
+        actor: ActorContext,
+    ) -> set[UUID]:
+        """Check selected nodes without projecting their siblings or descendants."""
+        if not node_ids:
+            return set()
+        node = WorkspaceTreeNode
+        eligible = select_in_workspace(node, workspace_id=workspace_id)
+        if not actor_can_read_drafts(actor):
+            eligible = eligible.where(node.visibility_status == "visible")
+        ancestors = eligible.where(node.id.in_(node_ids)).cte(
+            "requested_tree_ancestors", recursive=True
+        )
+        parent_match = (node.id == ancestors.c.parent_id) & (
+            node.section == ancestors.c.section
+        )
+        if session.get_bind().dialect.name == "postgresql":
+            # Keep a large batch from hashing the workspace's whole tree.
+            parent = (
+                eligible.where(parent_match).correlate(ancestors).limit(1).lateral()
+            )
+            parents = select(parent).select_from(ancestors.join(parent, true()))
+        else:
+            parents = eligible.join(ancestors, parent_match)
+        # UNION shares common ancestors and terminates on cyclic parent links.
+        ancestors = ancestors.union(parents)
+        nodes = session.scalars(select(aliased(node, ancestors))).all()
+        visible_ids = self._visible_ids(session, nodes, actor)
+        by_section: dict[str, list[WorkspaceTreeNode]] = defaultdict(list)
+        for tree_node in nodes:
+            by_section[tree_node.section].append(tree_node)
+        return node_ids & {
+            node_id
+            for section_nodes in by_section.values()
+            for node_id in self._ancestor_closure(section_nodes, visible_ids)
+        }
+
     @staticmethod
     def _ancestor_closure(
         nodes: list[WorkspaceTreeNode], visible_ids: set[UUID]
@@ -139,25 +182,17 @@ class TreeProjectionService:
         as an orphan and its breadcrumb walks — and thereby names — the
         hidden ancestor. Route summaries must not even imply hidden nodes.
         """
-        by_id = {node.id: node for node in nodes}
-        closed: dict[UUID, bool] = {}
-
-        def chain_visible(node_id: UUID) -> bool:
-            cached = closed.get(node_id)
-            if cached is not None:
-                return cached
-            # mark first to break pathological parent cycles
-            closed[node_id] = False
-            node = by_id.get(node_id)
-            result = (
-                node is not None
-                and node_id in visible_ids
-                and (node.parent_id is None or chain_visible(node.parent_id))
-            )
-            closed[node_id] = result
-            return result
-
-        return {node.id for node in nodes if chain_visible(node.id)}
+        children: dict[UUID | None, list[UUID]] = defaultdict(list)
+        for node in nodes:
+            if node.id in visible_ids:
+                children[node.parent_id].append(node.id)
+        reachable: set[UUID] = set()
+        pending = children[None]
+        while pending:
+            node_id = pending.pop()
+            reachable.add(node_id)
+            pending.extend(children.get(node_id, ()))
+        return reachable
 
     @staticmethod
     def _visible_ids(

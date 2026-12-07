@@ -34,6 +34,7 @@ from backend.schemas.llm_connection import (
     LLMConnectionCreate,
     LLMConnectionUpdate,
     LLMCredentialReplace,
+    PersonalLLMConnectionUpdate,
 )
 from backend.services.audit_service import AuditService
 from backend.services.db_write_intent import (
@@ -260,6 +261,15 @@ class LLMConnectionService:
             session, scope, owner_id, connection_id, lock=True
         )
         _require_revision(connection, request.expected_revision)
+        if isinstance(
+            request, PersonalLLMConnectionUpdate
+        ) and request.model_fields_set == {"expected_revision", "workspace_ids"}:
+            # Legacy scope-only changes leave the stored setup and revision intact.
+            return self._view(
+                connection,
+                has_credential=has_credential,
+                custom_endpoints=custom_endpoints,
+            )
         if request.name is not None:
             connection.name = request.name
         if request.provider_options is not None or request.model_profiles is not None:
