@@ -50,8 +50,6 @@ import {
   fetchTreeNodeIndexPreview,
   listTreeData,
   readTreeNode,
-  moveTreeNode,
-  reorderTreeNodeAt,
   updateTreeNode,
 } from "../../shared/api/workspace";
 import {
@@ -106,6 +104,7 @@ import {
   RenameTreeNodeDialog,
 } from "../../shared/components/TreeNodeActionDialogs";
 import { TreeRail } from "../../shared/components/TreeRail";
+import { treeNodeActions } from "../../shared/components/treeNodeActions";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import {
@@ -494,7 +493,8 @@ export function AgentScreen() {
   async function refreshTree(
     options: {
       clearSelection?: boolean;
-      expandedNodeIds?: string[];
+      /** A node to keep in view: the folders above it open. */
+      revealNodeId?: string;
       refreshOverview?: boolean;
       targetNodeId?: string | null;
     } = {},
@@ -513,11 +513,13 @@ export function AgentScreen() {
     const selectedNodeId = options.clearSelection
       ? null
       : (options.targetNodeId ?? state.selectedNodeId);
-    const validNodeIds = new Set(treeData.nodes.map((node) => node.id));
-    const nextExpandedNodeIds =
-      options.expandedNodeIds ??
-      expandedNodeIds.filter((nodeId) => validNodeIds.has(nodeId));
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
+    // Keeps the folders open now that remain, and opens the path above a
+    // revealed node in this tree.
+    setStoredExpandedNodeIds((current) =>
+      resolveExpandedNodeIds(treeData.nodes, current.join(","), options.revealNodeId ?? null, {
+        defaultMode: "none",
+      }),
+    );
     setState((current) =>
       current
         ? {
@@ -531,7 +533,10 @@ export function AgentScreen() {
               : current.pagesHasMore,
             tree: treeData.nodes,
             treePolicies: treeData.policies,
-            selectedNodeId,
+            selectedNodeId:
+              options.clearSelection || options.targetNodeId !== undefined
+                ? selectedNodeId
+                : current.selectedNodeId,
             detail: options.clearSelection ? null : current.detail,
             history: options.clearSelection ? null : current.history,
             detailRestricted: options.clearSelection
@@ -562,17 +567,6 @@ export function AgentScreen() {
     } finally {
       setTreeRefreshing(false);
     }
-  }
-
-  async function renameTreeNode(node: TreeNodePayload, displayName: string) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: displayName,
-    });
-    await refreshTree({ targetNodeId: node.id });
   }
 
   async function saveNavSummary(
@@ -611,65 +605,30 @@ export function AgentScreen() {
     };
   };
 
-  async function moveTreeNodeToParent(
-    node: TreeNodePayload,
-    newParentId: string,
-    reason: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await moveTreeNode(state.workspaceId, {
-      new_parent_id: newParentId,
-      node_id: node.id,
-      reason,
-    });
-    await refreshTree({
-      expandedNodeIds: expandNodeIds(expandedNodeIds, newParentId),
-      targetNodeId: node.id,
-    });
-  }
-
-  async function moveTreeNodeByDrop(
-    node: TreeNodePayload,
-    newParentNode: TreeNodePayload,
-  ) {
-    try {
-      await moveTreeNodeToParent(
-        node,
-        newParentNode.id,
-        "Drag-and-drop move in Agent explorer",
-      );
-    } catch (exc) {
-      setError(apiErrorMessage(exc, t("errors.moveTreeNode")));
-    }
-  }
-
-  async function reorderTreeNodeToAnchor(
-    node: TreeNodePayload,
-    anchorNode: TreeNodePayload,
-    placement: "before" | "after",
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    try {
-      await reorderTreeNodeAt(
-        state.workspaceId,
-        node.id,
-        anchorNode.id,
-        placement,
-      );
-      await refreshTree({ targetNodeId: node.id });
-    } catch (exc) {
-      setError(apiErrorMessage(exc, t("errors.reorderTreeNode")));
-      // Rethrow so TreeRail's live region announces the failed move rather
-      // than a landing.
-      throw exc;
-    }
-  }
+  // Tree edits change the tree only: the screen keeps what it shows. An
+  // Agent page's title is the page's own (not a version's), and the server
+  // sets it to the node's new title, so the open page takes it as answered.
+  const treeEdits = treeNodeActions({
+    workspaceId: state?.workspaceId,
+    dropReason: "Drag-and-drop move in Agent explorer",
+    failureMessages: {
+      move: t("errors.moveTreeNode"),
+      reorder: t("errors.reorderTreeNode"),
+    },
+    clearError: () => setError(null),
+    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
+    refresh: async (change) => {
+      const renamed = change.renamed;
+      if (renamed) {
+        setState((current) =>
+          current?.detail?.id === renamed.targetId
+            ? { ...current, detail: { ...current.detail, title: renamed.title } }
+            : current,
+        );
+      }
+      await refreshTree({ revealNodeId: change.revealNodeId });
+    },
+  });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
@@ -693,9 +652,16 @@ export function AgentScreen() {
     void navigator.clipboard?.writeText(href);
   }
 
-  function setStoredExpandedNodeIds(nodeIds: string[]) {
-    setExpandedNodeIds(nodeIds);
-    writeExpandedNodeIdsToStorage("agent", nodeIds, routeWorkspaceId);
+  // Takes the next expansion, or a step from the expansion at the time it
+  // applies: an answer that lands later keeps folders opened meanwhile.
+  function setStoredExpandedNodeIds(
+    next: string[] | ((current: string[]) => string[]),
+  ) {
+    setExpandedNodeIds((current) => {
+      const nodeIds = typeof next === "function" ? next(current) : next;
+      writeExpandedNodeIdsToStorage("agent", nodeIds, routeWorkspaceId);
+      return nodeIds;
+    });
   }
 
   useEffect(() => {
@@ -1361,14 +1327,14 @@ export function AgentScreen() {
             } : undefined}
             onCopyNodeLink={copyTreeNodeLink}
             onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? moveTreeNodeByDrop : undefined}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
             onExpandedNodeIdsChange={(nodeIds) => {
               setStoredExpandedNodeIds(nodeIds);
             }}
             onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? reorderTreeNodeToAnchor : undefined}
+            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRefresh={refreshTreeFromRail}
             refreshing={treeRefreshing}
             onRenameNode={canEdit ? setRenameNode : undefined}
@@ -1601,7 +1567,7 @@ export function AgentScreen() {
           node={renameNode}
           onClose={() => setRenameNode(null)}
           onSubmit={(displayName) =>
-            renameTreeNode(renameNode, displayName).then(() =>
+            treeEdits.rename(renameNode, displayName).then(() =>
               setRenameNode(null),
             )
           }
@@ -1613,7 +1579,7 @@ export function AgentScreen() {
           targets={moveTargetNodes}
           onClose={() => setMoveNode(null)}
           onSubmit={(parentNodeId, reason) =>
-            moveTreeNodeToParent(moveNode, parentNodeId, reason).then(() =>
+            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
               setMoveNode(null),
             )
           }

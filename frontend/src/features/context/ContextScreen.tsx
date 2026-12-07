@@ -96,9 +96,7 @@ import {
   deleteTreeNode,
   fetchTreeNodeIndexPreview,
   listTreeData,
-  moveTreeNode,
   readTreeNode,
-  reorderTreeNodeAt,
   updateTreeNode,
 } from "../../shared/api/workspace";
 import {
@@ -144,6 +142,7 @@ import {
   RenameTreeNodeDialog,
 } from "../../shared/components/TreeNodeActionDialogs";
 import { TreeRail } from "../../shared/components/TreeRail";
+import { treeNodeActions } from "../../shared/components/treeNodeActions";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
@@ -295,6 +294,15 @@ function ScopedContextScreen() {
   const routeFolderParentId = searchParams.get("parent");
   const routeIdentity = JSON.stringify([routeWorkspaceId, location.pathname, selectedReadVersionId]);
   const routeIdentityRef = useRef(routeIdentity);
+  // Pages renamed from the explorer: the server gave each a new version or
+  // draft title. A rename counts up `token` and records it for its page; the
+  // page shown is read again when it was renamed after it was read
+  // (`detailReadTokenRef` holds the token the page on screen was read at).
+  const [renames, setRenames] = useState<{
+    token: number;
+    byPage: Record<string, number>;
+  }>({ token: 0, byPage: {} });
+  const detailReadTokenRef = useRef(0);
   const [routeNotFoundKey, setRouteNotFoundKey] = useState<string | null>(null);
   useLayoutEffect(() => {
     routeIdentityRef.current = routeIdentity;
@@ -338,10 +346,7 @@ function ScopedContextScreen() {
         );
       }
       const [pageData, treeData, tombstones] = await Promise.all([
-        listContextPages(workspaceId, {
-          has_draft: hasDraft,
-          limit: pageSize,
-        }),
+        listContextPages(workspaceId, { has_draft: hasDraft, limit: pageSize }),
         listTreeData(workspaceId, "context"),
         listLibraryTombstones(workspaceId).catch(() => []),
       ]);
@@ -672,7 +677,8 @@ function ScopedContextScreen() {
   async function refreshTree(
     options: {
       clearSelection?: boolean;
-      expandedNodeIds?: string[];
+      /** A node to keep in view: the folders above it open. */
+      revealNodeId?: string;
       refreshOverview?: boolean;
       targetNodeId?: string | null;
     } = {},
@@ -702,12 +708,13 @@ function ScopedContextScreen() {
     const selectedNodeId = options.clearSelection
       ? null
       : (options.targetNodeId ?? state.selectedNodeId);
-    const nextExpandedNodeIds =
-      options.expandedNodeIds ??
-      resolveExpandedNodeIds(treeData.nodes, expandedNodeIds.join(","), null, {
+    // Keeps the folders open now that remain, and opens the path above a
+    // revealed node in this tree.
+    setStoredExpandedNodeIds((current) =>
+      resolveExpandedNodeIds(treeData.nodes, current.join(","), options.revealNodeId ?? null, {
         defaultMode: "none",
-      });
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
+      }),
+    );
     setState((current) =>
       current
         ? {
@@ -720,7 +727,10 @@ function ScopedContextScreen() {
             pagesHasMore: pageData ? pageData.has_more : current.pagesHasMore,
             tree: treeData.nodes,
             treePolicies: treeData.policies,
-            selectedNodeId,
+            selectedNodeId:
+              options.clearSelection || options.targetNodeId !== undefined
+                ? selectedNodeId
+                : current.selectedNodeId,
             detail: options.clearSelection ? null : current.detail,
             history: options.clearSelection ? null : current.history,
           }
@@ -793,90 +803,32 @@ function ScopedContextScreen() {
     };
   };
 
-  async function renameTreeNode(node: TreeNodePayload, displayName: string) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: displayName,
-    });
-    await refreshTree({ targetNodeId: node.id });
-  }
-
-  async function moveTreeNodeToParent(
-    node: TreeNodePayload,
-    newParentId: string,
-    reason: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await moveTreeNode(state.workspaceId, {
-      new_parent_id: newParentId,
-      node_id: node.id,
-      ...(reason.trim() ? { reason: reason.trim() } : {}),
-    });
-    await refreshTree({
-      expandedNodeIds: expandNodeIds(expandedNodeIds, newParentId),
-      targetNodeId: node.id,
-    });
-  }
-
-  async function moveTreeNodeByDrop(
-    node: TreeNodePayload,
-    newParentNode: TreeNodePayload,
-  ) {
-    try {
-      await moveTreeNodeToParent(
-        node,
-        newParentNode.id,
-        "Drag-and-drop move in Context explorer",
-      );
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.moveTreeNode", {
-            defaultValue: "Could not move the Context item. Try again.",
-          }),
-        ),
-      );
-    }
-  }
-
-  async function reorderTreeNodeToAnchor(
-    node: TreeNodePayload,
-    anchorNode: TreeNodePayload,
-    placement: "before" | "after",
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    try {
-      await reorderTreeNodeAt(
-        state.workspaceId,
-        node.id,
-        anchorNode.id,
-        placement,
-      );
-      await refreshTree({ targetNodeId: node.id });
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.reorderTreeNode", {
-            defaultValue: "Could not reorder the Context item. Try again.",
-          }),
-        ),
-      );
-      // Rethrow so TreeRail's live region announces the failed move rather
-      // than a landing.
-      throw exc;
-    }
-  }
+  // Tree edits change the tree only: the screen keeps what it shows. A
+  // rename of the open page reads it again, renamed by the server too.
+  const treeEdits = treeNodeActions({
+    workspaceId: state?.workspaceId,
+    dropReason: "Drag-and-drop move in Context explorer",
+    failureMessages: {
+      move: t("errors.moveTreeNode", {
+        defaultValue: "Could not move the Context item. Try again.",
+      }),
+      reorder: t("errors.reorderTreeNode", {
+        defaultValue: "Could not reorder the Context item. Try again.",
+      }),
+    },
+    clearError: () => setError(null),
+    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
+    refresh: async (change) => {
+      const renamed = change.renamed;
+      if (renamed) {
+        setRenames((current) => {
+          const token = current.token + 1;
+          return { token, byPage: { ...current.byPage, [renamed.targetId]: token } };
+        });
+      }
+      await refreshTree({ revealNodeId: change.revealNodeId });
+    },
+  });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
@@ -923,10 +875,7 @@ function ScopedContextScreen() {
     setError(null);
     const [pageData, treeData, detail, history] =
       await Promise.all([
-        listContextPages(state.workspaceId, {
-          has_draft: hasDraft,
-          limit: pageSize,
-        }),
+        listContextPages(state.workspaceId, { has_draft: hasDraft, limit: pageSize }),
         listTreeData(state.workspaceId, "context"),
         readContextPage(state.workspaceId, pageId),
         listContextChanges(state.workspaceId, pageId),
@@ -981,9 +930,16 @@ function ScopedContextScreen() {
     return copyTextWithReason(href);
   }
 
-  function setStoredExpandedNodeIds(nodeIds: string[]) {
-    setExpandedNodeIds(nodeIds);
-    writeExpandedNodeIdsToStorage("context", nodeIds, workspaceId);
+  // Takes the next expansion, or a step from the expansion at the time it
+  // applies: an answer that lands later keeps folders opened meanwhile.
+  function setStoredExpandedNodeIds(
+    next: string[] | ((current: string[]) => string[]),
+  ) {
+    setExpandedNodeIds((current) => {
+      const nodeIds = typeof next === "function" ? next(current) : next;
+      writeExpandedNodeIdsToStorage("context", nodeIds, workspaceId);
+      return nodeIds;
+    });
   }
 
   useEffect(() => {
@@ -1080,11 +1036,13 @@ function ScopedContextScreen() {
     if (
       state.selectedNodeId === targetNodeId &&
       state.detail?.id === selectedPageId &&
-      (state.detailReadVersionId ?? null) === selectedReadVersionId
+      (state.detailReadVersionId ?? null) === selectedReadVersionId &&
+      (renames.byPage[selectedPageId] ?? 0) <= detailReadTokenRef.current
     ) {
       return;
     }
 
+    const readToken = renames.token;
     let cancelled = false;
     setError(null);
     void (async () => {
@@ -1105,6 +1063,7 @@ function ScopedContextScreen() {
         if (cancelled) {
           return;
         }
+        detailReadTokenRef.current = readToken;
         setState((current) =>
           current
             ? {
@@ -1179,6 +1138,7 @@ function ScopedContextScreen() {
       cancelled = true;
     };
   }, [
+    renames,
     requestedTargetId,
     routedPageId,
     replaceContextRouteTarget,
@@ -1295,14 +1255,14 @@ function ScopedContextScreen() {
               void copyTreeNodeLink(node).then(setTreeCopyFeedback);
             }}
             onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? moveTreeNodeByDrop : undefined}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
             onExpandedNodeIdsChange={(nodeIds) => {
               setStoredExpandedNodeIds(nodeIds);
             }}
             onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? reorderTreeNodeToAnchor : undefined}
+            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRenameNode={canEdit ? setRenameNode : undefined}
             onRefresh={refreshTreeFromRail}
             refreshing={treeRefreshing}
@@ -1630,7 +1590,7 @@ function ScopedContextScreen() {
           node={renameNode}
           onClose={() => setRenameNode(null)}
           onSubmit={(displayName) =>
-            renameTreeNode(renameNode, displayName).then(() =>
+            treeEdits.rename(renameNode, displayName).then(() =>
               setRenameNode(null),
             )
           }
@@ -1642,7 +1602,7 @@ function ScopedContextScreen() {
           targets={moveTargetNodes}
           onClose={() => setMoveNode(null)}
           onSubmit={(parentNodeId, reason) =>
-            moveTreeNodeToParent(moveNode, parentNodeId, reason).then(() =>
+            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
               setMoveNode(null),
             )
           }

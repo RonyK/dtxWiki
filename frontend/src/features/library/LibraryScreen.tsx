@@ -58,9 +58,6 @@ import {
   fetchTreeNodeIndexPreview,
   listTreeData,
   readTreeNode,
-  moveTreeNode,
-  reorderTreeNodeAt,
-  updateTreeNode,
 } from "../../shared/api/workspace";
 import type {
   TreeNodePayload,
@@ -87,6 +84,7 @@ import { RouteLoading } from "../../shared/components/RouteLoading";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { StatusPill } from "../../shared/components/StatusPill";
 import { TreeRail } from "../../shared/components/TreeRail";
+import { treeNodeActions } from "../../shared/components/treeNodeActions";
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
@@ -694,76 +692,20 @@ export function LibraryScreen() {
     );
   }
 
-  async function moveTreeNodeToParent(
-    node: TreeNodePayload,
-    newParentId: string,
-    reason: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    await moveTreeNode(state.workspaceId, {
-      node_id: node.id,
-      new_parent_id: newParentId,
-      reason,
-    });
-    await reload();
-  }
-
-  async function moveTreeNodeByDrop(
-    node: TreeNodePayload,
-    newParentNode: TreeNodePayload,
-  ) {
-    try {
-      await moveTreeNodeToParent(
-        node,
-        newParentNode.id,
-        "Drag-and-drop move in Library explorer",
-      );
-    } catch (exc) {
-      setError(libraryErrorMessage(exc, t("errors.moveTreeNode")));
-    }
-  }
-
-  async function reorderTreeNodeToAnchor(
-    node: TreeNodePayload,
-    anchorNode: TreeNodePayload,
-    placement: "before" | "after",
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    try {
-      await reorderTreeNodeAt(
-        state.workspaceId,
-        node.id,
-        anchorNode.id,
-        placement,
-      );
-      await reload();
-    } catch (exc) {
-      setError(libraryErrorMessage(exc, t("errors.reorderTreeNode")));
-      // Rethrow so TreeRail's live region announces the failed move rather
-      // than a landing.
-      throw exc;
-    }
-  }
-
-  async function renameTreeNodeById(
-    node: TreeNodePayload,
-    displayName: string,
-  ) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: displayName,
-    });
-    await reload();
-  }
+  // A tree edit reloads the Library as before; the load keeps the route and
+  // the expansion, so the edited node is not opened. (A Library item keeps its
+  // own title on a rename.)
+  const treeEdits = treeNodeActions({
+    workspaceId: state?.workspaceId,
+    dropReason: "Drag-and-drop move in Library explorer",
+    failureMessages: {
+      move: t("errors.moveTreeNode"),
+      reorder: t("errors.reorderTreeNode"),
+    },
+    clearError,
+    showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
+    refresh: reload,
+  });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {
     if (!state) {
@@ -1215,9 +1157,9 @@ export function LibraryScreen() {
             } : undefined}
             onCopyNodeLink={copyTreeNodeLink}
             onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? moveTreeNodeByDrop : undefined}
+            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? reorderTreeNodeToAnchor : undefined}
+            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
             onRenameNode={canEdit ? setRenameNode : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
@@ -1513,7 +1455,7 @@ export function LibraryScreen() {
           node={renameNode}
           onClose={() => setRenameNode(null)}
           onSubmit={(displayName) =>
-            renameTreeNodeById(renameNode, displayName).then(() =>
+            treeEdits.rename(renameNode, displayName).then(() =>
               setRenameNode(null),
             )
           }
@@ -1525,7 +1467,7 @@ export function LibraryScreen() {
           targets={selectableMoveTargets(libraryTree, moveNode)}
           onClose={() => setMoveNode(null)}
           onSubmit={(parentNodeId, reason) =>
-            moveTreeNodeToParent(moveNode, parentNodeId, reason).then(() =>
+            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
               setMoveNode(null),
             )
           }

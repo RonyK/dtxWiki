@@ -4619,20 +4619,28 @@ describe("ContextScreen", () => {
     ).toBeInTheDocument();
   });
 
-  // C8: two root-level sibling pages plus the routes an anchored reorder
-  // touches. The reorder POST swaps the served sort keys so the refetched
-  // tree proves the screen rendered the server's new order, not a local guess.
-  function anchoredReorderFetch() {
+  // C8: two root-level sibling pages, a collapsed folder after them, plus the
+  // routes an anchored reorder touches. The reorder POST swaps the served sort
+  // keys so the refetched tree proves the screen rendered the server's new
+  // order, not a local guess; `reorderGate` holds its answer while the test
+  // works the rail.
+  function anchoredReorderFetch(reorderGate: Promise<void> = Promise.resolve()) {
     let reordered = false;
+    let pageTitle = "Decision Log";
     const reorderBodies: unknown[] = [];
     const nodes = () => [
       {
-        ...treeNode("node-1", PAGE_ID, "Decision Log"),
+        ...treeNode("node-1", PAGE_ID, pageTitle),
         sort_key: reordered ? "0002" : "0001",
       },
       {
         ...treeNode("node-2", SECOND_PAGE_ID, "Architecture Notes"),
         sort_key: reordered ? "0001" : "0002",
+      },
+      folderNode("folder-3", "Research", { sort_key: "0003", children_count: 1 }),
+      {
+        ...treeNode("node-4", "page-evidence", "Evidence Notes"),
+        parent_id: "folder-3",
       },
     ];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -4647,7 +4655,7 @@ describe("ContextScreen", () => {
         `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages`
       ) {
         return jsonResponse({
-          data: [contextPage(PAGE_ID, "Decision Log", "decision-log")],
+          data: [contextPage(PAGE_ID, pageTitle, "decision-log")],
         });
       }
       if (
@@ -4656,15 +4664,23 @@ describe("ContextScreen", () => {
         return jsonResponse({ data: treeResponse("context", nodes()) });
       }
       if (
+        url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/node-1` &&
+        init?.method === "PATCH"
+      ) {
+        pageTitle = JSON.parse(String(init.body)).display_name;
+        return jsonResponse({ data: nodes()[0] });
+      }
+      if (
         url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/reorder` &&
         init?.method === "POST"
       ) {
         reorderBodies.push(JSON.parse(String(init.body)));
+        await reorderGate;
         reordered = true;
         return jsonResponse({ data: nodes()[0] });
       }
       const pageDetail = [
-        { id: PAGE_ID, title: "Decision Log", slug: "decision-log" },
+        { id: PAGE_ID, title: pageTitle, slug: "decision-log" },
         {
           id: SECOND_PAGE_ID,
           title: "Architecture Notes",
@@ -4725,6 +4741,7 @@ describe("ContextScreen", () => {
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
         <ContextScreen />
+        <CurrentPathProbe />
       </MemoryRouter>,
     );
 
@@ -4754,12 +4771,66 @@ describe("ContextScreen", () => {
       const nodeIds = screen
         .getAllByRole("treeitem")
         .map((row) => row.getAttribute("data-node-id"));
-      expect(nodeIds).toEqual(["node-2", "node-1"]);
+      expect(nodeIds).toEqual(["node-2", "node-1", "folder-3"]);
     });
+    // A move only reshapes the tree: the dragged page is not opened.
+    expect(screen.getByTestId("current-path")).toHaveTextContent(
+      new RegExp(`^/workspaces/${WORKSPACE_ID}/context$`),
+    );
+  });
+
+  it("renames a page from the explorer keeping the route, and reads the open page again", async () => {
+    anchoredReorderFetch();
+
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
+        <ContextScreen />
+        <CurrentPathProbe />
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByRole("treeitem", { name: "Decision Log" });
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 40 });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const displayName = await screen.findByRole("textbox", {
+      name: "Display name",
+    });
+    await userEvent.clear(displayName);
+    await userEvent.type(displayName, "Decision Record");
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+
+    // The rail shows the new name and the home stays open.
+    expect(
+      await screen.findByRole("treeitem", { name: "Decision Record" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("current-path")).toHaveTextContent(
+      new RegExp(`^/workspaces/${WORKSPACE_ID}/context$`),
+    );
+
+    // Renaming the open page re-reads what it shows, on the same route.
+    await userEvent.click(screen.getByRole("treeitem", { name: "Decision Record" }));
+    await screen.findByRole("heading", { name: "Decision Record", level: 2 });
+    const openPath = screen.getByTestId("current-path").textContent;
+    fireEvent.contextMenu(screen.getByRole("treeitem", { name: "Decision Record" }), {
+      clientX: 40,
+      clientY: 40,
+    });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const openDisplayName = await screen.findByRole("textbox", {
+      name: "Display name",
+    });
+    await userEvent.clear(openDisplayName);
+    await userEvent.type(openDisplayName, "Decision Final");
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    expect(
+      await screen.findByRole("heading", { name: "Decision Final", level: 2 }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("current-path")).toHaveTextContent(openPath ?? "");
   });
 
   it("reorders a tree node from the row menu's anchored Move up (C8)", async () => {
-    const { reorderBodies } = anchoredReorderFetch();
+    const reorderGate = deferredValue<void>();
+    const { reorderBodies } = anchoredReorderFetch(reorderGate.promise);
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
@@ -4778,11 +4849,15 @@ describe("ContextScreen", () => {
         { node_id: "node-2", anchor_node_id: "node-1", placement: "before" },
       ]),
     );
+    // A folder opened while the reorder is pending stays open once the
+    // refreshed tree arrives.
+    await userEvent.click(screen.getByRole("button", { name: "Expand Research" }));
+    reorderGate.resolve();
     await waitFor(() => {
       const nodeIds = screen
         .getAllByRole("treeitem")
         .map((el) => el.getAttribute("data-node-id"));
-      expect(nodeIds).toEqual(["node-2", "node-1"]);
+      expect(nodeIds).toEqual(["node-2", "node-1", "folder-3", "node-4"]);
     });
   });
 
