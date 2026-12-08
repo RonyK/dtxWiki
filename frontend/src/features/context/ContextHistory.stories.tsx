@@ -122,9 +122,14 @@ const baseProps = {
   onComparePair: () => {},
   onLoadOlder: () => {},
   onVersionRefresh: () => {},
-  onVersionRestored: () => {},
+  captureOrigin: () => ({ sameScope: () => true, sameVisit: () => true }),
+  onPageChanged: () => {},
+  settling: () => false,
+  runTargetWrite: async (_origin, _targetId, _versionId, request, onConfirmed) => {
+    onConfirmed(await request());
+  },
   workspaceId: "workspace-1",
-};
+} satisfies Omit<React.ComponentProps<typeof ContextHistory>, "detail" | "history">;
 
 const meta = {
   title: "Context/History",

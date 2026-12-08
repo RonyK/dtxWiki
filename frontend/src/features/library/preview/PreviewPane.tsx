@@ -34,7 +34,8 @@ import "./preview.css";
 
 type ManifestState =
   | { kind: "loading" }
-  | { kind: "ready"; manifest: PreviewManifest; compatibility: boolean }
+  | { kind: "ready"; manifest: PreviewManifest }
+  | { kind: "legacy" }
   | { kind: "error" };
 
 type RenditionSlotState = {
@@ -102,15 +103,7 @@ export function PreviewPane({
   }, [versionId]);
   const [state, setState] = useState<ManifestState>(() =>
     versionId && !hasManifestPointer
-      ? {
-          kind: "ready",
-          manifest: createLegacyPreviewManifest(
-            detail,
-            legacyPreviewKind,
-            versionId,
-          ),
-          compatibility: true,
-        }
+      ? { kind: "legacy" }
       : { kind: "loading" },
   );
 
@@ -127,15 +120,11 @@ export function PreviewPane({
       setState({ kind: "loading" });
     }
     void getLibraryPreviewManifest(workspaceId, versionId, controller.signal)
-      .then((manifest) => setState({ kind: "ready", manifest, compatibility: false }))
+      .then((manifest) => setState({ kind: "ready", manifest }))
       .catch((error) => {
         if (controller.signal.aborted) return;
         if (isPreviewManifestEndpointUnavailable(error)) {
-          setState({
-            kind: "ready",
-            manifest: createLegacyPreviewManifest(detail, legacyPreviewKind, versionId),
-            compatibility: true,
-          });
+          setState({ kind: "legacy" });
           return;
         }
         setState({ kind: "error" });
@@ -144,29 +133,34 @@ export function PreviewPane({
   }, [
     detail,
     hasManifestPointer,
-    legacyPreviewKind,
     retry,
     versionId,
     workspaceId,
   ]);
 
+  const useLegacy = state.kind === "legacy";
+  const legacyManifest = useMemo(
+    () => useLegacy && versionId
+      ? createLegacyPreviewManifest(detail, legacyPreviewKind, versionId)
+      : null,
+    [detail, legacyPreviewKind, useLegacy, versionId],
+  );
   const transport = useMemo(
     () => versionId
       ? createAuthenticatedPreviewTransport({
           workspaceId,
           itemId: detail.id,
           versionId,
-          allowLegacyRoutes: state.kind === "ready" && state.compatibility,
+          allowLegacyRoutes: useLegacy,
         })
       : null,
-    [detail.id, state, versionId, workspaceId],
+    [detail.id, useLegacy, versionId, workspaceId],
   );
   const variants = useMemo(
     () => state.kind === "ready"
       ? materializeFallbacks(
           state.manifest,
           detail,
-          state.compatibility,
           workspaceId,
         )
       : [],
@@ -253,14 +247,14 @@ export function PreviewPane({
       </div>
     );
   }
-  if (state.compatibility) {
-    return (
+  if (state.kind === "legacy") {
+    return legacyManifest ? (
       <LegacyPreviewRenderer
-        manifest={state.manifest}
+        manifest={legacyManifest}
         title={detail.title ?? detail.uri}
         transport={transport}
       />
-    );
+    ) : null;
   }
   // Only fires when a preference was actually overridden for this specific
   // version -- never when there was simply no preference yet (that's the
@@ -452,7 +446,6 @@ export function previewVersionId(detail: LibraryItemDetail) {
 function materializeFallbacks(
   manifest: PreviewManifest,
   detail: LibraryItemDetail,
-  compatibility: boolean,
   workspaceId: string,
 ) {
   const variants = [...manifest.variants];
@@ -491,15 +484,14 @@ function materializeFallbacks(
       };
     } else if (fallback === "download") {
       const originalUrl = manifest.download_url ??
-        version?.original_url ??
-        (compatibility ? detail.original_url : null);
+        version?.original_url;
       if (
         originalUrl &&
         normalizePreviewContentPath(originalUrl, {
           workspaceId,
           itemId: detail.id,
           versionId: manifest.version_id,
-          allowLegacyRoutes: compatibility,
+          allowLegacyRoutes: false,
         })
       ) {
         variant = {

@@ -156,14 +156,16 @@ describe("FolderSummaryCard", () => {
         {...baseProps}
         node={node()}
         nodes={[
-          node({ id: "visible-page", parent_id: "folder-1", node_kind: "page_ref" }),
+          node({ id: "page-a", title: "alpha", parent_id: "folder-1", node_kind: "page_ref" }),
+          node({ id: "page-b", title: "Beta", parent_id: "folder-1", node_kind: "page_ref" }),
         ]}
         totalChildCounts={{ folders: 2, pages: 6 }}
       />,
     );
 
     expect(screen.getByText(/6 pages.*2 folders/)).toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button").map((button) => button.querySelector("strong")?.textContent))
+      .toEqual(["alpha", "Beta"]);
   });
 
   it("gates editing on canEdit and saves through the callback", async () => {

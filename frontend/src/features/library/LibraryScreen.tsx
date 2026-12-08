@@ -20,27 +20,21 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { NotFoundScreen } from "../errors/NotFoundScreen";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-import { ApiError } from "../../shared/api/client";
+import { ApiError, apiErrorMessage } from "../../shared/api/client";
 import { translate } from "../../shared/i18n";
 import {
   addLibraryItemVersion,
   deleteLibraryItem,
   fetchLibraryOriginal,
-  getLibraryCapabilities,
   isProtectedLibraryOriginalUrl,
   libraryOriginalRequiresWarning,
   UNAVAILABLE_LIBRARY_CAPABILITIES,
   libraryUploadAccept,
   listLibraryItemReferences,
-  listLibraryItems,
-  readLibraryArtifact,
-  readLibraryVersion,
   LibraryUploadApiError,
   matchingLibraryFormat,
-  readLibraryItem,
   retryLibraryConversion,
   uploadLibraryFile,
 } from "../../shared/api/library";
@@ -52,17 +46,7 @@ import type {
   LibraryItemSummary,
   LibraryItemVersionPayload,
 } from "../../shared/api/library";
-import {
-  createTreeFolder,
-  deleteTreeNode,
-  fetchTreeNodeIndexPreview,
-  listTreeData,
-  readTreeNode,
-} from "../../shared/api/workspace";
-import type {
-  TreeNodePayload,
-  TreeSectionPolicy,
-} from "../../shared/api/workspace";
+import { fetchTreeNodeIndexPreview, type TreeNodePayload } from "../../shared/api/workspace";
 import { Breadcrumbs } from "../../shared/components/Breadcrumbs";
 import { ConfirmDialog } from "../../shared/components/ConfirmDialog";
 import { WorkspaceFirstUseChecklist } from "../../shared/components/FirstUseChecklist";
@@ -70,11 +54,7 @@ import {
   NewItemDialog,
   type NewItemType,
 } from "../../shared/components/NewItemDialog";
-import {
-  DeleteTreeNodeDialog,
-  MoveTreeNodeDialog,
-  RenameTreeNodeDialog,
-} from "../../shared/components/TreeNodeActionDialogs";
+import { TreeSectionDialogs, TreeSectionRail, TreeSectionRetry, TreeSectionRouteContent } from "../../shared/components/TreeSection";
 import { HistoryCard } from "../../shared/components/HistoryCard";
 import { HistoryGraphList } from "../../shared/components/HistoryGraphList";
 import { ListPanelHeader } from "../../shared/components/ListPanelHeader";
@@ -83,19 +63,10 @@ import { RecentItemsList } from "../../shared/components/RecentItemsList";
 import { RouteLoading } from "../../shared/components/RouteLoading";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { StatusPill } from "../../shared/components/StatusPill";
-import { TreeRail } from "../../shared/components/TreeRail";
-import { treeNodeActions } from "../../shared/components/treeNodeActions";
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
-import {
-  resolveExpandedNodeIds,
-  TREE_EXPANDED_PARAM,
-  writeExpandedNodeIdsToStorage,
-} from "../../shared/components/treeRouteState";
-import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
-import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
 import { useDocumentTitle } from "../../shared/hooks/useDocumentTitle";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { domainLabel } from "../../shared/lib/domainLabel";
@@ -106,9 +77,7 @@ import {
   contextPageHref,
   useRouteWorkspaceId,
   useWorkspaceRoute,
-  withWorkspaceQuery,
   workspacePath,
-  workspaceTargetHref,
 } from "../../shared/lib/workspaceRoutes";
 import { libraryHistoryNodes } from "./libraryHistory";
 import {
@@ -126,20 +95,9 @@ import {
   PreviewPane,
 } from "./preview/PreviewPane";
 
-type LibraryState = {
-  workspaceId: string;
-  capabilities: LibraryCapabilities;
-  items: LibraryItemSummary[];
-  itemsCursor: string | null;
-  itemsTotal: number | null;
-  itemsHasMore: boolean;
-  tree: TreeNodePayload[];
-  treePolicies: Record<string, TreeSectionPolicy>;
-  detail: LibraryItemDetail | null;
-  selectedArtifactId: string | null;
-  selectedArtifact: LibraryArtifactPayload | null;
-  selectedArtifactVersion: LibraryItemVersionPayload | null;
-};
+import { useLibraryScreenResources } from "./useLibraryScreenResources";
+
+type WriteLibraryItem = (request: () => Promise<LibraryItemDetail | undefined>) => Promise<void>;
 
 type UploadStatus = ResilientUploadQueueStatus;
 
@@ -155,16 +113,16 @@ type UploadEntry = {
   retryAvailableAt?: number | null;
 };
 
+const EMPTY_TREE: TreeNodePayload[] = [];
+
 const LIBRARY_NEW_ITEM_TYPE_ORDER: readonly NewItemType[] = [
   "upload",
   "folder",
 ];
 
-class LibraryRouteTargetNotFoundError extends Error {}
-
 export function LibraryScreen() {
   const { t } = useTranslation("library");
-  const routeWorkspaceId = useRouteWorkspaceId();
+  const workspaceId = useRouteWorkspaceId();
   const route = useWorkspaceRoute();
   const location = useLocation();
   const navigate = useNavigate();
@@ -172,428 +130,101 @@ export function LibraryScreen() {
   const auth = useOptionalAuth();
   const workspaceContext = useOptionalWorkspaceContext();
   const routeWorkspace = (workspaceContext?.workspaces ?? []).find(
-    (workspace) => workspace.id === routeWorkspaceId,
-  ) ?? (workspaceContext?.selectedWorkspace?.id === routeWorkspaceId
+    (workspace) => workspace.id === workspaceId,
+  ) ?? (workspaceContext?.selectedWorkspace?.id === workspaceId
     ? workspaceContext.selectedWorkspace
     : null);
   const canEdit = isEditorRole(routeWorkspace?.role);
-  const [expandedNodeIds, setExpandedNodeIds] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadEntries, setUploadEntries] = useState<UploadEntry[]>([]);
-  const [renameNode, setRenameNode] = useState<TreeNodePayload | null>(null);
-  const [moveNode, setMoveNode] = useState<TreeNodePayload | null>(null);
-  const [deleteNode, setDeleteNode] = useState<TreeNodePayload | null>(null);
-  const [deleteItem, setDeleteItem] = useState<LibraryItemDetail | null>(null);
-  const [errorActionLink, setErrorActionLink] = useState<string | null>(null);
+  const [deleteItem, setDeleteItem] = useState<{
+    detail: LibraryItemDetail;
+    visit: string;
+    workspaceId: string;
+  } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-  // Fixed load-more page size — the page-size selector was removed workspace-wide.
-  const pageSize = 10;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadQueueRef = useRef<UploadQueue<UploadEntry, true> | null>(null);
   const uploadRunGenerationRef = useRef(0);
-  const unavailableItemIdRef = useRef<string | null>(null);
-  const uploadWorkspaceIdRef = useRef<string | null>(routeWorkspaceId);
+  const uploadWorkspaceIdRef = useRef<string | null>(workspaceId);
   const uploadParentNodeIdRef = useRef<string | null>(null);
   const uploadSequenceRef = useRef(0);
-  // A route target expands its ancestors once. Subsequent tree/detail refreshes
-  // must preserve an intentional user collapse instead of reopening the path.
-  const revealedRouteTargetRef = useRef<string | null>(null);
-  const expandedWorkspaceRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    uploadWorkspaceIdRef.current = routeWorkspaceId;
+    uploadWorkspaceIdRef.current = workspaceId;
     return () => {
       uploadWorkspaceIdRef.current = null;
       uploadRunGenerationRef.current += 1;
     };
-  }, [routeWorkspaceId]);
+  }, [workspaceId]);
   useEffect(() => {
     uploadRunGenerationRef.current += 1;
     uploadQueueRef.current = null;
     setIsUploading(false);
     setUploadEntries([]);
-    setErrorActionLink(null);
-  }, [routeWorkspaceId]);
-  const [routeNotFoundKey, setRouteNotFoundKey] = useState<string | null>(null);
-  const [itemUnavailableNotice, setItemUnavailableNotice] = useState<string | null>(null);
+  }, [workspaceId]);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [uploadNoticeActionLink, setUploadNoticeActionLink] = useState<string | null>(null);
-  const routeIdentity = `${routeWorkspaceId}:${location.pathname}`;
-  const routeIdentityRef = useRef(routeIdentity);
-  useLayoutEffect(() => {
-    routeIdentityRef.current = routeIdentity;
-    return () => {
-      if (routeIdentityRef.current === routeIdentity) routeIdentityRef.current = "";
-    };
-  }, [routeIdentity]);
-  useEffect(() => {
-    setRouteNotFoundKey(null);
-  }, [routeWorkspaceId, route?.suffix, route?.targetId]);
   useEffect(() => {
     setUploadNotice(null);
     setUploadNoticeActionLink(null);
-  }, [routeWorkspaceId]);
-  useEffect(() => {
-    unavailableItemIdRef.current = null;
-    setItemUnavailableNotice(null);
-  }, [routeWorkspaceId]);
+  }, [workspaceId]);
   const [searchParams] = useSearchParams();
   const requestedTargetId = route?.targetId ?? null;
+  const createItemRoute = Boolean(route?.create && route.section === "library" && route.suffix.endsWith("items/new"));
+  const createFolderRoute = Boolean(route?.create && route.section === "library" && route.suffix.endsWith("folders/new"));
+  const createParentId = searchParams.get("parent");
   const {
-    data: state,
-    revision: overviewRevision,
-    error,
-    reload,
-    setData: setState,
-    setError,
-  } = useAsyncLoad<LibraryState>(
-    async () => {
-      const workspaceId = routeWorkspaceId;
-      const [itemsPage, treeData, capabilities] = await Promise.all([
-        listLibraryItems(workspaceId, { limit: pageSize }),
-        listTreeData(workspaceId, "library"),
-        getLibraryCapabilities(workspaceId).catch(() => UNAVAILABLE_LIBRARY_CAPABILITIES),
-      ]);
-      const unavailableItemId = unavailableItemIdRef.current;
-      const items = unavailableItemId
-        ? itemsPage.data.filter((item) => item.id !== unavailableItemId)
-        : itemsPage.data;
-      const tree = unavailableItemId
-        ? treeData.nodes.filter((node) => node.target_id !== unavailableItemId)
-        : treeData.nodes;
-      if (route?.targetKind === "folder" && route.targetId) {
-        let folder = tree.find((node) => node.id === route.targetId);
-        if (!folder) {
-          try {
-            folder = await readTreeNode(workspaceId, route.targetId);
-          } catch (exc) {
-            if (exc instanceof ApiError && exc.status === 404) {
-              throw new LibraryRouteTargetNotFoundError();
-            }
-            throw exc;
-          }
-        }
-        if (folder.section !== "library" || folder.node_kind !== "folder") {
-          throw new LibraryRouteTargetNotFoundError();
-        }
-      }
-      let selectedArtifact: LibraryArtifactPayload | null = null;
-      let selectedArtifactVersion: LibraryItemVersionPayload | null = null;
-      let selectedItemId: string | null;
-      if (route?.targetKind === "artifact" && route.targetId) {
-        try {
-          selectedArtifact = await readLibraryArtifact(workspaceId, route.targetId);
-          selectedArtifactVersion = await readLibraryVersion(
-            workspaceId,
-            selectedArtifact.library_item_version_id,
-          );
-        } catch (exc) {
-          if (exc instanceof ApiError && exc.status === 404) {
-            throw new LibraryRouteTargetNotFoundError();
-          }
-          throw exc;
-        }
-        selectedItemId = selectedArtifactVersion.library_item_id;
-      } else if (route?.targetKind === "item" && route.targetId) {
-        selectedItemId = route.targetId;
-      } else {
-        selectedItemId = resolveRequestedLibraryItemId(items, tree, requestedTargetId);
-      }
-      const detail = selectedItemId
-        ? await readLibraryItem(workspaceId, selectedItemId).catch((exc) => {
-            if (
-              (route?.targetKind === "item" || route?.targetKind === "artifact") &&
-              exc instanceof ApiError &&
-              exc.status === 404
-            ) {
-              throw new LibraryRouteTargetNotFoundError();
-            }
-            throw exc;
-          })
-        : null;
-      if (detail && detail.id !== selectedItemId) {
-        throw new LibraryRouteTargetNotFoundError();
-      }
-      return {
-        workspaceId,
-        capabilities,
-        items,
-        itemsCursor: itemsPage.next_cursor,
-        itemsTotal: itemsPage.total,
-        itemsHasMore: itemsPage.has_more,
-        tree,
-        treePolicies: treeData.policies,
-        detail,
-        selectedArtifactId: selectedArtifact?.id ?? null,
-        selectedArtifact,
-        selectedArtifactVersion,
-      };
+    records, target, activeFolder, activeNodeId, breadcrumbNodes, createFolder, folderParent, eligibleParentNodes,
+    destinations, confirmItem, captureOrigin, confirmedChange, revealCreatedTarget, runTargetWrite, settling,
+    read, readInBackground, loadMore, append, rail, dialogs, routeContent, selectTarget: selectLibraryItem,
+  } = useLibraryScreenResources({
+    workspaceId,
+    actorId: auth?.user?.user_id ?? null,
+    role: routeWorkspace?.role ?? null,
+    canEdit,
+    visitKey: location.key,
+    route: requestedTargetId &&
+      (route?.targetKind === "item" || route?.targetKind === "artifact" || route?.targetKind === "folder")
+      ? { kind: route.targetKind, id: requestedTargetId }
+      : createItemRoute || createFolderRoute ? { kind: "create", parentId: createParentId } : { kind: "home" },
+    search: searchParams,
+    treeEditMessages: {
+      dropReason: "Drag-and-drop move in Library explorer",
+      failureMessages: { move: t("errors.moveTreeNode"), reorder: t("errors.reorderTreeNode") },
+      folderParentUnavailable: t("errors.folderParentUnavailable"),
     },
-    [routeWorkspaceId, route?.targetKind === "artifact" ? route.targetId : null, pageSize, t],
-    {
-      errorMessage: t("errors.load"),
-      formatError: (exc, fallback) => {
-        if (exc instanceof LibraryRouteTargetNotFoundError) {
-          setRouteNotFoundKey(`${routeWorkspaceId}:${route?.suffix ?? "library"}`);
-          return "Library target not found";
-        }
-        return libraryErrorMessage(exc, fallback);
-      },
-      fallbackData: {
-        workspaceId: routeWorkspaceId,
-        capabilities: UNAVAILABLE_LIBRARY_CAPABILITIES,
-        items: [],
-        itemsCursor: null,
-        itemsTotal: null,
-        itemsHasMore: false,
-        tree: [],
-        treePolicies: {},
-        detail: null,
-        selectedArtifactId: null,
-        selectedArtifact: null,
-        selectedArtifactVersion: null,
-      },
-      onSuccess: (nextState) => {
-        const libraryTree = libraryExplorerTreeNodes(nextState.tree);
-        const expansionTargetId = route?.targetKind === "artifact"
-          ? nextState.selectedArtifactVersion?.library_item_id ?? null
-          : requestedTargetId;
-        const selectedNode = expansionTargetId
-          ? (libraryTree.find(
-              (node) =>
-                node.id === expansionTargetId ||
-                node.target_id === expansionTargetId,
-            ) ?? null)
-          : null;
-        const selectedNodeId = selectedNode?.id ?? null;
-        const revealKey = selectedNodeId
-          ? `${nextState.workspaceId}:${selectedNodeId}`
-          : null;
-        const workspaceChanged =
-          expandedWorkspaceRef.current !== nextState.workspaceId;
-        const validNodeIds = new Set(libraryTree.map((node) => node.id));
-        setExpandedNodeIds((current) => {
-          if (workspaceChanged) {
-            return resolveExpandedNodeIds(
-              libraryTree,
-              searchParams.get(TREE_EXPANDED_PARAM),
-              selectedNodeId,
-              { defaultMode: "none", storageKey: "library", workspaceId: routeWorkspaceId },
-            );
-          }
-          if (revealKey && revealedRouteTargetRef.current !== revealKey) {
-            return resolveExpandedNodeIds(
-              libraryTree,
-              current.join(","),
-              selectedNodeId,
-              { defaultMode: "none" },
-            );
-          }
-          return current.filter((nodeId) => validNodeIds.has(nodeId));
-        });
-        expandedWorkspaceRef.current = nextState.workspaceId;
-        revealedRouteTargetRef.current = revealKey;
-      },
-    },
-  );
-
-  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "library"), reload, {
-    isHome: requestedTargetId === null && !route?.create,
-    queryDeps: [routeWorkspaceId, route?.targetKind === "artifact" ? route.targetId : null, pageSize, t],
   });
+  const { capabilities: capabilitiesRecord, list } = records;
+  const capabilities = capabilitiesRecord.value ?? UNAVAILABLE_LIBRARY_CAPABILITIES;
+  const tree = records.tree.value?.nodes ?? EMPTY_TREE;
+  const libraryPolicy = records.tree.value?.policies.library;
+  const canUpload = canEdit && capabilitiesRecord.status === "ready" &&
+    capabilities.formats.some((format) => format.upload);
+  const uploadAccept = libraryUploadAccept(capabilities);
+  const canCreateLibraryFolder = canEdit && (libraryPolicy?.allow_user_folder_create ?? false);
+  const { node: createDialogParent, valid: createParentValid } = folderParent(createParentId);
+  const selectedDetail = target?.detail ?? null;
+  const pinnedArtifact = target?.view?.artifact;
+  const pinnedVersion = target?.view?.version;
+  const readerDetail = useMemo(
+    () => selectedDetail && pinnedVersion && pinnedArtifact
+      ? libraryDetailAtArtifactVersion(selectedDetail, pinnedVersion, pinnedArtifact)
+      : selectedDetail,
+    [selectedDetail, pinnedVersion, pinnedArtifact],
+  );
+  const detailFormatCapability = readerDetail ? findLibraryFormatCapability(readerDetail, capabilities) : null;
+  const indexPreviewNode = activeFolder ?? (!requestedTargetId
+    ? tree.find((node) => node.section === "library" && isSemanticSectionRoot(node, "Library"))
+    : null);
+  const overviewItems = list.value?.rows ?? [];
+  const overviewTotal = list.value?.total ?? null;
 
-  const libraryWorkspaceId = state?.workspaceId ?? "";
-  // The loader fetches page 1 (state.items); these accumulate the appended
-  // pages on top of it. Keyed on the base page so a fresh first page (page-size
-  // change / upload / delete) drops the appended tail. Derived synchronously so
-  // Load more always reads the live cursor rather than a one-render-stale one.
-  const overviewBaseKey = `${libraryWorkspaceId}:${pageSize}:${overviewRevision}:${
-    state?.items.length ?? 0
-  }:${state?.items[0]?.id ?? ""}`;
-  const [appended, setAppended] = useState<{
-    key: string;
-    items: LibraryItemSummary[];
-    cursor: string | null;
-  }>({ key: overviewBaseKey, items: [], cursor: state?.itemsCursor ?? null });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const overviewGenerationRef = useRef(0);
+  const selectedProcessingStatus = selectedDetail ? libraryProcessingStatus(selectedDetail) : null;
+  const polledItemId = route?.targetKind === "item" ? target?.targetId : undefined;
+  const polledVersionId = target?.versionId;
   useEffect(() => {
-    overviewGenerationRef.current += 1;
-    setLoadingMore(false);
-    setAppended({
-      key: overviewBaseKey,
-      items: [],
-      cursor: state?.itemsCursor ?? null,
-    });
-  }, [overviewBaseKey, state?.itemsCursor]);
-  const routedItemId = route?.targetKind === "item"
-    ? route.targetId
-    : route?.targetKind === "artifact"
-      ? state?.selectedArtifactId === route.targetId
-        ? state.selectedArtifactVersion?.library_item_id ?? null
-        : null
-      : null;
-  const selectedDetail = routedItemId && state?.detail?.id === routedItemId
-    ? state.detail
-    : null;
-  useEffect(() => {
-    if (
-      !state?.workspaceId ||
-      route?.targetKind !== "item" ||
-      !route.targetId ||
-      state.detail?.id === route.targetId
-    ) {
-      return;
-    }
-    const workspaceId = state.workspaceId;
-    const itemId = route.targetId;
-    let cancelled = false;
-    void readLibraryItem(workspaceId, itemId)
-      .then((detail) => {
-        if (cancelled) return;
-        if (detail.id !== itemId) {
-          throw new LibraryRouteTargetNotFoundError();
-        }
-        setState((current) =>
-          current?.workspaceId === workspaceId
-            ? { ...current, detail }
-            : current,
-        );
-      })
-      .catch((exc) => {
-        if (cancelled) return;
-        if (exc instanceof ApiError && exc.status === 404) {
-          unavailableItemIdRef.current = itemId;
-          setState((current) =>
-            current?.workspaceId === workspaceId
-              ? {
-                  ...current,
-                  items: current.items.filter((item) => item.id !== itemId),
-                  tree: current.tree.filter((node) => node.target_id !== itemId),
-                  detail: null,
-                }
-              : current,
-          );
-          setAppended((current) => ({
-            ...current,
-            items: current.items.filter((item) => item.id !== itemId),
-          }));
-          navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
-          setItemUnavailableNotice(
-            t("errors.itemUnavailable", {
-              defaultValue: "That Library item is no longer available. It was removed from the list.",
-            }),
-          );
-          return;
-        }
-        setError(libraryErrorMessage(exc, t("errors.loadDetail")));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [navigate, route?.targetId, route?.targetKind, routeWorkspaceId, searchParams, setError, setState, state?.detail?.id, state?.workspaceId, t]);
-  const readerDetail = selectedDetail && route?.targetKind === "artifact" && state?.selectedArtifactVersion
-    ? libraryDetailAtArtifactVersion(
-        selectedDetail,
-        state.selectedArtifactVersion,
-        state.selectedArtifact,
-      )
-    : selectedDetail;
-  useEffect(() => {
-    if (!selectedDetail) {
-      return;
-    }
-    setState((current) => {
-      if (
-        current?.workspaceId !== libraryWorkspaceId ||
-        current.detail !== selectedDetail
-      ) {
-        return current;
-      }
-      const items = updateLibraryItemSummaries(current.items, selectedDetail);
-      return items === current.items ? current : { ...current, items };
-    });
-    setAppended((current) => {
-      if (current.key !== overviewBaseKey) {
-        return current;
-      }
-      const items = updateLibraryItemSummaries(current.items, selectedDetail);
-      return items === current.items ? current : { ...current, items };
-    });
-  }, [libraryWorkspaceId, overviewBaseKey, selectedDetail, setState]);
-
-  // When the accumulator key matches the current base its cursor is
-  // authoritative (it starts at the base cursor and advances/exhausts to null);
-  // only fall back to the base cursor during the one render before the reset
-  // effect re-keys the accumulator to a fresh first page.
-  const appendedForBase = appended.key === overviewBaseKey ? appended : null;
-  const overviewItems = [
-    ...(state?.items ?? []),
-    ...(appendedForBase?.items ?? []),
-  ];
-  const overviewCursor = appendedForBase
-    ? appendedForBase.cursor
-    : (state?.itemsCursor ?? null);
-  const overviewHasMore = overviewCursor !== null;
-  const overviewTotal = state?.itemsTotal ?? null;
-
-  async function loadMoreOverview() {
-    if (!overviewCursor || loadingMore) {
-      return;
-    }
-    const requestCursor = overviewCursor;
-    const requestGeneration = overviewGenerationRef.current;
-    setLoadingMore(true);
-    try {
-      const next = await listLibraryItems(libraryWorkspaceId, {
-        limit: pageSize,
-        cursor: requestCursor,
-      });
-      setAppended((current) =>
-        // The successful-load revision distinguishes refreshes even when the
-        // first item and cursor are unchanged. Older requests belong to that
-        // prior first page and must not append to the refreshed overview.
-        overviewGenerationRef.current === requestGeneration &&
-        current.key === overviewBaseKey && current.cursor === requestCursor
-          ? {
-              key: current.key,
-              items: [...current.items, ...next.data],
-              cursor: next.next_cursor,
-            }
-          : current,
-      );
-    } catch (exc) {
-      if (requestGeneration === overviewGenerationRef.current) {
-        setError(libraryErrorMessage(exc, t("errors.load")));
-      }
-    } finally {
-      if (requestGeneration === overviewGenerationRef.current) {
-        setLoadingMore(false);
-      }
-    }
-  }
-
-  function selectLibraryItem(libraryItemId: string) {
-    if (!state) {
-      return;
-    }
-    setErrorActionLink(null);
-    setError(null);
-    setItemUnavailableNotice(null);
-    navigate(workspaceTargetHref(routeWorkspaceId, "library", libraryItemId, "item"), { replace: true });
-  }
-
-  const selectedProcessingStatus = selectedDetail
-    ? libraryProcessingStatus(selectedDetail)
-    : null;
-  const shouldPollSelectedItem = isPollingStatus(selectedProcessingStatus);
-  useEffect(() => {
-    const workspaceId = state?.workspaceId;
-    const itemId = selectedDetail?.id;
-    const currentVersionId = selectedDetail?.current_version?.id ?? null;
-    if (!workspaceId || !itemId || !shouldPollSelectedItem) {
-      return;
-    }
-    if (route?.targetKind === "artifact") return;
+    if (!polledItemId || !isPollingStatus(selectedProcessingStatus)) return;
+    const origin = captureOrigin();
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let delayMs = 1_000;
@@ -605,24 +236,17 @@ export function LibraryScreen() {
     };
     const poll = async () => {
       if (cancelled || document.visibilityState === "hidden") return;
-      try {
-        const detail = await readLibraryItem(workspaceId, itemId);
-        if (cancelled) return;
-        setState((current) =>
-          current?.workspaceId === workspaceId &&
-          current.detail?.id === itemId &&
-          (current.detail.current_version?.id ?? null) === currentVersionId
-            ? { ...current, detail }
-            : current,
-        );
-        if (isPollingStatus(libraryProcessingStatus(detail))) {
-          delayMs = Math.min(delayMs * 2, 10_000);
-          schedule(delayMs);
-        }
-      } catch {
-        delayMs = Math.min(delayMs * 2, 10_000);
-        schedule(delayMs);
+      const result = await readInBackground(origin, "detail", polledItemId, polledVersionId);
+      if (cancelled) return;
+      if (result?.kind === "ready") {
+        const status = libraryProcessingStatus(result.value.detail);
+        if (status !== selectedProcessingStatus) void read(["list"]);
+        if (!isPollingStatus(status)) return;
+      } else if (result) {
+        return;
       }
+      delayMs = Math.min(delayMs * 2, 10_000);
+      schedule(delayMs);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
@@ -640,99 +264,7 @@ export function LibraryScreen() {
       if (timeoutId) clearTimeout(timeoutId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [
-    setState,
-    shouldPollSelectedItem,
-    route?.targetKind,
-    selectedDetail?.current_version?.id,
-    selectedDetail?.id,
-    state?.workspaceId,
-  ]);
-
-  async function createFolder(input: {
-    parentNodeId: string | null;
-    slug?: string;
-    title: string;
-  }) {
-    if (!state) {
-      return;
-    }
-    const originRouteIdentity = routeIdentity;
-    if (input.parentNodeId && !state.tree.some(
-      (node) => node.id === input.parentNodeId && node.section === "library" && node.can_have_children,
-    )) {
-      setError(t("errors.folderParentUnavailable", { defaultValue: "The selected folder is unavailable" }));
-      return;
-    }
-    clearError();
-    const folder = await createTreeFolder(state.workspaceId, {
-      parent_id: input.parentNodeId,
-      section: "library",
-      slug: input.slug,
-      title: input.title,
-    });
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    const nextExpandedNodeIds = expandNodeIds(
-      expandedNodeIds,
-      folder.parent_id,
-    );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
-    navigate(withWorkspaceQuery(
-      workspaceTargetHref(routeWorkspaceId, "library", folder.id, "folder"),
-      searchParams,
-    ), { replace: true });
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            tree: [...current.tree, folder],
-            detail: null,
-          }
-        : current,
-    );
-  }
-
-  // A tree edit reloads the Library as before; the load keeps the route and
-  // the expansion, so the edited node is not opened. (A Library item keeps its
-  // own title on a rename.)
-  const treeEdits = treeNodeActions({
-    workspaceId: state?.workspaceId,
-    dropReason: "Drag-and-drop move in Library explorer",
-    failureMessages: {
-      move: t("errors.moveTreeNode"),
-      reorder: t("errors.reorderTreeNode"),
-    },
-    clearError,
-    showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
-    refresh: reload,
-  });
-
-  async function deleteTreeNodeById(node: TreeNodePayload) {
-    if (!state) {
-      return;
-    }
-    clearError();
-    await deleteTreeNode(state.workspaceId, node.id);
-    // A folder delete can archive items that exist only in the Load-more
-    // tail. The reloaded first page may keep the same key and cursor, so reset
-    // the tail explicitly instead of relying on the base-page effect to infer
-    // that destructive mutation.
-    setAppended({
-      key: overviewBaseKey,
-      items: [],
-      cursor: state.itemsCursor,
-    });
-    await reload();
-  }
-
-  function copyTreeNodeLink(node: TreeNodePayload) {
-    const path = node.target_kind === "library_item" && node.target_id
-      ? workspaceTargetHref(routeWorkspaceId, "library", node.target_id, "item")
-      : workspaceTargetHref(routeWorkspaceId, "library", node.id, "folder");
-    const href =
-      typeof window === "undefined" ? path : `${window.location.origin}${path}`;
-    void navigator.clipboard?.writeText(href);
-  }
+  }, [captureOrigin, location.key, polledItemId, polledVersionId, read, readInBackground, selectedProcessingStatus]);
 
   async function handleFileInputChange(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
@@ -743,7 +275,7 @@ export function LibraryScreen() {
   }
 
   async function uploadFiles(files: File[], parentNodeId?: string | null) {
-    if (!state || files.length === 0) {
+    if (!canUpload || uploadQueueRef.current || files.length === 0) {
       return;
     }
     let entries: UploadEntry[];
@@ -756,8 +288,7 @@ export function LibraryScreen() {
         status: "queued" as const,
       }));
     } catch {
-      setErrorActionLink(null);
-      setError(t("errors.upload"));
+      setUploadNotice(t("errors.upload"));
       return;
     }
     setUploadEntries(entries);
@@ -765,7 +296,7 @@ export function LibraryScreen() {
   }
 
   async function retryUpload(id: string, retryClock: number) {
-    if (!state || isUploading) {
+    if (!canUpload || uploadQueueRef.current) {
       return;
     }
     const entry = uploadEntries.find((candidate) => candidate.id === id);
@@ -798,28 +329,27 @@ export function LibraryScreen() {
   }
 
   async function runUploadEntries(entries: UploadEntry[]) {
-    if (!state || entries.length === 0) {
+    if (!canUpload || uploadQueueRef.current || entries.length === 0) {
       return;
     }
-    const originWorkspaceId = state.workspaceId;
-    const originRouteIdentity = routeIdentity;
+    const origin = captureOrigin();
     const runGeneration = ++uploadRunGenerationRef.current;
+    // A role change during an upload releases the queue and can leave a row as Uploading.
     const isCurrentRun = () =>
       uploadRunGenerationRef.current === runGeneration &&
-      uploadWorkspaceIdRef.current === originWorkspaceId &&
-      routeWorkspaceId === originWorkspaceId;
-    const isOriginRoute = () => routeIdentityRef.current === originRouteIdentity;
+      uploadWorkspaceIdRef.current === workspaceId && origin.sameScope();
     setIsUploading(true);
-    clearError();
+    setUploadNotice(null);
+    setUploadNoticeActionLink(null);
     const failures: { file: File; error: unknown }[] = [];
     const uploadedById = new Map<string, LibraryItemDetail>();
     const errorsById = new Map<string, unknown>();
     try {
-      const batchLimit = state.capabilities.max_files_per_batch;
+      const batchLimit = capabilities.max_files_per_batch;
       const queue = new UploadQueue<UploadEntry, true>({
         async upload(entry, signal) {
           const index = entries.findIndex((candidate) => candidate.id === entry.id);
-          const validationError = validateLibraryUploadFile(entry.file, state.capabilities, t);
+          const validationError = validateLibraryUploadFile(entry.file, capabilities, t);
           if (validationError) {
             const error = new LibraryUploadValidationError(validationError);
             errorsById.set(entry.id, error);
@@ -834,22 +364,29 @@ export function LibraryScreen() {
             throw error;
           }
           try {
-            uploadedById.set(entry.id, await uploadLibraryFile(
-              state.workspaceId,
+            const uploaded = await uploadLibraryFile(
+              workspaceId,
               entry.file,
               {
                 operationId: entry.operationId,
                 parentNodeId: entry.parentNodeId,
                 signal,
+                onConfirmed(item, created) {
+                  if (item?.id && isCurrentRun()) {
+                    // A replay may return an item that has since been moved.
+                    revealCreatedTarget(origin, item.id, created ? entry.parentNodeId ?? undefined : undefined);
+                  }
+                },
               },
-            ));
+            );
+            if (uploaded?.id) uploadedById.set(entry.id, uploaded);
           } catch (error) {
             errorsById.set(entry.id, error);
             throw error;
           }
         },
         errorMessage: (error) =>
-          libraryUploadError(error, t("errors.upload"), routeWorkspaceId).message,
+          libraryUploadError(error, t("errors.upload"), workspaceId).message,
         onChange: (entry) => {
           if (!isCurrentRun()) return;
           const failure = entry.status === "failed"
@@ -877,73 +414,21 @@ export function LibraryScreen() {
       }
       if (!isCurrentRun()) return;
       const lastUploaded = Array.from(uploadedById.values()).at(-1) ?? null;
-      const uploadedHref = lastUploaded
-        ? workspaceTargetHref(routeWorkspaceId, "library", lastUploaded.id, "item")
-        : null;
       if (lastUploaded) {
-        try {
-          const [itemsPage, treeData] = await Promise.all([
-            listLibraryItems(state.workspaceId, { limit: pageSize }),
-            listTreeData(state.workspaceId, "library"),
-          ]);
-          if (!isCurrentRun()) return;
-          const tree = treeData.nodes;
-          const selectUploaded = isOriginRoute();
-          setState((current) =>
-            current
-              ? {
-                  ...current,
-                  items: itemsPage.data,
-                  itemsCursor: itemsPage.next_cursor,
-                  itemsTotal: itemsPage.total,
-                  itemsHasMore: itemsPage.has_more,
-                  tree,
-                  treePolicies: treeData.policies,
-                  ...(selectUploaded ? { detail: lastUploaded } : {}),
-                }
-              : current,
-          );
-          if (selectUploaded) {
-            const uploadedNode = libraryExplorerTreeNodes(tree).find(
-              (node) => node.target_id === lastUploaded.id,
-            );
-            setStoredExpandedNodeIds(
-              expandNodeIds(expandedNodeIds, uploadedNode?.parent_id ?? null),
-            );
-          }
-        } catch {
-          if (!isCurrentRun()) return;
-          if (isOriginRoute()) {
-            setState((current) =>
-              current ? { ...current, detail: lastUploaded } : current,
-            );
-          }
-          setError(
-            t("upload.refreshFailed", {
-              defaultValue:
-                "File upload succeeded, but Library could not be refreshed. Reload to see the latest item.",
-            }),
-          );
-          setUploadNotice(
-            t("upload.refreshFailed", {
-              defaultValue:
-                "File upload succeeded, but Library could not be refreshed. Reload to see the latest item.",
-            }),
-          );
-        }
+        const open = origin.sameVisit();
+        confirmItem(origin, lastUploaded.id, lastUploaded, { open });
+        if (open) navigate(destinations.target(lastUploaded.id, searchParams), { replace: true });
+      } else if (queue.snapshot().some((entry) => entry.status === "succeeded")) {
+        confirmedChange(origin, { invalidate: ["tree", "list"] });
       }
-      if (!isCurrentRun()) return;
       if (failures.length > 0) {
         reportUploadFailures(entries.length, failures);
       }
-      if (uploadedHref && isOriginRoute()) {
-        navigate(uploadedHref, { replace: true });
-      }
     } catch (exc) {
       if (!isCurrentRun()) return;
-      const uploadError = libraryUploadError(exc, t("errors.upload"), routeWorkspaceId);
-      setErrorActionLink(uploadError.settingsLink);
-      setError(uploadError.message);
+      const uploadError = libraryUploadError(exc, t("errors.upload"), workspaceId);
+      setUploadNoticeActionLink(uploadError.settingsLink);
+      setUploadNotice(uploadError.message);
     } finally {
       if (uploadRunGenerationRef.current === runGeneration) {
         uploadQueueRef.current = null;
@@ -985,10 +470,7 @@ export function LibraryScreen() {
     failures: { file: File; error: unknown }[],
   ) {
     const uploadErrors = failures.map(({ error }) =>
-      libraryUploadError(error, t("errors.upload"), routeWorkspaceId),
-    );
-    setErrorActionLink(
-      uploadErrors.find((entry) => entry.settingsLink)?.settingsLink ?? null,
+      libraryUploadError(error, t("errors.upload"), workspaceId),
     );
     setUploadNoticeActionLink(
       uploadErrors.find((entry) => entry.settingsLink)?.settingsLink ?? null,
@@ -1042,76 +524,10 @@ export function LibraryScreen() {
     void uploadFiles(files);
   }
 
-  function clearError() {
-    setErrorActionLink(null);
-    setError(null);
-    setUploadNoticeActionLink(null);
-    setUploadNotice(null);
-  }
-
-  function setStoredExpandedNodeIds(nodeIds: string[]) {
-    setExpandedNodeIds(nodeIds);
-    writeExpandedNodeIdsToStorage("library", nodeIds, routeWorkspaceId);
-  }
-
-  useDocumentTitle(
-    selectedDetail ? libraryItemDisplayTitle(selectedDetail) : null,
-    " - ",
-  );
-
-  if (routeNotFoundKey === `${routeWorkspaceId}:${route?.suffix ?? "library"}`) {
-    return <NotFoundScreen />;
-  }
-  if (!state || state.workspaceId !== routeWorkspaceId) {
-    return <RouteLoading label={t("loading")} />;
-  }
-  const workspaceId = state.workspaceId;
-  const libraryTree = libraryExplorerTreeNodes(state.tree);
-  const libraryPolicy = state.treePolicies.library;
-  const uploadAccept = libraryUploadAccept(state.capabilities);
-  const capabilitiesUnavailable =
-    state.capabilities.capability_revision === "unavailable";
-  const canUpload = canEdit && state.capabilities.formats.some((format) => format.upload);
-  // Named once: the rail's "+" uses it to decide whether the new-item dialog
-  // has a choice worth showing, and the dialog itself gates the folder branch
-  // on the same policy.
-  const canCreateLibraryFolder =
-    canEdit && (libraryPolicy?.allow_user_folder_create ?? false);
-  const detailFormatCapability = selectedDetail
-    ? findLibraryFormatCapability(selectedDetail, state.capabilities)
-    : null;
-  const createItemRoute = Boolean(route?.create && route.section === "library" && route.suffix.endsWith("items/new"));
-  const createFolderRoute = Boolean(route?.create && route.section === "library" && route.suffix.endsWith("folders/new"));
-  const createParentId = searchParams.get("parent");
-  const createDialogParent = createParentId
-    ? libraryTree.find((node) => node.id === createParentId) ?? null
-    : null;
-  const createParentValid = !createParentId || Boolean(
-    createDialogParent?.section === "library" && createDialogParent.can_have_children,
-  );
-  // F-5: folder destinations the new-folder dialog's location picker can target.
-  const libraryFolderNodes = state.tree.filter(
-    (node) => node.can_have_children,
-  );
-  const treeTargetId = route?.targetKind === "artifact"
-    ? selectedDetail?.id ?? null
-    : requestedTargetId;
-  const selectedNode = treeTargetId
-    ? (libraryTree.find(
-        (node) =>
-          node.id === treeTargetId || node.target_id === treeTargetId,
-      ) ?? null)
-    : null;
-
-  const indexPreviewNode = selectedNode?.node_kind === "folder"
-    ? selectedNode
-    : !requestedTargetId
-      ? state.tree.find((node) =>
-          node.section === "library" && isSemanticSectionRoot(node, "Library"),
-        )
-      : null;
+  useDocumentTitle(selectedDetail ? libraryItemDisplayTitle(selectedDetail) : null, " - ");
 
   function pickFiles(parentNodeId: string | null = null) {
+    if (!canUpload) return;
     uploadParentNodeIdRef.current = parentNodeId;
     fileInputRef.current?.click();
   }
@@ -1130,17 +546,11 @@ export function LibraryScreen() {
           onCloseDrawer,
           onExpandWidth,
         }) => (
-          <TreeRail
-            favoriteScope={auth?.user && state.workspaceId ? { actorId: auth.user.user_id, workspaceId: state.workspaceId } : undefined}
+          <TreeSectionRail
+            rail={rail}
+            treeRefreshError={t("errors.load")}
             title={t("libraryName")}
-            accent="library"
-            nodes={libraryTree}
-            activeTargetId={selectedDetail?.id}
-            activeNodeId={selectedNode?.id ?? null}
-            expandedNodeIds={expandedNodeIds}
-            forceActivePathExpanded={false}
             emptyLabel={t("treeEmpty")}
-            hideSystemRootNodes
             expandWidthLabel={expandWidthLabel}
             expandWidthAtMax={expandWidthAtMax}
             creation={canEdit ? {
@@ -1155,33 +565,13 @@ export function LibraryScreen() {
               uploadAccept,
               typeOrder: LIBRARY_NEW_ITEM_TYPE_ORDER,
             } : undefined}
-            onCopyNodeLink={copyTreeNodeLink}
-            onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
-            onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
-            onRenameNode={canEdit ? setRenameNode : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
-            onExpandedNodeIdsChange={(nodeIds) => {
-              setStoredExpandedNodeIds(nodeIds);
-            }}
-            onRefresh={reload}
-            onSelectTarget={(node) => {
-              if (node.target_kind === "library_item" && node.target_id) {
-                selectLibraryItem(node.target_id);
-                return;
-              }
-              navigate(withWorkspaceQuery(
-                workspaceTargetHref(routeWorkspaceId, "library", node.id, "folder"),
-                searchParams,
-              ), { replace: true });
-            }}
           />
         )}
         main={
           <section
-            className={`feature-main feature-main--reader library-main ${isDragOver ? "feature-main--drag-over" : ""}`}
+            className={`feature-main feature-main--reader library-main ${canUpload && isDragOver ? "feature-main--drag-over" : ""}`}
             onDragLeave={handleDragLeave}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
@@ -1198,7 +588,7 @@ export function LibraryScreen() {
                 onChange={handleFileInputChange}
               />
             ) : null}
-            {isDragOver ? (
+            {canUpload && isDragOver ? (
               <div className="upload-drop-overlay" aria-hidden="true">
                 <Upload size={32} />
                 <span>{t("upload.drop")}</span>
@@ -1209,15 +599,15 @@ export function LibraryScreen() {
                 basePath: workspacePath(workspaceId, "library"),
                 workspaceId,
                 rootLabel: t("libraryName"),
-                nodes: libraryTree,
+                nodes: breadcrumbNodes,
                 targetId: selectedDetail?.id,
-                targetNodeId: selectedNode?.id,
+                targetNodeId: activeNodeId ?? undefined,
                 fallbackLabel: selectedDetail
                   ? libraryItemDisplayTitle(selectedDetail)
                   : undefined,
               })}
             />
-            {!selectedDetail ? (
+            {!requestedTargetId || activeFolder ? (
               <div className="feature-header">
                 <div>
                   <p className="eyebrow">
@@ -1244,176 +634,161 @@ export function LibraryScreen() {
                 </div>
               </div>
             ) : null}
-            {capabilitiesUnavailable && canEdit ? (
-              <StatusBanner
-                tone="warning"
-                action={
-                  <button aria-label={t("upload.reloadCapabilities", {
-                      defaultValue: "Reload policy",
-                    })}
-                    className="icon-button text-button"
-                    onClick={reload}
-                    type="button"
-                  >
-                    {t("shell:actions.refresh")}
-                  </button>
-                }
-              >
-                {t("upload.errors.capabilitiesUnavailable", {
-                  defaultValue:
-                    "Upload policy could not be verified. Upload is disabled until you retry.",
-                })}
-              </StatusBanner>
+            {canEdit && !capabilitiesRecord.value && capabilitiesRecord.status === "pending" ? (
+              <RouteLoading label={t("loading")} />
             ) : null}
-            {error || itemUnavailableNotice || uploadNotice ? (
+            {capabilitiesRecord.status === "error" ? (
+              <TreeSectionRetry
+                message={capabilitiesRecord.value
+                  ? apiErrorMessage(capabilitiesRecord.error, t("errors.load"))
+                  : t("upload.errors.capabilitiesUnavailable")}
+                onRetry={() => void read(["capabilities"])}
+              />
+            ) : null}
+            {uploadNotice ? (
               <StatusBanner
                 tone="warning"
-                action={
-                  (errorActionLink ?? uploadNoticeActionLink) ? (
-                    <Link
-                      className="icon-button text-button"
-                      to={errorActionLink ?? uploadNoticeActionLink!}
-                    >
-                      {t("upload.openPolicySettings")}
-                    </Link>
-                  ) : undefined
-                }
+                action={uploadNoticeActionLink ? (
+                  <Link className="icon-button text-button" to={uploadNoticeActionLink}>
+                    {t("upload.openPolicySettings")}
+                  </Link>
+                ) : undefined}
               >
-                {error ?? itemUnavailableNotice ?? uploadNotice}
+                {uploadNotice}
               </StatusBanner>
             ) : null}
             <UploadStatusRegion
               entries={uploadEntries}
-              retryDisabled={isUploading}
+              retryDisabled={isUploading || !canUpload}
               onCancel={cancelUpload}
               onRetry={retryUpload}
             />
-            {!selectedDetail && indexPreviewNode ? (
-              <TreeIndexPreview
-                key={`${state.workspaceId}:${indexPreviewNode.id}`}
-                loadIndexPreview={() =>
-                  fetchTreeNodeIndexPreview(state.workspaceId, indexPreviewNode.id)
-                }
-                nodeId={indexPreviewNode.id}
-                nodes={state.tree}
-                workspaceId={state.workspaceId}
-              />
+            {list.status === "error" ? (
+              <TreeSectionRetry message={apiErrorMessage(list.error, t("errors.load"))} onRetry={() => void read(["list"])} />
             ) : null}
-            {!selectedDetail ? (
-              overviewItems.length === 0 ? (
-                <LibraryList
-                  activeId={null}
-                  onSelect={selectLibraryItem}
-                  workspaceId={routeWorkspaceId}
-                  onUpload={
-                    canUpload ? () => pickFiles() : undefined
+            <TreeSectionRouteContent
+              route={routeContent}
+              messages={{
+                loadingTarget: t("loading"),
+                loadError: t("errors.loadDetail"),
+                unavailable: t("errors.itemUnavailable"),
+              }}
+            >
+              {indexPreviewNode ? (
+                <TreeIndexPreview
+                  key={`${workspaceId}:${indexPreviewNode.id}`}
+                  loadIndexPreview={() =>
+                    fetchTreeNodeIndexPreview(workspaceId, indexPreviewNode.id)
                   }
-                  items={[]}
+                  nodeId={indexPreviewNode.id}
+                  nodes={tree}
+                  workspaceId={workspaceId}
                 />
-              ) : (
-                <RecentItemsList
-                  kind="library"
-                  items={overviewItems.map((item) => ({
-                    ...item,
-                    // RecentItem.title is non-null; Library items can lack a
-                    // title, so fall back to the uri (also shown as subtitle).
-                    title: libraryItemDisplayTitle(item),
-                    lifecycle_status:
-                      libraryProcessingStatus(item) ?? item.lifecycle_status,
-                  }))}
-                  total={overviewTotal}
-                  hasMore={overviewHasMore}
-                  loading={loadingMore}
-                  onLoadMore={loadMoreOverview}
-                  onSelect={selectLibraryItem}
-                  activeId={null}
-                  headingLabel={t("panel.recentHeading", {
-                    defaultValue: "Recent updates",
-                  })}
-                  emptyHeading={t("overview.empty", {
-                    defaultValue: "No Library items yet",
-                  })}
-                  loadMoreLabel={t("overview.loadMore", {
-                    defaultValue: "Load more",
-                  })}
-                  loadingMoreLabel={t("overview.loadingMore", {
-                    defaultValue: "Loading…",
-                  })}
-                  noun={t("panel.items", {
-                    count: overviewTotal ?? overviewItems.length,
-                    defaultValue_one: "item",
-                    defaultValue_other: "items",
-                  })}
-                  renderRow={(item, isActive) => (
-                    <button
-                      aria-pressed={isActive}
-                      className={`entity-row selectable-row ${
-                        isActive ? "active" : ""
-                      }`}
-                      key={item.id}
-                      type="button"
-                      onClick={() => selectLibraryItem(item.id)}
-                    >
-                      <BookOpen size={16} aria-hidden="true" />
-                      <div>
-                        <strong>{libraryItemDisplayTitle(item)}</strong>
-                        {sourceSubtitle(item) ? <p>{sourceSubtitle(item)}</p> : null}
-                      </div>
-                      <span>{domainLabel("library", "connectorType", item.connector_type)}</span>
-                      <StatusPill
-                        status={libraryProcessingStatus(item) ?? item.lifecycle_status}
-                        tone={libraryStatusTone(
-                          libraryProcessingStatus(item) ?? item.lifecycle_status,
-                        )}
-                        label={domainLabel(
-                          "library",
-                          "processingStatus",
-                          libraryProcessingStatus(item) ?? item.lifecycle_status,
-                        )}
-                        compact
-                      />
-                    </button>
-                  )}
+              ) : null}
+              {!selectedDetail ? (
+                !list.value ? (list.status === "pending" ? <RouteLoading label={t("loading")} /> : null)
+                : overviewItems.length === 0 ? (
+                  <LibraryList
+                    activeId={null}
+                    onSelect={selectLibraryItem}
+                    workspaceId={workspaceId}
+                    onUpload={
+                      canUpload ? () => pickFiles() : undefined
+                    }
+                    items={[]}
+                  />
+                ) : (
+                  <RecentItemsList
+                    kind="library"
+                    items={overviewItems.map((item) => ({
+                      ...item,
+                      // RecentItem.title is non-null; Library items can lack a
+                      // title, so fall back to the uri (also shown as subtitle).
+                      title: libraryItemDisplayTitle(item),
+                      lifecycle_status:
+                        libraryProcessingStatus(item) ?? item.lifecycle_status,
+                    }))}
+                    total={overviewTotal}
+                    hasMore={list.value.hasMore}
+                    loading={append.pending || list.status === "pending"}
+                    onLoadMore={loadMore}
+                    onSelect={selectLibraryItem}
+                    activeId={null}
+                    headingLabel={t("panel.recentHeading", {
+                      defaultValue: "Recent updates",
+                    })}
+                    emptyHeading={t("overview.empty", {
+                      defaultValue: "No Library items yet",
+                    })}
+                    loadMoreLabel={t("overview.loadMore", {
+                      defaultValue: "Load more",
+                    })}
+                    loadingMoreLabel={t("overview.loadingMore", {
+                      defaultValue: "Loading…",
+                    })}
+                    noun={t("panel.items", {
+                      count: overviewTotal ?? overviewItems.length,
+                      defaultValue_one: "item",
+                      defaultValue_other: "items",
+                    })}
+                    renderRow={(item, isActive) => (
+                      <button
+                        aria-pressed={isActive}
+                        className={`entity-row selectable-row ${
+                          isActive ? "active" : ""
+                        }`}
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectLibraryItem(item.id)}
+                      >
+                        <BookOpen size={16} aria-hidden="true" />
+                        <div>
+                          <strong>{libraryItemDisplayTitle(item)}</strong>
+                          {sourceSubtitle(item) ? <p>{sourceSubtitle(item)}</p> : null}
+                        </div>
+                        <span>{domainLabel("library", "connectorType", item.connector_type)}</span>
+                        <StatusPill
+                          status={libraryProcessingStatus(item) ?? item.lifecycle_status}
+                          tone={libraryStatusTone(
+                            libraryProcessingStatus(item) ?? item.lifecycle_status,
+                          )}
+                          label={domainLabel(
+                            "library",
+                            "processingStatus",
+                            libraryProcessingStatus(item) ?? item.lifecycle_status,
+                          )}
+                          compact
+                        />
+                      </button>
+                    )}
+                  />
+                )
+              ) : null}
+              {append.error ? (
+                <TreeSectionRetry message={apiErrorMessage(append.error, t("errors.load"))} onRetry={loadMore} />
+              ) : null}
+              {readerDetail ? (
+                <LibraryReader
+                  canEdit={canEdit}
+                  canUpload={canUpload}
+                  capabilities={capabilities}
+                  detail={readerDetail}
+                  key={`${workspaceId}:${readerDetail.id}:${readerDetail.current_version?.id ?? "none"}`}
+                  workspaceId={workspaceId}
+                  previewKind={detailFormatCapability?.preview_kind ?? null}
+                  writeSettling={settling(readerDetail.id)}
+                  onDelete={() => setDeleteItem({ detail: readerDetail, visit: location.key, workspaceId })}
+                  writeItem={(request) => {
+                    const origin = captureOrigin();
+                    return runTargetWrite(origin, readerDetail.id, undefined, request, (updated) =>
+                      confirmItem(origin, readerDetail.id, updated, {
+                        expectedVersion: target?.versionId ?? null,
+                      }),
+                    );
+                  }}
                 />
-              )
-            ) : null}
-            <LibraryReader
-              canEdit={canEdit}
-              canUpload={canUpload}
-              capabilities={state.capabilities}
-              detail={readerDetail}
-              key={`${state.workspaceId}:${readerDetail?.id ?? "none"}:${readerDetail?.current_version?.id ?? "none"}`}
-              workspaceId={state.workspaceId}
-              previewKind={detailFormatCapability?.preview_kind ?? null}
-              onConversionRetried={(retriedDetail) => {
-                const retryWorkspaceId = state.workspaceId;
-                setState((current) =>
-                  current?.workspaceId === retryWorkspaceId &&
-                  current.detail?.id === retriedDetail.id &&
-                  current.detail.current_version?.id ===
-                    retriedDetail.current_version?.id
-                    ? {
-                        ...current,
-                        detail: retriedDetail,
-                      }
-                    : current,
-                );
-              }}
-              onDelete={() => {
-                if (selectedDetail) {
-                  setDeleteItem(selectedDetail);
-                }
-              }}
-              onVersionAdded={(updatedDetail) => {
-                const uploadWorkspaceId = state.workspaceId;
-                setState((current) =>
-                  current?.workspaceId === uploadWorkspaceId &&
-                  current.detail?.id === updatedDetail.id
-                    ? { ...current, detail: updatedDetail }
-                    : current,
-                );
-              }}
-            />
+              ) : null}
+            </TreeSectionRouteContent>
           </section>
         }
         inspector={
@@ -1423,24 +798,29 @@ export function LibraryScreen() {
       {(createItemRoute || createFolderRoute) && canEdit && createParentValid ? (
         <NewItemDialog
           key={`${location.pathname}?${searchParams.toString()}`}
-          canCreateFolder={libraryPolicy?.allow_user_folder_create ?? false}
+          canCreateFolder={canCreateLibraryFolder}
           canCreatePage={false}
           canUpload={canUpload}
           typeOrder={LIBRARY_NEW_ITEM_TYPE_ORDER}
           uploadAccept={uploadAccept}
           initialItemType={createFolderRoute ? "folder" : "upload"}
+          initialItemTypePending={createFolderRoute
+            ? records.tree.value === null
+            : capabilitiesRecord.status === "idle" || capabilitiesRecord.status === "pending"}
           initialParentId={createParentId ?? ""}
           parentLabel={createDialogParent?.title ?? t("libraryName")}
-          parentNodes={libraryFolderNodes}
+          parentNodes={eligibleParentNodes}
           rootLabel={t("libraryName")}
           onClose={(reason) => {
-            if (reason === "cancel" || createItemRoute) {
-              navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
+            if (reason === "cancel") {
+              navigate(destinations.home(searchParams), { replace: true });
             }
           }}
-          onPickFiles={(files, parentNodeId) =>
-            uploadFiles(files, parentNodeId)
-          }
+          onPickFiles={(files, parentNodeId) => {
+            const upload = uploadFiles(files, parentNodeId);
+            if (createItemRoute) navigate(destinations.home(searchParams), { replace: true });
+            return upload;
+          }}
           onSubmit={(input) =>
             createFolder({
               parentNodeId: input.parentNodeId,
@@ -1450,72 +830,18 @@ export function LibraryScreen() {
           }
         />
       ) : null}
-      {renameNode ? (
-        <RenameTreeNodeDialog
-          node={renameNode}
-          onClose={() => setRenameNode(null)}
-          onSubmit={(displayName) =>
-            treeEdits.rename(renameNode, displayName).then(() =>
-              setRenameNode(null),
-            )
-          }
-        />
-      ) : null}
-      {moveNode ? (
-        <MoveTreeNodeDialog
-          node={moveNode}
-          targets={selectableMoveTargets(libraryTree, moveNode)}
-          onClose={() => setMoveNode(null)}
-          onSubmit={(parentNodeId, reason) =>
-            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
-              setMoveNode(null),
-            )
-          }
-        />
-      ) : null}
-      {deleteNode ? (
-        <DeleteTreeNodeDialog
-          node={deleteNode}
-          onClose={() => setDeleteNode(null)}
-          onSubmit={() =>
-            deleteTreeNodeById(deleteNode).then(() => setDeleteNode(null))
-          }
-        />
-      ) : null}
-      {deleteItem ? (
+      <TreeSectionDialogs dialogs={dialogs} />
+      {canEdit && deleteItem?.visit === location.key && deleteItem.workspaceId === workspaceId ? (
         <LibraryDeleteDialog
-          workspaceId={state.workspaceId}
-          item={deleteItem}
+          workspaceId={workspaceId}
+          item={deleteItem.detail}
           onClose={() => setDeleteItem(null)}
-          onDeleted={() => {
-            const deletedId = deleteItem.id;
-            setDeleteItem(null);
-            navigate(withWorkspaceQuery(workspacePath(routeWorkspaceId, "library"), searchParams), { replace: true });
-            // Drop every cached occurrence before the route update commits.
-            // The overview has a separate Load-more accumulator, so filtering
-            // only the first page leaves a dead selectable row behind when the
-            // deleted item came from an appended page.
-            setAppended((current) => ({
-              ...current,
-              items: current.items.filter((item) => item.id !== deletedId),
-            }));
-            setState((current) =>
-              current
-                ? {
-                    ...current,
-                    detail: null,
-                    items: current.items.filter(
-                      (item) => item.id !== deletedId,
-                    ),
-                    itemsTotal:
-                      current.itemsTotal === null
-                        ? null
-                        : Math.max(0, current.itemsTotal - 1),
-                    tree: current.tree.filter(
-                      (node) => node.target_id !== deletedId,
-                    ),
-                  }
-                : current,
+          writeSettling={settling(deleteItem.detail.id)}
+          deleteItem={() => {
+            const origin = captureOrigin();
+            const id = deleteItem.detail.id;
+            return runTargetWrite(origin, id, undefined, () => deleteLibraryItem(workspaceId, id), () =>
+              confirmedChange(origin, { invalidate: ["tree", "list"], removedTargets: [id] }),
             );
           }}
         />
@@ -1654,12 +980,14 @@ function LibraryDeleteDialog({
   workspaceId,
   item,
   onClose,
-  onDeleted,
+  deleteItem,
+  writeSettling,
 }: {
   workspaceId: string;
   item: LibraryItemDetail;
   onClose: () => void;
-  onDeleted: () => void;
+  deleteItem: () => Promise<void>;
+  writeSettling: boolean;
 }) {
   const [references, setReferences] = useState<LibraryItemReference[] | null>(
     null,
@@ -1702,10 +1030,10 @@ function LibraryDeleteDialog({
     setDeleting(true);
     setError(null);
     try {
-      await deleteLibraryItem(workspaceId, item.id);
-      onDeleted();
+      await deleteItem();
     } catch (exc) {
       setError(libraryErrorMessage(exc, t("deleteDialog.errors.delete")));
+    } finally {
       setDeleting(false);
     }
   }
@@ -1717,7 +1045,7 @@ function LibraryDeleteDialog({
       closeLabel={t("deleteDialog.closeDialog", {
         defaultValue: "Close delete dialog",
       })}
-      confirmDisabled={references === null}
+      confirmDisabled={references === null || writeSettling}
       confirmLabel={t("shell:actions.delete")}
       error={error}
       labelledBy="delete-item-title"
@@ -1899,9 +1227,9 @@ function LibraryReader({
   canUpload,
   capabilities,
   detail,
-  onConversionRetried,
   onDelete,
-  onVersionAdded,
+  writeItem,
+  writeSettling,
   previewKind,
   workspaceId,
 }: {
@@ -1909,9 +1237,9 @@ function LibraryReader({
   canUpload: boolean;
   capabilities: LibraryCapabilities;
   detail: LibraryItemDetail | null;
-  onConversionRetried: (detail: LibraryItemDetail) => void;
   onDelete: () => void;
-  onVersionAdded: (detail: LibraryItemDetail) => void;
+  writeItem: WriteLibraryItem;
+  writeSettling: boolean;
   previewKind: string | null;
   workspaceId: string;
 }) {
@@ -1957,17 +1285,13 @@ function LibraryReader({
   // the displayed version happens to be current" gate.
   const displayedConversionStatusKey = currentVersionStatusKey(detail);
   async function retryConversion() {
-    if (!retryableConversionVersion || conversionRetryStatus === "retrying") {
+    if (!retryableConversionVersion || writeSettling) {
       return;
     }
     setConversionRetryStatus("retrying");
     setConversionRetryError(null);
     try {
-      const retriedDetail = await retryLibraryConversion(
-        workspaceId,
-        retryableConversionVersion.id,
-      );
-      onConversionRetried(retriedDetail);
+      await writeItem(() => retryLibraryConversion(workspaceId, retryableConversionVersion.id));
       setConversionRetryStatus("idle");
     } catch (caught) {
       setConversionRetryStatus("failed");
@@ -2006,7 +1330,8 @@ function LibraryReader({
           capabilities={capabilities}
           detail={detail}
           workspaceId={workspaceId}
-          onVersionAdded={onVersionAdded}
+          writeItem={writeItem}
+          writeSettling={writeSettling}
         />
       ) : null}
       {originalUrl ? (
@@ -2020,6 +1345,7 @@ function LibraryReader({
           aria-label={t("shell:actions.delete")}
           className="icon-button danger library-delete-action library-reader-delete-action"
           type="button"
+          disabled={writeSettling}
           onClick={onDelete}
         >
           <Trash2 size={16} aria-hidden="true" />
@@ -2113,7 +1439,7 @@ function LibraryReader({
                               })}
                         aria-busy={conversionRetryStatus === "retrying"}
                         className="icon-button text-button"
-                        disabled={conversionRetryStatus === "retrying"}
+                        disabled={writeSettling}
                         type="button"
                         onClick={() => void retryConversion()}
                       >
@@ -2201,12 +1527,14 @@ function LibraryAddVersionAction({
   capabilities,
   detail,
   workspaceId,
-  onVersionAdded,
+  writeItem,
+  writeSettling,
 }: {
   capabilities: LibraryCapabilities;
   detail: LibraryItemDetail;
   workspaceId: string;
-  onVersionAdded: (detail: LibraryItemDetail) => void;
+  writeItem: WriteLibraryItem;
+  writeSettling: boolean;
 }) {
   const { t } = useTranslation("library");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2224,7 +1552,7 @@ function LibraryAddVersionAction({
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0] ?? null;
     event.currentTarget.value = "";
-    if (!file) {
+    if (!file || writeSettling) {
       return;
     }
     const validationError = validateLibraryUploadFile(file, capabilities, t);
@@ -2238,11 +1566,10 @@ function LibraryAddVersionAction({
     setError(null);
     setErrorActionLink(null);
     try {
-      const updated = await addLibraryItemVersion(workspaceId, detail.id, file, {
+      await writeItem(() => addLibraryItemVersion(workspaceId, detail.id, file, {
         operationId: createUuidV4(),
-      });
+      }));
       setStatus("idle");
-      onVersionAdded(updated);
     } catch (exc) {
       const uploadError = libraryUploadError(exc, t("errors.upload"), workspaceId);
       setStatus("failed");
@@ -2269,7 +1596,7 @@ function LibraryAddVersionAction({
       <button
         aria-busy={status === "uploading"}
         className="icon-button text-button"
-        disabled={status === "uploading"}
+        disabled={writeSettling}
         type="button"
         onClick={() => fileInputRef.current?.click()}
       >
@@ -2748,33 +2075,6 @@ function libraryOriginalUrl(detail: LibraryItemDetail) {
     : null;
 }
 
-function updateLibraryItemSummaries(
-  items: LibraryItemSummary[],
-  detail: LibraryItemDetail,
-) {
-  let changed = false;
-  const updated = items.map((item) => {
-    if (item.id !== detail.id) {
-      return item;
-    }
-    if (
-      item.current_version_id === detail.current_version_id &&
-      item.processing_status === detail.processing_status &&
-      item.updated_at === detail.updated_at
-    ) {
-      return item;
-    }
-    changed = true;
-    return {
-      ...item,
-      current_version_id: detail.current_version_id,
-      processing_status: detail.processing_status,
-      updated_at: detail.updated_at,
-    };
-  });
-  return changed ? updated : items;
-}
-
 function libraryProcessingStatus(
   item: LibraryItemSummary | LibraryItemDetail,
 ) {
@@ -2849,30 +2149,6 @@ function formatBytes(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 }
 
-function resolveRequestedLibraryItemId(
-  _items: LibraryItemSummary[],
-  nodes: TreeNodePayload[],
-  requestedTargetId: string | null,
-) {
-  if (!requestedTargetId) {
-    // No target -> show the overview, don't auto-open items[0]. The overview
-    // (RecentItemsList) is the intended Library landing, matching Context.
-    return null;
-  }
-  // Trust the tree node's target_id (or a bare item-id deep link); the flat
-  // list is just a cache, so an item past the list cap still resolves and the
-  // detail is fetched by id rather than being a silent no-op.
-  const node = nodes.find((candidate) => candidate.id === requestedTargetId);
-  if (node) {
-    // A folder (or other non-item) node has no library detail to show.
-    return node.target_kind === "library_item" && node.target_id
-      ? node.target_id
-      : null;
-  }
-  // No matching node: treat the target as a bare library-item id deep link.
-  return requestedTargetId;
-}
-
 function libraryDetailAtArtifactVersion(
   detail: LibraryItemDetail,
   version: LibraryItemVersionPayload,
@@ -2890,67 +2166,4 @@ function libraryDetailAtArtifactVersion(
       ? [...detail.artifacts.filter((item) => item.id !== artifact.id), artifact]
       : detail.artifacts,
   };
-}
-
-function selectableMoveTargets(
-  nodes: TreeNodePayload[],
-  movingNode: TreeNodePayload,
-) {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  const isDescendant = (candidateId: string) => {
-    let parentId = byId.get(candidateId)?.parent_id ?? null;
-    while (parentId) {
-      if (parentId === movingNode.id) {
-        return true;
-      }
-      parentId = byId.get(parentId)?.parent_id ?? null;
-    }
-    return false;
-  };
-  return nodes.filter(
-    (node) =>
-      node.can_have_children &&
-      node.id !== movingNode.id &&
-      node.section === movingNode.section &&
-      !isDescendant(node.id),
-  );
-}
-
-function libraryExplorerTreeNodes(nodes: TreeNodePayload[]) {
-  const visibleNodes = nodes.filter(
-    (node) => node.target_kind !== "library_artifact",
-  );
-  const visibleNodeIds = new Set(visibleNodes.map((node) => node.id));
-  const visibleChildrenByParentId = new Map<string, number>();
-  for (const node of visibleNodes) {
-    if (!node.parent_id || !visibleNodeIds.has(node.parent_id)) {
-      continue;
-    }
-    visibleChildrenByParentId.set(
-      node.parent_id,
-      (visibleChildrenByParentId.get(node.parent_id) ?? 0) + 1,
-    );
-  }
-  return visibleNodes.map((node) => {
-    const childrenCount = visibleChildrenByParentId.get(node.id) ?? 0;
-    return {
-      ...node,
-      can_have_children:
-        node.node_kind === "folder"
-          ? node.can_have_children
-          : childrenCount > 0,
-      children_count: childrenCount,
-      // Recompute has_children against the FILTERED tree: the backend value
-      // counts hidden library_artifact children, so a leaf whose only children
-      // are artifacts kept a stale expand caret that opened to nothing (item 21).
-      has_children: childrenCount > 0,
-    };
-  });
-}
-
-function expandNodeIds(current: string[], nodeId: string | null) {
-  if (!nodeId || current.includes(nodeId)) {
-    return current;
-  }
-  return [...current, nodeId];
 }

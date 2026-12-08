@@ -57,12 +57,15 @@ export function PdfLibraryPreview({
   const [zoomStep, setZoomStep] = useState(0);
   const zoom = PDF_ZOOM_STEPS[zoomStep];
   const zoomPercent = Math.round(zoom * 100);
+  // Keyed by the header values: a caller that rebuilds an equal headers
+  // object must not make react-pdf load the document again.
+  const headersKey = httpHeaders ? JSON.stringify(httpHeaders) : null;
   const pdfOptions = useMemo(
     () => ({
-      ...(httpHeaders ? { httpHeaders } : {}),
+      ...(headersKey ? { httpHeaders: JSON.parse(headersKey) as Record<string, string> } : {}),
       withCredentials,
     }),
-    [httpHeaders, withCredentials],
+    [headersKey, withCredentials],
   );
 
   // Layout effect so the first painted frame is already the right size, and

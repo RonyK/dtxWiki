@@ -1,6 +1,6 @@
 import { FilePlus, FolderPlus, Upload } from "lucide-react";
 import type { ChangeEvent, FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, apiErrorMessage } from "../api/client";
@@ -22,6 +22,7 @@ type NewItemDialogProps = {
   canUpload?: boolean;
   uploadAccept?: string;
   initialItemType?: NewItemType;
+  initialItemTypePending?: boolean;
   parentLabel: string;
   // F-5: when provided, the dialog renders a location picker so the user can
   // choose the destination folder (defaulting to `initialParentId`) instead of
@@ -67,6 +68,7 @@ export function NewItemDialog({
   canUpload = false,
   uploadAccept,
   initialItemType = "page",
+  initialItemTypePending = false,
   parentNodes,
   initialParentId = "",
   rootLabel,
@@ -111,18 +113,14 @@ export function NewItemDialog({
     [canCreateFolder, canCreatePage, canUpload, typeOrder],
   );
 
-  const [itemType, setItemType] = useState<NewItemType>(
-    availableTypes.includes(initialItemType)
-      ? initialItemType
-      : (availableTypes[0] ?? "page"),
-  );
-  useEffect(() => {
-    setItemType((current) =>
-      availableTypes.includes(current)
-        ? current
-        : (availableTypes[0] ?? "page"),
-    );
-  }, [availableTypes]);
+  const [selectedItemType, setItemType] = useState<NewItemType | null>(null);
+  const defaultItemType = availableTypes.includes(initialItemType) ? initialItemType : availableTypes[0];
+  if (!selectedItemType && !initialItemTypePending && defaultItemType) {
+    setItemType(defaultItemType);
+  }
+  const itemType = selectedItemType && availableTypes.includes(selectedItemType)
+    ? selectedItemType
+    : defaultItemType;
   const [title, setTitle] = useState("");
   const [customSlug, setCustomSlug] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -138,7 +136,7 @@ export function NewItemDialog({
   const invalidSlug = showAdvanced && Boolean(inputTextError(customSlug, 64));
   const canSubmit = itemType !== "upload" && !invalidTitle && !invalidSlug && !submitting;
 
-  if (availableTypes.length === 0) {
+  if ((!selectedItemType && initialItemTypePending) || !itemType) {
     return null;
   }
 
@@ -189,7 +187,7 @@ export function NewItemDialog({
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
-    if (files.length === 0) {
+    if (!canUpload || files.length === 0) {
       return;
     }
     void onPickFiles?.(files, parentId || null);

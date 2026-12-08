@@ -61,6 +61,7 @@ export * from "./TreeNodeActionDialogs";
 export * from "./TreeNodeContextMenu";
 export * from "./TreePickerDropdown";
 export * from "./TreeRail";
+export * from "./TreeSection";
 export * from "./UserDeletionImpact";
 export * from "./useTreeCreation";
 export * from "./useTreeRowTooltip";

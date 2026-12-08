@@ -41,7 +41,12 @@
       }
     }
   },
+  "overview": {
+    "loading": "Loading Agent overview…"
+  },
   "errors": {
+    "loadOverview": "Could not load Agent pages.",
+    "loadCategories": "Could not load Agent categories.",
     "activate": "Failed to activate Agent draft",
     "loadDetail": "Failed to load Agent detail",
     "loadDraft": "Failed to load the pending Agent draft",
@@ -184,6 +189,8 @@
     "openPolicySettings": "Open policy settings"
   },
   "history": {
+    "loading": "Loading Agent history…",
+    "loadFailed": "Could not load Agent history.",
     "noVersionHistory": "No version history yet.",
     "clearSelection": "Clear selection",
     "clearShort": "Clear",

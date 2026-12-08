@@ -24,7 +24,9 @@
     "moveTreeNode": "Context 항목을 이동하지 못했습니다. 다시 시도하세요.",
     "reorderTreeNode": "Context 항목의 순서를 바꾸지 못했습니다. 다시 시도하세요.",
     "loadDetail": "Context 페이지를 불러오지 못했습니다. 다시 시도하세요.",
-    "itemUnavailable": "해당 Context 페이지를 더 이상 사용할 수 없어 목록에서 제거했습니다."
+    "itemUnavailable": "해당 Context 페이지를 더 이상 사용할 수 없어 목록에서 제거했습니다.",
+    "folderParentUnavailable": "이 Workspace에서 상위 폴더를 찾을 수 없습니다.",
+    "versionUnavailable": "선택한 Context 버전을 사용할 수 없습니다."
   },
   "layout": {
     "details": "상세",
@@ -250,6 +252,8 @@
     "outbound": "나가는 링크"
   },
   "history": {
+    "loading": "Context 기록 불러오는 중",
+    "loadFailed": "Context 기록을 불러오지 못했습니다.",
     "currentPublished": "현재 게시본",
     "crossLineageWarning": "이 버전들은 서로 다른 계보에 있습니다. 이 차이는 하나의 진행 과정이 아니라 브랜치를 가로지르는 스냅샷을 비교합니다.",
     "describe": {

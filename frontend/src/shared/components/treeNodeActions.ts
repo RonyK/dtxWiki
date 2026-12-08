@@ -1,3 +1,4 @@
+import type { Origin } from "./useTreeScreenResources";
 import {
   moveTreeNode,
   reorderTreeNodeAt,
@@ -7,68 +8,61 @@ import {
 
 export type TreeRailFailure = "move" | "reorder";
 
-/**
- * What a tree edit changed beyond the tree itself. A move reveals the moved
- * node: the screen opens the folders above it in the tree it reads next, so
- * the path holds even when another actor moved a folder meanwhile. Renaming
- * a node whose target the server renames with it gives that target the
- * node's new title: a screen showing the target shows the new title too.
- */
-export type TreeEditRefresh = {
-  /** The node to keep in view once the tree answers. */
+type TreeEditChange = {
+  updatedNode?: TreeNodePayload;
+  renamedTargetId?: string;
   revealNodeId?: string;
-  /** The target renamed with its node, and the title the server gave it. */
-  renamed?: { targetId: string; title: string };
 };
 
-// The targets the server renames with their node (backend
-// TreeService.update_node); a Library item keeps its own title.
+// A Library item keeps its own title when its placement is renamed.
 const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
 
-/**
- * The tree edits every TreeRail screen offers: rename, the Move dialog, and
- * the rail's drag and drop and Move up/down.
- *
- * A tree edit only changes the tree: the screen refreshes the tree and keeps
- * what it shows. `refresh` therefore receives no node to select, only what
- * else the edit changed.
- */
-export function treeNodeActions({
-  workspaceId,
-  dropReason,
-  failureMessages,
-  clearError,
-  showError,
-  refresh,
-}: {
-  workspaceId: string | null | undefined;
+type TreeEditOptions = {
+  workspaceId: string;
   /** Audit reason recorded for a drag-and-drop move. */
   dropReason: string;
   /** Banner fallback for a failed rail action. */
   failureMessages: Record<TreeRailFailure, string>;
   clearError: () => void;
   showError: (error: unknown, fallback: string) => void;
-  refresh: (change: TreeEditRefresh) => Promise<void> | void;
-}) {
+  captureOrigin: () => Origin;
+  confirmed: (origin: Origin, change: TreeEditChange) => void;
+};
+
+/**
+ * The tree edits every TreeRail screen offers: rename, the Move dialog, and
+ * the rail's drag and drop and Move up/down.
+ *
+ * A tree edit only changes the tree: the screen refreshes the tree and keeps
+ * what it shows. The screen therefore receives no node to select, only what
+ * else the edit changed.
+ */
+export function treeNodeActions(options: TreeEditOptions) {
+  const { workspaceId, dropReason, failureMessages, clearError, showError } = options;
+
   async function write(
     request: (workspaceId: string) => Promise<TreeNodePayload>,
-    change: (node: TreeNodePayload) => TreeEditRefresh,
+    change: (node: TreeNodePayload) => TreeEditChange,
   ) {
-    if (!workspaceId) {
-      return;
-    }
     clearError();
-    await refresh(change(await request(workspaceId)));
+    const origin = options.captureOrigin();
+    const node = await request(workspaceId);
+    options.confirmed(origin, change(node));
   }
 
   // Dialog actions let failures reach the dialog, which stays open. Rail
   // actions report them in the screen's banner and rethrow, so the rail's live
   // region announces a failed move rather than a landing.
+  // A failure that ends after the actor moved on is not shown on the new
+  // visit; the rail still announces it.
   async function reported(failure: TreeRailFailure, action: () => Promise<void>) {
+    const origin = options.captureOrigin();
     try {
       await action();
     } catch (exc) {
-      showError(exc, failureMessages[failure]);
+      if (origin.sameVisit()) {
+        showError(exc, failureMessages[failure]);
+      }
       throw exc;
     }
   }
@@ -76,15 +70,12 @@ export function treeNodeActions({
   function rename(node: TreeNodePayload, displayName: string) {
     return write(
       (id) => updateTreeNode(id, node.id, { display_name: displayName }),
-      (renamed) => {
-        const renamedWithNode =
-          renamed.target_kind !== null &&
-          RENAMED_WITH_NODE.has(renamed.target_kind) &&
-          renamed.target_id !== null;
-        return renamedWithNode
-          ? { renamed: { targetId: renamed.target_id as string, title: renamed.title } }
-          : {};
-      },
+      (updatedNode) => ({
+        updatedNode,
+        renamedTargetId: updatedNode.target_kind && RENAMED_WITH_NODE.has(updatedNode.target_kind)
+          ? updatedNode.target_id ?? undefined
+          : undefined,
+      }),
     );
   }
 
@@ -121,4 +112,14 @@ export function treeNodeActions({
   }
 
   return { rename, moveToParent, moveByDrop, reorderToAnchor };
+}
+
+/** Match the server's sibling order for rendering and anchor actions. */
+export function compareTreeSiblings(left: TreeNodePayload, right: TreeNodePayload) {
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return compare(left.sort_key, right.sort_key) || compare(left.title, right.title) || compare(left.id, right.id);
+}
+
+export function replaceTreeNode(nodes: TreeNodePayload[], updated: TreeNodePayload) {
+  return nodes.map((node) => node.id === updated.id ? updated : node);
 }

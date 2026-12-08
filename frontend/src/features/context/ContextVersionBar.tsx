@@ -1,5 +1,5 @@
 import { ArrowRight, Check, ChevronDown, ClipboardList, GitCompareArrows, GitMerge, MessageSquare, Send, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -26,7 +26,7 @@ import { useOptionalAuth } from "../../shared/auth/AuthContext";
 import { ConfirmDialog } from "../../shared/components/ConfirmDialog";
 import { DiffViewerDialog } from "../../shared/components/DiffViewerDialog";
 import { StatusPill } from "../../shared/components/StatusPill";
-import { TREE_VERSION_PARAM } from "../../shared/components/treeRouteState";
+import type { Origin, RunTargetWrite, SettlementReads } from "../../shared/components/useTreeScreenResources";
 import { useMediaQuery } from "../../shared/hooks/useMediaQuery";
 import { isAbortError } from "../../shared/lib/abortError";
 import { contextHistoryPresentation } from "../../shared/lib/contextHistory";
@@ -37,8 +37,7 @@ import { mergeOverlapCount } from "../pages/contextMerge";
 import { formatContextMergeReferenceLimit, mergeErrorMessage } from "../pages/contextMergeReferenceLimit";
 import { MarkdownView } from "../pages/MarkdownView";
 import { useContextMerge } from "../pages/useContextMerge";
-
-type DecisionResult = Awaited<ReturnType<typeof decideReview>>;
+import { contextVersionSearch } from "./useContextScreenResources";
 
 // The version chosen from the switcher (a draft id, or PUBLISHED_VIEW): the
 // bar that shows it -- often a new mount once it loads -- takes focus.
@@ -48,6 +47,12 @@ type Busy = "publish" | "approve" | "request_changes" | "merge" | "discard" | nu
 type PreviewState =
   | { key: string; status: "ready"; value: ContextMergePreview }
   | { key: string; status: "error" };
+
+export type ContextPageChange = (
+  origin: Origin,
+  destination: "current" | "default" | "restore" | "view",
+  notice?: string,
+) => SettlementReads;
 
 /**
  * One bar for the version on screen: which version it is (and a switcher to
@@ -59,18 +64,20 @@ type PreviewState =
 export function ContextVersionBar({
   detail,
   workspaceId,
+  captureOrigin,
   onChanged,
   onRefresh,
-  onDecided,
+  settling,
+  runTargetWrite,
 }: {
+  settling: (targetId: string, versionId?: string) => boolean;
+  runTargetWrite: RunTargetWrite;
   detail: ContextPageDetail;
   workspaceId: string;
-  /** Reloads the page after a write ended the version on screen. */
-  onChanged: () => Promise<void> | void;
+  captureOrigin: () => Origin;
+  onChanged: ContextPageChange;
   /** Re-reads the version on screen, keeping this draft selected. */
-  onRefresh: () => Promise<void> | void;
-  /** A notice for a publish or review decision the bar wrote. */
-  onDecided: (notice: string) => Promise<void> | void;
+  onRefresh: (origin: Origin) => void;
 }) {
   const { t } = useTranslation("context");
   const { t: tShell } = useTranslation("shell");
@@ -82,6 +89,7 @@ export function ContextVersionBar({
 
   const draft = detail.draft ?? null;
   const draftVersionId = draft ? detail.version_info?.version_id ?? null : null;
+  const draftSettling = draftVersionId !== null && settling(detail.id, draftVersionId);
   const publishedId = detail.current_published_version_id;
   const publishedNo = detail.published_version_info?.version_no ?? null;
   // A version on screen that is neither an open draft nor the published head
@@ -187,14 +195,8 @@ export function ContextVersionBar({
   }
 
   function selectVersion(versionId: string | null) {
-    const next = new URLSearchParams(searchParams);
-    if (versionId) next.set(TREE_VERSION_PARAM, versionId);
-    else next.delete(TREE_VERSION_PARAM);
-    next.delete("tab");
-    next.delete("compareFrom");
-    next.delete("compareTo");
     setMenuOpen(false);
-    setSearchParams(next);
+    setSearchParams(contextVersionSearch(searchParams, versionId));
     // The chosen item leaves the DOM with the list, and the bar may mount
     // again for the new version: the next bar takes focus.
     if (menuOpen) focusSwitcherFor = versionId ?? PUBLISHED_VIEW;
@@ -234,8 +236,8 @@ export function ContextVersionBar({
   useEffect(() => {
     if (!shownPreview || previewMatchesScreen || reloadedForRef.current === previewKey) return;
     reloadedForRef.current = previewKey;
-    void onRefresh();
-  }, [onRefresh, previewKey, previewMatchesScreen, shownPreview]);
+    onRefresh(captureOrigin());
+  }, [captureOrigin, onRefresh, previewKey, previewMatchesScreen, shownPreview]);
 
   // --- review approval impact (other open reviews of this draft) ----------
   const openReviewId = openReview?.review_item_id ?? null;
@@ -260,21 +262,21 @@ export function ContextVersionBar({
   // --- writes -------------------------------------------------------------
   // A refused write means the draft, the published version or the review
   // moved: show the new state and let the person decide again.
-  const showChanged = useCallback(async () => {
+  function showChanged(origin: Origin) {
     setNotice(t("versionBar.changed"));
     setPreviewReload((value) => value + 1);
-    await onRefresh();
-  }, [onRefresh, t]);
-  async function fail(error: unknown, fallback: string) {
+    onRefresh(origin);
+  }
+  function fail(origin: Origin, error: unknown, fallback: string) {
     if (isAbortError(error)) return;
     if (contextWriteStateMoved(error)) {
-      await showChanged();
+      showChanged(origin);
       return;
     }
     // Any other refusal may also mean the draft or its review changed (a
     // review closed meanwhile): show the refusal over the state as it is now.
     setPreviewReload((value) => value + 1);
-    void onRefresh();
+    onRefresh(origin);
     if (error instanceof ApiError && error.status === 403 && error.body.error_code === "rejected_by_policy"
       && error.body.warnings.length > 0) {
       setBlockedByFormat(true);
@@ -292,9 +294,15 @@ export function ContextVersionBar({
   const preparedRef = useRef<{ key: string; command: PreparedPagePublication } | null>(null);
 
   async function publish() {
-    if (!draftVersionId || !shownPreview || !previewMatchesScreen || busy) return;
+    if (!draftVersionId || !shownPreview || !previewMatchesScreen || draftSettling) return;
     begin("publish");
+    const origin = captureOrigin();
     const key = `${publicationKey}:${previewKey}`;
+    const rejectPublication = (error: unknown) => {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) preparedRef.current = null;
+      fail(origin, error, t("drafts.actionError"));
+      if (error instanceof ApiError && error.body.error_code === "context_review_changed") return ["detail"];
+    };
     try {
       await merge.runMergeWrite({
         kind: "publish",
@@ -302,25 +310,25 @@ export function ContextVersionBar({
         pageId: detail.id,
         publishedVersionNumber: publishedNo,
         preview: shownPreview,
-        write: (choice) => publishPageVersion(workspaceId, detail.id, draftVersionId, {
-          reason: "Published from the Context reader.",
-          publish_despite_findings: false,
-          expected_content_hash: detail.version_info?.content_hash ?? shownPreview.content_hash,
-          expected_references_hash: detail.references_hash ?? shownPreview.references_hash,
-          // This bar showed no open review: a review opened meanwhile refuses.
-          expected_review_item_id: null,
-        }, {
-          mergeChoice: choice,
-          preparedPublication: preparedRef.current?.key === key ? preparedRef.current.command : undefined,
-          onPublicationPrepared: (command) => { preparedRef.current = { key, command }; },
-        }),
+        write: (choice) => runTargetWrite(origin, detail.id, draftVersionId,
+          () => publishPageVersion(workspaceId, detail.id, draftVersionId, {
+            reason: "Published from the Context reader.",
+            publish_despite_findings: false,
+            expected_content_hash: detail.version_info?.content_hash ?? shownPreview.content_hash,
+            expected_references_hash: detail.references_hash ?? shownPreview.references_hash,
+            // This bar showed no open review: a review opened meanwhile refuses.
+            expected_review_item_id: null,
+          }, {
+            mergeChoice: choice,
+            preparedPublication: preparedRef.current?.key === key ? preparedRef.current.command : undefined,
+            onPublicationPrepared: (command) => { preparedRef.current = { key, command }; },
+          }), () => {
+            preparedRef.current = null;
+            return onChanged(origin, "view", t("versionBar.publishedNotice"));
+          }, rejectPublication),
       });
-      preparedRef.current = null;
-      selectVersion(null);
-      await onDecided(t("versionBar.publishedNotice"));
     } catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500) preparedRef.current = null;
-      await fail(error, t("drafts.actionError"));
+      rejectPublication(error);
     } finally {
       setBusy(null);
     }
@@ -344,14 +352,15 @@ export function ContextVersionBar({
   }
 
   async function decide(type: "approve" | "request_changes") {
-    if (!openReview || !pendingKey || busy) return;
-    if (type === "approve" && (!impactReady || !draftVersionId)) return;
+    if (!openReview || !pendingKey || !draftVersionId || draftSettling) return;
+    if (type === "approve" && !impactReady) return;
     const pending = type === "approve" ? readPendingApproval() : null;
     if (type === "approve" && !pending && (!shownPreview || !previewMatchesScreen)) return;
     begin(type === "approve" ? "approve" : "request_changes");
+    const origin = captureOrigin();
     const decisionId = pending?.decisionId ?? crypto.randomUUID();
     const settle = () => writeReviewDraft(pendingKey, "");
-    const send = async (mergeBinding: ContextMergeBinding | null) => {
+    const send = (mergeBinding: ContextMergeBinding | null) => runTargetWrite(origin, detail.id, draftVersionId, async () => {
       if (type === "approve") {
         writeReviewDraft(pendingKey, JSON.stringify({ decisionId, workspaceId, reviewId: openReview.review_item_id,
           decision: "approve", reason: null, mergeBinding }));
@@ -365,14 +374,21 @@ export function ContextVersionBar({
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) settle();
         throw error;
       }
-    };
+    }, (decided) => {
+      if (type === "approve") {
+        const settled = decided.superseded_review_count ?? 0;
+        return onChanged(origin, "view", settled > 0
+          ? t("pendingReview.approveSuccessSettled", { count: settled })
+          : t("pendingReview.approveSuccess"));
+      }
+      return onChanged(origin, "current", t("versionBar.changesRequestedNotice"));
+    });
     try {
-      let result: DecisionResult;
       if (type === "approve" && !pending) {
         // Approve the draft on screen, never another one: the review is this
         // draft's, and the pins are the merge shown for its revision, so a
         // review of any other version cannot match them.
-        result = await merge.runMergeWrite({
+        await merge.runMergeWrite({
           kind: "approve",
           workspaceId,
           pageId: detail.id,
@@ -381,29 +397,21 @@ export function ContextVersionBar({
           write: (choice) => send(decisionPins(choice)),
         });
       } else {
-        result = await send(pending?.mergeBinding ?? null);
+        await send(pending?.mergeBinding ?? null);
       }
       setReasonOpen(false);
       setReason("");
-      if (result.published_version_id) {
-        selectVersion(null);
-        const settled = result.superseded_review_count ?? 0;
-        await onDecided(settled > 0
-          ? t("pendingReview.approveSuccessSettled", { count: settled })
-          : t("pendingReview.approveSuccess"));
-      } else {
-        await onDecided(t("versionBar.changesRequestedNotice"));
-      }
     } catch (error) {
-      await fail(error, type === "approve" ? t("pendingReview.approveError") : t("pendingReview.error"));
+      fail(origin, error, type === "approve" ? t("pendingReview.approveError") : t("pendingReview.error"));
     } finally {
       setBusy(null);
     }
   }
 
   async function mergePublished() {
-    if (!draftVersionId || !shownPreview || !previewMatchesScreen || busy) return;
+    if (!draftVersionId || !shownPreview || !previewMatchesScreen || draftSettling) return;
     begin("merge");
+    const origin = captureOrigin();
     try {
       await merge.runMergeWrite({
         kind: "bring_in",
@@ -411,11 +419,12 @@ export function ContextVersionBar({
         pageId: detail.id,
         publishedVersionNumber: publishedNo,
         preview: shownPreview,
-        write: (choice) => bringInPageVersion(workspaceId, detail.id, draftVersionId, choice),
+        write: (choice) => runTargetWrite(origin, detail.id, draftVersionId,
+          () => bringInPageVersion(workspaceId, detail.id, draftVersionId, choice),
+          () => onChanged(origin, "current")),
       });
-      await onRefresh();
     } catch (error) {
-      await fail(error, t("drafts.actionError"));
+      fail(origin, error, t("drafts.actionError"));
     } finally {
       setBusy(null);
     }
@@ -424,20 +433,18 @@ export function ContextVersionBar({
   // Discarding the draft on screen returns to the published version;
   // discarding another one keeps the version on screen.
   async function discard(versionId: string) {
-    if (busy) return;
+    if (settling(detail.id, versionId)) return;
     begin("discard");
+    const origin = captureOrigin();
     try {
-      await discardPageEdit(workspaceId, detail.id, versionId);
-      setDiscardTarget(null);
-      if (versionId === draftVersionId) {
-        selectVersion(null);
-        await onChanged();
-      } else {
-        await onRefresh();
-      }
+      await runTargetWrite(origin, detail.id, versionId,
+        () => discardPageEdit(workspaceId, detail.id, versionId), () => {
+          setDiscardTarget(null);
+          return onChanged(origin, versionId === draftVersionId ? "view" : "current");
+        });
     } catch (error) {
       setDiscardTarget(null);
-      await fail(error, t("drafts.actionError"));
+      fail(origin, error, t("drafts.actionError"));
     } finally {
       setBusy(null);
     }
@@ -557,7 +564,7 @@ export function ContextVersionBar({
                         <button
                           aria-label={discardLabel}
                           className="icon-button danger context-version-row-action"
-                          disabled={busy !== null}
+                          disabled={settling(detail.id, item.version_id)}
                           onClick={() => {
                             setMenuOpen(false);
                             setDiscardTarget(item.version_id);
@@ -658,7 +665,7 @@ export function ContextVersionBar({
             {behind ? (
               <button
                 className="icon-button text-button context-version-action"
-                disabled={busy !== null || !ready}
+                disabled={draftSettling || !ready}
                 onClick={() => void mergePublished()}
                 title={t("versionBar.mergePublishedHint")}
                 type="button"
@@ -669,7 +676,7 @@ export function ContextVersionBar({
             ) : null}
             <button
               className="icon-button text-button danger context-version-action"
-              disabled={busy !== null}
+              disabled={draftSettling}
               onClick={() => setDiscardTarget(draftVersionId)}
               type="button"
             >
@@ -681,7 +688,7 @@ export function ContextVersionBar({
               <button
                 aria-expanded={reasonOpen}
                 className="icon-button warning context-version-action"
-                disabled={busy !== null}
+                disabled={draftSettling}
                 onClick={() => setReasonOpen((open) => !open)}
                 type="button"
               >
@@ -691,7 +698,7 @@ export function ContextVersionBar({
             ) : null}
             <button
               className="icon-button success context-version-action"
-              disabled={busy !== null || !ready || !impactReady}
+              disabled={draftSettling || !ready || !impactReady}
               onClick={() => void (openReview ? decide("approve") : publish())}
               type="button"
             >
@@ -717,7 +724,7 @@ export function ContextVersionBar({
           />
           <button
             className="icon-button warning context-version-action"
-            disabled={busy !== null || !reason.trim()}
+            disabled={draftSettling || !reason.trim()}
             onClick={() => void decide("request_changes")}
             type="button"
           >
@@ -738,6 +745,7 @@ export function ContextVersionBar({
       {discardTarget ? (
         <DiscardDraftDialog
           busy={busy === "discard"}
+          confirmDisabled={settling(detail.id, discardTarget)}
           onCancel={() => setDiscardTarget(null)}
           onConfirm={() => void discard(discardTarget)}
           restoreFocusFallback={() => triggerRef.current}
@@ -749,7 +757,7 @@ export function ContextVersionBar({
           draftVersionId={draftVersionId}
           narrow={narrow}
           onClose={() => setCompareOpen(false)}
-          onStale={() => void showChanged()}
+          onStale={() => showChanged(captureOrigin())}
           workspaceId={workspaceId}
         />
       ) : null}
@@ -761,11 +769,13 @@ export function ContextVersionBar({
 /** The one question asked before an open draft is discarded, wherever from. */
 export function DiscardDraftDialog({
   busy,
+  confirmDisabled,
   onCancel,
   onConfirm,
   restoreFocusFallback,
 }: {
   busy: boolean;
+  confirmDisabled?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   restoreFocusFallback?: () => HTMLElement | null;
@@ -776,6 +786,7 @@ export function DiscardDraftDialog({
     <ConfirmDialog
       busy={busy}
       busyLabel={t("versionBar.discarding")}
+      confirmDisabled={confirmDisabled}
       confirmLabel={t("versionBar.discard")}
       labelledBy={titleId}
       onCancel={onCancel}
