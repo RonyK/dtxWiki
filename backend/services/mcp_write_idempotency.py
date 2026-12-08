@@ -204,6 +204,7 @@ def restore_ledger_result[ResultT: BaseModel](
     if issubclass(result_model, PagePayload):
         payload.pop("alternative_draft_id", None)
         payload.pop("preserved_as_alternative", None)
+        payload.pop("start_offer", None)
     if result_model is ReferenceCommandResult:
         payload.pop("references", None)
     result = result_model.model_validate(payload)
