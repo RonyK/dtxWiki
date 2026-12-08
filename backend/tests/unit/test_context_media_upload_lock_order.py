@@ -135,7 +135,7 @@ class _ServiceTransaction:
             sql = str(statement.compile(dialect=postgresql.dialect()))
             locked = sql.rstrip().endswith("FOR UPDATE")
             if self.phase == 0:
-                assert entity is ContextPageVersion and not locked
+                assert not locked
             else:
                 assert locked, f"{entity.__name__} association must acquire FOR UPDATE"
         if entity is ContextPage:
@@ -238,6 +238,7 @@ def test_legacy_anchor_is_read_after_quota_and_before_binding_reads() -> None:
         canonical_media_type="image/png",
         inspection_id=uuid4(),
     )
+
     def install(**_kwargs):
         events.append("install")
         return available

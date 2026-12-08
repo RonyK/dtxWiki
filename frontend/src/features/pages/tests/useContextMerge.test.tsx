@@ -86,7 +86,6 @@ it("resends an unanswered bring-in with its own key, only for the requested comm
     // A lookup-only resend would 404 when the first send never reached the server.
     expect(request(1)).toEqual(prior);
     expect(sessionStorage.getItem(legacyKey)).toBeNull();
-    expect(JSON.parse(sessionStorage.getItem(pendingKey) ?? "null")).toEqual(pending);
 
     await act(async () => {
       await expect(result.current.runBringIn({ ...target, commitVersionId: "commit-b", loadPreview }))

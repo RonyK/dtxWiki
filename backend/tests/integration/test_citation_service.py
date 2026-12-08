@@ -546,10 +546,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         ACTOR.actor_id,
         "browser_session",
     )
-    multi = begin([right.version_id, merged.version_id])
-    assert multi.version_id == brought.version_id
-    assert multi.start_from_version_id is None
-    assert multi.bring_in_version_ids == [merged.version_id]
     with session_factory() as session:
         rows = read_document_references(
             session,

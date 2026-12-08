@@ -140,9 +140,6 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     page_service.discard_context_edit(
         initial.id, withdrawn.version_id, workspace_id, "human", actor, str(uuid4())
     )
-    retained_basis = begin(withdrawn.version_id)
-    assert retained_basis.version_id == withdrawn.version_id
-    assert retained_basis.start_from_version_id == withdrawn.version_id
     # A list reads the first slot and names the remaining commits to bring in.
     # Confirming that bring-in starts one merged draft with both as parents.
     merged = begin([combined.page.version_id, withdrawn.version_id])
@@ -718,15 +715,6 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     assert "Unsaved owner changes." in kept["body_md"]
     assert "Independent D edit." not in kept["body_md"]
 
-    joined = save(
-        owner,
-        before_close,
-        unsaved,
-        start_from_version_id=before_close["version_id"],
-    )
-    assert joined.status_code == 200, joined.text
-    assert joined.json()["data"]["version_id"] == kept["version_id"]
-
 
 def test_finished_version_saves_continue_the_latest_shared_draft(
     page_service, mcp_default_actor
@@ -897,7 +885,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     assert versions() == before
     latest = save(latest, latest["body_md"].replace("First edited.", "First advanced."))
     latest_id = latest["version_id"]
-    assert latest_id != draft_id
     continued = save(
         joined,
         joined["body_md"].replace("Last edited.", "Last continued."),

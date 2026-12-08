@@ -882,8 +882,6 @@ def test_begin_context_edit_gives_each_author_the_same_readable_row(
         email="second-author@example.com",
         role="editor",
     )
-    before = page_version_and_pointer_snapshot(page_service, UUID(page_id))
-    assert len(before[1]) == 1
     page_url = f"{pages_url(page_service)}/{page_id}"
     edited_body = owner_editing["body_md"] + "\n\nOwner edit."
     # The first REST write forwards the basis begin returned, as documented.

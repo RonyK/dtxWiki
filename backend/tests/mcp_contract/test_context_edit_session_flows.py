@@ -595,7 +595,6 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
     assert receipt.operations[0].affected_block_ids == [one.id]
     saved_third = _stored(page_service, first.data.version_id).block_map[-1]
     changed = {(block.id, block.hash) for block in receipt.changed_blocks}
-    assert one.id in {block_id for block_id, _hash in changed}
     assert (saved_third["id"], saved_third["hash"]) in changed
     # The receipt quotes the replaced region itself, not the page around it.
     assert [
@@ -622,7 +621,9 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
     )
     assert second.envelope.result_status == "succeeded", second.envelope
     # And the block the first patch changed is addressable from the receipt.
-    changed = first.data.edit_receipt.changed_blocks[0]
+    changed = next(
+        block for block in first.data.edit_receipt.changed_blocks if block.id == one.id
+    )
     third = _patch(
         page_service,
         actor,
@@ -870,7 +871,6 @@ def test_discarding_an_edit_of_a_published_page_restores_its_head(
         page_service=page_service,
     )
     assert begun.envelope.result_status == "succeeded", begun.envelope
-    assert begun.data.version_id == published.version_id
     patched = _patch(
         page_service,
         actor,

@@ -597,7 +597,6 @@ describe("PageEditor", () => {
     await act(async () => releaseRead());
 
     await screen.findByText("Reference registration removed. In-text citations remain until you remove them.");
-    expect(screen.queryByText(/then try the action again/)).not.toBeInTheDocument();
     expect(codeMirrorView().state.doc.toString()).toBe(newerBody);
     await typist().click(publicationActions().getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));

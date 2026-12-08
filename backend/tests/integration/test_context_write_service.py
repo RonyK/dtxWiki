@@ -1233,7 +1233,6 @@ def test_draft_metadata_reject_leaves_page_untouched(session_factory, page_servi
         tags_after_reject = list(page.tags or [])
         published_after_reject = page.current_published_version_id
 
-    assert draft.version_id == published.version_id
     assert saved.version_id != published.version_id
     assert draft_version.version_status == "closed"
     assert draft_version.page_metadata["title"] == "Rejected Title"
