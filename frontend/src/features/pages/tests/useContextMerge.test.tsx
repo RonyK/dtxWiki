@@ -5,7 +5,7 @@ import type { ContextMergePreview, PreparedPageBringIn } from "../../../shared/a
 import { reviewDraftKey } from "../../../shared/lib/reviewDraftStorage";
 import { useContextMerge } from "../useContextMerge";
 
-it("recovers bring-in receipts only for the requested commit on the same draft", async () => {
+it("resends an unanswered bring-in with its own key, only for the requested commit on the same draft", async () => {
   const target = { actorId: "actor", workspaceId: "workspace", pageId: "page", versionId: "draft" };
   const legacyKey = `${reviewDraftKey(target.actorId, target.workspaceId, "context:page:draft")}.bring-in`;
   const pendingKey = `${legacyKey}.commit-b`;
@@ -83,7 +83,8 @@ it("recovers bring-in receipts only for the requested commit on the same draft",
       await expect(result.current.runBringIn({ ...target, commitVersionId: "commit-a", loadPreview }))
         .resolves.toMatchObject({ version_id: "result-a" });
     });
-    expect(request(1)).toEqual({ ...prior, retry_only: true });
+    // A lookup-only resend would 404 when the first send never reached the server.
+    expect(request(1)).toEqual(prior);
     expect(sessionStorage.getItem(legacyKey)).toBeNull();
     expect(JSON.parse(sessionStorage.getItem(pendingKey) ?? "null")).toEqual(pending);
 
@@ -91,7 +92,7 @@ it("recovers bring-in receipts only for the requested commit on the same draft",
       await expect(result.current.runBringIn({ ...target, commitVersionId: "commit-b", loadPreview }))
         .resolves.toMatchObject({ version_id: "result-b" });
     });
-    expect(request(2)).toEqual({ ...pending, retry_only: true });
+    expect(request(2)).toEqual(pending);
     expect(loadPreview).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(pendingKey)).toBeNull();
   } finally {

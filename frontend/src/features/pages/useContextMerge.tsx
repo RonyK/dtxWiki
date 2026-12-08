@@ -246,12 +246,12 @@ export function useContextMerge() {
         writeReviewDraft(legacyKey, "");
       }
     };
-    const send = async (command: PreparedPageBringIn, retryOnly: boolean) => {
+    const send = async (command: PreparedPageBringIn) => {
       if (canWrite && !canWrite()) throw mergeClosed();
       pendingBringIn.current.set(storageKey, command);
       writeReviewDraft(storageKey, JSON.stringify(command));
       try {
-        const result = await bringInPageVersion(workspaceId, pageId, command, { retryOnly });
+        const result = await bringInPageVersion(workspaceId, pageId, command);
         forget(command);
         return result;
       } catch (error) {
@@ -262,17 +262,18 @@ export function useContextMerge() {
 
     bringInRunning.current = true;
     try {
-      // The receipt describes the original write, even if that write closed
-      // the source or the preview has moved since. Only replay its target.
+      // Resend an unanswered command with its own key. The server replays the
+      // receipt if the first send landed (even if that write closed the source),
+      // and otherwise runs it only while its preview pins still hold.
       const pending = pendingBringIn.current.get(storageKey) ?? readPending(storageKey) ?? readPending(legacyKey);
-      if (pending) return await send(pending, true);
+      if (pending) return await send(pending);
       return await runMergeWrite({
         ...target,
         kind: "bring_in",
         write: (choice) => {
           const command = preparePageBringIn(versionId, choice);
           if (command.commit_version_id !== commitVersionId) throw new ContextMergePreviewChanged();
-          return send(command, false);
+          return send(command);
         },
       });
     } finally {

@@ -649,10 +649,10 @@ export function preparePageBringIn(versionId: string, choice: PreparedMergeChoic
 }
 
 export async function bringInPageVersion(workspaceId: string, id: string, command: PreparedPageBringIn,
-  options: { retryOnly?: boolean; signal?: AbortSignal } = {}) {
+  options: { signal?: AbortSignal } = {}) {
   const response = await apiRequest<PageResponse>(pagesPath(workspaceId, `/${id}/bring-in`), {
     method: "POST",
-    body: JSON.stringify({ ...command, ...(options.retryOnly ? { retry_only: true } : {}) }),
+    body: JSON.stringify(command),
     signal: options.signal,
   });
   return response.data;
