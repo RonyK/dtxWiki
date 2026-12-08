@@ -796,14 +796,39 @@ async function verifyF10ContextLocationPicker(
       && response.request().method() === "POST",
   );
   const editorBootstrap = waitForContextEditorBootstrap(page, workspaceId);
-  await page.keyboard.press("Control+s");
-  const saved = await responseData<SeededPage>(
-    await createResponse,
-    `save F10 Context page at ${viewportKey}`,
-  );
-  await expect(page).toHaveURL(new RegExp(`/workspaces/${workspaceId}/context/pages/${saved.id}/edit`));
-  await editorBootstrap;
-  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(pageTitle);
+  // Once the new draft is saved, the editor reads what Publish would write
+  // (merge-preview). Reloading while that read is in flight aborts it, which
+  // the browser-failure monitor rightly reports; let it finish first.
+  const mergePreviews = new Set<PlaywrightRequest>();
+  let mergePreviewsStarted = 0;
+  const trackMergePreview = (request: PlaywrightRequest) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/merge-preview")) {
+      mergePreviews.add(request);
+      mergePreviewsStarted += 1;
+    }
+  };
+  const settleMergePreview = (request: PlaywrightRequest) => {
+    mergePreviews.delete(request);
+  };
+  page.on("request", trackMergePreview);
+  page.on("requestfinished", settleMergePreview);
+  page.on("requestfailed", settleMergePreview);
+  let saved: SeededPage;
+  try {
+    await page.keyboard.press("Control+s");
+    saved = await responseData<SeededPage>(
+      await createResponse,
+      `save F10 Context page at ${viewportKey}`,
+    );
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${workspaceId}/context/pages/${saved.id}/edit`));
+    await editorBootstrap;
+    await expect(page.getByLabel("Title", { exact: true })).toHaveValue(pageTitle);
+    await expect.poll(() => mergePreviewsStarted > 0 && mergePreviews.size === 0).toBe(true);
+  } finally {
+    page.off("request", trackMergePreview);
+    page.off("requestfinished", settleMergePreview);
+    page.off("requestfailed", settleMergePreview);
+  }
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByLabel("Title", { exact: true })).toHaveValue(pageTitle);
   const placement = await pagePlacement(page.request, workspaceId, saved.id);
