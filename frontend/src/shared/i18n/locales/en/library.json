@@ -13,7 +13,6 @@
     "openPolicySettings": "Open Library policy settings",
     "failedFallback": "Failed to upload Library item",
     "reloadCapabilities": "Reload policy",
-    "refreshFailed": "File upload succeeded, but Library could not be refreshed. Reload to see the latest item.",
     "retryAriaLabel": "Retry upload for {{name}}",
     "status": {
       "queued": "Queued",
@@ -37,7 +36,7 @@
     "moveTreeNode": "The Library item could not be moved. Try again.",
     "reorderTreeNode": "The Library item could not be reordered. Try again.",
     "upload": "The Library file could not be uploaded. Try again.",
-    "itemUnavailable": "That Library item is no longer available. It was removed from the list.",
+    "itemUnavailable": "This Library content is no longer available.",
     "folderParentUnavailable": "The parent folder is unavailable in this workspace."
   },
   "history": {

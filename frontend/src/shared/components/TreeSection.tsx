@@ -88,7 +88,7 @@ export function TreeSectionRouteContent({ route, messages, children }: {
     loadingTarget: string;
     restricted?: string;
     unavailable: string;
-    selectionUnavailable: string;
+    selectionUnavailable?: string;
   };
   children?: ReactNode;
 }) {
@@ -112,7 +112,7 @@ export function TreeSectionRouteContent({ route, messages, children }: {
           </div>
         </section>
       ) : resolution === "selectionUnavailable" && record?.status !== "error" ? (
-        <TreeSectionRetry message={messages.selectionUnavailable} onRetry={retry}>
+        <TreeSectionRetry message={messages.selectionUnavailable ?? messages.loadError} onRetry={retry}>
           {defaultTargetHref ? <> <Link to={defaultTargetHref}>{t("defaultReader")}</Link></> : null}
         </TreeSectionRetry>
       ) : !record || resolution === "folder" || resolution === "ready" ? children

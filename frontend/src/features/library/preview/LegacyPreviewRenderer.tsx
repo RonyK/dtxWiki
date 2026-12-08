@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { JsonView, defaultStyles } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
@@ -24,12 +24,13 @@ export function LegacyPreviewRenderer({
 }) {
   const { t } = useTranslation("library");
   const variant = manifest.variants[0];
-  if (variant?.renderer_contract === "core.pdf.v1" && variant.content_url) {
-    const source = transport.pdfSource(variant.content_url);
+  const pdfUrl = variant?.renderer_contract === "core.pdf.v1" ? variant.content_url : null;
+  const source = useMemo(() => pdfUrl ? transport.pdfSource(pdfUrl) : null, [pdfUrl, transport]);
+  if (source) {
     return (
       <Suspense fallback={<div className="wiki-empty">{t("reader.pdf.loadingViewer")}</div>}>
         <PdfLibraryPreview
-          extractedText={variant.text ?? null}
+          extractedText={variant?.text ?? null}
           fileUrl={source.url}
           httpHeaders={source.httpHeaders}
           title={title}

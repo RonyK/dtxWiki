@@ -163,7 +163,7 @@ export function AgentScreen() {
     records, append, loadMore, read, captureOrigin, confirmedChange, targetChange, runTargetWrite, settling,
     editNeedsDraftDetail, nodes: treeNodes, activeFolder: selectedNode,
     activeNodeId: routeNodeId, breadcrumbNodes, target, selectTarget: selectPage, selectNode,
-    rail, dialogs, routeContent, createFolder, folderParent, createParentId, saveNavSummary,
+    rail, dialogs, routeContent, createFolder, folderParent, eligibleParentNodes, createParentId, saveNavSummary,
   } = useAgentScreenResources({
     workspaceId: routeWorkspaceId,
     actorId: auth?.user?.user_id ?? null,
@@ -211,7 +211,6 @@ export function AgentScreen() {
   const { node: itemParent, valid: routeFolderParentValid } = folderParent(routeFolderParentId);
   const activeFolderDialog = folderCreateRoute && canEdit &&
     agentPolicy?.allow_user_folder_create === true && routeFolderParentValid;
-  const agentFolderNodes = treeNodes.filter((node) => node.can_have_children);
 
   const folderChildMeta = (child: TreeNodePayload) => {
     const listedPage = child.target_id
@@ -633,7 +632,7 @@ export function AgentScreen() {
           parentLabel={
             itemParent?.title ?? t("title", { defaultValue: "Agent" })
           }
-          parentNodes={agentFolderNodes}
+          parentNodes={eligibleParentNodes}
           rootLabel={t("title", { defaultValue: "Agent" })}
           onClose={(reason) => {
             if (reason === "cancel" && activeFolderDialog) {

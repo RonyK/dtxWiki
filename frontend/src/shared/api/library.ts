@@ -324,10 +324,12 @@ export async function uploadLibraryFile(
     operationId,
     parentNodeId,
     signal,
+    onConfirmed,
   }: {
     operationId: string;
     parentNodeId?: string | null;
     signal?: AbortSignal;
+    onConfirmed?: (item: LibraryItemDetail, created: boolean) => void;
   },
 ) {
   const formData = new FormData();
@@ -363,6 +365,7 @@ export async function uploadLibraryFile(
   }
 
   const body = (await response.json()) as { data: LibraryItemDetail };
+  onConfirmed?.(body.data, response.status === 201);
   return body.data;
 }
 

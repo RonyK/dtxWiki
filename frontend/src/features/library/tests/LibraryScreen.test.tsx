@@ -44,7 +44,6 @@ const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const LIBRARY_ITEM_ID = "11111111-1111-4111-8111-111111111112";
 const SECOND_LIBRARY_ITEM_ID = "11111111-1111-4111-8111-111111111113";
 const LIBRARY_FOLDER_ID = "11111111-1111-4111-8111-111111111114";
-const THIRD_LIBRARY_ITEM_ID = "11111111-1111-4111-8111-111111111115";
 
 describe("LibraryScreen", () => {
   beforeEach(() => {
@@ -110,7 +109,10 @@ describe("LibraryScreen", () => {
       expect(screen.getByTestId("library-location")).toHaveTextContent(`/workspaces/${otherWorkspaceId}/library`),
     );
 
+    const callsBeforeResponse = fetchSpy.mock.calls.length;
     await act(async () => resolveUpload(jsonResponse({ data: uploaded })));
+    expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeResponse);
+    expect(screen.queryByRole("region", { name: "Upload queue" })).not.toBeInTheDocument();
 
     expect(screen.getByTestId("library-location")).toHaveTextContent(`/workspaces/${otherWorkspaceId}/library`);
     expect(screen.queryByText(/Late upload/)).toBeNull();
@@ -151,7 +153,12 @@ describe("LibraryScreen", () => {
     let pages = [libraryItemSummary(LIBRARY_ITEM_ID, "Existing item", "https://example.com/existing")];
     let listReads = 0;
     let treeReads = 0;
+    let capabilityReads = 0;
     mockFetch({
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/capabilities`]: () => {
+        capabilityReads += 1;
+        return { data: defaultLibraryCapabilities() };
+      },
       [`${BASE}/api/v1/workspaces`]: { data: { current_workspace_id: WORKSPACE_ID, workspaces: [] } },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items`]: () => {
         listReads += 1;
@@ -173,20 +180,20 @@ describe("LibraryScreen", () => {
     );
     await screen.findByText("Selected reader body");
     const main = within(view.container.querySelector(".feature-main") as HTMLElement);
-    expect([listReads, treeReads]).toEqual([1, 1]);
+    expect([listReads, treeReads, capabilityReads]).toEqual([1, 1, 1]);
 
     pages = [libraryItemSummary("11111111-1111-4111-8111-111111111116", "Fresh after reader", "https://example.com/fresh-1"), ...pages];
     await userEvent.click(screen.getByRole("link", { name: "Main menu library" }));
     await screen.findByRole("treeitem", { name: "Fresh after reader" });
     expect(await main.findByRole("button", { name: /Fresh after reader/ })).toBeInTheDocument();
     expect(screen.queryByText("Selected reader body")).not.toBeInTheDocument();
-    expect([listReads, treeReads]).toEqual([2, 2]);
+    expect([listReads, treeReads, capabilityReads]).toEqual([2, 2, 2]);
 
     pages = [libraryItemSummary("11111111-1111-4111-8111-111111111117", "Fresh while home", "https://example.com/fresh-2"), ...pages];
     await userEvent.click(screen.getByRole("link", { name: "Main menu library" }));
     await screen.findByRole("treeitem", { name: "Fresh while home" });
     expect(await main.findByRole("button", { name: /Fresh while home/ })).toBeInTheDocument();
-    expect([listReads, treeReads]).toEqual([3, 3]);
+    expect([listReads, treeReads, capabilityReads]).toEqual([3, 3, 3]);
   });
 
   it("renders library items, current version, and extracted view", async () => {
@@ -337,38 +344,37 @@ describe("LibraryScreen", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the recency overview with a Load more control and page-size selector", async () => {
+  it("renders the recency overview with its total, then refreshes the full paginated window", async () => {
+    const listReads: [number, string | null][] = [];
+    let refreshed = false;
+    let resolveOldAppend!: (value: MockFetchResponse) => void;
+    const oldAppend = new Promise<MockFetchResponse>((resolve) => { resolveOldAppend = resolve; });
+    const rows = Array.from({ length: 121 }, (_, index) =>
+      libraryItemSummary(`item-${index + 1}`, `Row ${index + 1}`, `https://example.com/${index + 1}`),
+    );
     mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: {
-        data: [
-          {
-            ...libraryItemSummary(
-              LIBRARY_ITEM_ID,
-              "API Item",
-              "https://example.com/api-source",
-            ),
-            processing_status: "queued",
-          },
-          libraryItemSummary(
-            SECOND_LIBRARY_ITEM_ID,
-            "Design Item",
-            "https://example.com/design-source",
-          ),
-        ],
-        next_cursor: "cursor-2",
-        total: 9,
-        has_more: true,
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10&cursor=cursor-2`]: {
-        data: [
-          libraryItemSummary(THIRD_LIBRARY_ITEM_ID, "Runbook", "https://example.com/runbook"),
-        ],
-        next_cursor: null,
-        total: 9,
-        has_more: false,
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items`]: (input: RequestInfo | URL) => {
+        const query = new URL(String(input)).searchParams;
+        const limit = Number(query.get("limit"));
+        const cursor = query.get("cursor");
+        listReads.push([limit, cursor]);
+        if (!refreshed && cursor === "before-110") return oldAppend;
+        const start = cursor ? Number(cursor.split("-")[1]) : 0;
+        const data = rows.slice(start, start + limit);
+        const end = start + data.length;
+        return {
+          data: data.map((item, offset) => ({
+            ...item,
+            ...(start === 0 && offset === 0 ? { processing_status: "queued" } : {}),
+            ...(refreshed ? { title: `Updated ${item.title}` } : {}),
+          })),
+          next_cursor: end < rows.length ? `${refreshed ? "after" : "before"}-${end}` : null,
+          has_more: end < rows.length,
+          total: rows.length,
+        };
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: {
         data: treeResponse("library", [
@@ -377,50 +383,57 @@ describe("LibraryScreen", () => {
       },
     });
 
-    // Land on a folder node so no item is selected and the overview renders
-    // (entry without a target still auto-selects items[0] until C2).
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/folders/${LIBRARY_FOLDER_ID}`]}>
         <LibraryScreen />
       </MemoryRouter>,
     );
 
-    // Exact server total reads "9 items" (F-3), not "9+", with Load more still available below.
-    expect(await screen.findByText("9 items")).toBeInTheDocument();
-    expect(screen.getByText("Queued", { selector: ".status-pill" }))
-      .toBeInTheDocument();
-    expect(screen.queryByText("9+")).not.toBeInTheDocument();
+    expect(await screen.findByText("121 items")).toBeInTheDocument();
+    expect(screen.getByText("Queued", { selector: ".status-pill" })).toBeInTheDocument();
+    expect(screen.queryByText("121+")).not.toBeInTheDocument();
 
-    // Load more appends the next keyset page and exhausts the cursor.
-    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    for (let depth = 20; depth <= 110; depth += 10) {
+      fireEvent.click(await screen.findByText("Load more", { selector: "button" }));
+      expect(await screen.findByText(`Row ${depth}`)).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByText("Load more", { selector: "button" }));
+    expect(listReads.at(-1)).toEqual([10, "before-110"]);
+    refreshed = true;
+    fireEvent.click(screen.getByLabelText("Refresh Library tree"));
+    expect(await screen.findByText("Updated Row 110")).toBeInTheDocument();
+    expect(screen.getByText("Updated Row 1")).toBeInTheDocument();
+    expect(listReads.slice(-2)).toEqual([[100, null], [10, "after-100"]]);
+    await act(async () => resolveOldAppend({
+      data: [libraryItemSummary("old", "Superseded append", "https://example.com/old")],
+      has_more: false,
+    }));
+    expect(screen.queryByText("Superseded append")).not.toBeInTheDocument();
 
-    expect(await screen.findByText("Runbook")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("button", { name: "Load more" }),
-      ).not.toBeInTheDocument();
-    });
+    for (const depth of [120, 121]) {
+      fireEvent.click(await screen.findByText("Load more", { selector: "button" }));
+      expect(await screen.findByText(`Updated Row ${depth}`)).toBeInTheDocument();
+    }
+    expect(listReads.slice(-2)).toEqual([[10, "after-110"], [10, "after-120"]]);
+    expect(screen.queryByText("Load more", { selector: "button" })).not.toBeInTheDocument();
   });
 
   it("removes a deleted item from the Load-more recency cache", async () => {
     const user = userEvent.setup();
     const appendedId = SECOND_LIBRARY_ITEM_ID;
     let deleted = false;
+    let resolveList!: (response: MockFetchResponse) => void;
+    const pendingList = new Promise<MockFetchResponse>((resolve) => { resolveList = resolve; });
+    const baseItem = libraryItemSummary(LIBRARY_ITEM_ID, "Base item", "https://example.com/base");
     mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: () => ({
-        data: [
-          libraryItemSummary(
-            LIBRARY_ITEM_ID,
-            "Base item",
-            "https://example.com/base",
-          ),
-        ],
-        next_cursor: deleted ? null : "cursor-2",
-        total: deleted ? 1 : 2,
-        has_more: !deleted,
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: () => deleted ? pendingList : ({
+        data: [baseItem],
+        next_cursor: "cursor-2",
+        total: 2,
+        has_more: true,
       }),
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10&cursor=cursor-2`]: {
         data: [
@@ -494,11 +507,16 @@ describe("LibraryScreen", () => {
     expect(screen.queryByText("Deleted appendix")).not.toBeInTheDocument();
     expect(await screen.findByText("Base item")).toBeInTheDocument();
     expect(screen.getByText("1 item")).toBeInTheDocument();
+    await act(async () => resolveList({ data: [baseItem], total: 1, has_more: false }));
+    expect(screen.queryByText("Deleted appendix")).not.toBeInTheDocument();
   });
 
   it("removes a recently deleted item when its detail returns 404", async () => {
     const user = userEvent.setup();
-    mockFetch({
+    let status = 403;
+    const missingFolderId = "11111111-1111-4111-8111-111111111116";
+    const home = `/workspaces/${WORKSPACE_ID}/library`;
+    const fetchMock = mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
@@ -516,30 +534,45 @@ describe("LibraryScreen", () => {
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: {
         data: treeResponse("library", [
-          folderNode(LIBRARY_FOLDER_ID, "References"),
           treeNode("node-1", LIBRARY_ITEM_ID, "Deleted elsewhere"),
         ]),
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${LIBRARY_FOLDER_ID}`]: {
         data: folderNode(LIBRARY_FOLDER_ID, "References"),
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: jsonResponse(
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/${missingFolderId}`]: () => jsonResponse({}, 404),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: () => jsonResponse(
         {
           error_code: "not_found",
           message: "library item not found",
           request_id: "request-deleted-elsewhere",
           warnings: [],
         },
-        404,
+        status,
       ),
     });
 
     render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/folders/${LIBRARY_FOLDER_ID}`]}>
+      <MemoryRouter initialEntries={[`${home}/items/${LIBRARY_ITEM_ID}`]}>
+        <Link to={`${home}/folders/${LIBRARY_FOLDER_ID}`}>Direct folder</Link>
+        <Link to={`${home}/folders/${missingFolderId}`}>Missing folder</Link>
+        <LibraryTestLocation />
         <LibraryScreen />
       </MemoryRouter>,
     );
 
+    expect(await screen.findByText("Access to this content is restricted.")).toBeInTheDocument();
+    expect(screen.getByTestId("library-test-location")).toHaveTextContent(`${home}/items/${LIBRARY_ITEM_ID}`);
+    expect(await screen.findByRole("treeitem", { name: "Deleted elsewhere" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Missing folder" }));
+    expect(await screen.findByRole("heading", { name: "This item can't be opened" })).toBeInTheDocument();
+    expect(screen.getByTestId("library-test-location")).toHaveTextContent(`${home}/folders/${missingFolderId}`);
+
+    await user.click(screen.getByRole("link", { name: "Direct folder" }));
+    expect(await within(screen.getByLabelText("Breadcrumb")).findByText("References")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/tree?section=library"))).toHaveLength(2);
+    status = 404;
     const overview = (await screen.findByText("Recent updates")).closest(
       "section",
     );
@@ -552,9 +585,10 @@ describe("LibraryScreen", () => {
 
     expect(
       await screen.findByText(
-        "That Library item is no longer available. It was removed from the list.",
+        "This Library content is no longer available.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("library-test-location").textContent).toBe(home);
     await waitFor(() => {
       expect(screen.queryAllByText("Deleted elsewhere")).toHaveLength(0);
     });
@@ -650,7 +684,12 @@ describe("LibraryScreen", () => {
         ],
       },
     ];
-    mockFetch({
+    let refreshed = false;
+    let failCapabilities!: (value: MockFetchResponse) => void;
+    const pendingCapabilities = new Promise<MockFetchResponse>((resolve) => { failCapabilities = resolve; });
+    const fetchMock = mockFetch({
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/capabilities`]: () =>
+        refreshed ? pendingCapabilities : { data: defaultLibraryCapabilities() },
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
@@ -697,9 +736,30 @@ describe("LibraryScreen", () => {
       screen.queryByRole("treeitem", { name: "Design Item" }),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "Refresh Library tree" }),
-    );
+    const refreshButton = screen.getByRole("button", { name: "Refresh Library tree" });
+    fetchMock.mockClear();
+    refreshed = true;
+    await userEvent.click(refreshButton);
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("heading", { name: "Design Item", level: 2 })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`,
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`,
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/capabilities`,
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${SECOND_LIBRARY_ITEM_ID}`,
+    ]));
+    await act(async () => failCapabilities(jsonResponse({}, 503)));
+    expect(refreshButton).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByRole("button", { name: "Upload new version" })).not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    refreshed = false;
+    fetchMock.mockClear();
+    await userEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Upload new version" })).toBeEnabled();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/capabilities`,
+    ]);
 
     await waitFor(() => {
       expect(
@@ -717,7 +777,18 @@ describe("LibraryScreen", () => {
       can_have_children: true,
       children_count: 1,
     };
-    mockFetch({
+    const detail = libraryItemDetail(
+      LIBRARY_ITEM_ID, "Config JSON", "https://example.com/config.json", "sha256:json",
+      '{ "service": "dtxWiki" }', "json",
+    );
+    const [artifact] = detail.artifacts;
+    const home = `/workspaces/${WORKSPACE_ID}/library`;
+    const artifactUrl = `${home}/artifacts/${artifact.id}`;
+    let missing: "artifact" | "version" | null = null;
+    const fetchMock = mockFetch({
+      [`${BASE}/api/v1${artifactUrl}`]: () => missing === "artifact" ? jsonResponse({}, 404) : { data: artifact },
+      [`${BASE}/api/v1${home}/versions/${detail.current_version.id}`]: () =>
+        missing === "version" ? jsonResponse({}, 404) : { data: detail.current_version },
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
@@ -738,20 +809,14 @@ describe("LibraryScreen", () => {
         ]),
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: {
-        data: libraryItemDetail(
-          LIBRARY_ITEM_ID,
-          "Config JSON",
-          "https://example.com/config.json",
-          "sha256:json",
-          '{ "service": "dtxWiki" }',
-          "json",
-        ),
+        data: detail,
       },
     });
 
-    // C2: deep-link the item so its detail is selected (no auto-open).
     const view = render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]}>
+      <MemoryRouter initialEntries={[artifactUrl]}>
+        <Link to={artifactUrl}>Open artifact</Link>
+        <LibraryTestLocation />
         <LibraryScreen />
       </MemoryRouter>,
     );
@@ -763,8 +828,27 @@ describe("LibraryScreen", () => {
     const libraryItemTreeNode = screen.getByRole("treeitem", { name: "Config JSON" });
     expect(libraryItemTreeNode).toHaveAttribute("aria-selected", "true");
     expect(libraryItemTreeNode).not.toHaveAttribute("aria-expanded");
-    expect(view.container.querySelector(".library-json-viewer"))
-      .toHaveTextContent("dtxWiki");
+    await waitFor(() => expect(view.container.querySelector(".library-json-viewer")).toHaveTextContent("dtxWiki"));
+
+    missing = "version";
+    fetchMock.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
+    expect(await screen.findByText("This Library content is no longer available.")).toBeInTheDocument();
+    expect(screen.getByTestId("library-test-location").textContent).toBe(home);
+    expect(screen.getByRole("treeitem", { name: "Config JSON" })).toBeInTheDocument();
+    const overview = screen.getByText("Recent updates").closest("section")!;
+    expect(within(overview).getByRole("button", { name: /Config JSON/ })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
+      `${BASE}/api/v1${artifactUrl}`,
+      `${BASE}/api/v1${home}/versions/${detail.current_version.id}`,
+    ]));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith(`/items/${LIBRARY_ITEM_ID}`))).toBe(false);
+
+    missing = "artifact";
+    await userEvent.click(screen.getByRole("link", { name: "Open artifact" }));
+    await waitFor(() => expect(screen.getByTestId("library-test-location").textContent).toBe(home));
+    expect(screen.getByText("This Library content is no longer available.")).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "Config JSON" })).toBeInTheDocument();
   });
 
   it("shows the setup sequence and task CTA when Library is empty", async () => {
@@ -1512,19 +1596,17 @@ describe("LibraryScreen", () => {
       "sha256:stored",
       "# Stored Notes\n\nUpload persisted before refresh",
     );
-    mockFetch({
+    let resolveDetail!: (response: MockFetchResponse) => void;
+    const pendingDetail = new Promise<MockFetchResponse>((resolve) => { resolveDetail = resolve; });
+    const fetchMock = mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items`]: (
-        _input: RequestInfo | URL,
-        init?: RequestInit,
-      ) => {
-        if ((init?.method ?? "GET") !== "GET") {
-          return { data: uploaded };
-        }
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items`]: { data: uploaded },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=1`]: { data: [] },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`]: () => {
         itemListCalls += 1;
-        return itemListCalls === 1
+        return itemListCalls !== 2
           ? { data: [] }
           : jsonResponse(
               {
@@ -1539,7 +1621,7 @@ describe("LibraryScreen", () => {
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: {
         data: treeResponse("library", []),
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: { data: uploaded },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: () => pendingDetail,
     });
 
     render(
@@ -1561,13 +1643,15 @@ describe("LibraryScreen", () => {
     expect(
       screen.queryByRole("button", { name: "Retry upload for stored.md" }),
     ).toBeNull();
-    expect(
-      await screen.findByText(
-        "File upload succeeded, but Library could not be refreshed. Reload to see the latest item.",
-      ),
-    ).toBeInTheDocument();
-    expect(await screen.findByText("Upload persisted before refresh"))
-      .toBeInTheDocument();
+    const listAlert = await screen.findByRole("alert");
+    expect(await screen.findByText("Upload persisted before refresh")).toBeInTheDocument();
+    fetchMock.mockClear();
+    await userEvent.click(within(listAlert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(listAlert).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10`,
+    ]);
+    await act(async () => resolveDetail({ data: uploaded }));
   });
 
   it("retries a cancelled active upload with the retained file", async () => {
@@ -2201,6 +2285,7 @@ describe("LibraryScreen", () => {
       });
       let firstRetryRequests = 0;
       let secondRetryRequests = 0;
+      let secondItem = secondFailed;
       mockFetch({
         [`${BASE}/api/v1/workspaces`]: {
           data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
@@ -2238,9 +2323,7 @@ describe("LibraryScreen", () => {
         [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: {
           data: firstFailed,
         },
-        [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${SECOND_LIBRARY_ITEM_ID}`]: {
-          data: secondFailed,
-        },
+        [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${SECOND_LIBRARY_ITEM_ID}`]: () => ({ data: secondItem }),
         [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/versions/${firstFailed.current_version.id}/conversion/retry`]: () => {
           firstRetryRequests += 1;
           return firstRetryResponse;
@@ -2306,6 +2389,7 @@ describe("LibraryScreen", () => {
       expect(secondRetryRequests).toBe(1);
 
       await act(async () => {
+        secondItem = secondQueued;
         resolveSecondRetry({ data: secondQueued });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -2456,6 +2540,7 @@ describe("LibraryScreen", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
+    expect(firstItemReads).toBe(3);
     expect(screen.getByText("v2")).toBeInTheDocument();
     expect(screen.queryByText("Queued", { selector: ".status-pill" }))
       .not.toBeInTheDocument();
@@ -2622,7 +2707,7 @@ describe("LibraryScreen", () => {
 
     expect(await screen.findByText("v1")).toBeInTheDocument();
     await waitFor(() => expect(detailReads).toBe(2), { timeout: 2_500 });
-    document.dispatchEvent(new Event("visibilitychange"));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Library tree" }));
     await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(3));
     expect(await screen.findByText("v2")).toBeInTheDocument();
 
@@ -2722,23 +2807,27 @@ describe("LibraryScreen", () => {
         total: 2,
         has_more: true,
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items?limit=10&cursor=cursor-2`]: () => ({
-        data: [
-          {
-            ...libraryItemSummary(
-              SECOND_LIBRARY_ITEM_ID,
-              title,
-              failed.uri,
-              "docx",
-              "manual_upload",
-            ),
-            processing_status: readyOnServer ? "ready" : retried ? "queued" : "failed",
-          },
-        ],
-        next_cursor: null,
-        total: 2,
-        has_more: false,
-      }),
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items`]: (input: RequestInfo | URL) => {
+        expect(["1", "10"]).toContain(new URL(String(input)).searchParams.get("limit"));
+        expect(new URL(String(input)).searchParams.get("cursor")).toBe("cursor-2");
+        return {
+          data: [
+            {
+              ...libraryItemSummary(
+                SECOND_LIBRARY_ITEM_ID,
+                title,
+                failed.uri,
+                "docx",
+                "manual_upload",
+              ),
+              processing_status: readyOnServer ? "ready" : retried ? "queued" : "failed",
+            },
+          ],
+          next_cursor: null,
+          total: 2,
+          has_more: false,
+        };
+      },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=library`]: {
         data: treeResponse("library", [folderNode(LIBRARY_FOLDER_ID, "References")]),
       },
@@ -2773,9 +2862,7 @@ describe("LibraryScreen", () => {
         name: "Library",
       }),
     );
-    // Home visits reload page one. Fetch its tail again from the server so
-    // conversion state is checked against the fresh collection as well.
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
     let overview = screen.getByText("Recent updates").closest("section");
     expect(overview).not.toBeNull();
     let overviewRow = within(overview as HTMLElement).getByRole("button", {
@@ -2798,7 +2885,7 @@ describe("LibraryScreen", () => {
         name: "Library",
       }),
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
     overview = screen.getByText("Recent updates").closest("section");
     expect(overview).not.toBeNull();
     overviewRow = within(overview as HTMLElement).getByRole("button", {
@@ -3433,7 +3520,11 @@ describe("LibraryScreen", () => {
     const detail = twoVersionLibraryItemDetail();
     const olderVersion = detail.versions[1];
     const currentVersion = detail.versions[0];
+    const artifact = detail.artifacts[1];
+    const artifactPath = `/workspaces/${WORKSPACE_ID}/library/artifacts/${artifact.id}`;
     mockFetch({
+      [`${BASE}/api/v1${artifactPath}`]: { data: artifact },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/versions/${olderVersion.id}`]: { data: olderVersion },
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
       },
@@ -3452,6 +3543,7 @@ describe("LibraryScreen", () => {
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]}>
+        <Link to={artifactPath}>Open pinned version</Link>
         <LibraryScreen />
       </MemoryRouter>,
     );
@@ -3481,6 +3573,11 @@ describe("LibraryScreen", () => {
     await userEvent.click(screen.getByRole("tab", { name: "View" }));
     expect(await screen.findByText(/Second version body/)).toBeInTheDocument();
     expect(screen.queryByText(/First version body/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("link", { name: "Open pinned version" }));
+    expect(await screen.findByText(/First version body/)).toBeInTheDocument();
+    expect(screen.queryByText(/Second version body/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Download original file" })).toHaveAttribute("href", olderVersion.original_url);
   });
 
   it("uploads a new version onto an existing item and reflects it as current (P10.2)", async () => {
@@ -3509,6 +3606,8 @@ describe("LibraryScreen", () => {
       versions: [updatedVersion, ...detail.versions],
       updated_at: "2026-06-01T00:00:00Z",
     };
+    let versionWritten = false;
+    let failDetail = true;
     const fetchMock = mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
@@ -3521,11 +3620,15 @@ describe("LibraryScreen", () => {
           treeNode("node-1", LIBRARY_ITEM_ID, "API Item"),
         ]),
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: {
-        data: detail,
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}`]: () => {
+        if (versionWritten && failDetail) {
+          return jsonResponse({ message: "Item reread failed" }, 503);
+        }
+        return { data: versionWritten ? updatedDetail : detail };
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}/versions`]: {
-        data: updatedDetail,
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/items/${LIBRARY_ITEM_ID}/versions`]: () => {
+        versionWritten = true;
+        return { data: updatedDetail };
       },
     });
 
@@ -3552,6 +3655,12 @@ describe("LibraryScreen", () => {
     expect(
       screen.getByRole("link", { name: "Download original file" }),
     ).toHaveAttribute("href", updatedVersion.original_url);
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("button", { name: "Upload new version" })).toBeDisabled();
+    failDetail = false;
+    await userEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload new version" })).toBeEnabled());
 
     const versionsCall = fetchMock.mock.calls.find(([input]) =>
       String(input).endsWith(`/library/items/${LIBRARY_ITEM_ID}/versions`),
@@ -4032,6 +4141,10 @@ function treeNode(
       node_kind: "folder",
     })),
   };
+}
+
+function LibraryTestLocation() {
+  return <output data-testid="library-test-location">{useLocation().pathname}</output>;
 }
 
 function LibraryWorkspaceRouteControls({ otherWorkspaceId }: { otherWorkspaceId: string }) {

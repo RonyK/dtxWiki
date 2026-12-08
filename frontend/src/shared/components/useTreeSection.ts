@@ -56,6 +56,7 @@ export type TreeSectionAdapter<Row, Detail, View, History, Extra extends object>
       home(search: URLSearchParams): string;
       folder(id: string, search: URLSearchParams): string;
       target(id: string, search: URLSearchParams): string;
+      artifact?(id: string, search: URLSearchParams): string;
     };
   };
 
@@ -143,8 +144,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
         settlesWrites: true,
         resolvedTarget: (result) => result?.kind === "ready" ? result.value.targetId : null,
         resolvedVersion: (result) => result?.kind === "ready" ? result.value.versionId : undefined,
-        // A confirmed removal of the open target takes the unavailable path.
-        removed: () => ({ kind: "unavailable", targetId: null }),
+        removed: () => ({ kind: "deleted" }),
         async load({ need, isCurrent }) {
           if (!entity) throw new Error("No target to read");
           return resolveSectionTarget(entity, { workspaceId, isCurrent, needHistory: () => need("history") }, adapter);
@@ -153,7 +153,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       history: {
         key: historyId,
         target: historyId,
-        settlesWrites: true,
+        settlesWrites: Boolean(readHistory),
         load: ({ isCurrent, append }, previous) => {
           if (!historyId || !readHistory) throw new Error("No History to read");
           return readHistory(workspaceId, historyId, { previous, isCurrent, append });
@@ -170,12 +170,20 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   const activeTargetId = target?.targetId ?? (entity?.kind !== "artifact" ? entity?.id ?? null : null);
   const loadedNodes = records.tree.value?.nodes ?? NO_NODES;
   const nodes = useMemo(() => projectNodes?.(loadedNodes) ?? loadedNodes, [loadedNodes, projectNodes]);
+  const eligibleParentNodes = useMemo(() => {
+    const displayedById = new Map(nodes.map((node) => [node.id, node]));
+    return loadedNodes
+      .filter((node) => node.section === section && node.visibility_status === "visible" && node.can_have_children)
+      .map((node) => displayedById.get(node.id) ?? node);
+  }, [loadedNodes, nodes, section]);
   const resolvedFolder = folder?.kind === "folder" ? folder.node : null;
   const activeFolder = resolvedFolder && (nodes.find((node) => node.id === resolvedFolder.id) ??
     projectNodes?.([resolvedFolder])[0] ?? resolvedFolder);
   const activeNodeId = activeTargetId ? nodeIdForPage(nodes, activeTargetId) : folderId;
   const activeNode = activeFolder ?? nodes.find((node) => node.id === activeNodeId);
-  const createParentId = activeNode?.can_have_children ? activeNode.id : activeNode?.parent_id ?? null;
+  const createParentId = activeNode && eligibleParentNodes.some((node) => node.id === activeNode.id)
+    ? activeNode.id
+    : activeNode?.parent_id ?? null;
   const breadcrumbNodes = activeFolder && !nodes.some((node) => node.id === activeFolder.id)
     ? [...nodes, activeFolder]
     : nodes;
@@ -205,14 +213,18 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   const handledUnavailable = useRef<string | null>(null);
   const unavailableHome = destinations.home(search);
   useEffect(() => {
-    if (detail?.kind !== "unavailable") {
+    if (detail?.kind !== "unavailable" && detail?.kind !== "deleted") {
       handledUnavailable.current = null;
       return;
     }
     if (handledUnavailable.current === visit) return;
     handledUnavailable.current = visit;
-    if (detail.targetId) confirmedChange(captureOrigin(), { removedTargets: [detail.targetId] });
-    navigate(unavailableHome, { replace: true, state: UNAVAILABLE_STATE });
+    if (detail.kind === "unavailable") {
+      if (detail.targetId) confirmedChange(captureOrigin(), { removedTargets: [detail.targetId] });
+      navigate(unavailableHome, { replace: true, state: UNAVAILABLE_STATE });
+    } else {
+      navigate(unavailableHome, { replace: true });
+    }
   }, [captureOrigin, confirmedChange, detail, navigate, unavailableHome, visit]);
 
   function retryTarget() {
@@ -231,7 +243,9 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   }
 
   function selectNode(node: TreeNodePayload) {
-    if (node.node_kind !== "folder" && node.target_id) {
+    if (node.target_kind === "library_artifact" && node.target_id && destinations.artifact) {
+      navigate(destinations.artifact(node.target_id, search), { replace: true });
+    } else if (node.node_kind !== "folder" && node.target_id) {
       selectTarget(node.target_id);
     } else if (node.id === folderId && records.route.status === "error") {
       read(["route"]);
@@ -243,6 +257,8 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   function copyNodeLink(node: TreeNodePayload) {
     const path = node.node_kind === "folder" || !node.target_id
       ? destinations.folder(node.id, EMPTY_SEARCH)
+      : node.target_kind === "library_artifact" && destinations.artifact
+        ? destinations.artifact(node.target_id, EMPTY_SEARCH)
       : destinations.target(node.target_id, EMPTY_SEARCH);
     const href = typeof window === "undefined" ? path : `${window.location.origin}${path}`;
     return copyTextWithReason(href);
@@ -272,7 +288,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   });
 
   function folderParent(parentId: string | null) {
-    const node = loadedNodes.find((node) => node.id === parentId && node.section === section && node.can_have_children);
+    const node = eligibleParentNodes.find((node) => node.id === parentId);
     return { node: node ?? null, valid: !parentId || Boolean(node) };
   }
 
@@ -287,6 +303,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     confirmedChange(origin, {
       invalidate: ["tree"],
       insertedNode: created,
+      revealNodeId: created.id,
       known: {
         slot: "route",
         key: created.id,
@@ -314,7 +331,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
 
   async function deleteNode(node: TreeNodePayload) {
     const origin = captureOrigin();
-    // The subtree and its targets as known when the request is sent.
+    // A folder delete can evict an item another editor moved out after this snapshot.
     const removedNodeIds = subtreeNodeIds(loadedNodes, node.id);
     const removedTargets = loadedNodes
       .filter((stored) => removedNodeIds.has(stored.id) && stored.target_id)
@@ -345,6 +362,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
   return {
     ...owner,
     nodes,
+    eligibleParentNodes,
     resolvedFolder,
     activeFolder,
     activeNodeId,
@@ -362,6 +380,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     rail: {
       section,
       nodes,
+      creationParentNodes: eligibleParentNodes,
       activeNodeId,
       activeTargetId,
       favoriteScope: actorId && workspaceId ? { actorId, workspaceId } : undefined,

@@ -24,7 +24,7 @@ def test_async_load_hook_is_used_by_route_screens():
         if "useAsyncLoad" in path.read_text(encoding="utf-8")
     ]
 
-    assert len(hook_uses) == 11
+    assert len(hook_uses) == 10
     assert any(path.name == "SearchScreen.tsx" for path in hook_uses)
 
 
@@ -498,7 +498,6 @@ def test_tree_rail_drag_drop_move_contract():
         ".tree-row.tree-row-drop-target",
     )
 
-    edit_gated_drop = "onDropNode={canEdit ? treeEdits.moveByDrop : undefined}"
     assert "const TREE_NODE_DRAG_DATA" in tree_rail_source
     assert "onDropNode" in tree_rail_source
     assert "isTreeDescendant(orderedNodes" in tree_rail_source
@@ -506,7 +505,7 @@ def test_tree_rail_drag_drop_move_contract():
     assert "onDropNode: canEdit ? treeEdits.moveByDrop : undefined" in tree_section_source
     assert "<TreeSectionRail" in context_source
     assert "<TreeSectionRail" in agent_source
-    assert edit_gated_drop in library_source
+    assert "<TreeSectionRail" in library_source
     assert drop_target["box-shadow"].startswith("inset 0 0 0 2px")
 
 

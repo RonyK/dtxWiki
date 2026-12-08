@@ -180,6 +180,7 @@ type TreeRailProps = {
   forceActivePathExpanded?: boolean;
   hideSystemRootNodes?: boolean;
   creation?: TreeCreationActions;
+  creationParentNodes?: readonly TreeNodePayload[];
   onExpandedNodeIdsChange?: (nodeIds: string[]) => void;
   onCopyNodeLink?: (node: TreeNodePayload) => void;
   onDeleteNode?: (node: TreeNodePayload) => void;
@@ -244,6 +245,7 @@ export function TreeRail({
   emptyLabel = "No tree nodes",
   hideSystemRootNodes = false,
   creation,
+  creationParentNodes,
   onExpandedNodeIdsChange,
   onCopyNodeLink,
   onDeleteNode,
@@ -264,7 +266,11 @@ export function TreeRail({
   headerSlot,
 }: TreeRailProps) {
   const { t, i18n } = useTranslation("tree");
-  const create = useTreeCreation(creation, { nodes, rootLabel: title });
+  const parentNodes = useMemo(
+    () => creationParentNodes ?? nodes.filter((node) => node.can_have_children),
+    [creationParentNodes, nodes],
+  );
+  const create = useTreeCreation(creation, { parentNodes, rootLabel: title });
   const relativeNow = useNowTick();
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
   const now = Math.max(relativeNow, expiryNow);

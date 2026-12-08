@@ -764,7 +764,9 @@ describe("ContextScreen", () => {
     await screen.findByText("Overview page 120");
     expect(reads.at(-1)).toEqual({ start: 110, limit: 10 });
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
-  });
+    // Eleven sequential page loads render 120 rows (about 2 s alone); the
+    // default 5 s budget is too tight when the full suite runs in parallel.
+  }, 15_000);
 
   it("renders the tree and hides the Details rail before any selection", async () => {
     await renderDecisionLog();

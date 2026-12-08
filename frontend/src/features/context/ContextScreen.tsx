@@ -262,7 +262,7 @@ function ScopedContextScreen() {
 
   const {
     records, nodes, breadcrumbNodes, activeFolder, activeNodeId, target, createParentId,
-    rail, dialogs, routeContent, createFolder, folderParent, saveNavSummary, selectNode, selectTarget: selectPage,
+    rail, dialogs, routeContent, createFolder, folderParent, eligibleParentNodes, saveNavSummary, selectNode, selectTarget: selectPage,
     append, loadMore, read, captureOrigin, confirmedChange, targetChange, runTargetWrite, settling,
     copyNodeLink, history: historyPages,
   } = useContextScreenResources({
@@ -307,7 +307,6 @@ function ScopedContextScreen() {
   );
   const activeNewItemDialog = canEdit && folderCreateRoute && routeFolderParentValid &&
     records.tree.value !== null;
-  const contextFolderNodes = nodes.filter((node) => node.can_have_children);
 
   const draftStateLabel = t("filters.draftState", {
     defaultValue: "Draft state",
@@ -735,7 +734,7 @@ function ScopedContextScreen() {
           parentLabel={
             routeFolderParent?.title ?? t("rail.title", { defaultValue: "Context" })
           }
-          parentNodes={contextFolderNodes}
+          parentNodes={eligibleParentNodes}
           rootLabel={t("rail.title", { defaultValue: "Context" })}
           onClose={(reason) => {
             if (reason === "cancel" && folderCreateRoute) {

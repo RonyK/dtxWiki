@@ -1,6 +1,5 @@
 {
   "upload": {
-    "refreshFailed": "파일 업로드는 완료됐지만 라이브러리를 새로고침하지 못했습니다. 최신 항목을 보려면 다시 불러오세요.",
     "partialFailure": "{{totalCount}}개 파일 중 {{failedCount}}개를 업로드하지 못했습니다. {{details}}",
     "action": "업로드",
     "uploading": "업로드 중",
@@ -37,7 +36,7 @@
     "moveTreeNode": "라이브러리 항목을 이동하지 못했습니다. 다시 시도하세요.",
     "reorderTreeNode": "라이브러리 항목 순서를 변경하지 못했습니다. 다시 시도하세요.",
     "upload": "라이브러리 파일을 업로드하지 못했습니다. 다시 시도하세요.",
-    "itemUnavailable": "해당 라이브러리 항목을 더 이상 사용할 수 없어 목록에서 제거했습니다.",
+    "itemUnavailable": "해당 라이브러리 콘텐츠를 더 이상 사용할 수 없습니다.",
     "folderParentUnavailable": "이 Workspace에서 상위 폴더를 찾을 수 없습니다."
   },
   "history": {

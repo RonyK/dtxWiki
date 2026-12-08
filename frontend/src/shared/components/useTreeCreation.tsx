@@ -27,40 +27,38 @@ const DEFAULT_TYPE_ORDER: readonly NewItemType[] = ["page", "upload", "folder"];
 /** One creation flow for the rail header and each node's action menu. */
 export function useTreeCreation(
   actions: TreeCreationActions | undefined,
-  { nodes, rootLabel }: { nodes: readonly TreeNodePayload[]; rootLabel: string },
+  { parentNodes, rootLabel }: { parentNodes: readonly TreeNodePayload[]; rootLabel: string },
 ) {
-  const [request, setRequest] = useState<(CreationRequest & { capabilityKey: string }) | null>(null);
+  const [request, setRequest] = useState<CreationRequest | null>(null);
   const canCreatePage = Boolean(actions?.page);
   const canCreateFolder = Boolean(actions?.folder);
   const canUpload = Boolean(actions?.upload);
-  const capabilityKey = JSON.stringify([canCreatePage, canCreateFolder, canUpload]);
   const typeOrder = actions?.typeOrder ?? DEFAULT_TYPE_ORDER;
   const availableTypes = typeOrder.filter((type) => Boolean(actions?.[type]));
   const enabled = availableTypes.length > 0;
-  const activeRequest = request?.capabilityKey === capabilityKey ? request : null;
-  const parentNodeId = activeRequest?.parentNodeId ?? null;
+  const parentNodeId = request?.parentNodeId ?? null;
 
   useEffect(() => {
-    setRequest(null);
-  }, [capabilityKey]);
+    if (!enabled) setRequest(null);
+  }, [enabled]);
 
   function open(nextRequest: CreationRequest = {}) {
-    if (enabled) setRequest({ ...nextRequest, capabilityKey });
+    if (enabled) setRequest({ ...nextRequest });
   }
 
-  const dialog = activeRequest && enabled ? (
+  const dialog = request && enabled ? (
     <NewItemDialog
       canCreatePage={canCreatePage}
       canCreateFolder={canCreateFolder}
       canUpload={canUpload}
       uploadAccept={actions?.uploadAccept}
       typeOrder={typeOrder}
-      initialItemType={activeRequest.itemType ?? availableTypes[0]}
+      initialItemType={request.itemType ?? availableTypes[0]}
       initialParentId={parentNodeId ?? ""}
-      parentLabel={nodes.find((node) => node.id === parentNodeId)?.title ?? rootLabel}
-      parentNodes={nodes.filter((node) => node.can_have_children)}
+      parentLabel={parentNodes.find((node) => node.id === parentNodeId)?.title ?? rootLabel}
+      parentNodes={parentNodes}
       rootLabel={rootLabel}
-      onClose={() => setRequest((current) => current === activeRequest ? null : current)}
+      onClose={() => setRequest((current) => current === request ? null : current)}
       onSubmit={({ itemType, ...input }) => {
         const handler = itemType === "page" ? actions?.page : actions?.folder;
         return handler?.(input);

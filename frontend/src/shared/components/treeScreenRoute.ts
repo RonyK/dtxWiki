@@ -26,6 +26,7 @@ export type SectionEntity = { id: string; workspace_id?: string };
 export type TargetResolution<Detail, View> =
   | { kind: "ready"; value: SectionDetail<Detail, View> }
   | { kind: "restricted" }
+  | { kind: "deleted" }
   // An artifact or pinned version may disappear while its owning item still exists.
   | { kind: "unavailable"; targetId: string | null }
   | { kind: "selectionUnavailable" };
