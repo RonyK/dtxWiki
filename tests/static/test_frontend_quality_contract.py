@@ -502,7 +502,9 @@ def test_tree_rail_drag_drop_move_contract():
     assert "onDropNode" in tree_rail_source
     assert "isTreeDescendant(orderedNodes" in tree_rail_source
     assert 'targetNode.id !== draggedNode.parent_id' in tree_rail_source
-    assert "onDropNode: canEdit ? treeEdits.moveByDrop : undefined" in tree_section_source
+    assert (
+        "onDropNode: canEdit ? treeEdits.moveByDrop : undefined" in tree_section_source
+    )
     assert "<TreeSectionRail" in context_source
     assert "<TreeSectionRail" in agent_source
     assert "<TreeSectionRail" in library_source

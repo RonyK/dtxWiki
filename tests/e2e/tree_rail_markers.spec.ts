@@ -674,8 +674,11 @@ async function expandAncestors(rail: Locator, nodes: TreeNode[], targetId: strin
     if (!parent) break;
     ancestors.unshift(parent);
   }
+  const tree = fullTree(rail);
+  // The rail is visible while its tree data is still loading.
+  await expect(tree).toBeVisible();
   for (const ancestor of ancestors) {
-    const row = fullTree(rail).locator(`.tree-row[data-node-id="${ancestor.id}"]`);
+    const row = tree.locator(`.tree-row[data-node-id="${ancestor.id}"]`);
     // Section roots are intentionally hidden by the shared rail.
     if (await row.count() && await row.getAttribute("aria-expanded") === "false") {
       await row.locator(".tree-row-chevron").click();
