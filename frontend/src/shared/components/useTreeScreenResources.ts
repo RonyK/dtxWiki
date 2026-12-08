@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import type { TreeListData, TreeNodePayload } from "../api/workspace";
+import { replaceTreeNode } from "./treeNodeActions";
 import {
   resolveExpandedNodeIds,
   writeExpandedNodeIdsToStorage,
@@ -16,7 +17,7 @@ import {
  * each resource lands on its own: a failed list does not hold back the tree.
  *
  * Writes end when the server confirms them. The screen then reports what the
- * write changed with `confirmedChange`, which patches what is known and
+ * write changed with `confirmedChange`, which applies complete returned records and
  * re-reads what the write made stale. A later read failure is that resource's
  * error and Retry, never the write's.
  */
@@ -39,6 +40,8 @@ type ReadValue<V> = <K extends Slot<V>>(slot: K) => V[K] | null;
 export type ReadContext<V> = {
   /** Whether this read is still the latest one for its resource. */
   isCurrent(): boolean;
+  /** Whether this read appends to the previous window. */
+  append: boolean;
   /**
    * Another resource's current value: its pending read, its answer, or a new
    * read. If that resource is read again, this read starts again with it.
@@ -53,11 +56,15 @@ export type ReadConfig<V, T> = {
   target?: string | null;
   /** Canonical target in an accepted answer when its route uses a locator. */
   resolvedTarget?(value: T): string | null;
+  /** Version in an accepted answer, for recovery scoped to a specific version. */
+  resolvedVersion?(value: T): string | undefined;
+  /** A successful replacement read of this target can settle its writes. */
+  settlesWrites?: boolean;
   /** What this read shows once a confirmed write removed its target. */
   removed?(id: string): T;
   /** Enables this key based on an accepted value of an independently keyed slot. */
   enabled?(value: ReadValue<V>): boolean;
-  load(context: ReadContext<V>): Promise<T>;
+  load(context: ReadContext<V>, previous: T | null): Promise<T>;
 };
 
 export type ReadConfigs<V> = {
@@ -68,6 +75,8 @@ export type ReadState<T> = Readonly<{
   value: T | null;
   status: "idle" | "pending" | "ready" | "error";
   error: unknown;
+  /** Changes only when a read successfully commits. */
+  revision: number;
 }>;
 
 export type Origin = Readonly<{
@@ -77,10 +86,37 @@ export type Origin = Readonly<{
   sameVisit(): boolean;
 }>;
 
+type KnownChange<V, K extends Slot<V> = Slot<V>> = K extends string
+  ? Readonly<{ slot: K; key: string; value: V[K] }>
+  : never;
+
+type SettlementTarget = Readonly<{ targetId: string; versionId?: string }>;
+type PendingSettlement = { afterGeneration: number; pendingSlots: Set<string>; requiredVersionId?: string };
+export type SettlementReads = readonly string[] | void;
+
+function matchesSettlement(entry: SettlementTarget, targetId: string, versionId?: string) {
+  return entry.targetId === targetId && (versionId === undefined || entry.versionId === undefined || entry.versionId === versionId);
+}
+
+export type RunTargetWrite = <T>(
+  origin: Origin,
+  targetId: string,
+  versionId: string | undefined,
+  request: () => Promise<T>,
+  onConfirmed: (result: T) => SettlementReads,
+  /** Handle a rejection and name the reads needed to recover the locked target and version. */
+  onRejected?: (error: unknown) => SettlementReads,
+) => Promise<void>;
+
 export type ScreenChange<V> = Readonly<{
   invalidate?: readonly ("tree" | "list")[];
   /** Re-read these resources of the target, if the screen still reads them. */
-  target?: Readonly<{ id: string; invalidate: readonly Slot<V>[] }>;
+  target?: Readonly<{
+    id: string;
+    invalidate: readonly Slot<V>[];
+    /** Let a redirect start this read at its destination key. */
+    defer?: Slot<V>;
+  }>;
   /**
    * Targets that are gone (deleted, or answered as unavailable): their reads
    * end with their removal, and the tree and list no longer show them. A
@@ -89,11 +125,12 @@ export type ScreenChange<V> = Readonly<{
    */
   removedTargets?: readonly string[];
   insertedNode?: TreeNodePayload;
+  updatedNode?: TreeNodePayload;
   removedNodeIds?: readonly string[];
   /** A node the write moved; its folders open once a later tree answers. */
   revealNodeId?: string;
-  /** A resource's value the write returned, for the key given; used only on the writing visit. */
-  known?: { [K in Slot<V>]: Readonly<{ slot: K; key: string; value: V[K] }> }[Slot<V>];
+  /** A complete returned record, scoped to the writing visit or the matching open read. */
+  known?: KnownChange<V> & { currentOnly?: boolean };
 }>;
 
 export type RefreshRun =
@@ -103,6 +140,7 @@ export type RefreshRun =
 type ResourceRecord = {
   key: string | null;
   generation: number;
+  revision: number;
   value: unknown;
   status: ReadState<unknown>["status"];
   error: unknown;
@@ -152,7 +190,7 @@ type Action =
   | { type: "expanded"; ids: string[] }
   | { type: "run"; run: RefreshRun };
 
-const EMPTY_RECORD: ResourceRecord = { key: null, generation: 0, value: null, status: "idle", error: null };
+const EMPTY_RECORD: ResourceRecord = { key: null, generation: 0, revision: 0, value: null, status: "idle", error: null };
 
 function emptyState(scope: ScopeInput): State {
   return {
@@ -185,18 +223,16 @@ function applyReveals(state: State, ids: string[], reveals: Reveal[]): State {
   for (const reveal of reveals) {
     // A move reveal needs a tree answered after the move; an entry reveal
     // uses the tree the rail shows, even while it is read again.
-    const answered =
-      tree &&
-      state.expansion.initialized &&
-      (reveal.minGeneration === 0 ||
-        (record.status === "ready" && record.generation >= reveal.minGeneration)) &&
-      tree.nodes.some((node) => node.id === reveal.id || node.target_id === reveal.id);
-    if (!answered) {
+    if (!tree || !state.expansion.initialized || record.revision < reveal.minGeneration) {
       pending.push(reveal);
       continue;
     }
+    if (!tree.nodes.some((node) => node.id === reveal.id || node.target_id === reveal.id)) {
+      if (reveal.minGeneration === 0) pending.push(reveal);
+      continue;
+    }
     const opened = resolveExpandedNodeIds(tree.nodes, next.join(","), reveal.id, { defaultMode: "none" });
-    writeChanged ||= reveal.minGeneration > 0 && !sameIds(next, opened);
+    writeChanged ||= reveal.minGeneration !== 0 && !sameIds(next, opened);
     next = opened;
   }
   const changed = !sameIds(next, state.expansion.ids);
@@ -230,6 +266,7 @@ function reducer(state: State, action: Action): State {
           [action.slot]: {
             key: action.key,
             generation: action.generation,
+            revision: sameKey ? current.revision : 0,
             value,
             status: "pending",
             error: sameKey ? current.error : null,
@@ -253,7 +290,7 @@ function reducer(state: State, action: Action): State {
         records: {
           ...records,
           [action.slot]: action.ok
-            ? { ...current, value: action.value, status: "ready", error: null }
+            ? { ...current, revision: action.generation, value: action.value, status: "ready", error: null }
             : { ...current, status: "error", error: action.error },
         },
       };
@@ -336,12 +373,11 @@ function reducer(state: State, action: Action): State {
           defaultMode: "none",
         });
       }
-      // Entering a visit replaces reveals left from the previous one.
+      // Entering a route replaces only the previous entry reveal.
       const reveals = action.visit
-        ? action.revealId
-          ? [{ id: action.revealId, minGeneration: 0 }]
-          : []
+        ? state.expansion.reveals.filter((reveal) => reveal.minGeneration !== 0)
         : state.expansion.reveals;
+      if (action.visit && action.revealId) reveals.push({ id: action.revealId, minGeneration: 0 });
       const changed = !sameIds(ids, state.expansion.ids);
       const withIds: State = changed
         ? {
@@ -376,12 +412,14 @@ type Ticket = {
   key: string;
   generation: number;
   state: "pending" | "ok" | "error";
+  append: boolean;
   /** Settles with this read; other reads of the owner wait on it. */
   promise: Promise<unknown>;
   resolve(value: unknown): void;
   reject(error: unknown): void;
   /** Reads this one waited on; reading them again restarts this one. */
   dependencies: Set<Ticket>;
+  hidden: Set<string>;
 };
 type Committed = {
   key: string;
@@ -426,10 +464,14 @@ export type TreeScreenResources<Row, Extra extends object> = {
   append: Readonly<{ pending: boolean; error: unknown }>;
   loadMore(): void;
   /** Reads resources again with their current keys, keeping what is shown. */
-  read(slots: readonly Slot<ScreenValues<Row, Extra>>[]): void;
+  read(slots: readonly Slot<ScreenValues<Row, Extra>>[], options?: { append?: Slot<ScreenValues<Row, Extra>> }): Promise<void>;
   refresh(slots: readonly Slot<ScreenValues<Row, Extra>>[]): void;
   refreshRun: RefreshRun | null;
   captureOrigin(): Origin;
+  /** Acquires the target lock before sending. Skips a write if the target is locked. */
+  runTargetWrite: RunTargetWrite;
+  /** True while a write is pending or awaits a successful read after its result. */
+  settling(targetId: string, versionId?: string): boolean;
   confirmedChange(origin: Origin, change: ScreenChange<ScreenValues<Row, Extra>>): void;
 };
 
@@ -454,11 +496,16 @@ function invalidContinuation(hasMore: boolean, cursor: string | null, seen: Set<
  * further steps of up to 100 rows from the returned cursor. The caller
  * commits the window only if every step succeeds.
  */
-async function readListWindow<Row>(
+export async function readListWindow<Row>(
   load: (cursor: string | null, limit: number) => Promise<PageWindow<Row>>,
-  depth: number,
-  rowId: (row: Row) => string,
-  isCurrent: () => boolean,
+  { pageSize = 1, depth, rowId, isCurrent, cursor: startCursor, needsMore }: {
+    pageSize?: number;
+    depth: number;
+    rowId(row: Row): string;
+    isCurrent(): boolean;
+    cursor?: string;
+    needsMore?(rows: readonly Row[]): boolean;
+  },
 ): Promise<PageWindow<Row>> {
   const rows: Row[] = [];
   const seenRows = new Set<string>();
@@ -472,19 +519,20 @@ async function readListWindow<Row>(
       }
     }
   };
-  let page = await load(null, Math.min(LIST_REQUEST_LIMIT, depth));
+  if (startCursor) cursors.add(startCursor);
+  let page = await load(startCursor ?? null, Math.min(LIST_REQUEST_LIMIT, Math.max(pageSize, depth)));
   take(page);
   let total = page.total;
   while (true) {
     if (invalidContinuation(page.hasMore, page.nextCursor, cursors)) {
       throw new ListCursorError("The list did not advance");
     }
-    if (!page.hasMore || rows.length >= depth || !isCurrent()) {
+    if (!page.hasMore || !isCurrent() || (rows.length >= depth && !needsMore?.(rows))) {
       break;
     }
     const cursor = page.nextCursor as string;
     cursors.add(cursor);
-    page = await load(cursor, Math.min(LIST_REQUEST_LIMIT, depth - rows.length));
+    page = await load(cursor, Math.min(LIST_REQUEST_LIMIT, Math.max(1, depth - rows.length)));
     take(page);
     total = page.total ?? total;
   }
@@ -531,8 +579,9 @@ export function useTreeScreenResources<Row, Extra extends object>(
   // Synchronous bookkeeping, read and written only in callbacks and effects.
   const inputRef = useRef(input);
   const scopeRef = useRef(scopeKey);
-  // Opaque tokens: replaced on every scope change, visit, and unmount, so an
-  // origin captured before cannot match again.
+  // Scope and visit tokens change on navigation. The mounted flag also fences
+  // callbacks after unmount, while StrictMode effect replay keeps the same owner.
+  const mountedRef = useRef(false);
   const lifetimeRef = useRef<object>({});
   const visitRef = useRef<object>({});
   const ticketsRef = useRef(new Map<string, Ticket>());
@@ -541,9 +590,12 @@ export function useTreeScreenResources<Row, Extra extends object>(
   // that key; the next read of the key starts from it.
   const knownRef = useRef(new Map<string, unknown>());
   const listDepthRef = useRef<{ key: string; depth: number } | null>(null);
-  const hiddenRef = useRef(new Set<string>());
   const generationRef = useRef(0);
-  const appendRef = useRef<object | null>(null);
+  // A null entry value means the request is still in flight. This ledger
+  // acquires synchronously, including between events before React re-renders.
+  const settlementsRef = useRef(new Map<SettlementTarget, PendingSettlement | null>());
+  const [settlements, setSettlements] = useState<readonly SettlementTarget[]>([]);
+  const appendRef = useRef<{ hidden: Set<string> } | null>(null);
   const runRef = useRef<RunMembership | null>(null);
   const revealedTargetRef = useRef(false);
 
@@ -609,10 +661,8 @@ export function useTreeScreenResources<Row, Extra extends object>(
       }
       let ticket = ticketsRef.current.get(slot);
       if (!ticket || ticket.key !== key || ticket.state === "error") {
-        // A removed target's resources are not read again on another read's
-        // behalf; a new visit to that target reads them itself.
         const target = (inputRef.current.reads as Record<string, ReadConfig<V, unknown>>)[slot]?.target;
-        if (target && hiddenRef.current.has(target)) {
+        if (target && reader.hidden.has(target)) {
           return Promise.reject(new Error(`The ${slot} target was removed`));
         }
         ticket = startBatchRef.current([slot]).get(slot);
@@ -637,10 +687,25 @@ export function useTreeScreenResources<Row, Extra extends object>(
       // An answer that resolves to a removed target shows the removal instead.
       const config = (current.reads as Record<string, ReadConfig<V, unknown>>)[ticket.slot];
       const resolved = config?.resolvedTarget?.(answer);
-      const value = resolved && hiddenRef.current.has(resolved) && config?.removed ? config.removed(resolved) : answer;
-      const shown = withoutHidden(ticket.slot, value, hiddenRef.current, current.list.rowId);
+      const value = resolved && ticket.hidden.has(resolved) && config?.removed ? config.removed(resolved) : answer;
+      const shown = withoutHidden(ticket.slot, value, ticket.hidden, current.list.rowId);
       committedRef.current.set(ticket.slot, { key: ticket.key, generation: ticket.generation, value: shown });
       knownRef.current.delete(ticket.key);
+      if (config?.settlesWrites && !ticket.append) {
+        const targetId = config.resolvedTarget ? config.resolvedTarget(shown) : config.target;
+        const versionId = config.resolvedVersion?.(shown);
+        const settlements = settlementsRef.current;
+        let released = false;
+        for (const [entry, settlement] of settlements) {
+          if (entry.targetId === targetId && settlement && ticket.generation > settlement.afterGeneration &&
+            (settlement.requiredVersionId === undefined || settlement.requiredVersionId === versionId) &&
+            settlement.pendingSlots.delete(ticket.slot) && settlement.pendingSlots.size === 0) {
+            settlements.delete(entry);
+            released = true;
+          }
+        }
+        if (released) setSettlements([...settlements.keys()]);
+      }
       let initialExpansion: string[] | undefined;
       if (ticket.slot === "tree") {
         initialExpansion = resolveExpandedNodeIds((shown as TreeListData).nodes, current.expandedParam, null, {
@@ -669,12 +734,13 @@ export function useTreeScreenResources<Row, Extra extends object>(
           dispatch({ type: "reveal", reveal: { id, minGeneration: 0 } });
         }
       }
+      return shown;
     },
     [],
   );
 
   const startBatch = useCallback(
-    (slots: readonly string[], run?: RunMembership, known?: ScreenChange<V>["known"]): Map<string, Ticket> => {
+    (slots: readonly string[], run?: RunMembership, appendSlot?: string): Map<string, Ticket> => {
       const current = inputRef.current;
       const configs = current.reads as Record<string, ReadConfig<V, unknown>>;
       const registered = new Map<string, Ticket>();
@@ -707,10 +773,12 @@ export function useTreeScreenResources<Row, Extra extends object>(
           key,
           generation: generationRef.current,
           state: "pending",
+          append: slot === appendSlot,
           promise,
           resolve,
           reject,
           dependencies: new Set(),
+          hidden: new Set(),
         };
         ticketsRef.current.set(slot, ticket);
         registered.set(slot, ticket);
@@ -743,23 +811,22 @@ export function useTreeScreenResources<Row, Extra extends object>(
         const isCurrent = () => isLive(ticket);
         const context: ReadContext<V> = {
           isCurrent,
+          append: ticket.append,
           need: (slot) => need(ticket, slot) as Promise<never>,
         };
         let load: () => Promise<unknown>;
-        if (known && ticket.slot === known.slot) {
-          load = () => Promise.resolve(known.value);
-        } else if (ticket.slot === "tree") {
+        if (ticket.slot === "tree") {
           load = () => current.tree.load();
         } else if (ticket.slot === "list") {
           const remembered = listDepthRef.current;
-          const depth = Math.max(
-            current.list.pageSize,
-            remembered?.key === ticket.key ? remembered.depth : 0,
-          );
+          const depth = remembered?.key === ticket.key ? remembered.depth : 0;
           listDepthRef.current = { key: ticket.key, depth };
-          load = () => readListWindow(current.list.load, depth, current.list.rowId, isCurrent);
+          load = () => readListWindow(current.list.load, {
+            pageSize: current.list.pageSize, depth, rowId: current.list.rowId, isCurrent,
+          });
         } else {
-          load = () => configs[ticket.slot].load(context);
+          const previous = committedRef.current.get(ticket.slot);
+          load = () => configs[ticket.slot].load(context, previous?.key === ticket.key ? previous.value : null);
         }
         let promise: Promise<unknown>;
         try {
@@ -770,11 +837,11 @@ export function useTreeScreenResources<Row, Extra extends object>(
         promise.then(
           (value) => {
             ticket.state = "ok";
-            ticket.resolve(value);
             if (!isCurrent()) {
+              ticket.resolve(value);
               return;
             }
-            accept(ticket, value);
+            ticket.resolve(accept(ticket, value));
             settleRunMember(ticket.slot, ticket.slot === "tree");
           },
           (error: unknown) => {
@@ -843,8 +910,9 @@ export function useTreeScreenResources<Row, Extra extends object>(
     ticketsRef.current.clear();
     committedRef.current.clear();
     knownRef.current.clear();
+    settlementsRef.current.clear();
+    setSettlements([]);
     listDepthRef.current = null;
-    hiddenRef.current = new Set();
     appendRef.current = null;
     runRef.current = null;
     dispatch({ type: "scope", scope: { key: scopeKey, workspaceId, section } });
@@ -922,19 +990,15 @@ export function useTreeScreenResources<Row, Extra extends object>(
     }
   }, [readSignature, startBatch, stop]);
 
-  // Nothing started by an unmounted owner lands, and no origin outlives it.
-  // StrictMode remounts with fresh tokens and the read effect above
-  // registers fresh tickets.
+  // StrictMode replays the read effect with fresh tickets for the same owner.
   useLayoutEffect(() => {
     const tickets = ticketsRef.current;
-    lifetimeRef.current = {};
-    visitRef.current = {};
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       tickets.clear();
       appendRef.current = null;
       runRef.current = null;
-      lifetimeRef.current = {};
-      visitRef.current = {};
     };
   }, []);
 
@@ -974,7 +1038,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
     if (!loaded.hasMore || !cursor) {
       return;
     }
-    const append = {};
+    const append = { hidden: new Set<string>() };
     appendRef.current = append;
     dispatch({ type: "appendStart" });
     const stillCurrent = () => appendRef.current === append && ticketsRef.current.get("list") === ticket;
@@ -1009,7 +1073,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
           appendRef.current = null;
           return;
         }
-        const filtered = withoutHidden("list", page, hiddenRef.current, current.list.rowId) as PageWindow<Row>;
+        const filtered = withoutHidden("list", page, append.hidden, current.list.rowId) as PageWindow<Row>;
         const seen = new Set<string>();
         const rows: Row[] = [];
         for (const row of [...baseWindow.rows, ...filtered.rows]) {
@@ -1042,8 +1106,9 @@ export function useTreeScreenResources<Row, Extra extends object>(
     );
   }, [effectiveKey]);
 
-  const read = useCallback((slots: readonly string[]) => {
-    startBatch(slots);
+  const read = useCallback(async (slots: readonly string[], options?: { append?: string }) => {
+    const tickets = startBatch(slots, undefined, options?.append);
+    await Promise.allSettled([...tickets.values()].map((ticket) => ticket.promise));
   }, [startBatch]);
 
   const refresh = useCallback(
@@ -1065,10 +1130,47 @@ export function useTreeScreenResources<Row, Extra extends object>(
   const captureOrigin = useCallback((): Origin => {
     const lifetime = lifetimeRef.current;
     const visit = visitRef.current;
-    return {
-      sameScope: () => lifetimeRef.current === lifetime,
-      sameVisit: () => lifetimeRef.current === lifetime && visitRef.current === visit,
+    const sameScope = () => mountedRef.current && lifetimeRef.current === lifetime;
+    return { sameScope, sameVisit: () => sameScope() && visitRef.current === visit };
+  }, []);
+
+  const runTargetWrite: RunTargetWrite = useCallback(async (origin, targetId, versionId, request, onConfirmed, onRejected) => {
+    const settlements = settlementsRef.current;
+    if (!origin.sameScope() || [...settlements.keys()].some((entry) => matchesSettlement(entry, targetId, versionId))) {
+      return;
+    }
+    const entry = { targetId, versionId };
+    settlements.set(entry, null);
+    setSettlements([...settlements.keys()]);
+    const settleAfter = (registerReads: () => SettlementReads, requiredVersionId?: string) => {
+      // Only reads registered after the write result can release the lock.
+      const afterGeneration = generationRef.current;
+      let reads: SettlementReads = undefined;
+      try {
+        reads = registerReads();
+      } finally {
+        if (origin.sameScope()) {
+          if (reads?.length) {
+            settlements.set(entry, { afterGeneration, pendingSlots: new Set(reads), requiredVersionId });
+          } else if (settlements.delete(entry)) {
+            setSettlements([...settlements.keys()]);
+          }
+        }
+      }
     };
+    let result;
+    try {
+      result = await request();
+    } catch (error) {
+      settleAfter(() => {
+        if (!onRejected) throw error;
+        return onRejected(error);
+      }, versionId);
+      return;
+    }
+    if (origin.sameScope()) {
+      settleAfter(() => onConfirmed(result));
+    }
   }, []);
 
   const confirmedChange = useCallback(
@@ -1100,8 +1202,16 @@ export function useTreeScreenResources<Row, Extra extends object>(
         removedTargets.add(id);
       }
       if (removedTargets.size > 0 || removedNodes.size > 0) {
-        for (const id of removedTargets) {
-          hiddenRef.current.add(id);
+        // A removal fences only requests already in flight. A new detail,
+        // tree or list answer can show the target if the server includes it.
+        // Each old request keeps its own fence even if a newer sibling wins.
+        for (const ticket of ticketsRef.current.values()) {
+          if (ticket.state === "pending") {
+            for (const id of removedTargets) ticket.hidden.add(id);
+          }
+        }
+        if (appendRef.current) {
+          for (const id of removedTargets) appendRef.current.hidden.add(id);
         }
         // Kept write responses only save a read; none may outlive a removal.
         knownRef.current.clear();
@@ -1126,25 +1236,22 @@ export function useTreeScreenResources<Row, Extra extends object>(
         }
       }
       let patchedTree: TreeListData | undefined;
-      if (tree && (change.insertedNode || removedNodes.size > 0 || removedTargets.size > 0)) {
-        const value = withoutHidden("tree", tree.value, hiddenRef.current, rowId) as TreeListData;
-        const nodes = value.nodes.filter(
-          (node) => !removedNodes.has(node.id) && node.id !== change.insertedNode?.id,
-        );
-        patchedTree = { ...value, nodes: change.insertedNode ? [...nodes, change.insertedNode] : nodes };
+      if (tree && (change.insertedNode || change.updatedNode || removedNodes.size > 0 || removedTargets.size > 0)) {
+        const value = withoutHidden("tree", tree.value, removedTargets, rowId) as TreeListData;
+        let nodes = value.nodes.filter((node) => !removedNodes.has(node.id));
+        const { insertedNode } = change;
+        if (insertedNode && !nodes.some((node) => node.id === insertedNode.id)) {
+          nodes.push(insertedNode);
+        }
+        if (change.updatedNode) nodes = replaceTreeNode(nodes, change.updatedNode);
+        patchedTree = { ...value, nodes };
         tree.value = patchedTree;
       }
       const listEntry = committedRef.current.get("list");
       const list = listEntry?.key === effectiveKey("list") ? listEntry : undefined;
       let patchedList: PageWindow<Row> | undefined;
       if (list && (removedNodes.size > 0 || removedTargets.size > 0)) {
-        const value = withoutHidden("list", list.value, hiddenRef.current, rowId) as PageWindow<Row>;
-        const rows = value.rows.filter((row) => !removedTargets.has(rowId(row)));
-        patchedList = {
-          ...value,
-          rows,
-          total: value.total === null ? null : Math.max(0, value.total - (value.rows.length - rows.length)),
-        };
+        patchedList = withoutHidden("list", list.value, removedTargets, rowId) as PageWindow<Row>;
         list.value = patchedList;
       }
       const patches: Array<{ slot: string; key: string; value: unknown }> = [];
@@ -1154,43 +1261,39 @@ export function useTreeScreenResources<Row, Extra extends object>(
       if (list && patchedList) {
         patches.push({ slot: "list", key: list.key, value: patchedList });
       }
-      // A write's response is what its resource reads for that key, while the
-      // screen is still on the visit that wrote it.
-      const known = origin.sameVisit() ? change.known : undefined;
-      const knownKey = known ? JSON.stringify([scopeRef.current, known.slot, known.key]) : null;
-      if (known && knownKey !== null) {
-        const committed = committedRef.current.get(known.slot);
-        if (committed?.key === knownKey) {
-          committed.value = known.value;
-        } else {
-          knownRef.current.set(knownKey, known.value);
-        }
-        patches.push({ slot: known.slot, key: knownKey, value: known.value });
-      }
-      if (patches.length > 0) {
-        dispatch({ type: "patch", slots: patches });
-      }
       const slots: string[] = [...(change.invalidate ?? [])];
-      // A list request that started before the eviction may carry a stale total.
       if (removedTargets.size > 0 && (appendRef.current || ticketsRef.current.get("list")?.state === "pending")) {
         slots.push("list");
       }
       if (change.target) {
         for (const slot of change.target.invalidate) {
-          if (matchesTarget(slot, change.target.id)) {
-            slots.push(slot);
-          }
+          if (slot !== change.target.defer && matchesTarget(slot, change.target.id)) slots.push(slot);
         }
       }
-      const acceptKnown = known && knownKey === effectiveKey(known.slot) && !slots.includes(known.slot);
-      if (acceptKnown) slots.push(known.slot);
-      const tickets = startBatch(slots, undefined, acceptKnown ? known : undefined);
-      if (change.revealNodeId && origin.sameVisit()) {
-        // Only a tree read registered after the write can show where it landed.
+      if (change.known) {
+        const { slot, key: resourceKey, value } = change.known;
+        const key = JSON.stringify([scopeRef.current, slot, resourceKey]);
+        const matchesCurrent = key === effectiveKey(slot);
+        if (change.known.currentOnly ? matchesCurrent : origin.sameVisit()) {
+          const committed = committedRef.current.get(slot);
+          if (committed?.key === key) {
+            committed.value = value;
+          } else {
+            knownRef.current.set(key, value);
+          }
+          patches.push({ slot, key, value });
+          // A pre-write answer must not replace this returned record.
+          if (matchesCurrent) slots.push(slot);
+        }
+      }
+      if (patches.length > 0) dispatch({ type: "patch", slots: patches });
+      const tickets = startBatch(slots);
+      if (change.revealNodeId) {
         const minGeneration =
           tickets.get("tree")?.generation ?? (ticketsRef.current.get("tree")?.generation ?? 0) + 1;
         dispatch({ type: "reveal", reveal: { id: change.revealNodeId, minGeneration } });
       }
+      return change.target?.invalidate.filter((slot) => configs[slot]?.settlesWrites);
     },
     [effectiveKey, retire, startBatch, stop],
   );
@@ -1206,8 +1309,8 @@ export function useTreeScreenResources<Row, Extra extends object>(
     const record = scoped ? state.records[slot] : undefined;
     records[slot] =
       record && key !== null && record.key === key
-        ? { value: record.value, status: record.status, error: record.error }
-        : { value: null, status: key === null ? "idle" : "pending", error: null };
+        ? { value: record.value, status: record.status, error: record.error, revision: record.revision }
+        : { value: null, status: key === null ? "idle" : "pending", error: null, revision: 0 };
   }
   const listKey = slotKeys[1][1];
   const listShown = scoped && listKey !== null && state.records.list?.key === listKey;
@@ -1223,5 +1326,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
     refreshRun: scoped ? state.refreshRun : null,
     captureOrigin,
     confirmedChange,
+    runTargetWrite,
+    settling: (targetId, versionId) => scoped && settlements.some((entry) => matchesSettlement(entry, targetId, versionId)),
   };
 }

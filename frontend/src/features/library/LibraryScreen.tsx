@@ -84,7 +84,7 @@ import { RouteLoading } from "../../shared/components/RouteLoading";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { StatusPill } from "../../shared/components/StatusPill";
 import { TreeRail } from "../../shared/components/TreeRail";
-import { treeNodeActions } from "../../shared/components/treeNodeActions";
+import { replaceTreeNode, treeNodeActions } from "../../shared/components/treeNodeActions";
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
@@ -704,7 +704,14 @@ export function LibraryScreen() {
     },
     clearError,
     showError: (exc, fallback) => setError(libraryErrorMessage(exc, fallback)),
-    refresh: reload,
+    refresh({ updatedNode }) {
+      if (updatedNode) {
+        setState((current) => current?.workspaceId === state?.workspaceId && current
+          ? { ...current, tree: replaceTreeNode(current.tree, updatedNode) }
+          : current);
+      }
+      return reload();
+    },
   });
 
   async function deleteTreeNodeById(node: TreeNodePayload) {

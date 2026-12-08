@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { apiErrorMessage } from "../api/client";
 import { createTreeFolder, deleteTreeNode, listTreeData, updateTreeNode, type TreeNodePayload } from "../api/workspace";
 import { useScreenEntryRefresh } from "../hooks/useScreenEntryRefresh";
+import { copyTextWithReason, type CopyTextDetailedResult } from "../lib/copyText";
 import { nodeIdForPage } from "./FolderSummaryCard";
 import { treeNodeActions, type TreeRailFailure } from "./treeNodeActions";
 import { TREE_EXPANDED_PARAM } from "./treeRouteState";
@@ -73,6 +74,7 @@ export type TreeSectionInput<Row, Detail, View, History, Extra extends object> =
     folderParentUnavailable: string;
   };
   readArrivalNotice?(state: unknown): unknown;
+  onCopyNodeLinkResult?(result: CopyTextDetailedResult): void;
 };
 
 type TreeDialog = { kind: "rename" | "move" | "delete"; node: TreeNodePayload };
@@ -88,6 +90,7 @@ function readUnavailableNotice(state: unknown): boolean {
 
 export function useTreeSection<Row, Detail extends SectionEntity, View, History, Extra extends object>({
   workspaceId, actorId, role, canEdit, visitKey, route, search, adapter, treeEditMessages, readArrivalNotice,
+  onCopyNodeLinkResult,
 }: TreeSectionInput<Row, Detail, View, History, Extra>) {
   type ExtraValues = SectionExtra<Detail, View, History, Extra>;
   type Values = SectionValues<Row, Detail, View, History, Extra>;
@@ -137,9 +140,11 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       detail: {
         key: detailKey,
         target: entity?.id,
+        settlesWrites: true,
         resolvedTarget: (result) => result?.kind === "ready" ? result.value.targetId : null,
+        resolvedVersion: (result) => result?.kind === "ready" ? result.value.versionId : undefined,
         // A confirmed removal of the open target takes the unavailable path.
-        removed: (id) => ({ kind: "unavailable", targetId: id }),
+        removed: () => ({ kind: "unavailable", targetId: null }),
         async load({ need, isCurrent }) {
           if (!entity) throw new Error("No target to read");
           return resolveSectionTarget(entity, { workspaceId, isCurrent, needHistory: () => need("history") }, adapter);
@@ -148,9 +153,10 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       history: {
         key: historyId,
         target: historyId,
-        load: () => {
+        settlesWrites: true,
+        load: ({ isCurrent, append }, previous) => {
           if (!historyId || !readHistory) throw new Error("No History to read");
-          return readHistory(workspaceId, historyId);
+          return readHistory(workspaceId, historyId, { previous, isCurrent, append });
         },
       },
     } satisfies ReadConfigs<ScreenValues<Row, SectionResources<Detail, View, History>>> &
@@ -187,14 +193,15 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     if (directFolderVisit.current !== folderVisit) {
       directFolderVisit.current = null;
     }
-    if (folderVisit && directFolderVisit.current === null && folder?.kind === "folder" && folder.source === "direct") {
+    if (folderVisit && directFolderVisit.current === null && records.route.status === "ready" &&
+      folder?.kind === "folder" && folder.source === "direct") {
       directFolderVisit.current = folderVisit;
       read(["tree"]);
     }
-  }, [folder, folderVisit, read]);
+  }, [folder, folderVisit, read, records.route.status]);
 
-  // Handled once per visit and target: evicting the target answers the read
-  // with the same removal again.
+  // The eviction can replace an unavailable read with a confirmed removal
+  // while the reader is on its way home.
   const handledUnavailable = useRef<string | null>(null);
   const unavailableHome = destinations.home(search);
   useEffect(() => {
@@ -202,22 +209,21 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       handledUnavailable.current = null;
       return;
     }
-    const handled = JSON.stringify([visit, detail.targetId]);
-    if (handledUnavailable.current === handled) return;
-    handledUnavailable.current = handled;
+    if (handledUnavailable.current === visit) return;
+    handledUnavailable.current = visit;
     if (detail.targetId) confirmedChange(captureOrigin(), { removedTargets: [detail.targetId] });
     navigate(unavailableHome, { replace: true, state: UNAVAILABLE_STATE });
   }, [captureOrigin, confirmedChange, detail, navigate, unavailableHome, visit]);
 
   function retryTarget() {
-    read(historyId && entity?.kind === "page" && entity.versionId &&
+    read(historyId && entity?.kind === "page" && entity.versionId !== null &&
       (detail?.kind === "selectionUnavailable" || records.history.status === "error")
       ? ["history", "detail"] : ["detail"]);
   }
 
   function selectTarget(id: string) {
     if (entity?.kind !== "artifact" && entity?.id === id &&
-      !(entity.kind === "page" && entity.versionId) && records.detail.status === "error") {
+      !(entity.kind === "page" && entity.versionId !== null) && records.detail.status === "error") {
       retryTarget();
       return;
     }
@@ -234,10 +240,18 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     }
   }
 
+  function copyNodeLink(node: TreeNodePayload) {
+    const path = node.node_kind === "folder" || !node.target_id
+      ? destinations.folder(node.id, EMPTY_SEARCH)
+      : destinations.target(node.target_id, EMPTY_SEARCH);
+    const href = typeof window === "undefined" ? path : `${window.location.origin}${path}`;
+    return copyTextWithReason(href);
+  }
+
   function targetChange(id: string, rereadDetail = true) {
     return {
       invalidate: ["tree", "list"] as const,
-      target: { id, invalidate: rereadDetail ? TARGET_SLOTS : ["history"] as const },
+      target: { id, invalidate: TARGET_SLOTS, defer: rereadDetail ? undefined : "detail" as const },
     };
   }
 
@@ -248,22 +262,37 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     clearError: () => setRailState((current) => ({ ...current, error: null })),
     showError: (error, fallback) => setRailState((current) => ({ ...current, error: apiErrorMessage(error, fallback) })),
     captureOrigin,
-    confirmed: (origin, change) => confirmedChange(origin, change.renamed
-      ? targetChange(change.renamed.targetId)
-      : { invalidate: ["tree"], revealNodeId: change.revealNodeId }),
+    confirmed: (origin, { updatedNode, renamedTargetId, revealNodeId }) => {
+      confirmedChange(origin, {
+        ...(renamedTargetId ? targetChange(renamedTargetId) : { invalidate: ["tree"] }),
+        updatedNode,
+        revealNodeId,
+      });
+    },
   });
+
+  function folderParent(parentId: string | null) {
+    const node = loadedNodes.find((node) => node.id === parentId && node.section === section && node.can_have_children);
+    return { node: node ?? null, valid: !parentId || Boolean(node) };
+  }
 
   async function createFolder(input: { parentNodeId: string | null; slug?: string; title: string }) {
     const origin = captureOrigin();
-    if (input.parentNodeId && !loadedNodes.some(
-      (node) => node.id === input.parentNodeId && node.section === section && node.can_have_children,
-    )) {
+    if (!folderParent(input.parentNodeId).valid) {
       throw new Error(treeEditMessages.folderParentUnavailable);
     }
     const created = await createTreeFolder(workspaceId, {
       parent_id: input.parentNodeId, section, slug: input.slug, title: input.title,
     });
-    confirmedChange(origin, { invalidate: ["tree"], insertedNode: created });
+    confirmedChange(origin, {
+      invalidate: ["tree"],
+      insertedNode: created,
+      known: {
+        slot: "route",
+        key: created.id,
+        value: { kind: "folder", node: created, source: "direct" },
+      },
+    });
     if (origin.sameVisit()) navigate(destinations.folder(created.id, search), { replace: true });
   }
 
@@ -271,12 +300,16 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     const origin = captureOrigin();
     const storedNode = loadedNodes.find((stored) => stored.id === node.id) ??
       (resolvedFolder?.id === node.id ? resolvedFolder : null);
-    await updateTreeNode(workspaceId, node.id, {
+    const updated = await updateTreeNode(workspaceId, node.id, {
       // The display projection may localize the stored title.
       display_name: storedNode?.title ?? node.title,
       nav_summary: navSummary,
     });
-    confirmedChange(origin, { invalidate: ["tree"] });
+    confirmedChange(origin, {
+      invalidate: ["tree"],
+      updatedNode: updated,
+      known: { slot: "route", key: updated.id, currentOnly: true, value: { kind: "folder", node: updated, source: "direct" } },
+    });
   }
 
   async function deleteNode(node: TreeNodePayload) {
@@ -320,10 +353,12 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
     targetChange,
     treeEdits,
     createFolder,
+    folderParent,
     createParentId,
     saveNavSummary,
     selectTarget,
     selectNode,
+    copyNodeLink,
     rail: {
       section,
       nodes,
@@ -339,11 +374,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       onReorderNodeAt: canEdit ? treeEdits.reorderToAnchor : undefined,
       onDropNode: canEdit ? treeEdits.moveByDrop : undefined,
       onCopyNodeLink(node: TreeNodePayload) {
-        const path = node.node_kind === "folder" || !node.target_id
-          ? destinations.folder(node.id, EMPTY_SEARCH)
-          : destinations.target(node.target_id, EMPTY_SEARCH);
-        const href = typeof window === "undefined" ? path : `${window.location.origin}${path}`;
-        void navigator.clipboard?.writeText(href);
+        void copyNodeLink(node).then(onCopyNodeLinkResult);
       },
       onSelectTarget: selectNode,
       onRefresh() {
@@ -373,7 +404,7 @@ export function useTreeSection<Row, Detail extends SectionEntity, View, History,
       notFound: folder?.kind === "notFound",
       unavailableArrival: route.kind === "home" && readUnavailableNotice(location.state),
       // A selected version that cannot be shown offers the page's default reader.
-      defaultTargetHref: entity?.kind === "page" && entity.versionId
+      defaultTargetHref: entity?.kind === "page" && entity.versionId !== null
         ? destinations.target(entity.id, search)
         : undefined,
       retry: entity ? retryTarget : () => read(["route"]),

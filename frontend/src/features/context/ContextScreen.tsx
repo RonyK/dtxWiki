@@ -21,6 +21,8 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -30,13 +32,12 @@ import {
   useSearchParams,
 } from "react-router-dom";
 
-import { NotFoundScreen } from "../errors/NotFoundScreen";
 import { GraphView } from "../graph/GraphView";
 import { useWorkspaceGraphCapability } from "../graph/useWorkspaceGraphCapability";
 import { useLabsPreferences } from "../../shared/hooks/useLabsPreferences";
 import { MarkdownView } from "../pages/MarkdownView";
 import { PagePublicShareControl } from "../pages/PagePublicShareControl";
-import { ContextVersionBar, DiscardDraftDialog } from "./ContextVersionBar";
+import { ContextVersionBar, DiscardDraftDialog, type ContextPageChange } from "./ContextVersionBar";
 import { citationKeyForSource } from "../pages/editorCompletions";
 import {
   contextGraphQuery,
@@ -51,20 +52,14 @@ import {
   contextMediaPageVersionContentUrl,
   type ContextMediaAssetUrlResolver,
 } from "../../shared/api/contextMedia";
-import { ApiError, apiErrorMessage } from "../../shared/api/client";
-import {
-  listLibraryTombstones,
-  type LibraryItemTombstone,
-} from "../../shared/api/library";
+import { apiErrorMessage } from "../../shared/api/client";
+import type { LibraryItemTombstone } from "../../shared/api/library";
 import {
   diffPageVersions,
   discardPageEdit,
   restorePageVersion,
 } from "../../shared/api/pages";
 import {
-  listContextChanges,
-  listContextPages,
-  readContextPage,
   readContextPageInspector,
   type ContextPageInspector,
 } from "../../shared/api/context";
@@ -91,23 +86,9 @@ import type {
   ContextPageSummary,
   VersionEntry,
 } from "../../shared/api/context";
-import {
-  createTreeFolder,
-  deleteTreeNode,
-  fetchTreeNodeIndexPreview,
-  listTreeData,
-  readTreeNode,
-  updateTreeNode,
-} from "../../shared/api/workspace";
-import {
-  FolderSummaryCard,
-  nodeIdForPage,
-} from "../../shared/components/FolderSummaryCard";
+import { fetchTreeNodeIndexPreview, type TreeNodePayload } from "../../shared/api/workspace";
+import { FolderSummaryCard } from "../../shared/components/FolderSummaryCard";
 import { TreeIndexPreview } from "../../shared/components/TreeIndexPreview";
-import type {
-  TreeNodePayload,
-  TreeSectionPolicy,
-} from "../../shared/api/workspace";
 import { AvatarWithTimestamp } from "../../shared/components/Avatar";
 import { Breadcrumbs } from "../../shared/components/Breadcrumbs";
 import {
@@ -137,12 +118,12 @@ import { TabbedInspector } from "../../shared/components/TabbedInspector";
 import { TreeNodeContextMenu } from "../../shared/components/TreeNodeContextMenu";
 import type { TreeNodeContextMenuAction } from "../../shared/components/TreeNodeContextMenu";
 import {
-  DeleteTreeNodeDialog,
-  MoveTreeNodeDialog,
-  RenameTreeNodeDialog,
-} from "../../shared/components/TreeNodeActionDialogs";
-import { TreeRail } from "../../shared/components/TreeRail";
-import { treeNodeActions } from "../../shared/components/treeNodeActions";
+  TreeSectionDialogs,
+  TreeSectionRail,
+  TreeSectionRetry,
+  TreeSectionRouteContent,
+} from "../../shared/components/TreeSection";
+import type { Origin, RunTargetWrite, SettlementReads } from "../../shared/components/useTreeScreenResources";
 import { WorkspaceLayout } from "../../shared/components/WorkspaceLayout";
 import { targetBreadcrumbs } from "../../shared/components/treeBreadcrumbs";
 import { isSemanticSectionRoot } from "../../shared/components/treeSectionRoot";
@@ -154,17 +135,9 @@ import {
   useRouteWorkspaceId,
   useWorkspaceRoute,
   workspacePath,
-  workspaceTargetHref,
 } from "../../shared/lib/workspaceRoutes";
-import {
-  resolveExpandedNodeIds,
-  TREE_EXPANDED_PARAM,
-  TREE_VERSION_PARAM,
-  updateTreeSearchParams,
-  writeExpandedNodeIdsToStorage,
-} from "../../shared/components/treeRouteState";
+import { TREE_VERSION_PARAM } from "../../shared/components/treeRouteState";
 import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
-import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
 import { useDocumentTitle } from "../../shared/hooks/useDocumentTitle";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import {
@@ -191,10 +164,24 @@ import { isEditorRole } from "../../shared/workspace/permissions";
 import { useOptionalAuth } from "../../shared/auth/AuthContext";
 import { useOptionalWorkspaceContext } from "../../shared/workspace/WorkspaceContext";
 
-const CONTEXT_CHILD_PAGE_SIZE = 5;
-const CONTEXT_FOLDER_CHILD_PAGE_PARAM = "childrenPage";
-const CONTEXT_CHILD_TAB_PAGE_PARAM = "page";
+import {
+  CONTEXT_CHILD_TAB_PAGE_PARAM,
+  CONTEXT_FOLDER_CHILD_PAGE_PARAM,
+  EMPTY_BASELINE_COMPARE_PARAM,
+  contextVersionSearch,
+  mergeByKey,
+  useContextScreenResources,
+  type ContextDraftFilter,
+} from "./useContextScreenResources";
 
+const CONTEXT_CHILD_PAGE_SIZE = 5;
+const NO_TOMBSTONES: LibraryItemTombstone[] = [];
+type ContextGraphSession = {
+  pageScope: string;
+  versionId: string | null;
+  query: GraphQueryPayload["query"];
+  scene: { graph: GraphQueryPayload; staticGraph: GraphQueryPayload } | null;
+};
 type PublishedVersionInfo = {
   version_id: string;
   version_no: number;
@@ -203,22 +190,6 @@ type PublishedVersionInfo = {
 
 type ContextDetailWithPublishedVersion = ContextPageDetail & {
   published_version_info?: PublishedVersionInfo | null;
-};
-
-type ContextState = {
-  workspaceId: string;
-  routeTargetId: string | null;
-  pages: ContextPageSummary[];
-  pagesCursor: string | null;
-  pagesTotal: number | null;
-  pagesHasMore: boolean;
-  tree: TreeNodePayload[];
-  treePolicies: Record<string, TreeSectionPolicy>;
-  selectedNodeId: string | null;
-  detail: ContextPageDetail | null;
-  detailReadVersionId?: string | null;
-  history: ContextChangeHistory | null;
-  tombstones: LibraryItemTombstone[];
 };
 
 export function ContextScreen() {
@@ -249,12 +220,6 @@ function ScopedContextScreen() {
         (workspace) => workspace.id === routeWorkspaceId,
       ) ?? null;
   const canEdit = isEditorRole(routeWorkspace?.role);
-  const [expandedNodeIds, setExpandedNodeIds] = useState<string[]>([]);
-  const [renameNode, setRenameNode] = useState<TreeNodePayload | null>(null);
-  const [moveNode, setMoveNode] = useState<TreeNodePayload | null>(null);
-  const [deleteNode, setDeleteNode] = useState<TreeNodePayload | null>(null);
-  const [treeRefreshing, setTreeRefreshing] = useState(false);
-  const [detailUnavailableNotice, setDetailUnavailableNotice] = useState<string | null>(null);
   const [treeCopyFeedback, setTreeCopyFeedback] =
     useState<CopyTextDetailedResult | null>(null);
   useEffect(() => {
@@ -267,250 +232,83 @@ function ScopedContextScreen() {
     );
     return () => window.clearTimeout(timer);
   }, [treeCopyFeedback]);
-  // Fixed load-more page size — the page-size selector was removed workspace-wide.
-  const pageSize = 10;
-  const [draftFilter, setDraftFilter] = useState<"all" | "with" | "without">(
-    "all",
-  );
-  const hasDraft = draftFilter === "all" ? undefined : draftFilter === "with";
+  const [draftFilter, setDraftFilter] = useState<ContextDraftFilter>("all");
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const selectedReadVersionId = searchParams.get(TREE_VERSION_PARAM);
   const routedPageId = workspaceRoute?.targetKind === "page"
     ? workspaceRoute.targetId
     : null;
-  const [contextPublishNotice] = useState(() =>
-    readContextPublishNotice(location.state),
-  );
-  const [publishArrivalPath] = useState(
-    () => `${location.pathname}${location.search}`,
-  );
-  const requestedTargetId = workspaceRoute?.targetId ?? null;
+  const workspaceId = routeWorkspaceId;
+  const pageScope = JSON.stringify([workspaceId, auth?.user?.user_id, routeWorkspace?.role, routedPageId]);
+  const [publishArrival] = useState(() => {
+    const notice = readContextPublishNotice(location.state);
+    return notice && { notice, scope: pageScope, path: `${location.pathname}${location.search}` };
+  });
+  const contextPublishNotice = publishArrival?.scope === pageScope && selectedReadVersionId === null
+    ? publishArrival.notice : null;
+  const routedFolderId = workspaceRoute?.targetKind === "folder" ? workspaceRoute.targetId : null;
   const folderCreateRoute = Boolean(
-    workspaceRoute?.create && workspaceRoute.section === "context" &&
-    workspaceRoute.targetKind === "folder",
+    workspaceRoute?.create && workspaceRoute.section === "context" && workspaceRoute.targetKind === "folder",
   );
   const routeFolderParentId = searchParams.get("parent");
-  const routeIdentity = JSON.stringify([routeWorkspaceId, location.pathname, selectedReadVersionId]);
-  const routeIdentityRef = useRef(routeIdentity);
-  // Pages renamed from the explorer: the server gave each a new version or
-  // draft title. A rename counts up `token` and records it for its page; the
-  // page shown is read again when it was renamed after it was read
-  // (`detailReadTokenRef` holds the token the page on screen was read at).
-  const [renames, setRenames] = useState<{
-    token: number;
-    byPage: Record<string, number>;
-  }>({ token: 0, byPage: {} });
-  const detailReadTokenRef = useRef(0);
-  const [routeNotFoundKey, setRouteNotFoundKey] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    routeIdentityRef.current = routeIdentity;
-    return () => {
-      if (routeIdentityRef.current === routeIdentity) {
-        routeIdentityRef.current = "";
-      }
-    };
-  }, [routeIdentity]);
   useEffect(() => {
-    setRouteNotFoundKey(null);
-  }, [routeIdentity]);
-  const expansionWorkspaceRef = useRef<string | null>(null);
-  const routeRevealKeyRef = useRef<string | null>(null);
-  // Removing a selected page updates the in-memory tree before React Router
-  // necessarily commits the matching query-param removal. Remember that
-  // coordinated transition so the intermediate render does not mistake the
-  // just-deleted target for an invalid deep link.
-  const unavailableTargetIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!contextPublishNotice) {
-      return;
+    if (publishArrival && publishArrival.path === `${location.pathname}${location.search}` &&
+      readContextPublishNotice(location.state)) {
+      void navigate(publishArrival.path, { replace: true, state: null });
     }
-    void navigate(publishArrivalPath, { replace: true, state: null });
-  }, [contextPublishNotice, navigate, publishArrivalPath]);
-  const {
-    data: state,
-    revision: overviewRevision,
-    error,
-    reload,
-    setData: setState,
-    setError,
-  } = useAsyncLoad<ContextState>(
-    async () => {
-      const workspaceId = routeWorkspaceId;
-      if (!workspaceId) {
-        throw new Error(
-          t("errors.workspaceNotFound", {
-            defaultValue: "Workspace not found",
-          }),
-        );
-      }
-      const [pageData, treeData, tombstones] = await Promise.all([
-        listContextPages(workspaceId, { has_draft: hasDraft, limit: pageSize }),
-        listTreeData(workspaceId, "context"),
-        listLibraryTombstones(workspaceId).catch(() => []),
-      ]);
-      const pages = pageData.data;
-      const tree = treeData.nodes;
-      if (workspaceRoute?.targetKind === "folder" && workspaceRoute.targetId) {
-        const folder = tree.find((node) => node.id === workspaceRoute.targetId) ??
-          await readTreeNode(workspaceId, workspaceRoute.targetId);
-        if (folder.section !== "context" || folder.node_kind !== "folder") {
-          throw new ApiError(404, {
-            error_code: "not_found",
-            message: "Folder not found.",
-            request_id: "",
-            warnings: [],
-          });
-        }
-      }
-      const selectedNodeId = resolveRequestedNodeId(
-        tree,
-        pages,
-        requestedTargetId,
-      );
-      return {
-        workspaceId,
-        routeTargetId: requestedTargetId,
-        pages,
-        pagesCursor: pageData.next_cursor,
-        pagesTotal: pageData.total,
-        pagesHasMore: pageData.has_more,
-        tree,
-        treePolicies: treeData.policies,
-        selectedNodeId,
-        detail: null,
-        history: null,
-        tombstones,
-      };
-    },
-    [pageSize, draftFilter, routeWorkspaceId, routedPageId, requestedTargetId, workspaceRoute?.targetKind],
-    {
-      errorMessage: t("errors.load", {
-        defaultValue: "Failed to load Context",
-      }),
-      formatError: (caught, fallback) => {
-        if (
-          caught instanceof ApiError &&
-          caught.status === 404 &&
-          workspaceRoute?.targetKind === "folder"
-        ) {
-          setRouteNotFoundKey(routeIdentity);
-          return t("errors.itemUnavailable", {
-            defaultValue: "That Context page is no longer available.",
-          });
-        }
-        const workspaceNotFound = t("errors.workspaceNotFound", {
-          defaultValue: "Workspace not found",
-        });
-        return caught instanceof Error && caught.message === workspaceNotFound
-          ? workspaceNotFound
-          : apiErrorMessage(caught, fallback);
-      },
-      fallbackData: {
-        workspaceId: routeWorkspaceId,
-        routeTargetId: requestedTargetId,
-        pages: [],
-        pagesCursor: null,
-        pagesTotal: null,
-        pagesHasMore: false,
-        tree: [],
-        treePolicies: {},
-        selectedNodeId: null,
-        detail: null,
-        history: null,
-        tombstones: [],
-      },
-      onSuccess: (nextState) => {
-        setExpandedNodeIds((current) => {
-          const workspaceChanged =
-            expansionWorkspaceRef.current !== nextState.workspaceId;
-          expansionWorkspaceRef.current = nextState.workspaceId;
-          if (workspaceChanged) {
-            routeRevealKeyRef.current = null;
-          }
-          const next = resolveExpandedNodeIds(
-            nextState.tree,
-            workspaceChanged
-              ? searchParams.get(TREE_EXPANDED_PARAM)
-              : current.join(","),
-            workspaceChanged
-              ? (nextState.selectedNodeId ?? nextState.detail?.id ?? null)
-              : null,
-            { defaultMode: "none", storageKey: "context", workspaceId: nextState.workspaceId },
-          );
-          writeExpandedNodeIdsToStorage("context", next, nextState.workspaceId);
-          return next;
-        });
-      },
-    },
-  );
+  }, [publishArrival, location.pathname, location.search, location.state, navigate]);
 
-  useScreenEntryRefresh(workspacePath(routeWorkspaceId, "context"), reload, {
-    isHome: requestedTargetId === null && !workspaceRoute?.create,
-    queryDeps: [pageSize, draftFilter, routeWorkspaceId, routedPageId, requestedTargetId, workspaceRoute?.targetKind],
-    readArrivalNotice: readContextPublishNotice,
+  const {
+    records, nodes, breadcrumbNodes, activeFolder, activeNodeId, target, createParentId,
+    rail, dialogs, routeContent, createFolder, folderParent, saveNavSummary, selectNode, selectTarget: selectPage,
+    append, loadMore, read, captureOrigin, confirmedChange, targetChange, runTargetWrite, settling,
+    copyNodeLink, history: historyPages,
+  } = useContextScreenResources({
+    workspaceId,
+    actorId: auth?.user?.user_id ?? null,
+    role: routeWorkspace?.role ?? null,
+    canEdit,
+    visitKey: location.key,
+    route: routedPageId ? { kind: "page", id: routedPageId, versionId: selectedReadVersionId }
+      : routedFolderId ? { kind: "folder", id: routedFolderId }
+        : folderCreateRoute ? { kind: "create", parentId: routeFolderParentId } : { kind: "home" },
+    search: searchParams,
+    draftFilter,
+    onCopyNodeLinkResult: setTreeCopyFeedback,
+    treeEditMessages: {
+      dropReason: "Drag-and-drop move in Context explorer",
+      failureMessages: { move: t("errors.moveTreeNode"), reorder: t("errors.reorderTreeNode") },
+      folderParentUnavailable: t("errors.folderParentUnavailable"),
+    },
   });
 
-  const workspaceId = state?.workspaceId === routeWorkspaceId
-    ? state.workspaceId
-    : routeWorkspaceId;
-  const replaceContextRouteTarget = useCallback(
-    (targetId: string | null, nodes = state?.tree ?? []) => {
-      const pageId = selectedPageIdForNode(nodes, state?.pages ?? [], targetId);
-      const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
-      nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
-      nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
-      const query = nextParams.toString();
-      void navigate({
-        pathname: pageId
-          ? contextPageHref(workspaceId, pageId)
-          : targetId
-            ? workspaceTargetHref(workspaceId, "context", targetId, "folder")
-            : workspacePath(workspaceId, "context"),
-        search: query ? `?${query}` : "",
-      }, { replace: true });
-    },
-    [navigate, searchParams, state?.pages, state?.tree, workspaceId],
+  const displayedDetail = target?.view ?? null;
+  const [graphSession, setGraphSession] = useState<ContextGraphSession | null>(null);
+  // A pinned route can return to the default reader after a write. Keep
+  // the Graph session through that read until the displayed version is known.
+  if (graphSession && (graphSession.pageScope !== pageScope ||
+    (displayedDetail && graphSession.versionId !== (displayedDetail.version_info?.version_id ?? null)))) {
+    setGraphSession(null);
+  }
+  const selectedNode = activeFolder ?? nodes.find((node) => node.id === activeNodeId) ?? null;
+  const overviewItems = records.list.value?.rows ?? [];
+  const overviewTotal = records.list.value?.total ?? null;
+  const overviewHasMore = records.list.value?.hasMore ?? false;
+  const loadingMore = append.pending || records.list.status === "pending";
+  const favoriteScope = rail.favoriteScope;
+  const history = records.history;
+  const contextPolicy = records.tree.value?.policies.context;
+  const contextRoot = nodes.find((node) => isSemanticSectionRoot(node, t("rail.title"))) ?? null;
+  const { node: routeFolderParent, valid: routeFolderParentValid } = folderParent(routeFolderParentId);
+  const invalidFolderCreate = folderCreateRoute && (
+    !canEdit || (records.tree.value !== null && !routeFolderParentValid)
   );
-  // The loader fetches page 1 (state.pages); these accumulate the appended
-  // pages on top of it. Keyed on the base page so a fresh first page (page-size
-  // change / reload) drops the appended tail. Derived synchronously so Load
-  // more always reads the live cursor rather than a one-render-stale one.
-  const overviewBaseKey = `${workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${
-    state?.pages.length ?? 0
-  }:${state?.pages[0]?.id ?? ""}`;
-  const [appended, setAppended] = useState<{
-    key: string;
-    items: ContextPageSummary[];
-    cursor: string | null;
-  }>({ key: overviewBaseKey, items: [], cursor: state?.pagesCursor ?? null });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const overviewGenerationRef = useRef(0);
-  useEffect(() => {
-    overviewGenerationRef.current += 1;
-    setLoadingMore(false);
-    setAppended({
-      key: overviewBaseKey,
-      items: [],
-      cursor: state?.pagesCursor ?? null,
-    });
-  }, [overviewBaseKey, state?.pages, state?.pagesCursor]);
+  const activeNewItemDialog = canEdit && folderCreateRoute && routeFolderParentValid &&
+    records.tree.value !== null;
+  const contextFolderNodes = nodes.filter((node) => node.can_have_children);
 
-  // When the accumulator key matches the current base its cursor is
-  // authoritative (it starts at the base cursor and advances/exhausts to null);
-  // only fall back to the base cursor during the one render before the reset
-  // effect re-keys the accumulator to a fresh first page.
-  const appendedForBase = appended.key === overviewBaseKey ? appended : null;
-  const overviewItems = [
-    ...(state?.pages ?? []),
-    ...(appendedForBase?.items ?? []),
-  ];
-  const overviewCursor = appendedForBase
-    ? appendedForBase.cursor
-    : (state?.pagesCursor ?? null);
-  const overviewHasMore = overviewCursor !== null;
-  const overviewTotal = state?.pagesTotal ?? null;
   const draftStateLabel = t("filters.draftState", {
     defaultValue: "Draft state",
   });
@@ -522,7 +320,7 @@ function ScopedContextScreen() {
           aria-label={draftStateLabel}
           value={draftFilter}
           onChange={(event) =>
-            setDraftFilter(event.target.value as "all" | "with" | "without")
+            setDraftFilter(event.target.value as ContextDraftFilter)
           }
         >
           <option value="all">
@@ -545,127 +343,6 @@ function ScopedContextScreen() {
     </div>
   ) : null;
 
-  async function loadMoreOverview() {
-    if (!overviewCursor || loadingMore) {
-      return;
-    }
-    const requestCursor = overviewCursor;
-    const requestGeneration = overviewGenerationRef.current;
-    setLoadingMore(true);
-    try {
-      const next = await listContextPages(workspaceId, {
-        has_draft: hasDraft,
-        limit: pageSize,
-        cursor: requestCursor,
-      });
-      setAppended((current) =>
-        // The successful-load revision distinguishes refreshes even when the
-        // first item and cursor are unchanged. Older requests belong to that
-        // prior first page and must not append to the refreshed overview.
-        overviewGenerationRef.current === requestGeneration &&
-        current.key === overviewBaseKey && current.cursor === requestCursor
-          ? {
-              key: current.key,
-              items: [...current.items, ...next.data],
-              cursor: next.next_cursor,
-            }
-          : current,
-      );
-    } catch (exc) {
-      if (requestGeneration === overviewGenerationRef.current) {
-        setError(apiErrorMessage(exc, t("errors.load")));
-      }
-    } finally {
-      if (requestGeneration === overviewGenerationRef.current) {
-        setLoadingMore(false);
-      }
-    }
-  }
-
-  function selectPage(pageId: string) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    setDetailUnavailableNotice(null);
-    const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
-    nextParams.delete("tab");
-    nextParams.delete("compareFrom");
-    nextParams.delete("compareTo");
-    nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
-    nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
-    const query = nextParams.toString();
-    void navigate({
-      pathname: contextPageHref(workspaceId, pageId),
-      search: query ? `?${query}` : "",
-    }, { replace: true });
-  }
-
-  function selectNode(node: TreeNodePayload) {
-    setDetailUnavailableNotice(null);
-    if (node.target_kind === "context_page" && node.target_id) {
-      selectPage(node.target_id);
-      return;
-    }
-    const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
-    nextParams.delete("tab");
-    nextParams.delete("compareFrom");
-    nextParams.delete("compareTo");
-    nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
-    nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
-    const query = nextParams.toString();
-    void navigate({
-      pathname: workspaceTargetHref(workspaceId, "context", node.id, "folder"),
-      search: query ? `?${query}` : "",
-    }, { replace: true });
-  }
-
-  async function createFolder(input: {
-    parentNodeId: string | null;
-    slug?: string;
-    title: string;
-  }) {
-    if (!state) {
-      return;
-    }
-    const originRouteIdentity = routeIdentity;
-    setError(null);
-    const folder = await createTreeFolder(state.workspaceId, {
-      parent_id: input.parentNodeId,
-      section: "context",
-      slug: input.slug,
-      title: input.title,
-    });
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    const nextExpandedNodeIds = expandNodeIds(
-      expandedNodeIds,
-      folder.parent_id,
-    );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
-    const nextParams = updateTreeSearchParams(searchParams, { versionId: null });
-    nextParams.delete("tab");
-    nextParams.delete("compareFrom");
-    nextParams.delete("compareTo");
-    nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
-    nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
-    const query = nextParams.toString();
-    void navigate({
-      pathname: workspaceTargetHref(state.workspaceId, "context", folder.id, "folder"),
-      search: query ? `?${query}` : "",
-    }, { replace: true });
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            tree: [...current.tree, folder],
-            selectedNodeId: folder.id,
-            detail: null,
-            history: null,
-          }
-        : current,
-    );
-  }
-
   function createPage(input: { parentNodeId: string | null; title: string }) {
     const href = contextNewHref(workspaceId, input.parentNodeId);
     const titleQuery = input.title.trim()
@@ -674,118 +351,9 @@ function ScopedContextScreen() {
     navigate(`${href}${titleQuery}`);
   }
 
-  async function refreshTree(
-    options: {
-      clearSelection?: boolean;
-      /** A node to keep in view: the folders above it open. */
-      revealNodeId?: string;
-      refreshOverview?: boolean;
-      targetNodeId?: string | null;
-    } = {},
-  ) {
-    if (!state) {
-      return;
-    }
-    const originRouteIdentity = routeIdentity;
-    const [treeData, pageData] = await Promise.all([
-      listTreeData(state.workspaceId, "context"),
-      options.refreshOverview
-        ? listContextPages(state.workspaceId, {
-            has_draft: hasDraft,
-            limit: pageSize,
-          })
-        : Promise.resolve(null),
-    ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    if (pageData) {
-      const pages = pageData.data;
-      setAppended({
-        key: `${state.workspaceId}:${pageSize}:${draftFilter}:${overviewRevision}:${pages.length}:${pages[0]?.id ?? ""}`,
-        items: [],
-        cursor: pageData.next_cursor,
-      });
-    }
-    const selectedNodeId = options.clearSelection
-      ? null
-      : (options.targetNodeId ?? state.selectedNodeId);
-    // Keeps the folders open now that remain, and opens the path above a
-    // revealed node in this tree.
-    setStoredExpandedNodeIds((current) =>
-      resolveExpandedNodeIds(treeData.nodes, current.join(","), options.revealNodeId ?? null, {
-        defaultMode: "none",
-      }),
-    );
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            pages: pageData ? pageData.data : current.pages,
-            pagesCursor: pageData
-              ? pageData.next_cursor
-              : current.pagesCursor,
-            pagesTotal: pageData ? pageData.total : current.pagesTotal,
-            pagesHasMore: pageData ? pageData.has_more : current.pagesHasMore,
-            tree: treeData.nodes,
-            treePolicies: treeData.policies,
-            selectedNodeId:
-              options.clearSelection || options.targetNodeId !== undefined
-                ? selectedNodeId
-                : current.selectedNodeId,
-            detail: options.clearSelection ? null : current.detail,
-            history: options.clearSelection ? null : current.history,
-          }
-        : current,
-    );
-    // A plain rail refresh must preserve the URL's existing target form. A
-    // page id and its tree-node id resolve to the same selection, but rewriting
-    // between them changes the route-reveal key and would reopen a folder that
-    // the actor deliberately collapsed. Selection-changing operations pass an
-    // explicit target (or clearSelection) and still update the route.
-    if (options.clearSelection === true || options.targetNodeId !== undefined) {
-      replaceContextRouteTarget(selectedNodeId);
-    }
-  }
-
-  async function refreshTreeFromRail() {
-    if (treeRefreshing) {
-      return;
-    }
-    setTreeRefreshing(true);
-    setError(null);
-    try {
-      await refreshTree({ refreshOverview: true });
-    } catch (exc) {
-      setError(
-        apiErrorMessage(
-          exc,
-          t("errors.refreshTree", {
-            defaultValue: "Could not refresh the Context tree. Try again.",
-          }),
-        ),
-      );
-    } finally {
-      setTreeRefreshing(false);
-    }
-  }
-
-  async function saveNavSummary(
-    node: TreeNodePayload,
-    navSummary: string | null,
-  ) {
-    if (!state) {
-      return;
-    }
-    setError(null);
-    await updateTreeNode(state.workspaceId, node.id, {
-      display_name: node.title,
-      nav_summary: navSummary,
-    });
-    await refreshTree({ targetNodeId: node.id });
-  }
-
   const folderChildMeta = (child: TreeNodePayload) => {
     const listedPage = child.target_id
-      ? state?.pages.find((candidate) => candidate.id === child.target_id)
+      ? overviewItems.find((candidate) => candidate.id === child.target_id)
       : null;
     const pageType = child.target_meta?.page_type ?? listedPage?.page_type;
     const lifecycleStatus =
@@ -803,419 +371,67 @@ function ScopedContextScreen() {
     };
   };
 
-  // Tree edits change the tree only: the screen keeps what it shows. A
-  // rename of the open page reads it again, renamed by the server too.
-  const treeEdits = treeNodeActions({
-    workspaceId: state?.workspaceId,
-    dropReason: "Drag-and-drop move in Context explorer",
-    failureMessages: {
-      move: t("errors.moveTreeNode", {
-        defaultValue: "Could not move the Context item. Try again.",
-      }),
-      reorder: t("errors.reorderTreeNode", {
-        defaultValue: "Could not reorder the Context item. Try again.",
-      }),
-    },
-    clearError: () => setError(null),
-    showError: (exc, fallback) => setError(apiErrorMessage(exc, fallback)),
-    refresh: async (change) => {
-      const renamed = change.renamed;
-      if (renamed) {
-        setRenames((current) => {
-          const token = current.token + 1;
-          return { token, byPage: { ...current.byPage, [renamed.targetId]: token } };
-        });
-      }
-      await refreshTree({ revealNodeId: change.revealNodeId });
-    },
-  });
+  const displayedSelection = useRef({ scope: pageScope, versionId: selectedReadVersionId });
+  useLayoutEffect(() => {
+    displayedSelection.current = { scope: pageScope, versionId: selectedReadVersionId };
+  }, [pageScope, selectedReadVersionId]);
 
-  async function deleteTreeNodeById(node: TreeNodePayload) {
-    if (!state) {
-      return;
+  // Write handlers retain this callback for the page and version they started from.
+  const refreshDisplayedVersion = useCallback((origin: Origin) => {
+    const { scope, versionId } = displayedSelection.current;
+    if (origin.sameScope() && scope === pageScope && versionId === selectedReadVersionId) {
+      void read(["history", "detail"]);
     }
-    setError(null);
-    const deletedNodeIds = collectSubtreeNodeIds(state.tree, node.id);
-    const clearsSelection = state.selectedNodeId
-      ? deletedNodeIds.has(state.selectedNodeId)
-      : false;
-    await deleteTreeNode(state.workspaceId, node.id);
-    if (clearsSelection && requestedTargetId) {
-      unavailableTargetIdRef.current = requestedTargetId;
-    }
-    await refreshTree({
-      clearSelection: clearsSelection,
-      refreshOverview: true,
-    });
-  }
+  }, [read, pageScope, selectedReadVersionId]);
 
-  // Re-reads the version on screen (a draft keeps its ?version), for a write
-  // that was refused because the draft or the published version moved.
-  async function reloadDisplayedVersion(pageId: string) {
-    if (!state || requestedTargetId !== pageId) return;
-    const versionId = selectedReadVersionId;
-    const originRouteIdentity = routeIdentity;
-    const [detail, history] = await Promise.all([
-      readContextPage(state.workspaceId, pageId, versionId),
-      listContextChanges(state.workspaceId, pageId),
-    ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    setState((current) =>
-      current && current.detail?.id === pageId
-        ? { ...current, detail, detailReadVersionId: versionId, history }
-        : current,
-    );
-  }
+  const [writeNotice, setWriteNotice] = useState<{ scope: string; versionId: string | null; message: string } | null>(null);
+  if (writeNotice && writeNotice.scope !== pageScope) setWriteNotice(null);
 
-  async function reloadContextAfterRestore(pageId: string) {
-    if (!state || requestedTargetId !== pageId) {
-      return;
+  const confirmPageChange: ContextPageChange = (origin, destination, notice) => {
+    if (!routedPageId || !origin.sameScope()) return;
+    const sameVisit = origin.sameVisit();
+    const destinationVersionId = !sameVisit || destination === "current" ? selectedReadVersionId : null;
+    const reads = confirmedChange(origin, targetChange(routedPageId, destinationVersionId === selectedReadVersionId));
+    const selection = displayedSelection.current;
+    if (notice && selection.scope === pageScope && (sameVisit || selection.versionId === selectedReadVersionId)) {
+      setWriteNotice({ scope: pageScope, versionId: destinationVersionId, message: notice });
     }
-    const originRouteIdentity = routeIdentity;
-    setError(null);
-    const [pageData, treeData, detail, history] =
-      await Promise.all([
-        listContextPages(state.workspaceId, { has_draft: hasDraft, limit: pageSize }),
-        listTreeData(state.workspaceId, "context"),
-        readContextPage(state.workspaceId, pageId),
-        listContextChanges(state.workspaceId, pageId),
-      ]);
-    if (routeIdentityRef.current !== originRouteIdentity) return;
-    if (requestedTargetId !== pageId) return;
-    const pages = pageData.data;
-    const targetNodeId = nodeIdForPage(treeData.nodes, pageId) ?? pageId;
-    const nextExpandedNodeIds = resolveExpandedNodeIds(
-      treeData.nodes,
-      expandedNodeIds.join(","),
-      null,
-      { defaultMode: "none", storageKey: "context" },
-    );
-    setStoredExpandedNodeIds(nextExpandedNodeIds);
-    setState((current) =>
-      current
-        ? {
-            ...current,
-            pages,
-            pagesCursor: pageData.next_cursor,
-            pagesTotal: pageData.total,
-            pagesHasMore: pageData.has_more,
-            tree: treeData.nodes,
-            treePolicies: treeData.policies,
-            selectedNodeId: targetNodeId,
-            detail,
-            detailReadVersionId: null,
-            history,
-          }
-        : current,
-    );
-    // One mutation, computed from the params as they are NOW.
+    if (!sameVisit || destination === "current") return reads;
+    if (destination === "view") {
+      setSearchParams(contextVersionSearch(searchParams, null));
+      return reads;
+    }
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete(CONTEXT_FOLDER_CHILD_PAGE_PARAM);
     nextParams.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
     nextParams.delete(TREE_VERSION_PARAM);
-    const query = nextParams.toString();
-    void navigate({
-      pathname: contextPageHref(workspaceId, pageId),
-      search: query ? `?${query}` : "",
-    }, { replace: true });
-  }
+    if (destination === "restore") {
+      nextParams.delete("compareFrom");
+      nextParams.delete("compareTo");
+    }
+    if (nextParams.toString() !== searchParams.toString()) {
+      const query = nextParams.toString();
+      navigate(contextPageHref(workspaceId, routedPageId) + (query ? `?${query}` : ""), { replace: true });
+    }
+    return reads;
+  };
 
-  async function copyTreeNodeLink(node: TreeNodePayload) {
-    const path =
-      node.target_kind === "context_page" && node.target_id
-        ? contextPageHref(workspaceId, node.target_id)
-        : workspaceTargetHref(workspaceId, "context", node.id, "folder");
-    const href =
-      typeof window === "undefined" ? path : `${window.location.origin}${path}`;
-    return copyTextWithReason(href);
-  }
-
-  // Takes the next expansion, or a step from the expansion at the time it
-  // applies: an answer that lands later keeps folders opened meanwhile.
-  function setStoredExpandedNodeIds(
-    next: string[] | ((current: string[]) => string[]),
-  ) {
-    setExpandedNodeIds((current) => {
-      const nodeIds = typeof next === "function" ? next(current) : next;
-      writeExpandedNodeIdsToStorage("context", nodeIds, workspaceId);
-      return nodeIds;
+  function confirmPublicChange(origin: Origin) {
+    if (!routedPageId) return;
+    return confirmedChange(origin, {
+      ...targetChange(routedPageId),
+      target: { id: routedPageId, invalidate: ["detail"] },
     });
   }
 
-  useEffect(() => {
-    if (
-      unavailableTargetIdRef.current &&
-      requestedTargetId !== unavailableTargetIdRef.current
-    ) {
-      unavailableTargetIdRef.current = null;
-    }
-  }, [requestedTargetId]);
+  useDocumentTitle(displayedDetail?.title ?? null, " - ");
 
-  useEffect(() => {
-    if (
-      !state?.workspaceId ||
-      state.workspaceId !== routeWorkspaceId ||
-      state.routeTargetId !== requestedTargetId
-    ) {
-      return;
-    }
-    if (unavailableTargetIdRef.current === requestedTargetId) {
-      return;
-    }
-    const targetNodeId = resolveRequestedNodeId(
-      state.tree,
-      state.pages,
-      requestedTargetId,
-    );
-    if (!targetNodeId && !routedPageId) {
-      routeRevealKeyRef.current = `${state.workspaceId}:${requestedTargetId ?? ""}:${searchParams.get(TREE_EXPANDED_PARAM) ?? ""}`;
-      if (
-        (state.selectedNodeId ||
-          state.detail ||
-          state.history)
-      ) {
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: null,
-                detail: null,
-                history: null,
-              }
-            : current,
-        );
-      }
-      return;
-    }
-
-    const routeRevealKey = `${state.workspaceId}:${requestedTargetId ?? ""}:${searchParams.get(TREE_EXPANDED_PARAM) ?? ""}`;
-    if (routeRevealKeyRef.current !== routeRevealKey) {
-      routeRevealKeyRef.current = routeRevealKey;
-      setExpandedNodeIds((current) => {
-        const next = resolveExpandedNodeIds(
-          state.tree,
-          searchParams.get(TREE_EXPANDED_PARAM) ?? current.join(","),
-          targetNodeId,
-          { defaultMode: "none" },
-        );
-        if (
-          next.length === current.length &&
-          next.every((nodeId, index) => nodeId === current[index])
-        ) {
-          return current;
-        }
-        writeExpandedNodeIdsToStorage("context", next, workspaceId);
-        return next;
-      });
-    }
-
-    const selectedPageId = routedPageId ?? selectedPageIdForNode(
-      state.tree,
-      state.pages,
-      targetNodeId,
-    );
-    if (!selectedPageId) {
-      if (
-        state.selectedNodeId !== targetNodeId ||
-        state.detail ||
-        state.history
-      ) {
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: targetNodeId,
-                detail: null,
-                history: null,
-              }
-            : current,
-        );
-      }
-      return;
-    }
-    if (
-      state.selectedNodeId === targetNodeId &&
-      state.detail?.id === selectedPageId &&
-      (state.detailReadVersionId ?? null) === selectedReadVersionId &&
-      (renames.byPage[selectedPageId] ?? 0) <= detailReadTokenRef.current
-    ) {
-      return;
-    }
-
-    const readToken = renames.token;
-    let cancelled = false;
-    setError(null);
-    void (async () => {
-      const detail = await readContextPage(state.workspaceId, selectedPageId, selectedReadVersionId);
-      if (detail.workspace_id !== state.workspaceId || detail.id !== selectedPageId ||
-          (selectedReadVersionId && detail.version_info?.version_id !== selectedReadVersionId)) {
-        throw new ApiError(404, {
-          error_code: "not_found",
-          message: "Context page not found.",
-          request_id: "",
-          warnings: [],
-        });
-      }
-      const history = await listContextChanges(state.workspaceId, selectedPageId);
-      return [detail, history] as const;
-    })()
-      .then(([detail, history]) => {
-        if (cancelled) {
-          return;
-        }
-        detailReadTokenRef.current = readToken;
-        setState((current) =>
-          current
-            ? {
-                ...current,
-                selectedNodeId: targetNodeId,
-                detail,
-                detailReadVersionId: selectedReadVersionId,
-                history,
-              }
-            : current,
-        );
-      })
-      .catch((exc) => {
-        if (cancelled) {
-          return;
-        }
-        if (
-          routedPageId &&
-          exc instanceof ApiError &&
-          [403, 404, 422].includes(exc.status)
-        ) {
-          setRouteNotFoundKey(routeIdentity);
-          return;
-        }
-        if (exc instanceof ApiError && exc.status === 404) {
-          unavailableTargetIdRef.current = requestedTargetId ?? selectedPageId;
-          setAppended((current) => ({
-            ...current,
-            items: current.items.filter(
-              (page) => page.id !== selectedPageId,
-            ),
-          }));
-          setState((current) =>
-            current
-              ? {
-                  ...current,
-                  pages: current.pages.filter(
-                    (page) => page.id !== selectedPageId,
-                  ),
-                  pagesTotal:
-                    current.pagesTotal !== null
-                      ? Math.max(0, current.pagesTotal - 1)
-                      : current.pagesTotal,
-                  tree: current.tree.filter(
-                    (node) => node.target_id !== selectedPageId,
-                  ),
-                  selectedNodeId: null,
-                  detail: null,
-                  history: null,
-                }
-              : current,
-          );
-          replaceContextRouteTarget(null);
-          const unavailableMessage = t("errors.itemUnavailable", {
-            defaultValue:
-              "That Context page is no longer available. It was removed from the list.",
-          });
-          setDetailUnavailableNotice(unavailableMessage);
-          setError(unavailableMessage);
-          return;
-        }
-        setError(
-          apiErrorMessage(
-            exc,
-            t("errors.loadDetail", {
-              defaultValue: "Could not load the Context page. Try again.",
-            }),
-          ),
-        );
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    renames,
-    requestedTargetId,
-    routedPageId,
-    replaceContextRouteTarget,
-    routeIdentity,
-    routeWorkspaceId,
-    searchParams,
-    selectedReadVersionId,
-    setError,
-    setState,
-    state,
-    t,
-    workspaceId,
-  ]);
-
-  useDocumentTitle(state?.detail?.title ?? null, " - ");
-
-  if (routeNotFoundKey === routeIdentity) {
-    return <NotFoundScreen />;
-  }
-  if (!state || state.workspaceId !== routeWorkspaceId) {
-    return (
-      <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />
-    );
-  }
-  const displayedDetail = (state.detailReadVersionId ?? null) === selectedReadVersionId
-    ? state.detail
-    : null;
-  if (routedPageId && (displayedDetail?.id !== routedPageId) && !error) {
-    return <RouteLoading label={t("loading", { defaultValue: "Loading Context" })} />;
-  }
-  if (
-    requestedTargetId &&
-    requestedTargetId !== unavailableTargetIdRef.current &&
-    state.workspaceId &&
-    !error &&
-    !resolveRequestedNodeId(state.tree, state.pages, requestedTargetId)
-  ) {
-    return <NotFoundScreen />;
-  }
-  const selectedNode = state.selectedNodeId
-    ? (state.tree.find((node) => node.id === state.selectedNodeId) ?? null)
-    : null;
-  const favoriteScope =
-    auth?.user && state.workspaceId
-      ? { actorId: auth.user.user_id, workspaceId: state.workspaceId }
-      : undefined;
-  const contextRoot =
-    state.tree.find((node) =>
-      isSemanticSectionRoot(node, t("rail.title", { defaultValue: "Context" })),
-    ) ?? null;
-  const contextPolicy = state.treePolicies.context;
-  const routeFolderParent = routeFolderParentId
-    ? state.tree.find((node) => node.id === routeFolderParentId) ?? null
-    : null;
-  const routeFolderParentValid = !routeFolderParentId || Boolean(
-    routeFolderParent?.section === "context" && routeFolderParent.can_have_children,
-  );
-  const activeNewItemDialog = canEdit && folderCreateRoute && routeFolderParentValid;
-  // F-5: folder destinations the new-item dialog's location picker can target.
-  const contextFolderNodes = state.tree.filter(
-    (node) => node.can_have_children,
-  );
-  const newItemParentNodeId = selectedNode?.can_have_children
-    ? selectedNode.id
-    : (selectedNode?.parent_id ?? null);
   const newPageAction = canEdit ? (
-    <Link className="icon-button primary" to={contextNewHref(workspaceId, newItemParentNodeId)}>
+    <Link className="icon-button primary" to={contextNewHref(workspaceId, createParentId)}>
       <Plus size={16} aria-hidden="true" />
       <span>{t("header.newPage", { defaultValue: "New Context page" })}</span>
     </Link>
   ) : null;
-  const moveTargetNodes = moveNode
-    ? selectableMoveTargets(state.tree, moveNode)
-    : [];
-  if (folderCreateRoute && (!canEdit || !routeFolderParentValid)) {
-    return <NotFoundScreen />;
-  }
   return (
     <>
       <WorkspaceLayout
@@ -1232,43 +448,19 @@ function ScopedContextScreen() {
           onClose,
           onExpandWidth,
         }) => (
-          <TreeRail
-            favoriteScope={favoriteScope}
-            title={t("rail.title", { defaultValue: "Context" })}
-            accent="context"
-            nodes={state.tree}
-            activeTargetId={displayedDetail?.id}
-            activeNodeId={state.selectedNodeId}
-            expandedNodeIds={expandedNodeIds}
-            forceActivePathExpanded={false}
-            emptyLabel={t("rail.empty", {
-              defaultValue: "No Context tree nodes",
-            })}
-            hideSystemRootNodes
+          <TreeSectionRail
+            rail={rail}
+            title={t("rail.title")}
+            emptyLabel={t("rail.empty")}
+            treeRefreshError={t("errors.refreshTree")}
             expandWidthLabel={expandWidthLabel}
             expandWidthAtMax={expandWidthAtMax}
-            creation={canEdit ? {
+            creation={{
               page: createPage,
               folder: contextPolicy?.allow_user_folder_create === true ? createFolder : undefined,
-            } : undefined}
-            onCopyNodeLink={(node) => {
-              void copyTreeNodeLink(node).then(setTreeCopyFeedback);
             }}
-            onDeleteNode={canEdit ? setDeleteNode : undefined}
-            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
-            onExpandedNodeIdsChange={(nodeIds) => {
-              setStoredExpandedNodeIds(nodeIds);
-            }}
-            onMoveNode={canEdit ? setMoveNode : undefined}
-            onReorderNodeAt={canEdit ? treeEdits.reorderToAnchor : undefined}
-            onRenameNode={canEdit ? setRenameNode : undefined}
-            onRefresh={refreshTreeFromRail}
-            refreshing={treeRefreshing}
-            onSelectTarget={(node) => {
-              selectNode(node);
-            }}
           />
         )}
         main={
@@ -1276,15 +468,15 @@ function ScopedContextScreen() {
             <Breadcrumbs
               items={targetBreadcrumbs({
                 basePath: workspacePath(workspaceId, "context"),
-                workspaceId: state.workspaceId,
+                workspaceId,
                 rootLabel: t("breadcrumb.root", { defaultValue: "Context" }),
-                nodes: state.tree,
+                nodes: breadcrumbNodes,
                 targetId: displayedDetail?.id,
-                targetNodeId: state.selectedNodeId,
+                targetNodeId: activeNodeId,
                 fallbackLabel: displayedDetail?.title,
               })}
             />
-            {!displayedDetail ? (
+            {!routedPageId && (!routedFolderId || activeFolder) && !invalidFolderCreate ? (
               <div className="feature-header">
                 <div>
                   <p className="eyebrow">
@@ -1320,10 +512,8 @@ function ScopedContextScreen() {
                 })}
               </StatusBanner>
             ) : null}
-            {detailUnavailableNotice || error ? (
-              <StatusBanner tone="warning">
-                {detailUnavailableNotice ?? error}
-              </StatusBanner>
+            {writeNotice?.scope === pageScope && writeNotice.versionId === selectedReadVersionId ? (
+              <StatusBanner tone="info">{writeNotice.message}</StatusBanner>
             ) : null}
             {treeCopyFeedback ? (
               <StatusBanner
@@ -1340,214 +530,197 @@ function ScopedContextScreen() {
                       )}
               </StatusBanner>
             ) : null}
-            {displayedDetail ? (
-              <ContextReader
-                key={`${state.workspaceId}:${displayedDetail.id}:${displayedDetail.version_info?.version_id ?? ""}`}
-                canEdit={canEdit}
-                detail={displayedDetail}
-                favoriteScope={favoriteScope}
-                history={state.history}
-                node={selectedNode}
-                nodes={state.tree}
-                tombstones={state.tombstones}
-                workspaceId={state.workspaceId || null}
-                onCopyNodeLink={copyTreeNodeLink}
-                onDeleteNode={setDeleteNode}
-                onMoveNode={setMoveNode}
-                onRenameNode={setRenameNode}
-                onSelectNode={selectNode}
-                onReviewDecided={() =>
-                  reloadContextAfterRestore(displayedDetail.id)
-                }
-                onVersionRefresh={() =>
-                  reloadDisplayedVersion(displayedDetail.id)
-                }
-                onVersionRestored={() =>
-                  reloadContextAfterRestore(displayedDetail.id)
-                }
-              />
-            ) : selectedNode ? (
-              <ContextFolderSummaryCard
-                canEdit={canEdit}
-                childMeta={folderChildMeta}
-                eyebrow={domainLabel(
-                  "context",
-                  "nodeKind",
-                  selectedNode.node_kind,
-                )}
-                fallbackSummary={selectedNode.nav_summary_auto ?? null}
-                loadIndexPreview={
-                  selectedNode.node_kind === "folder"
-                    ? () =>
-                        fetchTreeNodeIndexPreview(
-                          state.workspaceId,
-                          selectedNode.id,
-                        )
-                    : undefined
-                }
-                node={selectedNode}
-                nodes={state.tree}
-                onSaveNavSummary={(navSummary) =>
-                  saveNavSummary(selectedNode, navSummary)
-                }
-                onSelectNode={selectNode}
-                workspaceId={state.workspaceId}
-              />
-            ) : contextRoot ? (
-              <>
-                <ContextFolderSummaryCard
-                  canEdit={false}
-                  childMeta={folderChildMeta}
-                  eyebrow={t("home.eyebrow", { defaultValue: "Context home" })}
-                  fallbackSummary={contextRoot.nav_summary_auto ?? null}
-                  loadIndexPreview={() =>
-                    fetchTreeNodeIndexPreview(state.workspaceId, contextRoot.id)
-                  }
-                  node={contextRoot}
-                  nodes={state.tree}
+            <TreeSectionRouteContent
+              route={{ ...routeContent, notFound: routeContent.notFound || invalidFolderCreate }}
+              messages={{
+                loadingTarget: t("loading"),
+                loadError: t("errors.loadDetail"),
+                unavailable: t("errors.itemUnavailable"),
+                selectionUnavailable: t("errors.versionUnavailable"),
+              }}
+            >
+              {displayedDetail ? (
+                <ContextReader
+                  key={`${workspaceId}:${displayedDetail.id}:${displayedDetail.version_info?.version_id ?? ""}`}
+                  canEdit={canEdit}
+                  detail={displayedDetail}
+                  detailRevision={records.detail.revision}
+                  graphPageScope={pageScope}
+                  graphSession={graphSession}
+                  setGraphSession={setGraphSession}
+                  favoriteScope={favoriteScope}
+                  loadedHistory={historyPages.loaded}
+                  loadOlderHistory={historyPages.loadOlder}
+                  historyLoadingOlder={historyPages.loadingOlder}
+                  historyOlderFailed={historyPages.olderFailed}
+                  historyLoading={history.status === "pending" && !history.value}
+                  historyError={history.status === "error" && !historyPages.olderFailed
+                    ? apiErrorMessage(history.error, t("history.loadFailed")) : null}
+                  onHistoryRetry={() => read(["history"])}
+                  node={selectedNode}
+                  nodes={nodes}
+                  treeReady={records.tree.status === "ready"}
+                  tombstones={records.tombstones.value ?? NO_TOMBSTONES}
+                  workspaceId={workspaceId || null}
+                  onCopyNodeLink={copyNodeLink}
+                  onDeleteNode={rail.onDeleteNode}
+                  onMoveNode={rail.onMoveNode}
+                  onRenameNode={rail.onRenameNode}
                   onSelectNode={selectNode}
-                  workspaceId={state.workspaceId}
+                  captureOrigin={captureOrigin}
+                  onVersionRefresh={refreshDisplayedVersion}
+                  settling={settling}
+                  runTargetWrite={runTargetWrite}
+                  onPageChanged={confirmPageChange}
+                  onPublicChange={confirmPublicChange}
                 />
-                <RecentItemsList
-                  kind="context"
-                  items={overviewItems}
-                  total={overviewTotal}
-                  hasMore={overviewHasMore}
-                  loading={loadingMore}
-                  onLoadMore={loadMoreOverview}
-                  onSelect={selectPage}
-                  activeId={null}
-                  headingLabel={t("panel.recentHeading", {
-                    defaultValue: "Recent updates",
-                  })}
-                  emptyHeading={t("empty.title", {
-                    defaultValue: "No Context pages yet",
-                  })}
-                  loadMoreLabel={t("list.loadMore", {
-                    defaultValue: "Load more",
-                  })}
-                  loadingMoreLabel={t("list.loadingMore", {
-                    defaultValue: "Loading…",
-                  })}
-                  noun={t(
-                    (overviewTotal ?? overviewItems.length) === 1
-                      ? "units.item_one"
-                      : "units.item_other",
-                    {
-                      defaultValue:
-                        (overviewTotal ?? overviewItems.length) === 1
-                          ? "item"
-                          : "items",
-                    },
+              ) : activeFolder ? (
+                <ContextFolderSummaryCard
+                  canEdit={canEdit}
+                  childMeta={folderChildMeta}
+                  childrenLoaded={records.tree.value !== null}
+                  eyebrow={domainLabel(
+                    "context",
+                    "nodeKind",
+                    activeFolder.node_kind,
                   )}
-                  headerAction={draftFilterControl}
-                  renderRow={(page) => (
-                    <ContextHomeRecentRow page={page} onSelect={selectPage} />
-                  )}
+                  fallbackSummary={activeFolder.nav_summary_auto ?? null}
+                  loadIndexPreview={
+                    activeFolder.node_kind === "folder"
+                      ? () =>
+                          fetchTreeNodeIndexPreview(
+                            workspaceId,
+                            activeFolder.id,
+                          )
+                      : undefined
+                  }
+                  node={activeFolder}
+                  nodes={breadcrumbNodes}
+                  onSaveNavSummary={(navSummary) =>
+                    saveNavSummary(activeFolder, navSummary)
+                  }
+                  onSelectNode={selectNode}
+                  workspaceId={workspaceId}
                 />
-              </>
-            ) : overviewItems.length === 0 ? (
-              <>
-                {draftFilterControl}
-                <ContextPageList
-                  activeId={null}
-                  onSelect={selectPage}
-                  pages={[]}
-                  workspaceId={routeWorkspaceId}
-                />
-              </>
-            ) : (
-              <>
-                <RecentItemsList
-                  kind="context"
-                  items={overviewItems}
-                  total={overviewTotal}
-                  hasMore={overviewHasMore}
-                  loading={loadingMore}
-                  onLoadMore={loadMoreOverview}
-                  onSelect={selectPage}
-                  activeId={null}
-                  headingLabel={t("panel.recentHeading", {
-                    defaultValue: "Recent updates",
-                  })}
-                  emptyHeading={t("empty.title", {
-                    defaultValue: "No Context pages yet",
-                  })}
-                  loadMoreLabel={t("list.loadMore", {
-                    defaultValue: "Load more",
-                  })}
-                  loadingMoreLabel={t("list.loadingMore", {
-                    defaultValue: "Loading…",
-                  })}
-                  noun={t(
-                    (overviewTotal ?? overviewItems.length) === 1
-                      ? "units.item_one"
-                      : "units.item_other",
-                    {
-                      defaultValue:
-                        (overviewTotal ?? overviewItems.length) === 1
-                          ? "item"
-                          : "items",
-                    },
-                  )}
-                  headerAction={draftFilterControl}
-                  renderRow={(page, isActive) => {
-                    // U-7: a never-published page is itself `lifecycle_status
-                    // === "draft"`, so pairing it with "Unpublished draft" reads
-                    // as two labels for one fact. Show the second badge only
-                    // when the page's live state is something other than draft
-                    // (i.e. it has been published at least once and now carries
-                    // newer staged edits).
-                    const showDraftBadge =
-                      Boolean(page.latest_draft_version_id) &&
-                      page.lifecycle_status !== "draft";
-                    return (
-                      <button
-                        aria-pressed={isActive}
-                        className={`entity-row selectable-row ${
-                          isActive ? "active" : ""
-                        }`}
-                        key={page.id}
-                        type="button"
-                        onClick={() => selectPage(page.id)}
-                      >
-                        <FileText size={16} aria-hidden="true" />
-                        <div>
-                          <strong>{page.title}</strong>
-                          <p>{page.slug}</p>
-                        </div>
-                        <span>
-                          {domainLabel("context", "pageType", page.page_type)}
-                        </span>
-                        {/* U-1: keep the grid's child count fixed at 4 regardless
-                        of how many badges apply (see .row-badges, shared
-                        with SearchScreen's .operations-row rows). */}
-                        <span className="row-badges">
-                          <StatusPill status={page.lifecycle_status} compact />
-                          {showDraftBadge ? (
-                            <StatusPill
-                              status="draft"
-                              compact
-                              label={t("list.draftIndicator", {
-                                defaultValue: "Unpublished draft",
-                              })}
-                            />
-                          ) : null}
-                        </span>
-                      </button>
-                    );
-                  }}
-                />
-              </>
-            )}
+              ) : (
+                <>
+                  {records.list.status === "error" ? (
+                    <TreeSectionRetry message={apiErrorMessage(records.list.error, t("errors.load"))} onRetry={() => read(["list"])} />
+                  ) : null}
+                  {append.error ? (
+                    <TreeSectionRetry message={apiErrorMessage(append.error, t("errors.load"))} onRetry={loadMore} />
+                  ) : null}
+                  {contextRoot ? (
+                    <ContextFolderSummaryCard
+                      canEdit={false}
+                      childMeta={folderChildMeta}
+                      childrenLoaded={records.tree.value !== null}
+                      eyebrow={t("home.eyebrow", { defaultValue: "Context home" })}
+                      fallbackSummary={contextRoot.nav_summary_auto ?? null}
+                      loadIndexPreview={() =>
+                        fetchTreeNodeIndexPreview(workspaceId, contextRoot.id)
+                      }
+                      node={contextRoot}
+                      nodes={nodes}
+                      onSelectNode={selectNode}
+                      workspaceId={workspaceId}
+                    />
+                  ) : null}
+                  <RecentItemsList
+                    kind="context"
+                    items={overviewItems}
+                    total={overviewTotal}
+                    hasMore={overviewHasMore}
+                    loading={loadingMore}
+                    onLoadMore={loadMore}
+                    onSelect={selectPage}
+                    activeId={null}
+                    headingLabel={t("panel.recentHeading", {
+                      defaultValue: "Recent updates",
+                    })}
+                    emptyHeading={!records.list.value ? (
+                      records.list.status === "pending" ? <RouteLoading label={t("loading")} /> : null
+                    ) : !contextRoot ? (
+                      <ContextPageList activeId={null} onSelect={selectPage} pages={[]} workspaceId={routeWorkspaceId} />
+                    ) : t("empty.title", { defaultValue: "No Context pages yet" })}
+                    loadMoreLabel={t("list.loadMore", {
+                      defaultValue: "Load more",
+                    })}
+                    loadingMoreLabel={t("list.loadingMore", {
+                      defaultValue: "Loading…",
+                    })}
+                    noun={t(
+                      (overviewTotal ?? overviewItems.length) === 1
+                        ? "units.item_one"
+                        : "units.item_other",
+                      {
+                        defaultValue:
+                          (overviewTotal ?? overviewItems.length) === 1
+                            ? "item"
+                            : "items",
+                      },
+                    )}
+                    headerAction={draftFilterControl}
+                    renderRow={(page, isActive) => {
+                      if (contextRoot) return <ContextHomeRecentRow page={page} onSelect={selectPage} />;
+                      // U-7: a never-published page is itself `lifecycle_status
+                      // === "draft"`, so pairing it with "Unpublished draft" reads
+                      // as two labels for one fact. Show the second badge only
+                      // when the page's live state is something other than draft
+                      // (i.e. it has been published at least once and now carries
+                      // newer staged edits).
+                      const showDraftBadge =
+                        Boolean(page.latest_draft_version_id) &&
+                        page.lifecycle_status !== "draft";
+                      return (
+                        <button
+                          aria-pressed={isActive}
+                          className={`entity-row selectable-row ${
+                            isActive ? "active" : ""
+                          }`}
+                          key={page.id}
+                          type="button"
+                          onClick={() => selectPage(page.id)}
+                        >
+                          <FileText size={16} aria-hidden="true" />
+                          <div>
+                            <strong>{page.title}</strong>
+                            <p>{page.slug}</p>
+                          </div>
+                          <span>
+                            {domainLabel("context", "pageType", page.page_type)}
+                          </span>
+                          {/* U-1: keep the grid's child count fixed at 4 regardless
+                          of how many badges apply (see .row-badges, shared
+                          with SearchScreen's .operations-row rows). */}
+                          <span className="row-badges">
+                            <StatusPill status={page.lifecycle_status} compact />
+                            {showDraftBadge ? (
+                              <StatusPill
+                                status="draft"
+                                compact
+                                label={t("list.draftIndicator", {
+                                  defaultValue: "Unpublished draft",
+                                })}
+                              />
+                            ) : null}
+                          </span>
+                        </button>
+                      );
+                    }}
+                  />
+                </>
+              )}
+            </TreeSectionRouteContent>
           </section>
         }
         inspector={
-          displayedDetail ? (
+          target ? (
             <ContextInspector
-              key={`${state.workspaceId}:${displayedDetail.id}:${displayedDetail.version_info?.version_id ?? ""}`}
-              detail={displayedDetail}
-              workspaceId={state.workspaceId}
+              key={`${workspaceId}:${target.detail.id}:${target.detail.version_info?.version_id ?? ""}`}
+              detail={target.detail}
+              revision={records.detail.revision}
+              workspaceId={workspaceId}
             />
           ) : undefined
         }
@@ -1585,38 +758,7 @@ function ScopedContextScreen() {
           }}
         />
       ) : null}
-      {renameNode ? (
-        <RenameTreeNodeDialog
-          node={renameNode}
-          onClose={() => setRenameNode(null)}
-          onSubmit={(displayName) =>
-            treeEdits.rename(renameNode, displayName).then(() =>
-              setRenameNode(null),
-            )
-          }
-        />
-      ) : null}
-      {moveNode ? (
-        <MoveTreeNodeDialog
-          node={moveNode}
-          targets={moveTargetNodes}
-          onClose={() => setMoveNode(null)}
-          onSubmit={(parentNodeId, reason) =>
-            treeEdits.moveToParent(moveNode, parentNodeId, reason).then(() =>
-              setMoveNode(null),
-            )
-          }
-        />
-      ) : null}
-      {deleteNode ? (
-        <DeleteTreeNodeDialog
-          node={deleteNode}
-          onClose={() => setDeleteNode(null)}
-          onSubmit={() =>
-            deleteTreeNodeById(deleteNode).then(() => setDeleteNode(null))
-          }
-        />
-      ) : null}
+      <TreeSectionDialogs dialogs={dialogs} />
     </>
   );
 }
@@ -1715,7 +857,6 @@ type ComparePair = {
 // URL stand-in for `from: null` (the v0 empty baseline). Dropping the param
 // instead would make the deep link unrestorable: the restore effect cannot
 // tell "compare v1 against nothing" from a half-built URL.
-const EMPTY_BASELINE_COMPARE_PARAM = "empty";
 
 type CompareCandidate = ComparePair;
 
@@ -1723,46 +864,6 @@ function contextReaderTabFromParam(value: string | null): ContextReaderTab {
   return value === "history" || value === "graph" || value === "activity" || value === "children"
     ? value
     : "view";
-}
-
-function mergeByKey<T>(current: T[], next: T[], keyFor: (entry: T) => string) {
-  const seen = new Set(current.map(keyFor));
-  return [
-    ...current,
-    ...next.filter((entry) => {
-      const key = keyFor(entry);
-      if (seen.has(key)) {
-        return false;
-      }
-      seen.add(key);
-      return true;
-    }),
-  ];
-}
-
-function mergeContextChangeHistory(
-  current: ContextChangeHistory,
-  next: ContextChangeHistory,
-): ContextChangeHistory {
-  return {
-    versions: mergeByKey(
-      current.versions,
-      next.versions,
-      (entry) => entry.version_id,
-    ),
-    changesets: mergeByKey(
-      current.changesets,
-      next.changesets,
-      (entry) => entry.change_set_id,
-    ),
-    review_decisions: mergeByKey(
-      current.review_decisions,
-      next.review_decisions,
-      (entry) => entry.decision_id,
-    ),
-    diffs: current.diffs ?? next.diffs,
-    next_cursor: next.next_cursor,
-  };
 }
 
 function normalizeComparePair(
@@ -1807,10 +908,21 @@ function comparePairCrossesLineage(
 function ContextReader({
   canEdit,
   detail,
+  detailRevision,
+  graphPageScope,
+  graphSession,
+  setGraphSession,
   favoriteScope,
-  history,
+  loadedHistory,
+  loadOlderHistory,
+  historyLoadingOlder,
+  historyOlderFailed,
+  historyLoading,
+  historyError,
+  onHistoryRetry,
   node,
   nodes,
+  treeReady,
   tombstones,
   workspaceId,
   onCopyNodeLink,
@@ -1818,27 +930,43 @@ function ContextReader({
   onMoveNode,
   onRenameNode,
   onSelectNode,
-  onReviewDecided,
+  captureOrigin,
   onVersionRefresh,
-  onVersionRestored,
+  settling,
+  runTargetWrite,
+  onPageChanged,
+  onPublicChange,
 }: {
   canEdit: boolean;
   detail: ContextPageDetail;
+  detailRevision: number;
+  graphPageScope: string;
+  graphSession: ContextGraphSession | null;
+  setGraphSession: Dispatch<SetStateAction<ContextGraphSession | null>>;
   favoriteScope?: TreeFavoriteScope;
-  history: ContextChangeHistory | null;
+  loadedHistory: ContextChangeHistory | null;
+  loadOlderHistory: (targetIds?: readonly string[]) => Promise<void>;
+  historyLoadingOlder: boolean;
+  historyOlderFailed: boolean;
+  historyLoading: boolean;
+  historyError: string | null;
+  onHistoryRetry: () => void;
   node: TreeNodePayload | null;
   nodes: TreeNodePayload[];
+  treeReady: boolean;
   tombstones: LibraryItemTombstone[];
   workspaceId: string | null;
   onCopyNodeLink: (node: TreeNodePayload) => Promise<CopyTextDetailedResult>;
-  onDeleteNode: (node: TreeNodePayload) => void;
-  onMoveNode: (node: TreeNodePayload) => void;
-  onRenameNode: (node: TreeNodePayload) => void;
+  onDeleteNode?: (node: TreeNodePayload) => void;
+  onMoveNode?: (node: TreeNodePayload) => void;
+  onRenameNode?: (node: TreeNodePayload) => void;
   onSelectNode: (node: TreeNodePayload) => void;
-  onReviewDecided: () => Promise<void> | void;
-  /** Re-reads the version on screen, keeping a selected draft. */
-  onVersionRefresh?: () => Promise<void> | void;
-  onVersionRestored: () => Promise<void> | void;
+  captureOrigin: () => Origin;
+  onVersionRefresh: (origin: Origin) => void;
+  settling: (targetId: string, versionId?: string) => boolean;
+  runTargetWrite: RunTargetWrite;
+  onPageChanged: ContextPageChange;
+  onPublicChange: (origin: Origin) => SettlementReads;
 }) {
   const { t } = useTranslation("context");
   const { t: tShell } = useTranslation("shell");
@@ -1855,36 +983,26 @@ function ContextReader({
     [node, nodes],
   );
   const hasChildren = directChildren.length > 0;
-  const [historyPageState, setHistoryPageState] = useState<{
-    detailId: string;
-    history: ContextChangeHistory | null;
-  }>(() => ({ detailId: detail.id, history }));
-  const loadedHistory =
-    historyPageState.detailId === detail.id
-      ? historyPageState.history
-      : history;
   const versions = useMemo(
     () => loadedHistory?.versions ?? [],
     [loadedHistory],
   );
-  const [historyLoadingOlder, setHistoryLoadingOlder] = useState(false);
-  const [historyLoadError, setHistoryLoadError] = useState<string | null>(null);
-  const historyLoadingRef = useRef(false);
-  const historyLoadGenerationRef = useRef(0);
+  const historyLoadError = historyOlderFailed
+    ? t("history.loadOlderFailed", { defaultValue: "Could not load older versions." })
+    : null;
   // The URL is the tab source of truth. Keeping a second local tab state made
   // BrowserRouter popstate navigation restore the search string while the UI
   // remained on the previously clicked tab until another render happened.
   const tab: ContextReaderTab =
     routeTab === "children" && !hasChildren ? "view" : routeTab;
-  const [graphMountedPageId, setGraphMountedPageId] = useState<string | null>(
-    routeTab === "graph" ? detail.id : null,
-  );
+  const graphRequested = tab === "graph" || graphSession !== null;
   // Reader identity is scoped to workspace, page, and visible head above. A
   // scene is loaded only on first activation and stays mounted across tabs;
   // neither its latency nor failure participates in body/Inspector loading.
-  const [graph, setGraph] = useState<GraphQueryPayload | null>(null);
-  const [staticGraph, setStaticGraph] = useState<GraphQueryPayload | null>(null);
+  const graph = graphSession?.scene?.graph ?? null;
+  const staticGraph = graphSession?.scene?.staticGraph ?? null;
   const [graphFailed, setGraphFailed] = useState(false);
+  const graphQueryRef = useRef<GraphQueryPayload["query"] | null>(graphSession?.query ?? null);
   const currentGraphDepthRef = useRef<GraphDepth>(1);
   const currentGraphScopeRef = useRef<GraphRelationScope>("direct");
   useEffect(() => {
@@ -1927,7 +1045,6 @@ function ContextReader({
     null,
   );
   const appliedCompareRouteRef = useRef<string | null>(null);
-  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [activityItems, setActivityItems] = useState<ActivityItem[] | null>(
     null,
   );
@@ -1946,26 +1063,17 @@ function ContextReader({
     versionId: string;
   } | null>(null);
   const historyFocusRevisionRef = useRef(0);
-  const [isPublic, setIsPublic] = useState(Boolean(detail.is_public));
-  useEffect(() => {
-    historyLoadGenerationRef.current += 1;
-    historyLoadingRef.current = false;
-    setHistoryPageState({ detailId: detail.id, history });
-    setHistoryLoadingOlder(false);
-    setHistoryLoadError(null);
-  }, [detail.id, history]);
+  const isPublic = Boolean(detail.is_public);
   useEffect(() => {
     setComparePair(null);
     setCompareStateError(null);
     appliedCompareRouteRef.current = null;
-    setReviewNotice(null);
     setShareOpen(false);
     setHistoryFocusVersionId(null);
     pendingHistoryFocusRef.current = null;
-    setIsPublic(Boolean(detail.is_public));
-  }, [detail.id, detail.is_public]);
+  }, [detail.id]);
   useEffect(() => {
-    if (tab !== routeTab) {
+    if (tab !== routeTab && treeReady) {
       const next = new URLSearchParams(searchParams);
       next.delete("tab");
       next.delete(CONTEXT_CHILD_TAB_PAGE_PARAM);
@@ -1978,12 +1086,7 @@ function ContextReader({
       setCompareStateError(null);
       appliedCompareRouteRef.current = null;
     }
-  }, [detail.id, routeTab, searchParams, setSearchParams, tab]);
-  useEffect(() => {
-    if (tab === "graph") {
-      setGraphMountedPageId(detail.id);
-    }
-  }, [detail.id, tab]);
+  }, [detail.id, routeTab, searchParams, setSearchParams, tab, treeReady]);
   useEffect(() => {
     // Abort both the deferred initial request and subsequent graph actions when
     // this workspace/page/head-scoped Reader is replaced or unmounted.
@@ -2007,57 +1110,6 @@ function ContextReader({
       };
     };
   }, [detail.id, workspaceId]);
-
-  const loadOlderHistory = useCallback(
-    async (targetVersionIds: readonly string[] = []): Promise<ContextChangeHistory | null> => {
-      // Without targets, one more page; with targets, pages until all are loaded.
-      const missingTargets = (history: ContextChangeHistory) =>
-        targetVersionIds.some((id) => !history.versions.some((entry) => entry.version_id === id));
-      if (
-        !workspaceId ||
-        historyLoadingRef.current ||
-        !loadedHistory?.next_cursor ||
-        (targetVersionIds.length > 0 && !missingTargets(loadedHistory))
-      ) {
-        return loadedHistory ?? null;
-      }
-      const generation = historyLoadGenerationRef.current;
-      let merged = loadedHistory;
-      let cursor: string | null = loadedHistory.next_cursor;
-      historyLoadingRef.current = true;
-      setHistoryLoadingOlder(true);
-      setHistoryLoadError(null);
-      try {
-        do {
-          const next = await listContextChanges(workspaceId, detail.id, {
-            cursor,
-          });
-          if (generation !== historyLoadGenerationRef.current) {
-            return null;
-          }
-          merged = mergeContextChangeHistory(merged, next);
-          cursor = merged.next_cursor;
-          setHistoryPageState({ detailId: detail.id, history: merged });
-        } while (cursor && targetVersionIds.length > 0 && missingTargets(merged));
-        return merged;
-      } catch {
-        if (generation === historyLoadGenerationRef.current) {
-          setHistoryLoadError(
-            t("history.loadOlderFailed", {
-              defaultValue: "Could not load older versions.",
-            }),
-          );
-        }
-        return null;
-      } finally {
-        if (generation === historyLoadGenerationRef.current) {
-          historyLoadingRef.current = false;
-          setHistoryLoadingOlder(false);
-        }
-      }
-    },
-    [detail.id, loadedHistory, t, workspaceId],
-  );
 
   // A comparison is the route's compareFrom/compareTo. Every entry point --
   // a History row, the draft band, a pending review, a shared link -- only
@@ -2193,6 +1245,9 @@ function ContextReader({
         return;
       }
       const pageId = detail.id;
+      graphQueryRef.current = query;
+      const scope = { pageScope: graphPageScope, versionId: contextMediaVersionId, query };
+      setGraphSession((current) => ({ ...scope, scene: current?.scene ?? null }));
       const previous = graphRequestRef.current;
       previous.controller?.abort();
       const controller = new AbortController();
@@ -2227,8 +1282,7 @@ function ContextReader({
         }
         // Each query replaces the full actor-authorized scene. Relationships
         // and visibility may have changed; never merge with an older payload.
-        setGraph(incoming);
-        setStaticGraph(incomingStatic);
+        setGraphSession({ ...scope, scene: { graph: incoming, staticGraph: incomingStatic } });
         setGraphFailed(false);
       } catch (error) {
         const current = graphRequestRef.current;
@@ -2256,27 +1310,20 @@ function ContextReader({
         }
       }
     },
-    [detail.id, workspaceId],
+    [contextMediaVersionId, detail.id, graphPageScope, setGraphSession, workspaceId],
   );
 
   useEffect(() => {
-    if (graphMountedPageId !== detail.id || !workspaceId) return;
+    if (!graphRequested || !workspaceId) return;
     let cancelled = false;
-    setGraph(null);
-    setStaticGraph(null);
-    setGraphFailed(false);
-    void replaceGraphPayload(contextGraphQuery(detail.id)).catch(() => {
+    void replaceGraphPayload(graphQueryRef.current ?? contextGraphQuery(detail.id)).catch(() => {
       if (!cancelled) setGraphFailed(true);
     });
-    // Leaving Graph does not cancel this initial load: its result is cached
-    // for the selected page. Changing Reader identity/unmount aborts it via
-    // graphRequestRef and fences transports that still resolve after abort.
-    // A mutation reload supplies a fresh history snapshot even if publication
-    // kept the same visible version; revalidate that previously activated scene.
+    // Same-version reads replace the scene only once the active query succeeds.
     return () => {
       cancelled = true;
     };
-  }, [detail.id, graphMountedPageId, history, replaceGraphPayload, workspaceId]);
+  }, [detail.id, detailRevision, graphRequested, replaceGraphPayload, workspaceId]);
 
   async function expandGraphNode(graphNode: GraphNode) {
     if (
@@ -2362,15 +1409,13 @@ function ContextReader({
     };
     setHistoryFocusVersionId(versionId);
     changeTab("history");
-    if (!versions.some((entry) => entry.version_id === versionId)) {
-      void loadOlderHistory([versionId]);
-    }
   }
   useEffect(() => {
     const pending = pendingHistoryFocusRef.current;
     if (
       tab !== "history" ||
       !historyFocusVersionId ||
+      historyLoading ||
       !pending ||
       pending.detailId !== detail.id ||
       pending.versionId !== historyFocusVersionId
@@ -2392,6 +1437,8 @@ function ContextReader({
       } else if (!loadedHistory?.next_cursor || historyLoadError) {
         pendingHistoryFocusRef.current = null;
         document.getElementById("context-reader-panel-history")?.focus();
+      } else if (!historyLoadingOlder) {
+        void loadOlderHistory([historyFocusVersionId]);
       }
     });
     return () => {
@@ -2401,8 +1448,10 @@ function ContextReader({
   }, [
     detail.id,
     historyFocusVersionId,
+    historyLoading,
     historyLoadError,
     historyLoadingOlder,
+    loadOlderHistory,
     loadedHistory,
     tab,
   ]);
@@ -2627,17 +1676,13 @@ function ContextReader({
       {canEdit && workspaceId ? (
         <ContextVersionBar
           detail={detail}
-          onChanged={onVersionRestored}
-          onRefresh={onVersionRefresh ?? onVersionRestored}
-          onDecided={async (notice) => {
-            setReviewNotice(notice);
-            await onReviewDecided();
-          }}
+          captureOrigin={captureOrigin}
+          onChanged={onPageChanged}
+          onRefresh={onVersionRefresh}
+          settling={settling}
+          runTargetWrite={runTargetWrite}
           workspaceId={workspaceId}
         />
-      ) : null}
-      {reviewNotice ? (
-        <StatusBanner tone="info">{reviewNotice}</StatusBanner>
       ) : null}
       {detail.block_map_stale ? (
         <StatusBanner tone="warning">
@@ -2733,26 +1778,33 @@ function ContextReader({
           aria-labelledby="context-reader-tab-history"
           tabIndex={0}
         >
-          <ContextHistory
-            canEdit={canEdit}
-            comparePair={comparePair}
-            compareStateError={compareStateError}
-            detail={detail}
-            history={loadedHistory}
-            historyLoadError={historyLoadError}
-            historyLoadingOlder={historyLoadingOlder}
-            highlightedVersionId={historyFocusVersionId}
-            onCloseCompare={closeComparison}
-            onCompare={(entry) => void openHistoryComparison(entry)}
-            onComparePair={openComparison}
-            onLoadOlder={() => void loadOlderHistory()}
-            onVersionRefresh={onVersionRefresh ?? onVersionRestored}
-            onVersionRestored={onVersionRestored}
-            workspaceId={workspaceId}
-          />
+          {historyError ? <TreeSectionRetry message={historyError} onRetry={onHistoryRetry} /> : null}
+          {historyLoading ? <RouteLoading label={t("history.loading")} /> : null}
+          {loadedHistory ? (
+            <ContextHistory
+              canEdit={canEdit}
+              comparePair={comparePair}
+              compareStateError={compareStateError}
+              detail={detail}
+              history={loadedHistory}
+              historyLoadError={historyLoadError}
+              historyLoadingOlder={historyLoadingOlder}
+              highlightedVersionId={historyFocusVersionId}
+              onCloseCompare={closeComparison}
+              onCompare={(entry) => void openHistoryComparison(entry)}
+              onComparePair={openComparison}
+              onLoadOlder={() => void loadOlderHistory()}
+              captureOrigin={captureOrigin}
+              onVersionRefresh={onVersionRefresh}
+              settling={settling}
+              runTargetWrite={runTargetWrite}
+              onPageChanged={onPageChanged}
+              workspaceId={workspaceId}
+            />
+          ) : null}
         </div>
       ) : null}
-      {graphMountedPageId === detail.id ? (
+      {graphRequested ? (
         <div
           hidden={tab !== "graph"}
           id="context-reader-panel-graph"
@@ -2760,7 +1812,7 @@ function ContextReader({
           aria-labelledby="context-reader-tab-graph"
           tabIndex={0}
         >
-          {graphFailed ? (
+          {graphFailed && !graph ? (
             <StatusBanner tone="warning">
               {t("neighbors.graphLoadError", {
                 defaultValue: "Graph could not be loaded.",
@@ -2834,8 +1886,11 @@ function ContextReader({
           canUnpublish={canEdit}
           detail={detail}
           isPublic={isPublic}
+          settling={settling(detail.id)}
+          runTargetWrite={runTargetWrite}
           onClose={() => setShareOpen(false)}
-          onPublicChange={setIsPublic}
+          captureOrigin={captureOrigin}
+          onPublicChange={onPublicChange}
           workspaceId={workspaceId}
           workspaceSlug={workspaceContext?.workspaceSlug ?? null}
           workspaceVisibility={
@@ -2852,7 +1907,10 @@ function ContextShareDialog({
   canUnpublish,
   detail,
   isPublic,
+  settling,
+  runTargetWrite,
   onClose,
+  captureOrigin,
   onPublicChange,
   workspaceId,
   workspaceSlug,
@@ -2862,8 +1920,11 @@ function ContextShareDialog({
   canUnpublish: boolean;
   detail: ContextPageDetail;
   isPublic: boolean;
+  settling: boolean;
+  runTargetWrite: RunTargetWrite;
   onClose: () => void;
-  onPublicChange: (isPublic: boolean) => void;
+  captureOrigin: () => Origin;
+  onPublicChange: (origin: Origin) => SettlementReads;
   workspaceId: string | null;
   workspaceSlug: string | null;
   workspaceVisibility: string | null;
@@ -2979,7 +2040,11 @@ function ContextShareDialog({
           canPublish={canPublish}
           canUnpublish={canUnpublish}
           isPublic={isPublic}
-          onPublicChange={onPublicChange}
+          disabled={settling}
+          runWrite={async (request) => {
+            const origin = captureOrigin();
+            await runTargetWrite(origin, detail.id, undefined, request, () => onPublicChange(origin));
+          }}
           onSavingChange={setSavingPublicAccess}
           pageId={detail.id}
           publishDisabledReason={canPublish ? publishDisabledReason : null}
@@ -3009,9 +2074,9 @@ function ContextReaderNodeMenu({
   favoriteScope?: TreeFavoriteScope;
   node: TreeNodePayload;
   onCopyNodeLink: (node: TreeNodePayload) => Promise<CopyTextDetailedResult>;
-  onDeleteNode: (node: TreeNodePayload) => void;
-  onMoveNode: (node: TreeNodePayload) => void;
-  onRenameNode: (node: TreeNodePayload) => void;
+  onDeleteNode?: (node: TreeNodePayload) => void;
+  onMoveNode?: (node: TreeNodePayload) => void;
+  onRenameNode?: (node: TreeNodePayload) => void;
 }) {
   const { t } = useTranslation("context");
   const { t: tTree } = useTranslation("tree");
@@ -3081,9 +2146,9 @@ function ContextReaderNodeMenu({
       // A dialog remembers the focused element, so hand it the button first.
       setMenuPosition(null);
       triggerRef.current?.focus({ preventScroll: true });
-      if (action.type === "rename") onRenameNode(action.node);
-      else if (action.type === "move") onMoveNode(action.node);
-      else onDeleteNode(action.node);
+      if (action.type === "rename") onRenameNode?.(action.node);
+      else if (action.type === "move") onMoveNode?.(action.node);
+      else onDeleteNode?.(action.node);
       return;
     }
     closeMenu();
@@ -3340,7 +2405,7 @@ function orderedContextChildren(
     });
 }
 
-function useContextChildPage(totalItems: number, pageParam: string) {
+function useContextChildPage(totalItems: number, pageParam: string, childrenLoaded = true) {
   const [searchParams, setSearchParams] = useSearchParams();
   const totalPages = Math.max(
     1,
@@ -3357,7 +2422,7 @@ function useContextChildPage(totalItems: number, pageParam: string) {
 
   useEffect(() => {
     const canonicalPageParam = page === 1 ? null : String(page);
-    if (rawPageParam === canonicalPageParam) {
+    if (!childrenLoaded || rawPageParam === canonicalPageParam) {
       return;
     }
     const next = new URLSearchParams(searchParams);
@@ -3367,7 +2432,7 @@ function useContextChildPage(totalItems: number, pageParam: string) {
       next.set(pageParam, String(page));
     }
     setSearchParams(next, { replace: true });
-  }, [page, pageParam, rawPageParam, searchParams, setSearchParams]);
+  }, [childrenLoaded, page, pageParam, rawPageParam, searchParams, setSearchParams]);
 
   const setPage = useCallback(
     (nextPage: number) => {
@@ -3495,9 +2560,10 @@ function ContextChildrenPagination({
   );
 }
 
-function ContextFolderSummaryCard(
-  props: ComponentProps<typeof FolderSummaryCard>,
-) {
+function ContextFolderSummaryCard({
+  childrenLoaded,
+  ...props
+}: ComponentProps<typeof FolderSummaryCard> & { childrenLoaded: boolean }) {
   const children = useMemo(
     () => orderedContextChildren(props.nodes, props.node.id),
     [props.node.id, props.nodes],
@@ -3505,6 +2571,7 @@ function ContextFolderSummaryCard(
   const { page, setPage, totalPages } = useContextChildPage(
     children.length,
     CONTEXT_FOLDER_CHILD_PAGE_PARAM,
+    childrenLoaded,
   );
   const start = (page - 1) * CONTEXT_CHILD_PAGE_SIZE;
   const visibleChildren = children.slice(
@@ -3681,8 +2748,11 @@ export function ContextHistory({
   onCompare,
   onComparePair,
   onLoadOlder,
+  captureOrigin,
   onVersionRefresh,
-  onVersionRestored,
+  settling,
+  runTargetWrite,
+  onPageChanged,
   workspaceId,
 }: {
   canEdit: boolean;
@@ -3697,18 +2767,18 @@ export function ContextHistory({
   onCompare: (entry: VersionEntry) => void;
   onComparePair: (candidate: CompareCandidate) => void;
   onLoadOlder: () => void;
-  /** Re-reads the version on screen and History, keeping the selection. */
-  onVersionRefresh: () => Promise<void> | void;
-  onVersionRestored: () => Promise<void> | void;
+  captureOrigin: () => Origin;
+  onVersionRefresh: (origin: Origin) => void;
+  settling: (targetId: string, versionId?: string) => boolean;
+  runTargetWrite: RunTargetWrite;
+  onPageChanged: ContextPageChange;
   workspaceId: string | null;
 }) {
   const { t } = useTranslation("context");
   const { t: tShell } = useTranslation("shell");
   const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
   const [restoreVersionId, setRestoreVersionId] = useState<string | null>(null);
   // One restore at a time across the whole list, not just per row.
-  const restoring = restoreVersionId !== null;
   const navigate = useNavigate();
   const [discardVersionId, setDiscardVersionId] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
@@ -3775,9 +2845,9 @@ export function ContextHistory({
     versionBooleanField(entry, "is_visible_head"),
   )?.version_id;
   const crossesLineage = comparePairCrossesLineage(versions, comparePair);
+  const restoreSettling = settling(detail.id);
   useEffect(() => {
     setRestoreError(null);
-    setRestoreMessage(null);
     setRestoreVersionId(null);
     setDiscardVersionId(null);
   }, [detail.id]);
@@ -3793,7 +2863,7 @@ export function ContextHistory({
   async function restoreVersion(entry: VersionEntry) {
     // Restoring the version you are already on just stacks an identical one.
     // That is the edit head (is_current), not the default-read version.
-    if (versionBooleanField(entry, "is_current") || !workspaceId || restoring) {
+    if (versionBooleanField(entry, "is_current") || !workspaceId || restoreSettling) {
       return;
     }
     const ok = window.confirm(
@@ -3806,29 +2876,23 @@ export function ContextHistory({
     if (!ok) {
       return;
     }
-    setRestoreError(null);
-    setRestoreMessage(null);
-    setRestoreVersionId(entry.version_id);
+    const origin = captureOrigin();
     try {
-      await restorePageVersion(
-        workspaceId,
-        detail.id,
-        entry.version_id,
-      );
-      setRestoreMessage(t("history.restored", { version: entry.version_no }));
-      onCloseCompare();
-      await onVersionRestored();
+      await runTargetWrite(origin, detail.id, undefined, async () => {
+        setRestoreError(null);
+        setRestoreVersionId(entry.version_id);
+        try {
+          await restorePageVersion(workspaceId, detail.id, entry.version_id);
+        } finally {
+          setRestoreVersionId(null);
+        }
+      }, () => {
+        return onPageChanged(origin, "restore", t("history.restored", { version: entry.version_no }));
+      });
     } catch (exc) {
-      setRestoreError(
-        apiErrorMessage(
-          exc,
-          t("history.failedRestore", {
-            defaultValue: "Failed to restore version",
-          }),
-        ),
-      );
-    } finally {
-      setRestoreVersionId(null);
+      setRestoreError(apiErrorMessage(exc, t("history.failedRestore", {
+        defaultValue: "Failed to restore version",
+      })));
     }
   }
 
@@ -3849,22 +2913,27 @@ export function ContextHistory({
   // Discarding the draft on screen returns to the published version, as the
   // version bar does; discarding another one keeps the version on screen.
   async function discardDraft(versionId: string) {
-    if (!workspaceId || discarding) return;
+    if (!workspaceId) return;
     const shown = Boolean(detail.draft) && detail.version_info?.version_id === versionId;
-    setRestoreError(null);
-    setRestoreMessage(null);
-    setDiscarding(true);
+    const origin = captureOrigin();
     try {
-      await discardPageEdit(workspaceId, detail.id, versionId);
-      setDiscardVersionId(null);
-      await (shown ? onVersionRestored() : onVersionRefresh());
+      await runTargetWrite(origin, detail.id, versionId, async () => {
+        setRestoreError(null);
+        setDiscarding(true);
+        try {
+          await discardPageEdit(workspaceId, detail.id, versionId);
+        } finally {
+          setDiscarding(false);
+        }
+      }, () => {
+        setDiscardVersionId(null);
+        return onPageChanged(origin, shown ? "default" : "current");
+      });
     } catch (exc) {
       setDiscardVersionId(null);
       setRestoreError(apiErrorMessage(exc, t("drafts.actionError")));
       // The draft may have closed meanwhile: show History as it is now.
-      void onVersionRefresh();
-    } finally {
-      setDiscarding(false);
+      onVersionRefresh(origin);
     }
   }
 
@@ -3893,7 +2962,7 @@ export function ContextHistory({
                   defaultValue: "Restore this version",
                 })}
                 busy={restoreVersionId === entry.version_id}
-                disabled={restoring}
+                disabled={restoreSettling}
                 icon={RotateCcw}
                 label={
                   restoreVersionId === entry.version_id
@@ -3936,7 +3005,7 @@ export function ContextHistory({
               <HistoryActionButton
                 accessibleLabel={t("versionBar.discardVersion", { version: entry.version_no })}
                 busy={discarding && discardVersionId === entry.version_id}
-                disabled={discarding}
+                disabled={settling(detail.id, entry.version_id)}
                 icon={Trash2}
                 label={t("versionBar.discard")}
                 onClick={() => setDiscardVersionId(entry.version_id)}
@@ -4059,9 +3128,6 @@ export function ContextHistory({
         {compareStateError ? (
           <StatusBanner tone="warning">{compareStateError}</StatusBanner>
         ) : null}
-        {restoreMessage ? (
-          <StatusBanner tone="info">{restoreMessage}</StatusBanner>
-        ) : null}
         {restoreError ? (
           <StatusBanner tone="warning">{restoreError}</StatusBanner>
         ) : null}
@@ -4128,6 +3194,7 @@ export function ContextHistory({
       {discardVersionId ? (
         <DiscardDraftDialog
           busy={discarding}
+          confirmDisabled={settling(detail.id, discardVersionId)}
           onCancel={() => setDiscardVersionId(null)}
           onConfirm={() => void discardDraft(discardVersionId)}
         />
@@ -4188,9 +3255,11 @@ function versionStringField(entry: VersionEntry, field: string): string | null {
 
 function ContextInspector({
   detail,
+  revision,
   workspaceId,
 }: {
   detail: ContextPageDetail | null;
+  revision: number;
   workspaceId: string | null;
 }) {
   const { t } = useTranslation("context");
@@ -4217,8 +3286,8 @@ function ContextInspector({
     );
   }
 
-  const summary = loadedSummary?.detail === detail ? loadedSummary.data : null;
-  const backlinks = loadedBacklinks?.detail === detail ? loadedBacklinks.data : null;
+  const summary = loadedSummary?.revision === revision ? loadedSummary.data : null;
+  const backlinks = loadedBacklinks?.revision === revision ? loadedBacklinks.data : null;
   return (
     <TabbedInspector
       activeKey={tab}
@@ -4233,8 +3302,9 @@ function ContextInspector({
           content: (
             <LazyContextSummaryPanel
               detail={detail}
+              revision={revision}
               workspaceId={workspaceId ?? detail.workspace_id}
-              onLoaded={(data) => setLoadedSummary({ detail, data })}
+              onLoaded={(data) => setLoadedSummary({ revision, data })}
             />
           ),
         },
@@ -4250,8 +3320,9 @@ function ContextInspector({
           content: (
             <LazyContextBacklinksPanel
               detail={detail}
+              revision={revision}
               workspaceId={workspaceId ?? detail.workspace_id}
-              onLoaded={(data) => setLoadedBacklinks({ detail, data })}
+              onLoaded={(data) => setLoadedBacklinks({ revision, data })}
             />
           ),
         },
@@ -4263,12 +3334,13 @@ function ContextInspector({
 type ContextInspectorTab = "summary" | "properties" | "backlinks";
 
 type ContextInspectorSnapshot = {
-  detail: ContextPageDetail;
+  revision: number;
   data: ContextPageInspector;
 };
 
 type ContextInspectorPanelProps = {
   detail: ContextPageDetail;
+  revision: number;
   workspaceId: string;
   onLoaded: (data: ContextPageInspector) => void;
 };
@@ -4276,7 +3348,7 @@ type ContextInspectorPanelProps = {
 // TabbedInspector mounts only its active panel. Each activation reads a fresh
 // snapshot; its page/version-scoped parent unmounts it when authority changes.
 function useContextInspectorSection(
-  { detail, workspaceId, onLoaded }: ContextInspectorPanelProps,
+  { detail, revision, workspaceId, onLoaded }: ContextInspectorPanelProps,
   section: ContextPageInspector["section"],
 ) {
   const { t } = useTranslation("context");
@@ -4285,9 +3357,9 @@ function useContextInspectorSection(
       const versionId = detail.version_info?.version_id;
       if (!versionId) throw new Error("Context page version unavailable.");
       const data = await readContextPageInspector(workspaceId, detail.id, versionId, section, signal);
-      return { detail, data };
+      return { revision, data };
     },
-    [workspaceId, detail, section],
+    [workspaceId, detail.id, detail.version_info?.version_id, revision, section],
     {
       errorMessage: t(section === "summary" ? "inspector.loadError" : "neighbors.loadError"),
       signalAware: true,
@@ -4296,7 +3368,7 @@ function useContextInspectorSection(
   );
   return {
     ...result,
-    data: result.data?.detail === detail ? result.data.data : null,
+    data: result.data?.revision === revision ? result.data.data : null,
   };
 }
 
@@ -4333,12 +3405,12 @@ function LazyContextSummaryPanel(props: ContextInspectorPanelProps) {
 function LazyContextBacklinksPanel(props: ContextInspectorPanelProps) {
   const { t } = useTranslation("context");
   const counts = useContextInspectorSection(props, "backlinks");
-  const neighbors = useAsyncLoad<{ detail: ContextPageDetail; data: GraphNeighborsPayload }>(
+  const neighbors = useAsyncLoad<{ revision: number; data: GraphNeighborsPayload }>(
     async (signal) => ({
-      detail: props.detail,
+      revision: props.revision,
       data: await getContextPageNeighbors(props.workspaceId, props.detail.id, "json", signal),
     }),
-    [props.workspaceId, props.detail],
+    [props.workspaceId, props.detail.id, props.revision],
     { errorMessage: t("neighbors.loadError"), signalAware: true },
   );
   const retry = () => {
@@ -4352,7 +3424,7 @@ function LazyContextBacklinksPanel(props: ContextInspectorPanelProps) {
     <ContextBacklinksPanel
       detail={props.detail}
       inspector={counts.data}
-      neighbors={neighbors.data?.detail === props.detail ? neighbors.data.data : null}
+      neighbors={neighbors.data?.revision === props.revision ? neighbors.data.data : null}
       neighborsFailed={Boolean(neighbors.error)}
       neighborsLoading={neighbors.loading}
       onRetry={retry}
@@ -4586,90 +3658,4 @@ function workspaceGraphFocusId(graphNode: GraphNode) {
   } catch {
     return null;
   }
-}
-
-function resolveRequestedNodeId(
-  nodes: TreeNodePayload[],
-  _pages: ContextPageSummary[],
-  requestedTargetId: string | null,
-) {
-  if (!requestedTargetId) {
-    return null;
-  }
-  if (nodes.some((node) => node.id === requestedTargetId)) {
-    return requestedTargetId;
-  }
-  // The target may be a page id past the flat-list cap; the tree is unbounded,
-  // so resolve the owning node from the tree rather than the capped list.
-  return nodeIdForPage(nodes, requestedTargetId);
-}
-
-
-function selectedPageIdForNode(
-  nodes: TreeNodePayload[],
-  _pages: ContextPageSummary[],
-  nodeId: string | null,
-) {
-  // Resolve from the node alone; the flat list is just a cache, not the source
-  // of truth. Detail is then fetched by id in the loader, so a target_id past
-  // the list cap still loads instead of being a silent no-op.
-  const node = nodes.find((candidate) => candidate.id === nodeId);
-  return node?.target_kind === "context_page" && node.target_id
-    ? node.target_id
-    : null;
-}
-
-function selectableMoveTargets(
-  nodes: TreeNodePayload[],
-  movingNode: TreeNodePayload,
-) {
-  return nodes.filter(
-    (node) =>
-      node.can_have_children &&
-      node.id !== movingNode.id &&
-      node.section === movingNode.section &&
-      !isTreeDescendant(nodes, node.id, movingNode.id),
-  );
-}
-
-function collectSubtreeNodeIds(nodes: TreeNodePayload[], rootNodeId: string) {
-  const nodeIds = new Set([rootNodeId]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (
-        node.parent_id &&
-        nodeIds.has(node.parent_id) &&
-        !nodeIds.has(node.id)
-      ) {
-        nodeIds.add(node.id);
-        changed = true;
-      }
-    }
-  }
-  return nodeIds;
-}
-
-function isTreeDescendant(
-  nodes: TreeNodePayload[],
-  candidateNodeId: string,
-  ancestorNodeId: string,
-) {
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  let parentId = byId.get(candidateNodeId)?.parent_id ?? null;
-  while (parentId) {
-    if (parentId === ancestorNodeId) {
-      return true;
-    }
-    parentId = byId.get(parentId)?.parent_id ?? null;
-  }
-  return false;
-}
-
-function expandNodeIds(current: string[], nodeId: string | null) {
-  if (!nodeId || current.includes(nodeId)) {
-    return current;
-  }
-  return [...current, nodeId];
 }

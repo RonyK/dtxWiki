@@ -20,9 +20,11 @@ import { MarkdownView } from "./MarkdownView";
 export function PagePublicShareControl({
   canPublish,
   canUnpublish,
+  disabled = false,
   isPublic,
   onPublicChange,
   onSavingChange,
+  runWrite,
   pageId,
   publishDisabledReason = null,
   publishedVersionId = null,
@@ -34,9 +36,11 @@ export function PagePublicShareControl({
 }: {
   canPublish: boolean;
   canUnpublish: boolean;
+  disabled?: boolean;
   isPublic: boolean;
-  onPublicChange: (isPublic: boolean) => void;
+  onPublicChange?: (isPublic: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
+  runWrite?: (request: () => Promise<void>) => Promise<void>;
   pageId: string;
   publishDisabledReason?: string | null;
   publishedVersionId?: string | null;
@@ -97,20 +101,23 @@ export function PagePublicShareControl({
 
   async function toggle() {
     const next = !isPublic;
-    if (saving || !workspaceId || (next ? !canPublish : !canUnpublish)) {
-      return;
-    }
-    setSaving(true);
-    onSavingChange?.(true);
-    setError(null);
-    try {
+    if (saving || disabled || !workspaceId || (next ? !canPublish : !canUnpublish)) return;
+    let sent = false;
+    const send = async () => {
+      sent = true;
+      setSaving(true);
+      onSavingChange?.(true);
+      setError(null);
       const updated = await setPagePublic(workspaceId, pageId, next, {
         acknowledgePublicExposure:
           next && requiresExposureAcknowledgement && acknowledgedExposure,
         expectedPublishedVersionId: next ? latestPublishedVersionId : null,
       });
-      onPublicChange(updated.is_public);
+      onPublicChange?.(updated.is_public);
       setAcknowledgedExposure(false);
+    };
+    try {
+      await (runWrite ? runWrite(send) : send());
     } catch (exc) {
       if (exc instanceof ApiError) {
         if (exc.body.error_code === "page_has_no_published_version") {
@@ -148,8 +155,10 @@ export function PagePublicShareControl({
         setError(t("reader.visibilityFailed"));
       }
     } finally {
-      setSaving(false);
-      onSavingChange?.(false);
+      if (sent) {
+        setSaving(false);
+        onSavingChange?.(false);
+      }
     }
   }
 
@@ -242,7 +251,7 @@ export function PagePublicShareControl({
               : undefined
           }
           disabled={
-            saving ||
+            saving || disabled ||
             (!isPublic && Boolean(publishDisabledReason)) ||
             (!isPublic && requiresExposureAcknowledgement && !acknowledgedExposure)
           }

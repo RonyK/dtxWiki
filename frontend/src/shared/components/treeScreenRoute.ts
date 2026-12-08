@@ -16,6 +16,7 @@ export type SectionRoute =
 
 export type SectionDetail<Detail, View> = {
   targetId: string;
+  versionId?: string;
   detail: Detail;
   view: View;
 };
@@ -46,7 +47,9 @@ export type SectionReaders<Detail, View, History> = {
     ctx: SectionReadContext<Detail, View, History>,
     route: EntityRoute,
   ): Promise<SectionDetail<Detail, View> | null>;
-  readHistory?(workspaceId: string, pageId: string): Promise<History>;
+  readHistory?(
+    workspaceId: string, pageId: string, context: { previous: History | null; isCurrent(): boolean; append: boolean },
+  ): Promise<History>;
 };
 
 export function entityRouteKey(route: EntityRoute): string {
@@ -101,8 +104,8 @@ export async function resolveSectionTarget<Detail extends SectionEntity, View, H
     }
   };
   try {
-    if (route.kind === "artifact" || (route.kind === "page" && route.versionId)) {
-      const selected = await readSelected();
+    if (route.kind === "artifact" || (route.kind === "page" && route.versionId !== null)) {
+      const selected = route.kind === "page" && route.versionId === "" ? null : await readSelected();
       if (selected) {
         return { kind: "ready", value: validate(selected, route.kind === "artifact" ? selected.targetId : route.id) };
       }

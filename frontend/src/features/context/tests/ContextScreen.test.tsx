@@ -200,6 +200,35 @@ describe("ContextScreen", () => {
         },
       }),
     );
+    const decisionLog = {
+      ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
+      body_md:
+        options.bodyMarkdown ?? "# Decision Log\n\nNeedle body",
+      workspace_id: WORKSPACE_ID,
+      version_id: "version-1",
+      version_status: "published",
+      history_status: "published_snapshot",
+      graph_status: "linear",
+      is_visible_head: true,
+      is_published_head: true,
+      is_draft_head: false,
+      is_alternative: false,
+      is_discarded: false,
+      parent_version_id: null,
+      content_hash: "sha256:context",
+      created_at: "2026-05-09T00:00:00Z",
+      tree_path: [],
+      parent_node_id: null,
+      children_count: decisionLogChildCount,
+      backlink_count: 12,
+      warnings: [],
+      reconciliation_pending_count: 0,
+      reconciliation_pending_count_truncated: false,
+      next_reconciliation_version_id: null,
+      reconciliation_available: false,
+      // The server always sends the open-draft summary to editors.
+      open_drafts: { total: 0, items: [], next_cursor: null },
+    };
     const routes: Record<string, unknown> = {
       [`${BASE}/api/v1/workspaces`]: {
         data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
@@ -242,42 +271,10 @@ describe("ContextScreen", () => {
           ...decisionLogChildren,
         ]),
       },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`]: {
-        data: {
-          ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
-          body_md:
-            options.bodyMarkdown ?? "# Decision Log\n\nNeedle body",
-          workspace_id: WORKSPACE_ID,
-          version_id: "version-1",
-          version_status: "published",
-          history_status: "published_snapshot",
-          graph_status: "linear",
-          is_visible_head: true,
-          is_published_head: true,
-          is_draft_head: false,
-          is_alternative: false,
-          is_discarded: false,
-          parent_version_id: null,
-          content_hash: "sha256:context",
-          created_at: "2026-05-09T00:00:00Z",
-          tree_path: [],
-          parent_node_id: null,
-          children_count: decisionLogChildCount,
-          backlink_count: 12,
-          warnings: [],
-          reconciliation_pending_count: 0,
-          reconciliation_pending_count_truncated: false,
-          next_reconciliation_version_id: null,
-          reconciliation_available: false,
-          // The server always sends the open-draft summary to editors.
-          open_drafts: { total: 0, items: [], next_cursor: null },
-        },
-      },
-      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/publish`]: {
-        data: {
-          ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
-          is_public: true,
-        },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`]: { data: decisionLog },
+      [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/publish`]: (_input: RequestInfo | URL, init?: RequestInit) => {
+        decisionLog.is_public = JSON.parse(String(init?.body)).is_public;
+        return { data: { ...decisionLog } };
       },
       [`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree/nodes/node-1/index-preview`]: {
         data: {
@@ -662,6 +659,7 @@ describe("ContextScreen", () => {
     expect(
       await screen.findByRole("heading", { name: "Context" }),
     ).toBeInTheDocument();
+    await screen.findByRole("treeitem", { name: "Decision Log" });
     return fetchMock;
   }
 
@@ -715,28 +713,29 @@ describe("ContextScreen", () => {
     expect([listReads, treeReads]).toEqual([3, 3]);
   });
 
-  it("drops appended and in-flight pages when a menu refresh returns the same first page and cursor", async () => {
+  it("keeps the loaded overview depth and fences an old append during menu refresh", async () => {
     const fetchMock = mockDecisionLogRoutes();
     const originalFetch = fetchMock.getMockImplementation()!;
     const stalePage = deferredResponse();
-    let firstPageReads = 0;
-    let moreReads = 0;
+    const reads: Array<{ start: number; limit: number }> = [];
+    let refreshed = false;
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(input.toString());
-      if (url.pathname === `/api/v1/workspaces/${WORKSPACE_ID}/context/pages`) {
-        if (url.searchParams.has("cursor")) {
-          moreReads += 1;
-          return moreReads === 1 ? jsonResponse({
-            data: [contextPage("old-tail", "Previously loaded tail", "old-tail")],
-            next_cursor: null, total: 3, has_more: false,
-          }) : stalePage.promise;
-        }
-        firstPageReads += 1;
-        const response = await originalFetch(input, init);
-        const body = await response.json();
-        return jsonResponse({ ...body, next_cursor: "same-cursor", total: 3, has_more: true });
+      if (url.pathname !== `/api/v1/workspaces/${WORKSPACE_ID}/context/pages`) {
+        return originalFetch(input, init);
       }
-      return originalFetch(input, init);
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      const limit = Number(url.searchParams.get("limit"));
+      reads.push({ start, limit });
+      if (start === 110 && !refreshed) return stalePage.promise;
+      const length = Math.min(limit, 120 - start);
+      const data = Array.from({ length }, (_, index) => {
+        const id = start + index + 1;
+        const title = id === 110 && refreshed ? "Refreshed tail" : `Overview page ${id}`;
+        return contextPage(`overview-${id}`, title, `overview-${id}`);
+      });
+      const end = start + length;
+      return jsonResponse({ data, next_cursor: end < 120 ? String(end) : null, total: 120, has_more: end < 120 });
     });
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
@@ -744,21 +743,27 @@ describe("ContextScreen", () => {
         <ContextScreen />
       </MemoryRouter>,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
-    await screen.findByText("Previously loaded tail");
+    const loadMore = await screen.findByRole("button", { name: "Load more" });
+    for (let count = 20; count <= 110; count += 10) {
+      fireEvent.click(loadMore);
+      await screen.findByText(`Overview page ${count}`);
+    }
+    fireEvent.click(loadMore);
+    expect(reads.at(-1)).toEqual({ start: 110, limit: 10 });
+    refreshed = true;
     await userEvent.click(screen.getByRole("link", { name: "Main menu Context" }));
-    await waitFor(() => expect(screen.queryByText("Previously loaded tail")).not.toBeInTheDocument());
-    expect(firstPageReads).toBe(2);
-    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await userEvent.click(screen.getByRole("link", { name: "Main menu Context" }));
-    await waitFor(() => expect(firstPageReads).toBe(3));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled());
+    await screen.findByText("Refreshed tail");
+    expect(reads.slice(-2)).toEqual([{ start: 0, limit: 100 }, { start: 100, limit: 10 }]);
+    expect(screen.getAllByRole("button", { name: /Overview page|Refreshed tail/ })).toHaveLength(110);
     await act(async () => stalePage.resolve(jsonResponse({
       data: [contextPage("stale-tail", "Stale in-flight tail", "stale-tail")],
-      next_cursor: null, total: 3, has_more: false,
+      next_cursor: null, total: 120, has_more: false,
     })));
     expect(screen.queryByText("Stale in-flight tail")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("Overview page 120");
+    expect(reads.at(-1)).toEqual({ start: 110, limit: 10 });
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
   it("renders the tree and hides the Details rail before any selection", async () => {
@@ -1001,6 +1006,7 @@ describe("ContextScreen", () => {
     });
     let open = [draft("draft-4", 4), draft("draft-3", 3)];
     const discarded: string[] = [];
+    const listGate = deferredValue<void>();
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(input.toString());
       const openDrafts = () => ({ total: open.length, items: open, next_cursor: null });
@@ -1035,6 +1041,7 @@ describe("ContextScreen", () => {
           changesets: [], review_decisions: [], diffs: null,
         } });
       }
+      if (discarded.length > 0 && url.pathname.endsWith("/context/pages")) await listGate.promise;
       return originalFetch(input, init);
     });
     render(
@@ -1057,6 +1064,11 @@ describe("ContextScreen", () => {
     await confirmDiscard();
     expect(discarded).toEqual(["draft-3"]);
     expect(screen.getByText("Selected draft-4")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Switch the version shown" }));
+    expect(await screen.findByRole("button", { name: "Discard draft v4" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Switch the version shown" }));
+    listGate.resolve();
 
     // The draft on screen, from History: back to the published version.
     await userEvent.click(screen.getByRole("tab", { name: /History/ }));
@@ -1187,9 +1199,42 @@ describe("ContextScreen", () => {
     expect(searches.at(-1)).toBe("");
   });
 
+  it("removes a malformed Children page parameter after the routed tree loads", async () => {
+    const fetchMock = mockDecisionLogRoutes({ decisionLogChildCount: 1 });
+    const originalFetch = fetchMock.getMockImplementation()!;
+    const pendingTree = deferredResponse();
+    const treeUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=context`;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input) === treeUrl ? pendingTree.promise : originalFetch(input, init),
+    );
+    const searches: string[] = [];
+    render(
+      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}?tab=children&page=not-a-page`]}>
+        <SearchProbe onSearch={(search) => searches.push(search)} />
+        <ContextScreen />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Needle body")).toBeInTheDocument();
+    expect(searches.at(-1)).toBe("?tab=children&page=not-a-page");
+    await act(async () => pendingTree.resolve(await originalFetch(treeUrl)));
+    const panel = await screen.findByRole("tabpanel", { name: /Children/ });
+    expect(within(panel).getByRole("button", { name: "Child 01" })).toBeInTheDocument();
+    await waitFor(() => expect(searches.at(-1)).toBe("?tab=children"));
+  });
+
   it("falls a stale Children deep link back to View when the page has no direct children", async () => {
     const searches: string[] = [];
-    mockDecisionLogRoutes({ decisionLogChildCount: 0 });
+    const fetchMock = mockDecisionLogRoutes({ decisionLogChildCount: 0 });
+    const originalFetch = fetchMock.getMockImplementation()!;
+    let treeFailed = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/tree?section=context") && !treeFailed) {
+        treeFailed = true;
+        return jsonResponse({ message: "Tree read failed", warnings: [] }, 500);
+      }
+      return originalFetch(input, init);
+    });
     render(
       <MemoryRouter
         initialEntries={[
@@ -1205,6 +1250,9 @@ describe("ContextScreen", () => {
       await screen.findByRole("tabpanel", { name: "View" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Children/ })).toBeNull();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(searches.at(-1)).toBe("?tab=children&page=3");
+    await userEvent.click(retry);
     await waitFor(() => expect(searches.at(-1)).toBe(""));
   });
 
@@ -1281,6 +1329,8 @@ describe("ContextScreen", () => {
       children_count: 0,
       warnings: [],
     };
+    const firstHistoryGate = deferredValue<void>();
+    const firstHistoryUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`;
     const olderHistoryUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}&cursor=cursor-1`;
     const fetchMock = mockFetch({
       [`${BASE}/api/v1/workspaces`]: {
@@ -1340,6 +1390,11 @@ describe("ContextScreen", () => {
           },
         },
     });
+    const originalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === firstHistoryUrl) await firstHistoryGate.promise;
+      return originalFetch(input, init);
+    });
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`]}>
@@ -1355,6 +1410,8 @@ describe("ContextScreen", () => {
       expect.anything(),
     );
     await userEvent.click(publishedTip);
+    expect(fetchMock).not.toHaveBeenCalledWith(olderHistoryUrl, expect.anything());
+    firstHistoryGate.resolve();
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         olderHistoryUrl,
@@ -1368,31 +1425,80 @@ describe("ContextScreen", () => {
     await waitFor(() => expect(publishedRow).toHaveFocus());
   });
 
-  it("renders an actor-hidden or invalid target as the uniform unavailable surface", async () => {
+  it("routes a hidden page home and resolves restricted, version, and folder URLs in place", async () => {
     const fetchMock = mockDecisionLogRoutes();
     const currentImplementation = fetchMock.getMockImplementation()!;
+    const home = `/workspaces/${WORKSPACE_ID}/context`;
+    const pagePath = `${home}/pages/${PAGE_ID}`;
+    const hiddenPath = `${home}/pages/44444444-4444-4444-8444-444444444444`;
+    const missingFolderId = "66666666-6666-4666-8666-666666666666";
+    const directFolderId = "77777777-7777-4777-8777-777777777777";
+    const invalidVersionPath = `${pagePath}?version=invalid`;
+    const missingVersionPath = `${pagePath}?version=missing`;
+    const restrictedPath = `${home}/pages/${SECOND_PAGE_ID}?version=restricted`;
+    const failed = (status: number) => jsonResponse({
+      error_code: "unavailable",
+      message: "This read is unavailable.",
+      request_id: "request-context",
+      warnings: [],
+    }, status);
     fetchMock.mockImplementation(async (input, init) => {
-      const url = String(input);
-      if (url.endsWith("/context/pages/44444444-4444-4444-8444-444444444444")) {
-        return jsonResponse({
-          error_code: "not_found",
-          message: "Context page not found.",
-          request_id: "request-hidden-context-page",
-          warnings: [],
-        }, 404);
+      const url = new URL(String(input));
+      if (url.pathname.endsWith(hiddenPath) || url.pathname.endsWith(`/tree/nodes/${missingFolderId}`)) {
+        return failed(404);
+      }
+      if (url.pathname.endsWith(`/tree/nodes/${directFolderId}`)) {
+        return jsonResponse({ data: folderNode(directFolderId, "Direct folder") });
+      }
+      if (url.pathname.endsWith(`${home}/pages/${SECOND_PAGE_ID}`)) return failed(403);
+      if (url.pathname.endsWith(pagePath)) {
+        if (url.searchParams.get("version_id") === "invalid") return failed(422);
+        if (url.searchParams.get("version_id") === "missing") return failed(404);
       }
       return currentImplementation(input, init);
     });
     render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/44444444-4444-4444-8444-444444444444`]}>
+      <MemoryRouter initialEntries={[hiddenPath]}>
+        <Link to={restrictedPath}>Restricted version link</Link>
+        <Link to={`${pagePath}?version=`}>Empty version link</Link>
+        <Link to={invalidVersionPath}>Invalid version link</Link>
+        <Link to={missingVersionPath}>Missing version link</Link>
+        <Link to={`${home}/folders/${missingFolderId}`}>Missing folder link</Link>
+        <Link to={`${home}/folders/${directFolderId}`}>Direct folder link</Link>
         <ContextScreen />
+        <CurrentPathProbe />
       </MemoryRouter>,
     );
-
-    expect(
-      await screen.findByRole("heading", { name: "This item can't be opened" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/That Context page is no longer available/)).toBeInTheDocument();
+    expect(screen.getByTestId("current-path").textContent).toBe(home);
     expect(screen.queryByText("Needle body")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Restricted version link" }));
+    expect(await screen.findByText("Access to this content is restricted.")).toBeInTheDocument();
+    expect(screen.getByTestId("current-path").textContent).toBe(restrictedPath.split("?")[0]);
+    expect(screen.getByRole("treeitem", { name: "Architecture Notes" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Invalid version link" }));
+    expect(await screen.findByText("The selected Context version is unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByTestId("current-path").textContent).toBe(pagePath);
+    await userEvent.click(screen.getByRole("link", { name: "Open the default reader" }));
+    expect(await screen.findByText("Needle body")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Missing version link" }));
+    expect(await screen.findByText("The selected Context version is unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText("Needle body")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Empty version link" }));
+    expect(await screen.findByText("The selected Context version is unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the default reader" })).toHaveAttribute("href", pagePath);
+    expect(screen.queryByText("Needle body")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Missing folder link" }));
+    expect(await screen.findByRole("heading", { name: "This item can't be opened" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "Direct folder link" }));
+    expect(await screen.findByRole("heading", { name: "Direct folder" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Direct folder")).toBeInTheDocument();
   });
 
   it("renders selected markdown with page actions, favorite, and copy link", async () => {
@@ -2862,12 +2968,18 @@ describe("ContextScreen", () => {
   });
 
   it("keeps Share mounted and disables explicit close while web publishing is pending", async () => {
-    const publishResponse = deferredResponse();
+    const publishGate = deferredValue<void>();
+    const detailRefresh = deferredResponse();
+    let confirmed = false;
+    let holdDetail = true;
     const fetchMock = await renderDecisionLog();
     const regularFetch = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (input, init) => {
       if (input.toString() === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/publish`) {
-        return publishResponse.promise;
+        await publishGate.promise;
+        confirmed = true;
+      } else if (confirmed && holdDetail && String(input).endsWith(`/context/pages/${PAGE_ID}`)) {
+        return detailRefresh.promise;
       }
       if (!regularFetch) {
         throw new Error(`Unexpected request: ${input.toString()}`);
@@ -2896,18 +3008,20 @@ describe("ContextScreen", () => {
       screen.getByRole("dialog", { name: "Share Decision Log" }),
     ).toBeInTheDocument();
 
-    publishResponse.resolve(
-      jsonResponse({
-        data: {
-          ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
-          is_public: true,
-        },
-      }),
-    );
-    expect(
-      await within(dialog).findByRole("button", { name: "Unpublish from web" }),
-    ).toBeInTheDocument();
+    await act(async () => publishGate.resolve());
+    const publish = within(dialog).getByRole("button", { name: "Publish to web" });
+    expect(publish).toBeDisabled();
     expect(closeButton).toBeEnabled();
+    await act(async () => detailRefresh.resolve(jsonResponse({ message: "Detail read failed", warnings: [] }, 500)));
+    expect(publish).toBeDisabled();
+    await user.click(closeButton);
+
+    holdDetail = false;
+    await user.click(screen.getByRole("button", { name: "Refresh Context tree" }));
+    await screen.findByText("Context tree refreshed");
+    await user.click(screen.getByRole("button", { name: "Share" }));
+    expect(within(screen.getByRole("dialog", { name: "Share Decision Log" }))
+      .getByRole("button", { name: "Unpublish from web" })).toBeEnabled();
   });
 
   it("does not claim an internal link was copied when clipboard access fails", async () => {
@@ -3452,8 +3566,9 @@ describe("ContextScreen", () => {
     expect(listReads).toBeGreaterThanOrEqual(2);
   });
 
-  it("keeps a routed Context page explicit when detail returns 404", async () => {
+  it("evicts a retained Context page and returns home when detail returns 404", async () => {
     const user = userEvent.setup();
+    let published = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = input.toString();
       if (url === `${BASE}/api/v1/workspaces`) {
@@ -3487,6 +3602,17 @@ describe("ContextScreen", () => {
         url ===
         `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`
       ) {
+        if (published) {
+          return jsonResponse({
+            data: {
+              ...contextPage(PAGE_ID, "Now published", "deleted-elsewhere"),
+              workspace_id: WORKSPACE_ID,
+              body_md: "The page is readable now.",
+              version_id: "version-1",
+              version_status: "published",
+            },
+          });
+        }
         return jsonResponse(
           {
             error_code: "not_found",
@@ -3530,6 +3656,8 @@ describe("ContextScreen", () => {
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
         <ContextScreen />
+        <CurrentPathProbe />
+        <Link to={`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`}>Reopen page link</Link>
       </MemoryRouter>,
     );
 
@@ -3543,9 +3671,15 @@ describe("ContextScreen", () => {
       }),
     );
 
-    expect(
-      await screen.findByRole("heading", { name: "This item can't be opened" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/That Context page is no longer available/)).toBeInTheDocument();
+    expect(screen.getByTestId("current-path").textContent).toBe(`/workspaces/${WORKSPACE_ID}/context`);
+    expect(screen.queryByRole("treeitem", { name: "Deleted elsewhere" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Deleted elsewhere/ })).not.toBeInTheDocument();
+
+    published = true;
+    await user.click(screen.getByRole("link", { name: "Reopen page link" }));
+    expect(await screen.findByText("The page is readable now.")).toBeInTheDocument();
+    expect(screen.getByTestId("current-path").textContent).toBe(`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`);
   });
 
   it("filters the live Context overview by unpublished draft state", async () => {
@@ -3913,76 +4047,46 @@ describe("ContextScreen", () => {
     expect(screen.getByRole("heading", { name: "Workspace dashboard" })).toBeInTheDocument();
   });
 
-  it("marks manual tree refresh busy and announces completion", async () => {
-    const treeRefresh = deferredResponse();
-    let treeCallCount = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = input.toString();
-      if (url === `${BASE}/api/v1/workspaces`) {
-        return jsonResponse({
-          data: { current_workspace_id: WORKSPACE_ID, workspaces: [] },
-        });
-      }
-      if (
-        url.split("?")[0] ===
-        `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages`
-      ) {
-        return jsonResponse({
-          data: [contextPage(PAGE_ID, "Decision Log", "decision-log")],
-        });
-      }
-      if (
-        url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/tree?section=context`
-      ) {
-        treeCallCount += 1;
-        if (treeCallCount === 1) {
-          return jsonResponse({
-            data: treeResponse("context", [
-              treeNode("node-1", PAGE_ID, "Decision Log"),
-            ]),
-          });
-        }
-        return treeRefresh.promise;
-      }
-      throw new Error(`Unexpected request: ${url}`);
+  it("keeps manual refresh busy until the open detail and History settle", async () => {
+    const fetchMock = mockDecisionLogRoutes();
+    const originalFetch = fetchMock.getMockImplementation()!;
+    const detailRefresh = deferredResponse();
+    const historyRefresh = deferredResponse();
+    const detailUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`;
+    const historyUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`;
+    let refreshing = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (refreshing && String(input) === detailUrl) return detailRefresh.promise;
+      if (refreshing && String(input) === historyUrl) return historyRefresh.promise;
+      return originalFetch(input, init);
     });
-
+    const path = `/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`;
     render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
+      <MemoryRouter initialEntries={[path]}>
         <ContextScreen />
+        <CurrentPathProbe />
       </MemoryRouter>,
     );
+    await screen.findByText("Needle body");
+    refreshing = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Context tree" }));
 
-    await screen.findByRole("heading", { name: "Context" });
-    // Refresh is a direct rail-header button now (no "⋯" overflow menu).
-    await userEvent.click(
-      screen.getByRole("button", { name: "Refresh Context tree" }),
-    );
-
-    const refreshingButton = screen.getByRole("button", {
-      name: "Refreshing Context tree…",
-    });
+    const refreshingButton = screen.getByRole("button", { name: "Refreshing Context tree…" });
     expect(refreshingButton).toHaveAttribute("aria-busy", "true");
     expect(refreshingButton).toBeDisabled();
+    expect(screen.getByText("Needle body")).toBeInTheDocument();
+    for (const url of [detailUrl, historyUrl, `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/library/tombstones`]) {
+      expect(fetchMock.mock.calls.filter(([input]) => String(input) === url)).toHaveLength(2);
+    }
 
-    treeRefresh.resolve(
-      jsonResponse({
-        data: treeResponse("context", [
-          treeNode("node-1", PAGE_ID, "Decision Log"),
-        ]),
-      }),
-    );
+    await act(async () => detailRefresh.resolve(await originalFetch(detailUrl)));
+    expect(refreshingButton).toBeDisabled();
+    await act(async () => historyRefresh.resolve(await originalFetch(historyUrl)));
 
-    await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Context tree refreshed",
-      );
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Refresh Context tree" }),
-      ).toBeEnabled();
-    });
+    const rail = within(screen.getByRole("complementary", { name: "Context tree" }));
+    expect(rail.getByRole("status")).toHaveTextContent("Context tree refreshed");
+    expect(rail.getByRole("button", { name: "Refresh Context tree" })).toBeEnabled();
+    expect(screen.getByTestId("current-path").textContent).toBe(path);
   });
 
   it("preserves a manually collapsed active path across tree refresh", async () => {
@@ -3990,6 +4094,7 @@ describe("ContextScreen", () => {
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${SECOND_PAGE_ID}`]}>
         <ContextScreen />
+        <CurrentPathProbe />
       </MemoryRouter>,
     );
 
@@ -4009,6 +4114,7 @@ describe("ContextScreen", () => {
         screen.getByRole("button", { name: "Expand Inbox" }),
       ).toBeEnabled(),
     );
+    expect(screen.getByTestId("current-path").textContent).toBe(`/workspaces/${WORKSPACE_ID}/context/pages/${SECOND_PAGE_ID}`);
     await waitFor(() => {
       expect(
         screen.queryByRole("treeitem", { name: "Architecture Notes" }),
@@ -4017,6 +4123,10 @@ describe("ContextScreen", () => {
   });
 
   it("compares and restores Context history versions in a diff modal", async () => {
+    const historyUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`;
+    let failRestoreRefresh = false;
+    let allowDetailRefresh = false;
+    let allowHistoryRefresh = false;
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -4049,6 +4159,7 @@ describe("ContextScreen", () => {
           url ===
           `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`
         ) {
+          if (failRestoreRefresh && !allowDetailRefresh) return jsonResponse({ message: "Detail read failed" }, 500);
           return jsonResponse({
             data: {
               ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
@@ -4078,10 +4189,14 @@ describe("ContextScreen", () => {
         if (url === `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/graph/query`) {
           return graphQueryResponse(init);
         }
-        if (
-          url ===
-          `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`
-        ) {
+        if (url === `${historyUrl}&cursor=older`) {
+          return jsonResponse({
+            data: { versions: [historyVersion("version-0", 0, "superseded_snapshot")],
+              changesets: [], review_decisions: [], diffs: null, next_cursor: null },
+          });
+        }
+        if (url === historyUrl) {
+          if (failRestoreRefresh && !allowHistoryRefresh) return jsonResponse({ message: "History read failed" }, 500);
           return jsonResponse({
             data: {
               versions: [
@@ -4094,6 +4209,7 @@ describe("ContextScreen", () => {
               changesets: [],
               review_decisions: [],
               diffs: null,
+              next_cursor: "older",
             },
           });
         }
@@ -4126,6 +4242,7 @@ describe("ContextScreen", () => {
           expect(JSON.parse(String(init.body))).toEqual({
             version_id: "version-1",
           });
+          failRestoreRefresh = true;
           return jsonResponse({
             data: {
               ...contextPage(PAGE_ID, "Decision Log", "decision-log"),
@@ -4222,6 +4339,7 @@ describe("ContextScreen", () => {
       `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/restore`,
       expect.objectContaining({ method: "POST" }),
     );
+    expect(await screen.findByText("Restored the content of v1.")).toBeInTheDocument();
 
     await waitFor(() => {
       const restoreCallIndex = fetchMock.mock.calls.findIndex(
@@ -4238,6 +4356,26 @@ describe("ContextScreen", () => {
           `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`,
         ]),
       );
+    });
+
+    const restore = within(versionOne).getByRole("button", { name: "Restore this version" });
+    // Neither replacement read succeeded. A History append cannot settle the write.
+    expect(restore).toBeDisabled();
+    await userEvent.click(within(historyPanel).getByRole("button", { name: "Load older versions" }));
+    await within(historyPanel).findByText("v0");
+    expect(restore).toBeDisabled();
+
+    // The detail read alone cannot unlock Restore while History is stale.
+    allowDetailRefresh = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Context tree" }));
+    await screen.findByText("Context tree refreshed");
+    expect(restore).toBeDisabled();
+
+    allowHistoryRefresh = true;
+    await userEvent.click(within(historyPanel).getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      const restoredRow = within(historyPanel).getByText("v1").closest(".history-card") as HTMLElement;
+      expect(within(restoredRow).getByRole("button", { name: "Restore this version" })).toBeEnabled();
     });
   });
 
@@ -4781,6 +4919,7 @@ describe("ContextScreen", () => {
 
   it("renames a page from the explorer keeping the route, and reads the open page again", async () => {
     anchoredReorderFetch();
+    const fetchMock = vi.mocked(globalThis.fetch);
 
     render(
       <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context`]}>
@@ -4826,6 +4965,8 @@ describe("ContextScreen", () => {
       await screen.findByRole("heading", { name: "Decision Final", level: 2 }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("current-path")).toHaveTextContent(openPath ?? "");
+    const changes = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/changesets?target_type=context_page&target_id=${PAGE_ID}`;
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === changes)).toHaveLength(2);
   });
 
   it("reorders a tree node from the row menu's anchored Move up (C8)", async () => {
@@ -5340,22 +5481,24 @@ describe("ContextScreen", () => {
     return responses;
   }
 
-  it("revalidates an activated graph and Inspector after approving the same visible version", async () => {
-    const responses: Record<string, MockFetchResponse> = pendingReviewFetch();
+  it("revalidates an activated Graph and Inspector after refresh and approval of a pinned draft", async () => {
+    const draftResponses = pendingReviewFetch();
+    const responses: Record<string, MockFetchResponse> = { ...draftResponses };
     responses[`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/reviews/rev-1/decision`] = {
       data: { id: "rev-1", status: "approved", published_version_id: "version-2", superseded_review_count: 0 },
     };
     responses[`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/neighbors`] = {
       data: { backlinks: [], outbound: [], citations: [], co_access: [] },
     };
-    let graphCalls = 0;
-    responses[`${BASE}/api/v1/workspaces/${WORKSPACE_ID}/graph/query`] = () => {
-      const payload = contextGraphPayload(PAGE_ID, "current");
-      graphCalls += 1;
-      return { data: graphCalls === 1 ? payload : { ...payload, nodes: payload.nodes.slice(0, 1), edges: [] } };
-    };
+    const graphUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/graph/query`;
+    const payload = contextGraphPayload(PAGE_ID, "current");
+    responses[graphUrl] = { data: payload };
+    const detailUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`;
+    const pinnedUrl = `${detailUrl}?version_id=version-2`;
+    responses[pinnedUrl] = draftResponses[detailUrl];
     const fetchMock = mockFetch(responses);
-    render(<MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`]}><ContextScreen /></MemoryRouter>);
+    const graphCalls = () => fetchMock.mock.calls.filter(([input]) => String(input) === graphUrl);
+    render(<MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}?version=version-2`]}><BackButton /><ContextScreen /><CurrentPathProbe /></MemoryRouter>);
     await screen.findByText("Body");
     await userEvent.click(screen.getByRole("button", { name: "Show Details" }));
     const inspector = within(screen.getByRole("region", { name: "Context detail" }));
@@ -5365,17 +5508,51 @@ describe("ContextScreen", () => {
     await userEvent.click(readerTabs.getByRole("tab", { name: /^Graph, Preview$/ }));
     await screen.findByTestId("graph-view");
     expect(screen.getByTestId("context-graph-canvas")).toHaveAttribute("data-nodes", "3");
+    const railGraph = deferredValue<{ data: typeof payload }>();
+    responses[graphUrl] = () => railGraph.promise;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh Context tree" }));
+    await screen.findByText("Context tree refreshed");
+    await waitFor(() => expect(graphCalls()).toHaveLength(2));
+    expect(screen.getByTestId("context-graph-canvas")).toHaveAttribute("data-nodes", "3");
+    await act(async () => railGraph.resolve({ data: payload }));
+
     const approve = await screen.findByRole("button", { name: "Approve and publish" });
     await waitFor(() => expect(approve).toBeEnabled());
+    const approvalDetail = deferredValue<unknown>();
+    responses[detailUrl] = () => approvalDetail.promise;
+    responses[graphUrl] = { data: { ...payload, nodes: payload.nodes.slice(0, 1), edges: [] } };
     await userEvent.click(approve);
-    await waitFor(() => expect(screen.getByTestId("context-graph-canvas"))
-      .toHaveAttribute("data-nodes", "1"));
     expect(await screen.findByText("Version published.")).toBeInTheDocument();
+    expect(screen.getByTestId("current-path").textContent).toBe(`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`);
+    expect(screen.queryByRole("tablist", { name: "Context reader views" })).not.toBeInTheDocument();
+    expect(graphCalls()).toHaveLength(2);
+    const published = {
+      data: {
+        ...draftResponses[detailUrl].data,
+        current_version_id: "version-2",
+        current_published_version_id: "version-2",
+        version_status: "published",
+        latest_draft_version_id: null,
+        pending_draft_version_id: null,
+        pending_review: null,
+        draft: null,
+      },
+    };
+    responses[detailUrl] = published;
+    responses[pinnedUrl] = published;
+    await act(async () => approvalDetail.resolve(published));
+    expect(await screen.findByRole("tabpanel", { name: "View" })).toBeInTheDocument();
+    expect(screen.getByText("Version published.")).toBeInTheDocument();
+    const publishedInspector = within(screen.getByRole("region", { name: "Context detail" }));
+    await userEvent.click(publishedInspector.getByRole("tab", { name: /Backlinks/ }));
+    await publishedInspector.findByText("No visible pages link here yet.");
     expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith(`/pages/${PAGE_ID}/neighbors`)))
-      .toHaveLength(2);
-    await userEvent.click(readerTabs.getByRole("tab", { name: "View" }));
-    await userEvent.click(readerTabs.getByRole("tab", { name: /^Graph, Preview$/ }));
-    expect(graphCalls).toBe(2);
+      .toHaveLength(3);
+    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(await screen.findByRole("tabpanel", { name: /^Graph, Preview$/ })).toBeInTheDocument();
+    expect(screen.queryByText("Version published.")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("context-graph-canvas")).toHaveAttribute("data-nodes", "1"));
+    expect(graphCalls().slice(0, 2).map(([, init]) => init?.body)).toEqual(Array(2).fill(graphCalls()[0][1]?.body));
   });
 
   it("compares the published version with what publishing the draft publishes, in one click", async () => {
@@ -5825,6 +6002,41 @@ describe("ContextScreen", () => {
       await screen.findByRole("dialog", { name: "Changes in v3 since v2" }),
     ).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(olderHistoryUrl, expect.anything());
+
+    responses[historyUrl] = {
+      data: {
+        versions: [historyVersion("version-4", 4, "published", "version-3")],
+        changesets: [],
+        review_decisions: [],
+        diffs: null,
+        next_cursor: "cursor-shifted",
+      },
+    };
+    const shiftedPage = deferredValue<unknown>();
+    const shiftedHistoryUrl = `${historyUrl}&cursor=cursor-shifted`;
+    responses[shiftedHistoryUrl] = () => shiftedPage.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Context tree", hidden: true }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(shiftedHistoryUrl, expect.anything()));
+    expect(within(panel).queryByText("v4")).not.toBeInTheDocument();
+    expect(within(panel).getByText("v1")).toBeInTheDocument();
+    await act(async () => shiftedPage.resolve({
+      data: {
+        versions: [
+          historyVersion("version-3", 3, "superseded", "version-2"),
+          historyVersion("version-2", 2, "superseded", "version-1"),
+        ],
+        changesets: [],
+        review_decisions: [],
+        diffs: null,
+        next_cursor: "cursor-next",
+      },
+    }));
+    await screen.findByText("Context tree refreshed");
+    expect(screen.getByRole("dialog", { name: "Changes in v3 since v2" })).toBeInTheDocument();
+    expect(within(panel).getByText("v4")).toBeInTheDocument();
+    expect(within(panel).queryByText("v1")).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Load older versions", hidden: true })).toBeEnabled();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === olderHistoryUrl)).toHaveLength(1);
   });
 
   it("does not expose or request a hidden History parent", async () => {
@@ -6201,6 +6413,8 @@ describe("ContextScreen", () => {
     const approve = await screen.findByRole("button", { name: "Approve and publish" });
     await waitFor(() => expect(approve).toBeEnabled());
     const shownPreviews = calls("/merge-preview").length;
+    const shownDetailReads = calls(`/context/pages/${PAGE_ID}`).length;
+    const shownHistoryReads = calls(`/changesets?target_type=context_page&target_id=${PAGE_ID}`).length;
 
     await userEvent.click(approve);
     // Sent with the pins of the merge shown on screen; nothing re-read at the click.
@@ -6215,6 +6429,7 @@ describe("ContextScreen", () => {
 
     // The draft moved meanwhile: the refusal shows the new state, and the
     // approval is not sent again on its own.
+    await userEvent.click(screen.getByRole("tab", { name: /History/ }));
     referenceLimitExceeded = true;
     await act(async () => decision.resolve(jsonResponse({
       error_code: "stale_base_version",
@@ -6226,6 +6441,8 @@ describe("ContextScreen", () => {
     expect(await screen.findByText(/Remove at least 3 references from this draft/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve and publish" })).toBeDisabled();
     expect(calls("/reviews/rev-1/decision")).toHaveLength(1);
+    expect(calls(`/context/pages/${PAGE_ID}`)).toHaveLength(shownDetailReads + 1);
+    expect(calls(`/changesets?target_type=context_page&target_id=${PAGE_ID}`)).toHaveLength(shownHistoryReads + 1);
   });
 
   it("keeps review navigation available while approval impact is loading and after it fails", async () => {
@@ -6455,33 +6672,6 @@ describe("ContextChildrenIndex", () => {
       within(landmark).getByRole("button", { name: "Child 06" }),
     ).toBeInTheDocument();
     expect(searches.at(-1)).toBe("?page=2");
-  });
-
-  it("removes a malformed Children page parameter instead of preserving it", async () => {
-    const parent = {
-      ...treeNode("parent", PAGE_ID, "Parent"),
-      can_have_children: true,
-      children_count: 1,
-    };
-    const child = {
-      ...treeNode("child", SECOND_PAGE_ID, "Child"),
-      parent_id: parent.id,
-    };
-    const searches: string[] = [];
-    render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context?page=not-a-page`]}>
-        <SearchProbe onSearch={(search) => searches.push(search)} />
-        <ContextChildrenIndex
-          node={parent}
-          nodes={[parent, child]}
-          onSelectNode={vi.fn()}
-          workspaceId={WORKSPACE_ID}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByRole("button", { name: "Child" })).toBeInTheDocument();
-    await waitFor(() => expect(searches.at(-1)).toBe(""));
   });
 });
 

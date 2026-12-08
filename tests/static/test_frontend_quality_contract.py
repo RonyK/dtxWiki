@@ -480,6 +480,9 @@ def test_tree_rail_drag_drop_move_contract():
     tree_rail_source = (
         ROOT / "frontend/src/shared/components/TreeRail.tsx"
     ).read_text(encoding="utf-8")
+    tree_section_source = (
+        ROOT / "frontend/src/shared/components/useTreeSection.ts"
+    ).read_text(encoding="utf-8")
     context_source = (
         ROOT / "frontend/src/features/context/ContextScreen.tsx"
     ).read_text(encoding="utf-8")
@@ -500,8 +503,9 @@ def test_tree_rail_drag_drop_move_contract():
     assert "onDropNode" in tree_rail_source
     assert "isTreeDescendant(orderedNodes" in tree_rail_source
     assert 'targetNode.id !== draggedNode.parent_id' in tree_rail_source
-    assert edit_gated_drop in context_source
-    assert edit_gated_drop in agent_source
+    assert "onDropNode: canEdit ? treeEdits.moveByDrop : undefined" in tree_section_source
+    assert "<TreeSectionRail" in context_source
+    assert "<TreeSectionRail" in agent_source
     assert edit_gated_drop in library_source
     assert drop_target["box-shadow"].startswith("inset 0 0 0 2px")
 

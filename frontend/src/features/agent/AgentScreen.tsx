@@ -143,12 +143,6 @@ export function AgentScreen() {
   const workspaceRole = routeWorkspace?.role ?? null;
   const canEdit = isEditorRole(workspaceRole);
   const [activation, setActivation] = useState<{ visit: string; pending: boolean; error?: string } | null>(null);
-  // Each page's draft version being or last activated. Its button stays off
-  // from the request until the reader shows the page after that write, on any
-  // visit; a failed request releases it. Accepted residual: a remount while
-  // the POST is pending (Edit and Back through the editor route) starts with
-  // no lock, and a second POST for the same draft is rejected by the server.
-  const [activatedVersions, setActivatedVersions] = useState<Readonly<Record<string, string>>>({});
   const [readerTab, setReaderTab] = useState<{ reader: string; tab: AgentReaderTab } | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -166,10 +160,10 @@ export function AgentScreen() {
   const currentActivation = activation?.visit === actionVisit ? activation : null;
   const projectNodes = useCallback((nodes: TreeNodePayload[]) => withCategoryLabels(nodes, t), [t]);
   const {
-    records, append, loadMore, read, captureOrigin, confirmedChange, targetChange,
+    records, append, loadMore, read, captureOrigin, confirmedChange, targetChange, runTargetWrite, settling,
     editNeedsDraftDetail, nodes: treeNodes, activeFolder: selectedNode,
     activeNodeId: routeNodeId, breadcrumbNodes, target, selectTarget: selectPage, selectNode,
-    rail, dialogs, routeContent, treeEdits, createFolder, createParentId, saveNavSummary,
+    rail, dialogs, routeContent, createFolder, folderParent, createParentId, saveNavSummary,
   } = useAgentScreenResources({
     workspaceId: routeWorkspaceId,
     actorId: auth?.user?.user_id ?? null,
@@ -214,12 +208,7 @@ export function AgentScreen() {
   const agentRoot = treeNodes.find((node) =>
     node.section === "agent" && isSemanticSectionRoot(node, "Agent"),
   );
-  const itemParent = routeFolderParentId
-    ? treeNodes.find((node) => node.id === routeFolderParentId) ?? null
-    : null;
-  const routeFolderParentValid = !routeFolderParentId || Boolean(
-    itemParent?.section === "agent" && itemParent.can_have_children,
-  );
+  const { node: itemParent, valid: routeFolderParentValid } = folderParent(routeFolderParentId);
   const activeFolderDialog = folderCreateRoute && canEdit &&
     agentPolicy?.allow_user_folder_create === true && routeFolderParentValid;
   const agentFolderNodes = treeNodes.filter((node) => node.can_have_children);
@@ -301,7 +290,9 @@ export function AgentScreen() {
   async function createAgentPage(input: AgentPageDraftPayload) {
     const origin = captureOrigin();
     const result = await createAgentPageDraft(routeWorkspaceId, input);
-    confirmedChange(origin, targetChange(result.agent_page_id, !origin.sameVisit()));
+    confirmedChange(origin, {
+      ...targetChange(result.agent_page_id, !origin.sameVisit()),
+    });
     if (origin.sameVisit()) {
       navigate(pageRoute(result.agent_page_id), {
         replace: true,
@@ -314,8 +305,9 @@ export function AgentScreen() {
     if (!editDetail) return;
     const origin = captureOrigin();
     const result = await updateAgentPageDraft(routeWorkspaceId, editDetail.id, input);
-    confirmedChange(origin, targetChange(result.agent_page_id,
-      !origin.sameVisit() || selectedVersionId === result.draft_version_id));
+    confirmedChange(origin, {
+      ...targetChange(result.agent_page_id, !origin.sameVisit() || selectedVersionId === result.draft_version_id),
+    });
     if (origin.sameVisit()) {
       navigate(pageRoute(result.agent_page_id, result.draft_version_id), {
         replace: true,
@@ -326,60 +318,55 @@ export function AgentScreen() {
 
   async function restoreVersion(pageId: string, version: AgentVersionEntry) {
     const origin = captureOrigin();
-    const restored = await restoreAgentPageVersion(routeWorkspaceId, pageId, version.version_id);
-    confirmedChange(origin, targetChange(restored.agent_page_id,
-      !origin.sameVisit() || selectedVersionId === restored.draft_version_id));
-    if (origin.sameVisit()) {
-      navigate(pageRoute(restored.agent_page_id, restored.draft_version_id), {
-        state: {
-          restoreNotice: t("history.restored", {
-            version: version.version_no,
-            draft: restored.draft_version_id.slice(0, 8),
-          }),
-        },
+    await runTargetWrite(origin, pageId, undefined,
+      () => restoreAgentPageVersion(routeWorkspaceId, pageId, version.version_id),
+      (restored) => {
+        const reads = confirmedChange(origin,
+          targetChange(restored.agent_page_id, !origin.sameVisit() || selectedVersionId === restored.draft_version_id));
+        if (origin.sameVisit()) {
+          navigate(pageRoute(restored.agent_page_id, restored.draft_version_id), {
+            state: {
+              restoreNotice: t("history.restored", {
+                version: version.version_no,
+                draft: restored.draft_version_id.slice(0, 8),
+              }),
+            },
+          });
+        }
+        return reads;
       });
-    }
   }
 
   async function activateDraft(detail: AgentPageDetail) {
-    if (
-      !detail.latest_draft_version_id ||
-      currentActivation?.pending ||
-      detail.latest_draft_version_id === activatedVersions[detail.id]
-    ) return;
+    const draftId = detail.latest_draft_version_id;
+    if (!draftId || settling(detail.id, draftId)) return;
     if (!window.confirm(t("reader.activateConfirm", { title: detail.title }))) return;
     const origin = captureOrigin();
-    const activatedVersionId = detail.latest_draft_version_id;
-    setActivatedVersions((current) => ({ ...current, [detail.id]: activatedVersionId }));
-    setActivation({ visit: actionVisit, pending: true });
     try {
-      const activeDetail = await activateAgentPage(
-        routeWorkspaceId,
-        detail.id,
-        detail.latest_draft_version_id,
-        t("reader.activateReason"),
-      );
-      confirmedChange(origin, {
-        ...targetChange(activeDetail.id, !origin.sameVisit() || selectedVersionId === null),
-        known: agentActivationValue(activeDetail),
-      });
-      if (origin.sameVisit()) {
-        navigate(pageRoute(detail.id), {
-          replace: true,
-          state: { agentNotice: t("notice.activated", { title: activeDetail.title }) },
+      await runTargetWrite(origin, detail.id, draftId, async () => {
+        setActivation({ visit: actionVisit, pending: true });
+        try {
+          return await activateAgentPage(routeWorkspaceId, detail.id, draftId, t("reader.activateReason"));
+        } finally {
+          setActivation((current) => current?.visit === actionVisit && current.pending ? null : current);
+        }
+      }, (activeDetail) => {
+        const reads = confirmedChange(origin, {
+          ...targetChange(activeDetail.id, !origin.sameVisit() || selectedVersionId === null),
+          known: agentActivationValue(activeDetail),
         });
-      }
-    } catch (exc) {
-      setActivatedVersions((current) => {
-        if (current[detail.id] !== activatedVersionId) return current;
-        const { [detail.id]: _released, ...rest } = current;
-        return rest;
+        if (origin.sameVisit()) {
+          navigate(pageRoute(detail.id), {
+            replace: true,
+            state: { agentNotice: t("notice.activated", { title: activeDetail.title }) },
+          });
+        }
+        return reads;
       });
+    } catch (exc) {
       if (origin.sameVisit()) {
         setActivation({ visit: actionVisit, pending: false, error: apiErrorMessage(exc, t("errors.activate")) });
       }
-    } finally {
-      setActivation((current) => current?.visit === actionVisit && current.pending ? null : current);
     }
   }
 
@@ -430,7 +417,6 @@ export function AgentScreen() {
               },
               folder: agentPolicy?.allow_user_folder_create === true ? createFolder : undefined,
             }}
-            onDropNode={canEdit ? treeEdits.moveByDrop : undefined}
             onClose={onClose}
             onExpandWidth={onExpandWidth}
           />
@@ -494,9 +480,9 @@ export function AgentScreen() {
                 <AgentReader
                   key={readerKey}
                   activating={currentActivation?.pending ?? false}
+                  settling={settling}
                   canActivate={
                     Boolean(visibleDetail.latest_draft_version_id) &&
-                    visibleDetail.latest_draft_version_id !== activatedVersions[visibleDetail.id] &&
                     (workspaceRole === "owner" ||
                       (workspaceRole === "admin" &&
                         !SENSITIVE_CATEGORIES.has(visibleDetail.category)))
@@ -1353,6 +1339,7 @@ function submitButtonLabel({
 
 function AgentReader({
   activating,
+  settling,
   canActivate,
   canEdit,
   detail,
@@ -1368,6 +1355,7 @@ function AgentReader({
   workspaceId,
 }: {
   activating: boolean;
+  settling: (targetId: string, versionId?: string) => boolean;
   canActivate: boolean;
   canEdit: boolean;
   detail: AgentPageDetail;
@@ -1439,7 +1427,7 @@ function AgentReader({
               // action in this row; the neighbours are an editor link and a
               // settings link. Give it the primary weight so the row reads.
               className="icon-button primary"
-              disabled={activating}
+              disabled={settling(detail.id, detail.latest_draft_version_id ?? undefined)}
               onClick={onActivate}
               type="button"
             >
@@ -1610,6 +1598,7 @@ function AgentReader({
               canEdit={canEdit}
               detail={detail}
               history={history}
+              settling={settling}
               onRestoreVersion={onRestoreVersion}
               onSelectVersion={onSelectVersion}
               selectedVersionId={selectedVersionId}
@@ -1708,6 +1697,7 @@ function AgentHistory({
   canEdit,
   detail,
   history,
+  settling,
   onRestoreVersion,
   onSelectVersion,
   selectedVersionId,
@@ -1716,6 +1706,7 @@ function AgentHistory({
   canEdit: boolean;
   detail: AgentPageDetail;
   history: AgentChangeHistory | null;
+  settling: (targetId: string, versionId?: string) => boolean;
   onRestoreVersion: (pageId: string, version: AgentVersionEntry) => Promise<void>;
   onSelectVersion: (versionId: string | null) => void;
   selectedVersionId: string | null;
@@ -1726,9 +1717,9 @@ function AgentHistory({
   const [pair, setPair] = useState<AgentVersionPair | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreVersionId, setRestoreVersionId] = useState<string | null>(null);
-  // One restore at a time for the whole tab, whichever version or pair is on
-  // screen: every Restore, the dialog's pickers and its Close wait on this.
+  // Keep the comparison selection steady while this tab's restore is sending.
   const restoring = restoreVersionId !== null;
+  const restoreSettling = settling(detail.id);
   const versions = useMemo(() => history?.versions ?? [], [history?.versions]);
   const versionNodes = useMemo(() => agentHistoryNodes(versions), [versions]);
   const historyGraph = useMemo(
@@ -1796,7 +1787,7 @@ function AgentHistory({
 
   async function restoreVersion(version: AgentVersionEntry) {
     // Restoring the version you are already on just stacks an identical one.
-    if (version.is_current || restoring) {
+    if (version.is_current || restoreSettling) {
       return;
     }
     const ok = window.confirm(
@@ -1865,7 +1856,7 @@ function AgentHistory({
                   defaultValue: "Restore this version",
                 })}
                 busy={restoreVersionId === version.version_id}
-                disabled={restoring}
+                disabled={restoreSettling}
                 icon={RotateCcw}
                 label={
                   restoreVersionId === version.version_id
@@ -1964,7 +1955,7 @@ function AgentHistory({
               : undefined
           }
           pair={pair}
-          restoreDisabled={restoring}
+          restoreDisabled={restoreSettling}
           versions={versionNodes}
         />
       ) : null}

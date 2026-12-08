@@ -15,9 +15,9 @@ type SectionUI = TreeSectionController<unknown, { id: string }, unknown, unknown
 type RailProps = ComponentProps<typeof TreeRail>;
 
 export function TreeSectionRail({
-  rail, treeRefreshError, onDropNode = rail.onDropNode, creation, ...props
+  rail, treeRefreshError, creation, ...props
 }: Pick<RailProps, "title" | "emptyLabel" | "onClose" | "onExpandWidth" | "expandWidthLabel" |
-  "expandWidthAtMax" | "creation" | "uploadAction" | "headerSlot" | "onDropNode"> & {
+  "expandWidthAtMax" | "creation" | "uploadAction" | "headerSlot"> & {
   rail: SectionUI["rail"];
   treeRefreshError: string;
 }) {
@@ -40,7 +40,6 @@ export function TreeSectionRail({
         accent={section}
         creation={canEdit ? creation : undefined}
         hideSystemRootNodes
-        onDropNode={canEdit ? onDropNode : undefined}
         treeStatus={treeStatus}
       />
     </>

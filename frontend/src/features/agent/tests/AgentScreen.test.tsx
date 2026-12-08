@@ -552,11 +552,13 @@ describe("AgentScreen", () => {
     expect(screen.getByTestId("agent-navigation-path")).toHaveTextContent(
       new RegExp(`/workspaces/${WORKSPACE_ID}/agent$`),
     );
-    // A stale replacement still carrying both placements and the row cannot restore them.
-    await user.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
-    await screen.findByText("Agent tree refreshed");
     expect(screen.queryByText("Deleted elsewhere")).not.toBeInTheDocument();
     expect(screen.queryByRole("treeitem", { name: "Other placement" })).not.toBeInTheDocument();
+    // The server may return the page again on a read started after eviction.
+    await user.click(screen.getByRole("button", { name: "Refresh Agent tree" }));
+    await screen.findByText("Agent tree refreshed");
+    expect(screen.getByRole("button", { name: /^Deleted elsewhere/ })).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "Other placement" })).toBeInTheDocument();
     expect(screen.getAllByText(/That Agent page is no longer available/)).toHaveLength(1);
   });
 
@@ -1825,6 +1827,7 @@ describe("AgentScreen", () => {
     );
     expect(await screen.findByText("Failed to refresh Agent tree")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Expand Archive" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open actions for Research Unit" })).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url, options]) =>
       String(url).endsWith("/tree/move") && options?.method === "POST",
     )).toHaveLength(1);

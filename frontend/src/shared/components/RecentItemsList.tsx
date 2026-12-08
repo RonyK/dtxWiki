@@ -12,7 +12,7 @@ export type RecentItem = {
 export type RecentItemsListProps<T extends RecentItem> = {
   /** Surface identity (drives nothing visual here; lets callers key state). */
   kind: "context" | "library";
-  items: T[];
+  items: readonly T[];
   /** Server total for the count badge; null/undefined falls back to items.length. */
   total: number | null;
   hasMore: boolean;
@@ -76,7 +76,9 @@ export function RecentItemsList<T extends RecentItem>({
         action={headerAction}
       />
       {items.length === 0 ? (
-        <p className="recent-items-empty">{emptyHeading}</p>
+        typeof emptyHeading === "string"
+          ? <p className="recent-items-empty">{emptyHeading}</p>
+          : emptyHeading
       ) : (
         <div className="entity-list">
           {items.map((item) => {

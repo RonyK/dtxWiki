@@ -24,7 +24,9 @@
     "moveTreeNode": "Could not move the Context item. Try again.",
     "reorderTreeNode": "Could not reorder the Context item. Try again.",
     "loadDetail": "Could not load the Context page. Try again.",
-    "itemUnavailable": "That Context page is no longer available. It was removed from the list."
+    "itemUnavailable": "That Context page is no longer available. It was removed from the list.",
+    "folderParentUnavailable": "The parent folder is unavailable in this workspace.",
+    "versionUnavailable": "The selected Context version is unavailable."
   },
   "layout": {
     "details": "Details",
@@ -202,6 +204,8 @@
     "activityLoadOlder": "Load older activity"
   },
   "history": {
+    "loading": "Loading Context history",
+    "loadFailed": "Could not load Context history.",
     "currentPublished": "Current published",
     "crossLineageWarning": "These versions are on different lineages. This diff compares snapshots across a branch, not a single progression.",
     "describe": {

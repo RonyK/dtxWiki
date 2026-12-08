@@ -8,22 +8,13 @@ import {
 
 export type TreeRailFailure = "move" | "reorder";
 
-/**
- * What a tree edit changed beyond the tree itself. A move reveals the moved
- * node: the screen opens the folders above it in the tree it reads next, so
- * the path holds even when another actor moved a folder meanwhile. Renaming
- * a node whose target the server renames with it gives that target the
- * node's new title: a screen showing the target shows the new title too.
- */
 export type TreeEditRefresh = {
-  /** The node to keep in view once the tree answers. */
+  updatedNode?: TreeNodePayload;
+  renamedTargetId?: string;
   revealNodeId?: string;
-  /** The target renamed with its node, and the title the server gave it. */
-  renamed?: { targetId: string; title: string };
 };
 
-// The targets the server renames with their node (backend
-// TreeService.update_node); a Library item keeps its own title.
+// A Library item keeps its own title when its placement is renamed.
 const RENAMED_WITH_NODE = new Set(["context_page", "agent_page", "ask_session"]);
 
 type TreeEditOptions = {
@@ -74,10 +65,12 @@ export function treeNodeActions(options: TreeEditOptions) {
     clearError();
     if (options.captureOrigin) {
       const origin = options.captureOrigin();
-      options.confirmed(origin, change(await request(workspaceId)));
+      const node = await request(workspaceId);
+      options.confirmed(origin, change(node));
       return;
     }
-    await options.refresh(change(await request(workspaceId)));
+    const node = await request(workspaceId);
+    await options.refresh(change(node));
   }
 
   // Dialog actions let failures reach the dialog, which stays open. Rail
@@ -100,15 +93,12 @@ export function treeNodeActions(options: TreeEditOptions) {
   function rename(node: TreeNodePayload, displayName: string) {
     return write(
       (id) => updateTreeNode(id, node.id, { display_name: displayName }),
-      (renamed) => {
-        const renamedWithNode =
-          renamed.target_kind !== null &&
-          RENAMED_WITH_NODE.has(renamed.target_kind) &&
-          renamed.target_id !== null;
-        return renamedWithNode
-          ? { renamed: { targetId: renamed.target_id as string, title: renamed.title } }
-          : {};
-      },
+      (updatedNode) => ({
+        updatedNode,
+        renamedTargetId: updatedNode.target_kind && RENAMED_WITH_NODE.has(updatedNode.target_kind)
+          ? updatedNode.target_id ?? undefined
+          : undefined,
+      }),
     );
   }
 
@@ -145,4 +135,14 @@ export function treeNodeActions(options: TreeEditOptions) {
   }
 
   return { rename, moveToParent, moveByDrop, reorderToAnchor };
+}
+
+/** Match the server's sibling order for rendering and anchor actions. */
+export function compareTreeSiblings(left: TreeNodePayload, right: TreeNodePayload) {
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return compare(left.sort_key, right.sort_key) || compare(left.title, right.title) || compare(left.id, right.id);
+}
+
+export function replaceTreeNode(nodes: TreeNodePayload[], updated: TreeNodePayload) {
+  return nodes.map((node) => node.id === updated.id ? updated : node);
 }

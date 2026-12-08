@@ -1,3 +1,4 @@
+import { compareTreeSiblings } from "./treeNodeActions";
 import {
   BadgeCheck,
   ChevronDown,
@@ -1909,18 +1910,9 @@ function orderTreeNodes(nodes: TreeNodePayload[]) {
     }
   }
 
-  // Codepoint comparison, not locale collation: the backend orders siblings
-  // with Python tuple comparison, and reorder swaps act on that order. Locale
-  // tiebreaks ("alpha" < "Beta") would make Move up/down target the wrong row.
-  const compareValues = (left: string, right: string) =>
-    left < right ? -1 : left > right ? 1 : 0;
-  const compareNodes = (left: TreeNodePayload, right: TreeNodePayload) =>
-    compareValues(left.sort_key, right.sort_key) ||
-    compareValues(left.title, right.title) ||
-    compareValues(left.id, right.id);
-  roots.sort(compareNodes);
+  roots.sort(compareTreeSiblings);
   for (const siblings of byParent.values()) {
-    siblings.sort(compareNodes);
+    siblings.sort(compareTreeSiblings);
   }
 
   const ordered: TreeNodePayload[] = [];

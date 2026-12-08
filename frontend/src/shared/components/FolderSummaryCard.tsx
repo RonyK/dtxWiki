@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Folder } from "lucide-react";
 
+import { compareTreeSiblings } from "./treeNodeActions";
 import { StatusPill } from "./StatusPill";
 import { TreeIndexPreview } from "./TreeIndexPreview";
 import type { TreeIndexPreview as TreeIndexPreviewData, TreeNodePayload } from "../api/workspace";
@@ -13,7 +14,7 @@ export function childNodesFor(
   nodes: TreeNodePayload[],
   parentId: string,
 ): TreeNodePayload[] {
-  return nodes.filter((node) => node.parent_id === parentId);
+  return nodes.filter((node) => node.parent_id === parentId).sort(compareTreeSiblings);
 }
 
 export function nodeIdForPage(
@@ -47,8 +48,8 @@ export interface FolderSummaryCardProps {
   loadIndexPreview?: () => Promise<TreeIndexPreviewData>;
   footer?: React.ReactNode;
   /**
-   * Optional totals for a caller that renders only one paginated child slice.
-   * When omitted, counts continue to be derived from `nodes` as before.
+   * Totals for a paginated child slice. With these totals, `nodes`
+   * supplies the child rows in their display order.
    */
   totalChildCounts?: { folders: number; pages: number };
 }
@@ -70,8 +71,8 @@ export function FolderSummaryCard({
 }: FolderSummaryCardProps) {
   const { t } = useTranslation("tree");
   const children = useMemo(
-    () => childNodesFor(nodes, node.id),
-    [nodes, node.id],
+    () => totalChildCounts ? nodes : childNodesFor(nodes, node.id),
+    [nodes, node.id, totalChildCounts],
   );
   const renderedFolderCount = children.filter(
     (child) => child.node_kind === "folder",
