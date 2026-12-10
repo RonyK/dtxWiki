@@ -48,9 +48,13 @@ If a publication or bring-in preview returns `reference_limit`, remove the exces
 
 ## Use the safe image flow
 
-Call `upload_image` with an existing `page_id` and the `version_id` you read. There is no page-less upload. Verify that a successful result contains the expected `data.logical_ref` and matching `data.markdown` before storing either value. Store only `data.markdown` or `data.logical_ref` in the draft. Treat `data.content_url` and every `/api/v1/...` value as preview transport only. In particular, never persist them in Markdown.
+Call `upload_image` first. It always requires an existing `page_id` and the currently-open draft `version_id` for that page -- there is no page-less upload.
 
-For a brand-new page, call `create_context_page` first. For an existing page, call `begin_context_edit` for the editing basis. Pass its `page_id`, `version_id` and any `start_from_version_id` to `upload_image`. Insert the returned `data.markdown` into the version and revision returned by the upload with `patch_context_edit` or `update_context_edit`.
+If your shell can reach the dtxWiki server over HTTP, send `sha256` (lowercase hex of the file) instead of `content_base64`, then POST the file to the returned upload URL with the returned Authorization value as the tool description says, retrying with the same marker. Otherwise send `content_base64`. Verify that the result (the HTTP response, or the MCP result for `content_base64`) contains the expected `data.logical_ref` before storing it; for an HTTP upload the image Markdown is `![alt](<data.logical_ref>)`. Use the `version_id` and editing revision that result returns.
+
+Store only `data.markdown` or `data.logical_ref` (or the image Markdown built from it) in the draft. Treat `data.content_url` and every `/api/v1/...` value as preview transport only; never persist them in Markdown.
+
+For a brand-new page, call `create_context_page` first to obtain its `page_id` and editing version, then upload with those, then insert the image Markdown with `update_context_edit` or `patch_context_edit`. For an existing page, call `begin_context_edit` to obtain or select a shared draft version, upload with its `page_id` and `version_id`, then insert the image Markdown with `patch_context_edit` or `update_context_edit`.
 
 If upload or verification fails, stop the image path and report the failure.
 

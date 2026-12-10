@@ -137,6 +137,7 @@ class UploadImageTicket(BaseModel):
 
 
 class UploadImageTicketResult(BaseModel):
+    asset_id: UUID = Field(description="The asset id the upload registers.")
     upload: UploadImageTicket
 
     model_config = ConfigDict(extra="forbid")

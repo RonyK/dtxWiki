@@ -18,7 +18,7 @@ from backend.models.user import User
 from backend.policy.auth import _actor_from_user
 from backend.services.api_token_service import ApiTokenService, InvalidApiTokenError
 from backend.services.credential_hashing import CredentialHasher
-from backend.services.oauth_service import is_access_jti_revoked, to_aware_utc
+from backend.services.oauth_service import to_aware_utc
 from backend.services.session_service import authenticated_user
 from backend.spi.types import ActorContext
 
@@ -147,7 +147,9 @@ class ContextMediaTicketService:
                 self._signing_key(),
                 algorithms=[_ALGORITHM],
                 audience=_AUDIENCE,
-                options={"strict_aud": True},
+                # iat is issuance metadata; a backward clock step must not
+                # reject a fresh ticket (same rule as verify_access_token).
+                options={"strict_aud": True, "verify_iat": False},
             )
             if decoded["header"].get("typ") != _TYPE:
                 raise InvalidContextMediaTicket(
@@ -210,12 +212,12 @@ def _authenticate_oauth(
     client_id: str,
     scopes: tuple[str, ...],
 ) -> tuple[ActorContext, datetime]:
-    if is_access_jti_revoked(jti=jti, session_factory=session_factory):
-        raise InvalidContextMediaTicket("Access token is revoked")
     with session_factory() as session:
         row = session.get(OAuthAccessTokenJti, jti)
         if row is None or row.user_id != user_id or row.client_id != client_id:
             raise InvalidContextMediaTicket("Access token is invalid")
+        if row.revoked_at is not None:
+            raise InvalidContextMediaTicket("Access token is revoked")
         expires_at = to_aware_utc(row.expires_at)
         if expires_at <= utc_now():
             raise InvalidContextMediaTicket("Access token is expired")

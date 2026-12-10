@@ -698,11 +698,18 @@
       "UploadImageTicketResult": {
         "additionalProperties": false,
         "properties": {
+          "asset_id": {
+            "description": "The asset id the upload registers.",
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
           "upload": {
             "$ref": "#/$defs/UploadImageTicket"
           }
         },
         "required": [
+          "asset_id",
           "upload"
         ],
         "title": "UploadImageTicketResult",

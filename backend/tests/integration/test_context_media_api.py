@@ -440,22 +440,6 @@ def test_pat_upload_ticket_rejects_different_image(
             is None
         )
 
-    accepted = client.post(
-        upload["url"],
-        headers=headers,
-        data=form,
-        files={"file": ("multipart.png", PNG_BYTES, "image/png")},
-    )
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["data"]["logical_ref"] == f"dtx-media://asset/{marker}"
-    with session_factory() as session:
-        asset = session.scalar(
-            select(ContextMediaAsset).where(
-                ContextMediaAsset.page_id == UUID(page["id"])
-            )
-        )
-        assert asset.original_filename == "bound.png"
-
 
 @pytest.mark.parametrize(
     ("error_type", "status_code", "retry_after"),

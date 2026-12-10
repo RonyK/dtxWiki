@@ -3,6 +3,7 @@ from __future__ import annotations
 from pydantic import ValidationError
 
 from backend.app.container import ToolCallContext
+from backend.context_media.domain.models import ActorIdentity
 from backend.context_media.domain.policy import CONTEXT_MEDIA_POLICY_REVISION
 from backend.mcp.context_tools import _stale_base_envelope
 from backend.mcp.envelope import error_envelope, ok_envelope, validation_error_envelope
@@ -26,7 +27,6 @@ from backend.services.context_media_ticket import (
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
 )
-from backend.services.context_media_upload import normalize_context_media_filename
 from backend.services.page_service import PageConflictError, PageValidationError
 
 
@@ -141,9 +141,23 @@ def _issue_upload(
     base_url = ctx.public_base_url or (settings.public_base_url if settings else None)
     if settings is None or not base_url:
         raise InvalidContextMediaTicket("The server's public base URL is unavailable")
-    filename = normalize_context_media_filename(request.filename)
-    # Registration normalizes again. Bind the name that will be stored.
-    filename = normalize_context_media_filename(filename)
+    # The result names asset_id so the chat records the image this ticket
+    # creates. Refuse a marker that already belongs to another page or user,
+    # which registration would refuse too. A marker taken by someone else
+    # after issuance leaves only a link to an asset this ticket cannot write.
+    with ctx.session_factory() as session:
+        existing = ctx.services.context_media_repository_factory(session).get_asset(
+            ctx.workspace_id, request.marker_uuid
+        )
+    if existing is not None and (
+        existing.page_id != request.page_id
+        or existing.created_by
+        != ActorIdentity(ctx.actor.actor_kind, ctx.actor.actor_id)
+    ):
+        raise ContextImageIngestError(
+            "media_state_changed",
+            "The upload marker conflicts with existing media state.",
+        )
     binding = ContextMediaUploadBinding(
         workspace_id=ctx.workspace_id,
         page_id=request.page_id,
@@ -151,7 +165,7 @@ def _issue_upload(
         marker_uuid=request.marker_uuid,
         sha256=request.sha256,
         mime_type=request.mime_type,
-        filename=filename,
+        filename=request.filename,
     )
     token, expires_at = ctx.services.context_media_ticket.issue(
         actor=ctx.actor,
@@ -169,9 +183,10 @@ def _issue_upload(
     return UploadImageToolOutput(
         envelope=ok_envelope(ctx.actor),
         data=UploadImageTicketResult(
+            asset_id=binding.marker_uuid,
             upload=UploadImageTicket(
                 url=url, authorization=f"Bearer {token}", expires_at=expires_at
-            )
+            ),
         ),
     )
 

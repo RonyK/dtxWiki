@@ -1275,6 +1275,7 @@ def test_upload_ticket_authorization_is_only_in_wire_payload():
     output = UploadImageToolOutput(
         envelope=ok_envelope(ActorContext(actor_kind="human", actor_id="test")),
         data={
+            "asset_id": "00000000-0000-4000-8000-000000000001",
             "upload": {
                 "url": "https://wiki.example/api/v1/upload",
                 "authorization": authorization,
