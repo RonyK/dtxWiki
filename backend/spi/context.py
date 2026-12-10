@@ -24,8 +24,6 @@ class ToolCallContext:
     conversation_token: str | None = None
     services: Any | None = None
     workspace_id: UUID | None = None
-    public_base_url: str | None = None
-    credential_scopes: tuple[str, ...] | None = None
 
     @property
     def session_factory(self) -> sessionmaker[Session]:

@@ -319,7 +319,6 @@ async def mcp_http(request: Request):
             container=getattr(request.app.state, "container", None),
             session_factory=get_session_factory_from_app(request),
             mcp_session_id=_request_mcp_trace_session_id(request, body),
-            public_base_url=public_base_url_from_request(request),
         )
         manager = _new_session_manager(
             app=server,
@@ -701,7 +700,6 @@ class _MCPRequestBindings:
     page_service: PageService
     session_factory: Any
     mcp_session_id: str
-    request: Request
 
 
 def _dispatcher_request_bindings(
@@ -733,7 +731,6 @@ def _dispatcher_request_bindings(
         page_service=get_page_service_from_app(request),
         session_factory=get_session_factory_from_app(request),
         mcp_session_id=session_id,
-        request=request,
     )
 
 
@@ -805,7 +802,6 @@ def _build_dispatcher_server(app: FastAPI) -> MCPServer:
                 search_service=search_service,
                 services=container.get_services(),
                 conversation_token=bindings.mcp_session_id,
-                public_base_url=public_base_url_from_request(bindings.request),
             )
             if container is not None
             else None

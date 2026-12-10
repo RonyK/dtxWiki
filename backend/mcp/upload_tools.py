@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from fastapi import Request
+from mcp.server.lowlevel.server import request_ctx
 from pydantic import ValidationError
 
 from backend.app.container import ToolCallContext
@@ -7,6 +9,7 @@ from backend.context_media.domain.models import ActorIdentity
 from backend.context_media.domain.policy import CONTEXT_MEDIA_POLICY_REVISION
 from backend.mcp.context_tools import _stale_base_envelope
 from backend.mcp.envelope import error_envelope, ok_envelope, validation_error_envelope
+from backend.policy.auth import public_base_url_from_request
 from backend.schemas.mcp.upload_tools import (
     UploadImageInput,
     UploadImageResult,
@@ -137,9 +140,8 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
 def _issue_upload(
     request: UploadImageInput, ctx: ToolCallContext
 ) -> UploadImageToolOutput:
-    settings = ctx.services.settings
-    base_url = ctx.public_base_url or (settings.public_base_url if settings else None)
-    if settings is None or not base_url:
+    base_url = _public_base_url(ctx)
+    if base_url is None:
         raise InvalidContextMediaTicket("The server's public base URL is unavailable")
     # The result names asset_id so the chat records the image this ticket
     # creates. Refuse a marker that already belongs to another page or user,
@@ -169,15 +171,10 @@ def _issue_upload(
     )
     token, expires_at = ctx.services.context_media_ticket.issue(
         actor=ctx.actor,
-        credential_scopes=(
-            ctx.credential_scopes
-            if ctx.credential_scopes is not None
-            else ctx.actor.scopes
-        ),
         binding=binding,
     )
     url = (
-        f"{base_url.rstrip('/')}/api/v1/workspaces/{binding.workspace_id}"
+        f"{base_url}/api/v1/workspaces/{binding.workspace_id}"
         f"/context/pages/{binding.page_id}/media"
     )
     return UploadImageToolOutput(
@@ -189,6 +186,20 @@ def _issue_upload(
             ),
         ),
     )
+
+
+def _public_base_url(ctx: ToolCallContext) -> str | None:
+    """The origin this MCP request reached, the same one OAuth advertises."""
+
+    try:
+        request = request_ctx.get().request
+    except LookupError:
+        request = None
+    if isinstance(request, Request):
+        return public_base_url_from_request(request)
+    settings = getattr(ctx.services, "settings", None)
+    configured = getattr(settings, "public_base_url", None)
+    return configured.rstrip("/") if configured else None
 
 
 def _escape_alt_text(value: str | None) -> str:

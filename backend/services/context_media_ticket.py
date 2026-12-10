@@ -78,7 +78,6 @@ class ContextMediaTicketService:
         self,
         *,
         actor: ActorContext,
-        credential_scopes: tuple[str, ...],
         binding: ContextMediaUploadBinding,
     ) -> tuple[str, datetime]:
         user_id = actor.user_id
@@ -95,13 +94,13 @@ class ContextMediaTicketService:
                 user_id=user_id,
                 jti=actor.token_jti,
                 client_id=actor.client_id,
-                scopes=credential_scopes,
+                scopes=actor.scopes,
             )
             credential_claims = {
                 "token_kind": "oauth_jwt",
                 "jti": actor.token_jti,
                 "client_id": actor.client_id,
-                "scopes": credential_scopes,
+                "scopes": actor.scopes,
             }
         else:
             raise InvalidContextMediaTicket("An active bearer credential is required")
