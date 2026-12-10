@@ -34,6 +34,7 @@ from backend.services.mcp_write_idempotency import (
 from backend.services.page_service import (
     PageService,
     _closed_context_draft_conflict,
+    _context_combined_draft_conflict,
     _context_draft_closed_reason,
     _editing_revision_conflict,
     _is_closed_publication,
@@ -100,6 +101,10 @@ class CitationService:
             session.refresh(base)
             if not context_version_is_visible(base, actor):
                 raise ReadNotFoundError("context page version not found")
+            if combined := _context_combined_draft_conflict(
+                session, base, explicit_start=explicit_start
+            ):
+                raise combined
             ended_reason = None
             if explicit_start and (
                 base.version_status == "draft" or not base.commit_oid

@@ -1615,6 +1615,10 @@ textarea.context-merge-editor {
   display: none;
 }
 
+.context-merge-footer-nav.is-combine {
+  display: inline-flex;
+}
+
 .context-merge-status {
   margin: 0;
   color: #92400e;
@@ -1645,6 +1649,75 @@ textarea.context-merge-editor {
 .context-merge-result-document {
   min-width: 0;
   padding: 4px 8px;
+}
+
+.dialog-panel.context-combine-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 24px));
+  max-width: 720px;
+}
+
+.dialog-panel.context-combine-dialog > .dialog-footer {
+  flex: 0 0 auto;
+}
+
+.context-combine-diff {
+  min-width: 0;
+  margin-block: 12px;
+}
+
+.context-combine-diff-scroll {
+  max-height: min(40dvh, 360px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.context-combine-lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-combine-lines li {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: baseline;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px 10px;
+}
+
+.context-combine-lines span {
+  font-size: 0.8em;
+}
+
+@media (max-width: 540px) {
+  .context-combine-lines li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+.context-combine-lines code,
+.context-merge-region-excerpt pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.context-combine-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.context-combine-controls [aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .review-bulk-actions {

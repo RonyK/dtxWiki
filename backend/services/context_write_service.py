@@ -3030,6 +3030,22 @@ class ContextWriteService:
             )
             if version is None or version.page_id != page.id:
                 raise ReadNotFoundError("context page version not found")
+            from backend.services.context_lifecycle import (
+                combined_context_draft_target_id,
+                combined_draft_requires_human_review,
+            )
+
+            if combined_context_draft_target_id(session, version) is not None:
+                raise StaleContextDraftError("a combined draft cannot be published")
+            if (
+                version.version_status == "draft"
+                and (review_decision_id is None or actor_kind == "system")
+                and combined_draft_requires_human_review(session, version)
+            ):
+                raise RejectedByPolicyError(
+                    "The combined changes require human review before publication",
+                    error_code="human_approval_required",
+                )
             draft_reviews = self._reviews_for_version(session, version)
             current_reviews = [
                 review for review in draft_reviews if review.status != "superseded"

@@ -11,6 +11,7 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.services import document_references
 from backend.services.domain_read import DomainReadService
+from backend.services.page_service import PageConflictError
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
 
 
@@ -64,6 +65,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             idempotency_key=str(uuid4()),
             expected_editing_revision=draft.editing_revision,
             version_id=draft.version_id,
+            start_from_version_id=draft.start_from_version_id,
             **changes,
         )
 
@@ -91,24 +93,25 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
         )
 
     seed = begin()
+    seed = save(seed, seed.body_md.replace("First paragraph.", "First seed paragraph."))
     seed = publish(seed, preview(seed)).page
 
-    def independent_pair(head):
-        # An explicit multi-commit start keeps separate branches available.
-        sources = [head, initial.version_id]
-        return begin(sources), begin(sources)
+    def independent_pair(head, previous):
+        return begin(head), begin(previous)
 
-    left, right = independent_pair(seed.version_id)
-    assert left.version_id != right.version_id
-    left = save(left, left.body_md.replace("First paragraph.", "First edited by left."))
+    left, right = independent_pair(seed.version_id, initial.version_id)
+    left = save(
+        left, left.body_md.replace("First seed paragraph.", "First edited by left.")
+    )
     right = save(
         right,
         right.body_md.replace("Last paragraph.", "Last edited by right."),
         str(uuid4()),
     )
+    assert left.version_id != right.version_id
     assert begin(right.version_id).version_id == right.version_id
     stale = preview(right)
-    publish(left, preview(left))
+    left_head = publish(left, preview(left)).page
     with pytest.raises(StaleBaseVersionError):
         publish(right, stale)
     final_preview = preview(right)
@@ -127,6 +130,8 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             and closed.commit_oid
             and closed._body_md is None
         )
+    old_slot = begin(initial.version_id)
+    restarted = save(old_slot, old_slot.body_md + "\nOld slot draft.\n")
     withdrawn = begin()
     withdrawn = save(
         withdrawn,
@@ -135,10 +140,34 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     page_service.discard_context_edit(
         initial.id, withdrawn.version_id, workspace_id, "human", actor, str(uuid4())
     )
-    restarted = begin(withdrawn.version_id)
-    assert restarted.parent_version_id == withdrawn.version_id
-    # Several commits start one merged draft with both as parents.
+    # A list reads the first slot and names the remaining commits to bring in.
+    # Confirming that bring-in starts one merged draft with both as parents.
     merged = begin([combined.page.version_id, withdrawn.version_id])
+    assert merged.version_id == combined.page.version_id
+    assert merged.bring_in_version_ids == [withdrawn.version_id]
+    seen = page_service.preview_context_merge(
+        initial.id,
+        merged.version_id,
+        workspace_id,
+        actor_id=actor,
+        commit_version_id=withdrawn.version_id,
+        for_bring_in=True,
+        start_from_version_id=merged.start_from_version_id,
+    )
+    merged = page_service.bring_in_context_version(
+        initial.id,
+        merged.version_id,
+        workspace_id,
+        merged.editing_revision,
+        str(uuid4()),
+        "human",
+        actor,
+        "browser_session",
+        commit_version_id=withdrawn.version_id,
+        result_hash=seen["result"]["result_hash"],
+        confirmation_hash=seen["bring_in"]["confirmation_hash"],
+        start_from_version_id=merged.start_from_version_id,
+    )
     assert "First edited by left." in merged.body_md
     assert "Middle kept in a commit." in merged.body_md
     assert merged.parent_version_ids == [
@@ -155,7 +184,9 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     assert "Middle kept in a commit." in continued.body_md
     assert "Last continued after merge." in continued.body_md
 
-    conflict_left, conflict_right = independent_pair(combined.page.version_id)
+    conflict_left, conflict_right = independent_pair(
+        combined.page.version_id, left_head.version_id
+    )
 
     def inline_citation(slug):
         target = page_service.write_page(
@@ -174,7 +205,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     conflict_left = save(
         conflict_left,
         conflict_left.body_md.replace(
-            "Middle paragraph.", f"Middle from left. {left_citation}"
+            "Middle kept in a commit.", f"Middle from left. {left_citation}"
         ),
     )
     conflict_right = save(
@@ -183,7 +214,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             "Middle paragraph.", f"Middle from right. {right_citation}"
         ),
     )
-    publish(conflict_left, preview(conflict_left))
+    conflict_published = publish(conflict_left, preview(conflict_left)).page
     with monkeypatch.context() as limits:
         limits.setattr(document_references, "MAX_DOCUMENT_REFERENCES", 1)
         conflict_preview = preview(conflict_right)
@@ -222,10 +253,13 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     # Bringing the published version into a draft is bound to the result the
     # person saw, edits included: an unedited result's hash is refused, and the
     # edited result is saved with the commit added to the draft's parents.
-    behind, ahead = independent_pair(resolved.page.version_id)
+    ahead, behind = independent_pair(
+        resolved.page.version_id, conflict_published.version_id
+    )
+    behind = save(behind, behind.body_md + "\nOlder draft contribution.\n")
     ahead = save(ahead, ahead.body_md.replace("Middle from right.", "Middle moved."))
     moved = publish(ahead, preview(ahead)).page.version_id
-    edited = behind.body_md.replace("Middle from right.", "Middle moved.") + (
+    edited = behind.body_md.replace("Middle from left.", "Middle moved.") + (
         "\nKept while bringing in.\n"
     )
     seen = page_service.preview_context_merge(
@@ -235,9 +269,10 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
         actor_id=actor,
         commit_version_id=moved,
         body_md=edited,
+        for_bring_in=True,
     )
 
-    def bring(draft, result_hash, **result):
+    def bring(draft, prepared, result_hash=None, **result):
         return page_service.bring_in_context_version(
             page_id=initial.id,
             version_id=draft.version_id,
@@ -248,7 +283,8 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             actor_id=actor,
             actor_provenance="browser_session",
             commit_version_id=moved,
-            result_hash=result_hash,
+            result_hash=result_hash or prepared["result"]["result_hash"],
+            confirmation_hash=prepared["bring_in"]["confirmation_hash"],
             **result,
         )
 
@@ -267,9 +303,15 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             )
         )
         session.commit()
-    with pytest.raises(StaleBaseVersionError):
-        bring(behind, preview(behind)["result"]["result_hash"], result_body_md=edited)
-    brought = bring(behind, seen["result"]["result_hash"], result_body_md=edited)
+    with pytest.raises(PageConflictError) as stale_bring:
+        bring(
+            behind,
+            seen,
+            preview(behind)["result"]["result_hash"],
+            result_body_md=edited,
+        )
+    assert stale_bring.value.error_code == "stale_base_version"
+    brought = bring(behind, seen, result_body_md=edited)
     assert "Kept while bringing in." in brought.body_md
     assert "Middle moved." in brought.body_md
     assert moved in brought.parent_version_ids
@@ -326,22 +368,24 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             actor_id=actor,
             commit_version_id=moved,
             body_md=again,
+            for_bring_in=True,
             **edit,
-        )["result"]
+        )
 
     kept, inboxed = contained(), contained(page_metadata=to_inbox)
-    assert kept["page_metadata"]["placement_parent_node_id"] == str(inbox)
-    assert inboxed["page_metadata"]["placement_parent_node_id"] is None
-    with pytest.raises(StaleBaseVersionError):
+    assert kept["result"]["page_metadata"]["placement_parent_node_id"] == str(inbox)
+    assert inboxed["result"]["page_metadata"]["placement_parent_node_id"] is None
+    with pytest.raises(PageConflictError) as stale_bring:
         bring(
             placed,
-            kept["result_hash"],
+            kept,
             result_body_md=again,
             result_page_metadata=to_inbox,
         )
+    assert stale_bring.value.error_code == "stale_base_version"
     rebrought = bring(
         placed,
-        inboxed["result_hash"],
+        inboxed,
         result_body_md=again,
         result_page_metadata=to_inbox,
     )
@@ -435,7 +479,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
         )
         closed = session.get(ContextPageVersion, rejected.version_id)
         assert closed.version_status == "closed" and closed.commit_oid
-    assert begin(rejected.version_id).parent_version_id == rejected.version_id
+    assert begin(rejected.version_id).start_from_version_id == rejected.version_id
 
 
 def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
@@ -663,41 +707,13 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     keep = save(
         owner, before_close, unsaved, start_from_version_id=before_close["version_id"]
     )
-    assert keep.status_code == 409, keep.text
-    assert keep.json()["error_code"] == "context_start_has_shared_draft"
-    merge_target = {
-        "version_id": keep.json()["server_version_id"],
-        "commit_version_id": before_close["version_id"],
-    }
-    assert merge_target["version_id"] == independent["version_id"]
-    preview = owner.post(f"{page_url}/merge-preview", json=merge_target)
-    assert preview.status_code == 200, preview.text
-    preview = preview.json()["data"]
-    assert preview["result"] is not None
-    brought = owner.post(
-        f"{page_url}/bring-in",
-        json={
-            **merge_target,
-            "expected_editing_revision": preview["editing_revision"],
-            "result_hash": preview["result"]["result_hash"],
-            "idempotency_key": str(uuid4()),
-        },
-    )
-    assert brought.status_code == 200, brought.text
-    brought = brought.json()["data"]
-    kept = save(
-        owner,
-        before_close,
-        unsaved,
-        version_id=brought["version_id"],
-        expected_editing_revision=brought["editing_revision"],
-    )
-    assert kept.status_code == 200, kept.text
-    kept = kept.json()["data"]
-    assert kept["version_id"] == independent["version_id"]
+    assert keep.status_code == 200, keep.text
+    kept = keep.json()["data"]
+    assert kept["version_id"] != independent["version_id"]
+    assert kept["parent_version_ids"] == [before_close["version_id"]]
     assert "Late peer save." in kept["body_md"]
     assert "Unsaved owner changes." in kept["body_md"]
-    assert "Independent D edit." in kept["body_md"]
+    assert "Independent D edit." not in kept["body_md"]
 
 
 def test_finished_version_saves_continue_the_latest_shared_draft(
@@ -864,9 +880,11 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     assert versions() == before
 
     latest = post("begin-edit", base_version_id=draft_id)
-    assert latest["draft_placement"]["outcome"] == "started"
-    latest_id = latest["version_id"]
+    assert latest["draft_placement"]["outcome"] == "unchanged"
+    assert latest["version_id"] == draft_id
+    assert versions() == before
     latest = save(latest, latest["body_md"].replace("First edited.", "First advanced."))
+    latest_id = latest["version_id"]
     continued = save(
         joined,
         joined["body_md"].replace("Last edited.", "Last continued."),
@@ -943,7 +961,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     # a newer slot and a draft of its own.
     historical = open_from(initial)
     assert historical["version_id"] == fork["version_id"]
-    assert historical["start_offer"] is None
     historical = save(
         initial,
         original.replace("Last paragraph.", "Saved from the old publication."),
@@ -955,7 +972,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     post("discard-edit", version_id=fork["version_id"], status=204)
     empty_slot = open_from(historical)
     assert empty_slot["version_id"] == historical["version_id"]
-    assert empty_slot["start_offer"] is None
     before = versions()
     no_change = save(
         empty_slot,
@@ -972,23 +988,16 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         client=peer,
     )
     assert arrived["parent_version_id"] == initial["version_id"]
-    offered = open_from(historical)
-    assert offered["version_id"] == arrived["version_id"]
-    assert offered["start_offer"] == {
-        "commit_version_id": historical["version_id"],
-        "version_no": before[historical["version_id"]][1],
-    }
-    refused = save(
+    selected = open_from(historical)
+    assert selected["version_id"] == historical["version_id"]
+    restarted_history = save(
         empty_slot,
         empty_slot["body_md"] + "\nAn unsaved edit.\n",
         start_from_version_id=historical["version_id"],
-        status=409,
     )
-    assert refused["error_code"] == "context_start_has_shared_draft"
-    assert refused["envelope"]["result_status"] == "conflict"
-    assert refused["server_version_id"] == arrived["version_id"]
-    assert refused["server_content_hash"] == arrived["content_hash"]
-    assert refused["server_editing_revision"] == arrived["editing_revision"]
+    assert restarted_history["version_id"] != arrived["version_id"]
+    assert restarted_history["parent_version_ids"] == [historical["version_id"]]
+    assert open_from(historical)["version_id"] == restarted_history["version_id"]
     save(initial, original, start_from_version_id=historical["version_id"], status=422)
     save(
         initial,

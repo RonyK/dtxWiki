@@ -488,11 +488,11 @@ def test_lint_fix_writer_keeps_edits_cas_retries_and_rollback_atomic(page_servic
         assert lint_draft.version_status == "draft"
         assert lint_draft.last_saved_at > human_draft.last_saved_at
         reader = editor_link_actor("human", "author", workspace_id=workspace_id)
-        _, selected, _ = page_service.resolve_page_version_for_read(
+        _, selected = page_service.resolve_page_version_for_read(
             session, page_id=source.id, actor=reader, for_edit=True
         )
         assert selected.id == shared.version_id
-        _, named, _ = page_service.resolve_page_version_for_read(
+        _, named = page_service.resolve_page_version_for_read(
             session,
             page_id=source.id,
             version_id=lint_draft.id,

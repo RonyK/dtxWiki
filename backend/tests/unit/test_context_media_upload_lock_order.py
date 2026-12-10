@@ -133,14 +133,16 @@ class _ServiceTransaction:
             return SimpleNamespace(state="open")
         if entity in (ContextPage, ContextPageVersion):
             sql = str(statement.compile(dialect=postgresql.dialect()))
-            assert sql.rstrip().endswith("FOR UPDATE"), (
-                f"{entity.__name__} lookup must acquire FOR UPDATE"
-            )
+            locked = sql.rstrip().endswith("FOR UPDATE")
+            if self.phase == 0:
+                assert not locked
+            else:
+                assert locked, f"{entity.__name__} association must acquire FOR UPDATE"
         if entity is ContextPage:
             self.events.append("page_lock")
             return SimpleNamespace(lifecycle_status="active")
         if entity is ContextPageVersion:
-            self.events.append("version_lock")
+            self.events.append("version_read" if self.phase == 0 else "version_lock")
             return SimpleNamespace(
                 id=uuid4(),
                 version_status="draft",
@@ -236,7 +238,12 @@ def test_legacy_anchor_is_read_after_quota_and_before_binding_reads() -> None:
         canonical_media_type="image/png",
         inspection_id=uuid4(),
     )
-    installer = SimpleNamespace(execute=lambda **_kwargs: available)
+
+    def install(**_kwargs):
+        events.append("install")
+        return available
+
+    installer = SimpleNamespace(execute=install)
     service = ContextMediaUploadService(
         media_installer_factory=lambda _factory, _workspace_id: installer,
         logical_quota_factory=lambda _transaction: _OrderQuota(events),
@@ -263,6 +270,8 @@ def test_legacy_anchor_is_read_after_quota_and_before_binding_reads() -> None:
     assert events == [
         "quota_lock",
         "legacy_anchor_read",
+        "version_read",
+        "install",
         "quota_lock",
         "legacy_anchor_read",
         "request_read",

@@ -1436,7 +1436,7 @@ def test_discard_purge_is_scoped_to_the_discarded_version(session_factory):
 # --- Counters (C6) ------------------------------------------------------------
 
 
-def test_context_edit_tools_count_as_writes(session_factory):
+def test_context_edit_writes_exclude_begin(session_factory):
     with session_factory.begin() as session:
         workspace, client, owner = _setup(session)
         chat = _Chat(session, workspace, client, owner)
@@ -1456,5 +1456,5 @@ def test_context_edit_tools_count_as_writes(session_factory):
             session=session, workspace_id=workspace.id, writes_only=True
         )
 
-    assert write_count == 6
+    assert write_count == 5
     assert UUID(str(writes_only.items[0].id)) == chat.chat.id

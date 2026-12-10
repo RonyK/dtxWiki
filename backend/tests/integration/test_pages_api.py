@@ -196,12 +196,16 @@ def _publish_created_version(client, page_service, created, **payload_overrides)
 
 
 def _publish_copy(client, page_service, page):
-    opened = client.post(
-        f"{pages_url(page_service)}/{page['id']}/begin-edit",
-        json={"idempotency_key": str(uuid4())},
+    page_url = f"{pages_url(page_service)}/{page['id']}"
+    saved = _browser_save(
+        client,
+        page_url,
+        page,
+        str(uuid4()),
+        page["body_md"] + "\n\nPublication checkpoint.\n",
     )
-    assert opened.status_code == 200, opened.text
-    published = _publish_created_version(client, page_service, opened.json()["data"])
+    assert saved.status_code == 200, saved.text
+    published = _publish_created_version(client, page_service, saved.json()["data"])
     assert published.status_code == 200, published.text
     return published.json()["data"]
 
@@ -267,6 +271,7 @@ def test_browser_reference_draft_stays_shared_through_save_review_and_publish(
                 "expected_editing_revision": value["editing_revision"],
                 "session_version_id": value["version_id"],
                 "idempotency_key": key,
+                "start_from_version_id": value.get("start_from_version_id"),
             },
         )
         assert response.status_code == 200, response.text
@@ -292,18 +297,17 @@ def test_browser_reference_draft_stays_shared_through_save_review_and_publish(
     assert _publish_created_version(owner, page_service, draft).status_code == 200
     published = viewer.get(page_url).json()["data"]
 
-    # Even identical body bytes must stage a mutable shared successor before
-    # changing references on a published or reviewed version.
-    draft = save(published, "stage-reference-removal")
-    assert draft["version_id"] != published["version_id"]
+    # The reference removal is itself the first write on the published basis.
     removal = {
-        "version_id": draft["version_id"],
-        "expected_editing_revision": draft["editing_revision"],
+        "version_id": published["version_id"],
+        "expected_editing_revision": published["editing_revision"],
         "idempotency_key": "shared-reference-remove",
         "remove": [reference],
     }
     removed = owner.post(f"{page_url}/references", json=removal)
     assert removed.status_code == 200, removed.text
+    draft_id = removed.json()["data"]["version_id"]
+    assert draft_id != published["version_id"]
     replay = owner.post(f"{page_url}/references", json={**removal, "retry_only": True})
     assert replay.status_code == 200 and replay.json()["data"]["replayed"]
     assert replay.json()["data"]["receipt_id"] == removed.json()["data"]["receipt_id"]
@@ -311,9 +315,7 @@ def test_browser_reference_draft_stays_shared_through_save_review_and_publish(
         replay.json()["data"]["editing_revision"]
         == removed.json()["data"]["editing_revision"]
     )
-    draft = editor.get(page_url, params={"version_id": draft["version_id"]}).json()[
-        "data"
-    ]
+    draft = editor.get(page_url, params={"version_id": draft_id}).json()["data"]
     assert not draft["references"]
 
     # This valid add would mutate the shared draft if REST lost the flag on
@@ -450,6 +452,7 @@ def _browser_save(client, page_url, value, key, body):
             "expected_editing_revision": value["editing_revision"],
             "session_version_id": value["version_id"],
             "idempotency_key": key,
+            "start_from_version_id": value.get("start_from_version_id"),
         },
     )
     return response
@@ -854,7 +857,7 @@ def test_autosave_resumes_the_same_row_instead_of_duplicating(page_service):
 def test_begin_context_edit_gives_each_author_the_same_readable_row(
     page_service,
 ):
-    """Beginning twice from the published version opens one shared draft."""
+    """Begin reads the published version; the first save opens the draft others join."""
 
     owner_client = make_client(page_service)
     created = create_published_page(
@@ -869,7 +872,8 @@ def test_begin_context_edit_gives_each_author_the_same_readable_row(
         f"{pages_url(page_service)}/{page_id}/begin-edit",
         json={"idempotency_key": "t-17"},
     ).json()["data"]
-    owner_version_id = owner_editing["version_id"]
+    assert owner_editing["version_id"] == created["version_id"]
+    assert owner_editing["draft_placement"]["outcome"] == "unchanged"
 
     other_client = make_client(page_service, authenticated=False)
     authenticate_test_client_in_workspace(
@@ -878,11 +882,27 @@ def test_begin_context_edit_gives_each_author_the_same_readable_row(
         email="second-author@example.com",
         role="editor",
     )
+    page_url = f"{pages_url(page_service)}/{page_id}"
+    edited_body = owner_editing["body_md"] + "\n\nOwner edit."
+    # The first REST write forwards the basis begin returned, as documented.
+    saved = owner_client.patch(
+        page_url,
+        json={
+            "body_md": edited_body,
+            "base_version_id": owner_editing["version_id"],
+            "base_content_hash": owner_editing["content_hash"],
+            "expected_editing_revision": owner_editing["editing_revision"],
+            "start_from_version_id": owner_editing["start_from_version_id"],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    owner_editing = saved.json()["data"]
+    owner_version_id = owner_editing["version_id"]
+    assert owner_version_id != created["version_id"]
     other_editing = other_client.post(
-        f"{pages_url(page_service)}/{page_id}/begin-edit",
-        json={"idempotency_key": "t-18"},
+        f"{page_url}/begin-edit",
+        json={"idempotency_key": "t-18-after-save"},
     ).json()["data"]
-
     assert other_editing["version_id"] == owner_version_id
     assert other_editing["draft_placement"]["outcome"] == "joined"
 
@@ -916,7 +936,7 @@ def test_begin_context_edit_gives_each_author_the_same_readable_row(
     with page_service.session_factory() as session:
         reviewed = session.get(ContextPageVersion, UUID(owner_version_id))
         assert reviewed.version_status == "draft"
-        assert reviewed.body_md == "# Shared Editing Target\n\nPublished body."
+        assert reviewed.body_md == edited_body
 
 
 def test_editing_full_flow_begin_save_submit_publish(page_service):
@@ -996,21 +1016,21 @@ def test_editing_full_flow_begin_save_submit_publish(page_service):
         f"{pages_url(page_service)}/{page_id}/begin-edit",
         json={"idempotency_key": "t-28"},
     ).json()["data"]
-    editing_version_id = begun["version_id"]
+    editing_basis_id = begun["version_id"]
     assert "draft" not in begun and "open_drafts" not in begun
 
     # Ordinary reads still select the published body for another editor.
     other_view = other_client.get(f"{pages_url(page_service)}/{page_id}").json()["data"]
-    assert other_view["current_version_id"] != editing_version_id
+    assert other_view["current_version_id"] == editing_basis_id
     assert other_view["body_md"] == "# Full Flow Target\n\nPublished body."
 
     saved = client.post(
         f"{pages_url(page_service)}/{page_id}/autosave",
         json={
-            "version_id": editing_version_id,
+            "version_id": editing_basis_id,
             "idempotency_key": "t-29",
             "body_md": "# Full Flow Target\n\nEdited body.",
-            "base_version_id": editing_version_id,
+            "base_version_id": editing_basis_id,
             "base_content_hash": begun["content_hash"],
             "expected_editing_revision": begun["editing_revision"],
         },
@@ -1018,7 +1038,8 @@ def test_editing_full_flow_begin_save_submit_publish(page_service):
     assert saved.status_code == 200, saved.text
     saved_data = saved.json()["data"]
     assert saved_data["body_md"] == "# Full Flow Target\n\nEdited body."
-    assert saved_data["version_id"] == editing_version_id
+    editing_version_id = saved_data["version_id"]
+    assert editing_version_id != editing_basis_id
     assert saved_data["version_status"] == "draft"
 
     # A stale expected_editing_revision must conflict, not silently apply.
@@ -1328,14 +1349,23 @@ def test_second_editing_session_does_not_contaminate_an_already_submitted_draft(
         f"{pages_url(page_service)}/{page_id}/begin-edit",
         json={"idempotency_key": "t-37", "from": published["version_id"]},
     ).json()["data"]
-    d_version_id = begun_d["version_id"]
+    saved_d = _browser_save(
+        client,
+        f"{pages_url(page_service)}/{page_id}",
+        begun_d,
+        "t-37-first-save",
+        begun_d["body_md"] + "\n\nD's submitted edit.",
+    )
+    assert saved_d.status_code == 200, saved_d.text
+    saved_d = saved_d.json()["data"]
+    d_version_id = saved_d["version_id"]
 
     submitted = client.post(
         f"{pages_url(page_service)}/{page_id}/submit-for-review",
         json={
             "idempotency_key": "t-38",
             "version_id": d_version_id,
-            "expected_editing_revision": begun_d["editing_revision"],
+            "expected_editing_revision": saved_d["editing_revision"],
         },
     )
     assert submitted.status_code == 200, submitted.text
@@ -1357,9 +1387,12 @@ def test_second_editing_session_does_not_contaminate_an_already_submitted_draft(
             "base_version_id": e_version_id,
             "base_content_hash": begun_e["content_hash"],
             "expected_editing_revision": begun_e["editing_revision"],
+            "start_from_version_id": begun_e["start_from_version_id"],
         },
     )
     assert saved_e.status_code == 200, saved_e.text
+    e_version_id = saved_e.json()["data"]["version_id"]
+    assert e_version_id != d_version_id
 
     other_client = make_client(page_service, authenticated=False)
     authenticate_test_client_in_workspace(
@@ -2994,7 +3027,7 @@ def test_pages_api_restores_historical_version_and_repairs_its_draft_copy(page_s
     ).json()["data"]
 
     # Extend this restore traversal with legacy map drift: the historical
-    # source stays untouched, and an explicit same-body save repairs its copy.
+    # source stays untouched, and the first authored save repairs its copy.
     with page_service.session_factory.begin() as session:
         historical = session.get(ContextPageVersion, UUID(created["version_id"]))
         stale_map = deepcopy(historical.block_map)
@@ -3084,7 +3117,7 @@ def test_pages_api_restores_historical_version_and_repairs_its_draft_copy(page_s
         f"{pages_url(page_service)}/{created['id']}/autosave",
         json={
             "version_id": restored["version_id"],
-            "body_md": restored["body_md"],
+            "body_md": restored["body_md"] + "\n\nEdited after restore.",
             "base_version_id": restored["version_id"],
             "base_content_hash": restored["content_hash"],
             "expected_editing_revision": restored["editing_revision"],
@@ -3095,13 +3128,13 @@ def test_pages_api_restores_historical_version_and_repairs_its_draft_copy(page_s
     )
     assert saved_response.status_code == 200, saved_response.text
     saved = saved_response.json()["data"]
-    assert saved["body_md"] == restored["body_md"]
+    assert saved["body_md"] == restored["body_md"] + "\n\nEdited after restore."
     assert saved["block_map_stale"] is False
     with page_service.session_factory() as session:
         repaired = session.get(ContextPageVersion, UUID(saved["version_id"]))
         historical = session.get(ContextPageVersion, UUID(created["version_id"]))
         assert repaired.block_map[0]["id"] == stale_map[0]["id"]
-        assert repaired.block_map[-1]["id"] != stale_map[-1]["id"]
+        assert repaired.block_map[-2]["id"] != stale_map[-1]["id"]
         assert historical.block_map == stale_map
         assert historical.commit_oid == historical_oid
 
@@ -3681,7 +3714,7 @@ def test_percent_encoded_korean_slug_path_is_decoded_once(page_service):
 
 
 def test_publish_binds_the_shown_review_and_diffs_the_publish_result(page_service):
-    """Two drafts from one published version: once one is published, the
+    """Two drafts from distinct published versions: once one is published, the
     other (an older version number) is compared against what publishing it
     would publish -- the merge, not a revert of the newer published change --
     its publish approves only the review the caller showed, and History says
@@ -3703,17 +3736,18 @@ def test_publish_binds_the_shown_review_and_diffs_the_publish_result(page_servic
     page_url = f"{pages_url(page_service)}/{page['id']}"
     head = _publish_copy(client, page_service, page)
     drafts = []
-    for key, body in (
-        ("a", base.replace("alpha", edited_line)),
-        ("b", base.replace("beta", "beta B")),
+    for key, basis, old_text, new_text in (
+        ("a", page, "alpha", edited_line),
+        ("b", head, "beta", "beta B"),
     ):
         begun = client.post(
             f"{page_url}/begin-edit",
             json={
                 "idempotency_key": f"begin-{key}",
-                "from": [head["version_id"], page["version_id"]],
+                "from": basis["version_id"],
             },
         ).json()["data"]
+        body = begun["body_md"].replace(old_text, new_text)
         saved = _browser_save(client, page_url, begun, f"save-{key}", body)
         assert saved.status_code == 200, saved.text
         drafts.append(saved.json()["data"])

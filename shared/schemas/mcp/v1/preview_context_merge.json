@@ -147,6 +147,11 @@
         "description": "Opaque MCP conversation token. Omit or pass 'new' to start a new dtxWiki MCP chat; echo the returned envelope value to append.",
         "title": "Conversation Token"
       },
+      "for_bring_in": {
+        "default": false,
+        "title": "For Bring In",
+        "type": "boolean"
+      },
       "on_conflict": {
         "anyOf": [
           {
@@ -201,6 +206,19 @@
         "description": "Selects the reference preview. Defaults to bring_in when commit_version_id is set and publish otherwise.",
         "title": "Purpose"
       },
+      "start_from_version_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Start From Version Id"
+      },
       "version_id": {
         "description": "The draft to preview, merge into or publish.",
         "format": "uuid",
@@ -223,6 +241,103 @@
   },
   "output": {
     "$defs": {
+      "ContextBringInPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmation Hash"
+          },
+          "destination_editing_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Destination Editing Revision"
+          },
+          "destination_open_review_count": {
+            "default": 0,
+            "title": "Destination Open Review Count",
+            "type": "integer"
+          },
+          "destination_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Destination Version Id"
+          },
+          "destination_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Destination Version No"
+          },
+          "matches_target": {
+            "default": false,
+            "title": "Matches Target",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "unchanged",
+              "bring_in",
+              "combine"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "source_open_review_count": {
+            "default": 0,
+            "title": "Source Open Review Count",
+            "type": "integer"
+          },
+          "target_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Version Id"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ContextBringInPreview",
+        "type": "object"
+      },
       "ContextMergeCandidate": {
         "additionalProperties": false,
         "properties": {
@@ -810,6 +925,17 @@
           "base_conflicted": {
             "title": "Base Conflicted",
             "type": "boolean"
+          },
+          "bring_in": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextBringInPreview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "editing_revision": {
             "title": "Editing Revision",

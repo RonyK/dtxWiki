@@ -977,6 +977,14 @@ function ContextReader({
   const compareFromParam = searchParams.get("compareFrom");
   const compareToParam = searchParams.get("compareTo");
   const routeTab = contextReaderTabFromParam(tabParam);
+  const combinedInto = detail.version_info?.combined_into_version_id;
+  useEffect(() => {
+    if (!canEdit || !combinedInto || routeTab === "history" || compareFromParam || compareToParam
+      || searchParams.get(TREE_VERSION_PARAM) !== detail.version_info?.version_id) return;
+    const next = new URLSearchParams(searchParams);
+    next.set(TREE_VERSION_PARAM, combinedInto);
+    setSearchParams(next, { replace: true });
+  }, [canEdit, combinedInto, compareFromParam, compareToParam, detail.version_info?.version_id, routeTab, searchParams, setSearchParams]);
   const directChildren = useMemo(
     () => (node ? orderedContextChildren(nodes, node.id) : []),
     [node, nodes],
@@ -1565,7 +1573,7 @@ function ContextReader({
           {canEdit ? (
             <Link
               className="context-reader-header-action context-reader-edit-action icon-button text-button"
-              to={`${contextEditHref(workspaceId ?? detail.workspace_id, detail.id)}${detail.version_info?.version_status === "draft" ? `?version_id=${encodeURIComponent(detail.version_info.version_id)}` : ""}`}
+              to={`${contextEditHref(workspaceId ?? detail.workspace_id, detail.id)}${detail.version_info?.version_status === "draft" || detail.version_info?.combined_into_version_id ? `?version_id=${encodeURIComponent(detail.version_info.version_id)}` : ""}`}
             >
               <Edit size={16} aria-hidden="true" />
               <span>{t("actions.edit", { defaultValue: "Edit" })}</span>
@@ -2986,6 +2994,13 @@ export function ContextHistory({
                 label={t("history.editDraft")}
                 onClick={() => editDraft(entry)}
               />
+            ) : null}
+            {entry.combined_into_version_id && workspaceId ? (
+              <Link className="text-button" to={`${contextPageHref(workspaceId, detail.id)}?${new URLSearchParams({
+                tab: "history", [TREE_VERSION_PARAM]: entry.combined_into_version_id,
+              })}`}>
+                {t("versionBar.openCombinedDraft")}
+              </Link>
             ) : null}
             {/* Offered whenever the parent is visible, even when it is on an
                 older page not loaded yet: opening it loads that page. */}

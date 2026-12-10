@@ -273,6 +273,10 @@
         "label": "Merged",
         "description": "A draft merged into another version, as when it was published by a merge. Its changes are in that version."
       },
+      "closed_combined": {
+        "label": "Combined",
+        "description": "This draft was combined into another shared draft. It stays in History."
+      },
       "closed_rejected": {
         "label": "Rejected",
         "description": "A draft whose review was rejected. You can start again from it."
@@ -384,6 +388,13 @@
     "review": "Review",
     "mergePublished": "Merge published",
     "mergePublishedHint": "Merges the current published version's changes into this draft",
+    "bringInUnchanged": "Merged. This draft matches the published version.",
+    "broughtIn": "Merged the published version into this draft.",
+    "bringInLoadError": "Could not check how the published version would merge.",
+    "combineDrafts": "Combine into shared draft",
+    "combined": "Combined into this shared draft.",
+    "openCombinedDraft": "Open the destination version",
+    "reviewCombinedDraft": "Open the editor to request review",
     "merging": "Merging…",
     "discard": "Discard draft",
     "discardVersion": "Discard draft v{{version}}",
@@ -407,6 +418,36 @@
   },
   "merge": {
     "title": "Merge changes",
+    "combineTitle": "Combine into shared draft?",
+    "combineIntoDraft": "The current draft will close and its changes will move into the destination shared draft.",
+    "combineIntoVersion": "The current draft will close and its changes will move into shared draft v{{version}}.",
+    "combineReviewWithdrawn_one": "{{count}} open review of the current draft will be withdrawn.",
+    "combineReviewWithdrawn_other": "{{count}} open reviews of the current draft will be withdrawn.",
+    "combineReviewUpdated": "Open reviews of the destination draft will use the updated draft.",
+    "combineSummaryConflict": "Choose how to handle overlapping changes.",
+    "combineResolveIndividually": "Resolve individually",
+    "combineInspectResult": "Review result",
+    "combineDiffLabel": "Changes to the destination draft",
+    "combineDiffLines": "Changed lines",
+    "combineDiffLoading": "Loading changes…",
+    "combineDiffLoadError": "Could not load these changes. Try again.",
+    "combineDiffPage": "Page {{page}}",
+    "combineDiffRange": "This is a large change. The preview shows the text before and after across the affected range.",
+    "combineDiffBefore": "Before · line {{line}}, column {{column}}",
+    "combineDiffAfter": "After · line {{line}}, column {{column}}",
+    "combineDiffRemoved": "Removed · line {{line}}, column {{column}}",
+    "combineDiffAdded": "Added · line {{line}}, column {{column}}",
+    "combineRegionExcerpt": "Conflict text excerpts",
+    "combineMetadataChanges": "Changed properties · {{fields}}",
+    "combineMetadata": {
+      "title": "Title",
+      "pageType": "Page type",
+      "tags": "Tags",
+      "aliases": "Aliases",
+      "placement": "Location"
+    },
+    "combineReferencesChanged": "References changed.",
+    "combineBodyUnchanged": "The body of the destination draft stays the same.",
     "referenceLimit": "This merge would give the page {{count}} references, over the limit of {{limit}}. Remove at least {{excess}} references from this draft, then merge again.",
     "someone": "someone",
     "sides": {
@@ -416,7 +457,10 @@
       "published": "Published",
       "publishedVersion": "Published v{{version}}",
       "personOwner": "{{name}}",
-      "publishedOwner": "the published version"
+      "publishedOwner": "the published version",
+      "sourceDraft": "Source draft",
+      "destinationDraft": "Destination shared draft",
+      "destinationVersion": "Destination draft v{{version}}"
     },
     "sideMeta": "{{name}} · {{time}}",
     "notice_one": "{{count}} overlapping place is decided by the merge method below.",
@@ -424,12 +468,17 @@
     "noticeAuto_one": "{{count}} change that does not overlap was merged automatically.",
     "noticeAuto_other": "{{count}} changes that do not overlap were merged automatically.",
     "methodLabel": "Merge method",
+    "combineMethodLabel": "How to combine",
     "keepBoth": "Keep both changes",
+    "keepCombined": "Keep all changes",
     "keepBothHint": "Keeps both versions where they overlap",
+    "combineKeepHint": "Keeps all overlapping text changes",
     "latest": "Prefer the latest change",
     "latestHint": "Uses the later save where they overlap ({{side}} · {{time}})",
+    "combineLatestHint": "Uses the latest changes where they overlap",
     "custom": "Custom",
     "customHint": "Choose {{theirs}} or {{ours}} at each place",
+    "combineCustomHint": "Choose or edit the result at each overlap",
     "customPicked_one": "{{count}} of {{total}} chosen by you",
     "customPicked_other": "{{count}} of {{total}} chosen by you",
     "switched": "You decided place {{number}}, so the merge method is now Custom. The other places keep the result of the previous method ({{method}}). Choosing another method decides every place again.",
@@ -465,6 +514,7 @@
     "cardLabel": "Overlapping place {{number}} · {{place}}",
     "outcome": {
       "both": "Both",
+      "combined": "All changes",
       "edit": "Edited"
     },
     "state": {
@@ -503,12 +553,14 @@
       "publish": "Publish this result",
       "approve": "Approve and publish this result",
       "bring_in": "Merge this result",
+      "combine": "Combine",
       "save": "Save this result"
     },
     "confirming": {
       "publish": "Publishing…",
       "approve": "Approving and publishing…",
       "bring_in": "Merging…",
+      "combine": "Combining…",
       "save": "Saving…"
     },
     "switchTitle": "Change the merge method?",
@@ -516,6 +568,8 @@
     "switchBody": {
       "keep_both_one": "Switching to Keep both changes decides the {{count}} overlapping place again with that method.",
       "keep_both_other": "Switching to Keep both changes decides all {{count}} overlapping places again with that method.",
+      "keep_combined_one": "Switching to “Keep all changes” resets the result for {{count}} overlap.",
+      "keep_combined_other": "Switching to “Keep all changes” resets the results for all {{count}} overlaps.",
       "latest_one": "Switching to Prefer the latest change decides the {{count}} overlapping place again with that method.",
       "latest_other": "Switching to Prefer the latest change decides all {{count}} overlapping places again with that method."
     },

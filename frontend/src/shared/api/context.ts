@@ -11,6 +11,7 @@ export type VersionInfo = {
   history_status: ContextHistoryStatus;
   /** history_status "closed" only: why the draft ended. */
   closed_reason?: ContextClosedReason | null;
+  combined_into_version_id?: string | null;
   graph_status: string | null;
   is_visible_head: boolean;
   is_published_head: boolean;
@@ -220,6 +221,7 @@ function toContextPageDetail(raw: BackendContextPageDetail): ContextPageDetail {
       version_status: raw.version_status ?? "",
       history_status: raw.history_status ?? "current_draft",
       closed_reason: raw.closed_reason ?? null,
+      combined_into_version_id: raw.combined_into_version_id ?? null,
       graph_status: raw.graph_status ?? null,
       is_visible_head: raw.is_visible_head,
       is_published_head: raw.is_published_head,

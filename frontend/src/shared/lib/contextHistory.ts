@@ -23,7 +23,7 @@ export type ContextHistoryTone =
   | "neutral";
 
 /** Why a closed draft ended: the server derives it from recorded facts. */
-export type ContextClosedReason = "discarded" | "merged" | "rejected";
+export type ContextClosedReason = "discarded" | "merged" | "rejected" | "combined";
 
 type ContextHistoryLabel = ContextHistoryStatus | `closed_${ContextClosedReason}`;
 
@@ -102,6 +102,11 @@ const CONTEXT_CLOSED_PRESENTATION: Record<ContextClosedReason, ContextHistoryPre
     labelKey: "history.states.closed_merged.label",
     descriptionKey: "history.states.closed_merged.description",
     tone: "ok",
+  },
+  combined: {
+    labelKey: "history.states.closed_combined.label",
+    descriptionKey: "history.states.closed_combined.description",
+    tone: "info",
   },
   rejected: {
     labelKey: "history.states.closed_rejected.label",

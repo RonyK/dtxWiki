@@ -20,7 +20,7 @@ from backend.services.context_media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )
-from backend.services.page_service import PageConflictError
+from backend.services.page_service import PageConflictError, PageValidationError
 
 
 def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
@@ -62,6 +62,7 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
                 actor_kind=actor.actor_kind,
                 actor_id=actor.actor_id,
                 policy_revision=CONTEXT_MEDIA_POLICY_REVISION,
+                start_from_version_id=request.start_from_version_id,
             ),
         )
     except ValidationError as exc:
@@ -90,7 +91,7 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
         )
     except PageConflictError as exc:
         return UploadImageToolOutput(envelope=_stale_base_envelope(actor, exc))
-    except ValueError as exc:
+    except (PageValidationError, ValueError) as exc:
         return UploadImageToolOutput(
             envelope=error_envelope(
                 actor,

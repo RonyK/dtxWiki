@@ -6447,6 +6447,88 @@ describe("ContextScreen", () => {
     expect(calls(`/changesets?target_type=context_page&target_id=${PAGE_ID}`)).toHaveLength(shownHistoryReads + 1);
   });
 
+  it("paginates the shown changes and confirms before combining two drafts", async () => {
+    ctxWorkspace.current = { selectedWorkspace: { role: "owner", id: WORKSPACE_ID } };
+    const fetchMock = mockFetch(pendingReviewFetch(0));
+    const base = fetchMock.getMockImplementation()!;
+    const pageUrl = `${BASE}/api/v1/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}`;
+    const original = (await (await base(pageUrl, undefined)).json()).data;
+    const originalPreview = (await (await base(`${pageUrl}/merge-preview`, undefined)).json()).data;
+    const submitted: Record<string, unknown>[] = [];
+    const diffReads: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === pageUrl || url === `${pageUrl}?version_id=version-2`) {
+        return jsonResponse({ data: {
+          ...original,
+          body_md: "Source draft content",
+          draft: { ...original.draft, is_behind: true },
+        } });
+      }
+      if (url === `${pageUrl}?version_id=destination`) return jsonResponse({ data: {
+        ...original, version_id: "destination", editing_revision: 5, body_md: "Destination draft content",
+        draft: { ...original.draft, review: null, is_behind: false }, pending_review: null, pending_draft_version_id: null,
+      } });
+      if (url === `${pageUrl}/merge-preview`) {
+        const request = JSON.parse(String(init?.body));
+        if (request.combine_diff && "cursor" in request.combine_diff) diffReads.push(request.combine_diff);
+        const second = request.combine_diff?.cursor === "next-diff-page";
+        return jsonResponse({ data: {
+          ...originalPreview,
+          version_id: request.version_id,
+          editing_revision: request.version_id === "destination" ? 5 : 1,
+          result: request.for_bring_in ? null : originalPreview.result,
+          combine_diff: request.for_bring_in ? {
+            result_hash: "c".repeat(64), granularity: "line", body_changed: true, metadata_changes: ["tags"],
+            references_changed: true, next_cursor: second ? null : "next-diff-page",
+            lines: second ? [{ side: "after", line: 40000, column: 8001, text: "Continued long line" }]
+              : [{ side: "before", line: 24999, column: 1, text: "Removed middle line" }],
+          } : null,
+          bring_in: request.for_bring_in ? {
+            mode: "combine", target_version_id: "version-1", destination_version_id: "destination",
+            destination_version_no: 4, destination_editing_revision: 4, confirmation_hash: "d".repeat(64),
+            source_open_review_count: 1, destination_open_review_count: 0,
+          } : null,
+        } });
+      }
+      if (url === `${pageUrl}/bring-in`) {
+        submitted.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ data: { version_id: "destination" } });
+      }
+      return base(input, init);
+    });
+    render(<MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}?version=version-2`]}>
+      <ContextScreen />
+    </MemoryRouter>);
+
+    expect(await screen.findByText("Behind the published version")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Combine into shared draft" }));
+    const dialog = await screen.findByRole("dialog", { name: "Combine into shared draft?" });
+    expect(within(dialog).getByText(/1 open review.*withdrawn/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Removed middle line")).toBeInTheDocument();
+    expect(within(dialog).getByText("Changed properties · Tags")).toBeInTheDocument();
+    expect(within(dialog).getByText("References changed.")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(await within(dialog).findByText("Continued long line")).toBeInTheDocument();
+    expect(within(dialog).getByText("Added · line 40000, column 8001")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Removed middle line")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Previous" }));
+    expect(await within(dialog).findByText("Removed middle line")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Continued long line")).not.toBeInTheDocument();
+    expect(diffReads).toEqual(["next-diff-page", null].map((cursor) => ({
+      cursor, result_hash: "c".repeat(64), confirmation_hash: "d".repeat(64),
+    })));
+    expect(submitted).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Combine" }));
+    await screen.findByText("Destination draft content");
+    expect(screen.getByRole("link", { name: "Open the editor to request review" })).toHaveAttribute("href",
+      `/workspaces/${WORKSPACE_ID}/context/pages/${PAGE_ID}/edit?version_id=destination`);
+    expect(submitted).toEqual([expect.objectContaining({
+      version_id: "version-2", commit_version_id: "version-1", expected_editing_revision: 1,
+      result_hash: "c".repeat(64), confirmation_hash: "d".repeat(64), idempotency_key: expect.any(String),
+    })]);
+  });
+
   it("keeps review navigation available while approval impact is loading and after it fails", async () => {
     const pendingImpact = deferredValue<{ error: Error }>();
     const responses: Record<string, MockFetchResponse> = pendingReviewFetch();

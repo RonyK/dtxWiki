@@ -53,6 +53,10 @@ describe("Context history presentation", () => {
         label: "Merged",
         description: "A draft merged into another version, as when it was published by a merge. Its changes are in that version.",
       },
+      closed_combined: {
+        label: "Combined",
+        description: "This draft was combined into another shared draft. It stays in History.",
+      },
       closed_rejected: {
         label: "Rejected",
         description: "A draft whose review was rejected. You can start again from it.",
@@ -96,6 +100,10 @@ describe("Context history presentation", () => {
       closed_merged: {
         label: "병합됨",
         description: "다른 버전에 병합된 초안입니다. 게시할 때 병합된 경우처럼, 변경 내용은 그 버전에 들어 있습니다.",
+      },
+      closed_combined: {
+        label: "합쳐짐",
+        description: "다른 공동 초안에 합친 초안입니다. 히스토리에 남습니다.",
       },
       closed_rejected: {
         label: "거절됨",

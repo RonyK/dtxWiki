@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "../../shared/api/client";
 import {
+  bringInPageVersion,
   cleanMergeChoice,
+  ContextMergePreviewChanged,
+  mergePreviewMatches,
   prepareMergeChoice,
+  preparePageBringIn,
+  previewPageMerge,
   type ContextMergePreview,
   type PreparedMergeChoice,
+  type PreparedPageBringIn,
 } from "../../shared/api/pages";
+import { readReviewDraft, reviewDraftKey, writeReviewDraft } from "../../shared/lib/reviewDraftStorage";
+import { ContextCombineDialog, type CombineSelection } from "./ContextCombineDialog";
 import { ContextMergeDialog, type ContextMergeDialogKind } from "./ContextMergeDialog";
 import type { ContextMergeResolution } from "./contextMerge";
 import { ContextMergeReferenceLimitError, localizedContextMergeReferenceLimit } from "./contextMergeReferenceLimit";
@@ -30,6 +39,17 @@ type MergeAsk = MergeTarget & {
   write: (resolution: ContextMergeResolution) => Promise<void>;
 };
 
+type CombineAsk = Pick<MergeTarget, "pageId" | "workspaceId"> & {
+  preview: ContextMergePreview;
+  selection?: CombineSelection;
+  confirm: (preview: ContextMergePreview, selection?: CombineSelection) => Promise<void>;
+  resolve: (preview: ContextMergePreview) => void;
+  fail: (error: unknown) => void;
+};
+type MergePreviewSource =
+  | { preview: ContextMergePreview; loadPreview?: undefined }
+  | { preview?: undefined; loadPreview: () => Promise<ContextMergePreview> };
+
 function mergeClosed() {
   return new DOMException("Merge closed", "AbortError");
 }
@@ -45,13 +65,17 @@ function mergeClosed() {
 export function useContextMerge() {
   const { t } = useTranslation("context");
   const [ask, setAsk] = useState<MergeAsk | null>(null);
+  const [combineAsk, setCombineAsk] = useState<CombineAsk | null>(null);
   const [busy, setBusy] = useState(false);
   const currentRef = useRef<Merge | null>(null);
+  const pendingBringIn = useRef(new Map<string, PreparedPageBringIn>());
+  const bringInRunning = useRef(false);
 
   const end = useCallback((merge: Merge) => {
     if (currentRef.current !== merge) return false;
     currentRef.current = null;
     setAsk(null);
+    setCombineAsk(null);
     setBusy(false);
     return true;
   }, []);
@@ -77,14 +101,11 @@ export function useContextMerge() {
    * re-read at the click, so a draft or published version that moved since
    * is refused by the server instead of published unseen.
    */
-  const runMergeWrite = useCallback(<T,>(target: MergeTarget & (
-    | { preview: ContextMergePreview; loadPreview?: undefined }
-    | { preview?: undefined; loadPreview: () => Promise<ContextMergePreview> }
-  ) & {
-    kind: Exclude<ContextMergeDialogKind, "save">;
+  const runMergeWrite = useCallback(<T,>(target: MergeTarget & MergePreviewSource & {
     write: (choice: PreparedMergeChoice) => Promise<T>;
   }) => new Promise<T>((resolve, reject) => {
-    const merge: Merge = { cancel: () => reject(mergeClosed()) };
+    const controller = new AbortController();
+    const merge: Merge = { cancel: () => { controller.abort(); reject(mergeClosed()); } };
     begin(merge);
     const fail = (error: unknown) => {
       if (end(merge)) reject(error);
@@ -98,9 +119,82 @@ export function useContextMerge() {
         fail(error);
       }
     };
-    (target.preview ? Promise.resolve(target.preview) : target.loadPreview()).then((preview) => {
+    const showCombine = (preview: ContextMergePreview, selection?: CombineSelection) => {
+      if ((!preview.combine_diff && !preview.reference_limit) || !preview.bring_in?.confirmation_hash) {
+        throw new ContextMergePreviewChanged();
+      }
+      setAsk(null);
+      setBusy(false);
+      setCombineAsk({
+        ...target,
+        preview,
+        selection,
+        fail,
+        async confirm(shown, selected) {
+          const resultHash = shown.combine_diff?.result_hash;
+          if (!resultHash || !mergePreviewMatches(preview, shown)) return fail(new ContextMergePreviewChanged());
+          await commit({
+            source: selected ? "chosen" : "clean",
+            preview: shown,
+            result_hash: resultHash,
+            ...(selected ? { on_conflict: selected.onConflict } : {}),
+            ...(selected?.bodyMd !== undefined ? { result_body_md: selected.bodyMd } : {}),
+            ...(selected?.pageMetadata ? { result_page_metadata: selected.pageMetadata } : {}),
+          });
+        },
+        resolve(full) {
+          if (currentRef.current !== merge) return;
+          setCombineAsk(null);
+          setAsk({
+            ...target,
+            kind: "combine",
+            preview: full,
+            refreshed: false,
+            async write(resolution) {
+              const selected = {
+                onConflict: resolution.choice,
+                bodyMd: resolution.bodyMd ?? undefined,
+                pageMetadata: resolution.pageMetadata ?? undefined,
+              };
+              try {
+                const result = await previewPageMerge(target.workspaceId, target.pageId, full.version_id, {
+                  forBringIn: true,
+                  commitVersionId: full.bring_in?.target_version_id,
+                  combineDiff: { confirmation_hash: full.bring_in?.confirmation_hash },
+                  ...selected,
+                  signal: controller.signal,
+                });
+                if (currentRef.current !== merge) return;
+                if (!mergePreviewMatches(full, result)
+                  || (!result.combine_diff?.result_hash && !result.reference_limit)) {
+                  throw new ContextMergePreviewChanged();
+                }
+                showCombine(result, selected);
+              } catch (error) {
+                fail(error);
+              }
+            },
+          });
+        },
+      });
+    };
+
+    (target.preview ? Promise.resolve(target.preview) : target.loadPreview()).then(async (preview) => {
       if (currentRef.current !== merge) return;
       if (preview.reference_limit) throw localizedContextMergeReferenceLimit(t, preview.reference_limit);
+      if (preview.bring_in?.mode === "combine") {
+        const compact = preview.combine_diff ? preview : await previewPageMerge(target.workspaceId, target.pageId, preview.version_id, {
+          forBringIn: true,
+          commitVersionId: preview.bring_in.target_version_id,
+          combineDiff: { confirmation_hash: preview.bring_in.confirmation_hash },
+          signal: controller.signal,
+        });
+        if (currentRef.current !== merge) return;
+        if (compact.reference_limit) throw localizedContextMergeReferenceLimit(t, compact.reference_limit);
+        if (!mergePreviewMatches(preview, compact)) throw new ContextMergePreviewChanged();
+        showCombine(compact);
+        return;
+      }
       if (preview.kind !== "conflict") return commit(cleanMergeChoice(preview));
       setAsk({
         ...target,
@@ -113,7 +207,7 @@ export function useContextMerge() {
               onConflict: resolution.choice,
               bodyMd: resolution.bodyMd,
               pageMetadata: resolution.pageMetadata,
-            }, { purpose: target.kind === "bring_in" ? "bring_in" : "publish" });
+            }, { purpose: target.kind === "bring_in" ? "bring_in" : "publish", signal: controller.signal });
           } catch (error) {
             fail(error instanceof ContextMergeReferenceLimitError
               ? localizedContextMergeReferenceLimit(t, error.referenceLimit)
@@ -125,6 +219,67 @@ export function useContextMerge() {
       });
     }).catch(fail);
   }), [begin, end, t]);
+
+  async function runBringIn(target: Omit<MergeTarget, "kind"> & MergePreviewSource & {
+    actorId: string;
+    versionId: string;
+    commitVersionId: string;
+    canWrite?: () => boolean;
+  }) {
+    if (bringInRunning.current) throw mergeClosed();
+    const { actorId, workspaceId, pageId, versionId, commitVersionId, canWrite } = target;
+    const legacyKey = `${reviewDraftKey(actorId, workspaceId, `context:${pageId}:${versionId}`)}.bring-in`;
+    const storageKey = `${legacyKey}.${commitVersionId}`;
+    const readPending = (key: string) => {
+      try {
+        const saved = JSON.parse(readReviewDraft(key) || "null") as PreparedPageBringIn | null;
+        return saved?.version_id === versionId && saved.commit_version_id === commitVersionId
+          && saved.idempotency_key ? saved : null;
+      } catch {
+        return null;
+      }
+    };
+    const forget = (command: PreparedPageBringIn) => {
+      pendingBringIn.current.delete(storageKey);
+      writeReviewDraft(storageKey, "");
+      if (readPending(legacyKey)?.idempotency_key === command.idempotency_key) {
+        writeReviewDraft(legacyKey, "");
+      }
+    };
+    const send = async (command: PreparedPageBringIn) => {
+      if (canWrite && !canWrite()) throw mergeClosed();
+      pendingBringIn.current.set(storageKey, command);
+      writeReviewDraft(storageKey, JSON.stringify(command));
+      try {
+        const result = await bringInPageVersion(workspaceId, pageId, command);
+        forget(command);
+        return result;
+      } catch (error) {
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) forget(command);
+        throw error;
+      }
+    };
+
+    bringInRunning.current = true;
+    try {
+      // Resend an unanswered command with its own key. The server replays the
+      // receipt if the first send landed (even if that write closed the source),
+      // and otherwise runs it only while its preview pins still hold.
+      const pending = pendingBringIn.current.get(storageKey) ?? readPending(storageKey) ?? readPending(legacyKey);
+      if (pending) return await send(pending);
+      return await runMergeWrite({
+        ...target,
+        kind: "bring_in",
+        write: (choice) => {
+          const command = preparePageBringIn(versionId, choice);
+          if (command.commit_version_id !== commitVersionId) throw new ContextMergePreviewChanged();
+          return send(command);
+        },
+      });
+    } finally {
+      bringInRunning.current = false;
+    }
+  }
 
   /** The editor's own save overlapped another save: ask, and let the editor apply the answer. */
   const resolveConflict = useCallback((target: MergeTarget & {
@@ -144,7 +299,19 @@ export function useContextMerge() {
     });
   }, [begin, end]);
 
-  const dialog = ask ? (
+  const dialog = combineAsk ? (
+    <ContextCombineDialog
+      busy={busy}
+      workspaceId={combineAsk.workspaceId}
+      pageId={combineAsk.pageId}
+      preview={combineAsk.preview}
+      selection={combineAsk.selection}
+      onCancel={close}
+      onConfirm={(preview, selection) => { setBusy(true); void combineAsk.confirm(preview, selection); }}
+      onResolve={combineAsk.resolve}
+      onChanged={combineAsk.fail}
+    />
+  ) : ask ? (
     <ContextMergeDialog
       busy={busy}
       kind={ask.kind}
@@ -161,5 +328,5 @@ export function useContextMerge() {
       workspaceId={ask.workspaceId}
     />
   ) : null;
-  return { dialog, runMergeWrite, resolveConflict, close };
+  return { dialog, runMergeWrite, runBringIn, resolveConflict, close };
 }

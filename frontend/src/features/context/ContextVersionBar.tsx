@@ -1,7 +1,7 @@
 import { ArrowRight, Check, ChevronDown, ClipboardList, GitCompareArrows, GitMerge, MessageSquare, Send, Trash2 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { ApiError, apiErrorMessage } from "../../shared/api/client";
 import { listContextDrafts, type ContextPageDetail, type OpenDrafts } from "../../shared/api/context";
@@ -12,7 +12,6 @@ import {
   type ContextMergeBinding,
 } from "../../shared/api/operations";
 import {
-  bringInPageVersion,
   contextWriteStateMoved,
   diffPageVersions,
   discardPageEdit,
@@ -82,6 +81,7 @@ export function ContextVersionBar({
   const { t } = useTranslation("context");
   const { t: tShell } = useTranslation("shell");
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const merge = useContextMerge();
   const actorId = useOptionalAuth()?.user?.user_id ?? "preview";
   const narrow = useMediaQuery("(max-width: 720px)");
@@ -97,6 +97,13 @@ export function ContextVersionBar({
   // as the version readers see.
   const viewed = detail.version_info ?? null;
   const earlier = !draft && viewed && viewed.version_id !== publishedId ? viewed : null;
+  const viewScope = `${actorId}:${workspaceId}:${detail.id}:${draftVersionId ?? ""}`;
+  const viewScopeRef = useRef(viewScope);
+  const queryRef = useRef(searchParams);
+  useLayoutEffect(() => {
+    viewScopeRef.current = viewScope;
+    queryRef.current = searchParams;
+  }, [searchParams, viewScope]);
   // The open review of the draft on screen (the server scopes both fields to
   // the displayed version). Publishing approves exactly this review.
   const openReview = (() => {
@@ -111,6 +118,7 @@ export function ContextVersionBar({
 
   const [busy, setBusy] = useState<Busy>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [blockedByFormat, setBlockedByFormat] = useState(false);
   // The open draft the discard dialog asks about: the one on screen, or one
   // chosen from the switcher.
@@ -194,12 +202,16 @@ export function ContextVersionBar({
     }
   }
 
-  function selectVersion(versionId: string | null) {
+  function selectVersion(versionId: string | null, combined = false) {
+    const next = contextVersionSearch(queryRef.current, versionId);
+    // Following a combine keeps the tab the person was on.
+    const tab = queryRef.current.get("tab");
+    if (combined && tab) next.set("tab", tab);
     setMenuOpen(false);
-    setSearchParams(contextVersionSearch(searchParams, versionId));
+    setSearchParams(next, combined ? { state: { contextCombinedInto: versionId } } : undefined);
     // The chosen item leaves the DOM with the list, and the bar may mount
     // again for the new version: the next bar takes focus.
-    if (menuOpen) focusSwitcherFor = versionId ?? PUBLISHED_VIEW;
+    if (menuOpen || combined) focusSwitcherFor = versionId ?? PUBLISHED_VIEW;
   }
 
   // --- the merge publishing would write ----------------------------------
@@ -207,7 +219,7 @@ export function ContextVersionBar({
   // refused write. Approval and publication send this exact preview.
   const [previewReload, setPreviewReload] = useState(0);
   const previewKey = draftVersionId
-    ? `${workspaceId}:${detail.id}:${draftVersionId}:${detail.editing_revision ?? ""}:${detail.references_hash ?? ""}:${publishedId ?? ""}:${previewReload}`
+    ? `${viewScope}:${detail.editing_revision ?? ""}:${detail.references_hash ?? ""}:${publishedId ?? ""}:${previewReload}`
     : null;
   const [preview, setPreview] = useState<PreviewState | null>(null);
   useEffect(() => {
@@ -232,6 +244,24 @@ export function ContextVersionBar({
     && shownPreview.version_id === draftVersionId
     && (detail.editing_revision == null || shownPreview.editing_revision === detail.editing_revision)
     && (shownPreview.published_version_id ?? null) === (publishedId ?? null));
+
+  const behind = draft?.is_behind === true && Boolean(publishedId);
+  const bringInKey = behind ? previewKey : null;
+  const [bringInPreview, setBringInPreview] = useState<PreviewState | null>(null);
+  useEffect(() => {
+    if (!bringInKey || !draftVersionId) return;
+    let active = true;
+    void previewPageMerge(workspaceId, detail.id, draftVersionId, { purpose: "bring_in", forBringIn: true, combineDiff: {} })
+      .then((value) => { if (active) setBringInPreview({ key: bringInKey, status: "ready", value }); })
+      .catch(() => { if (active) setBringInPreview({ key: bringInKey, status: "error" }); });
+    return () => { active = false; };
+  }, [bringInKey, detail.id, draftVersionId, workspaceId]);
+  const bringInState = bringInPreview?.key === bringInKey ? bringInPreview : null;
+  const shownBringIn = bringInState?.status === "ready" ? bringInState.value : null;
+  const bringInReady = Boolean(shownBringIn && shownBringIn.version_id === draftVersionId
+    && shownBringIn.editing_revision === detail.editing_revision
+    && (shownBringIn.published_version_id ?? null) === (publishedId ?? null));
+  const combinedHere = Boolean(draftVersionId && location.state?.contextCombinedInto === draftVersionId);
   const reloadedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!shownPreview || previewMatchesScreen || reloadedForRef.current === previewKey) return;
@@ -409,22 +439,34 @@ export function ContextVersionBar({
   }
 
   async function mergePublished() {
-    if (!draftVersionId || !shownPreview || !previewMatchesScreen || draftSettling) return;
+    if (!draftVersionId || !publishedId || !shownBringIn || !bringInReady || draftSettling) return;
     begin("merge");
+    setMergeNotice(null);
     const origin = captureOrigin();
+    const brought = shownBringIn;
+    const isCurrent = () => activeRef.current && viewScopeRef.current === viewScope;
     try {
-      await merge.runMergeWrite({
-        kind: "bring_in",
-        workspaceId,
-        pageId: detail.id,
-        publishedVersionNumber: publishedNo,
-        preview: shownPreview,
-        write: (choice) => runTargetWrite(origin, detail.id, draftVersionId,
-          () => bringInPageVersion(workspaceId, detail.id, draftVersionId, choice),
-          () => onChanged(origin, "current")),
-      });
+      await runTargetWrite(origin, detail.id, draftVersionId,
+        () => merge.runBringIn({
+          actorId,
+          workspaceId,
+          pageId: detail.id,
+          versionId: draftVersionId,
+          commitVersionId: publishedId,
+          publishedVersionNumber: publishedNo,
+          preview: brought,
+          canWrite: isCurrent,
+        }),
+        (result) => {
+          if (isCurrent()) {
+            if (result.version_id !== draftVersionId) selectVersion(result.version_id, true);
+            else setMergeNotice(t(brought.bring_in?.matches_target
+              ? "versionBar.bringInUnchanged" : "versionBar.broughtIn"));
+          }
+          return onChanged(origin, "current");
+        });
     } catch (error) {
-      fail(origin, error, t("drafts.actionError"));
+      if (isCurrent()) fail(origin, error, t("drafts.actionError"));
     } finally {
       setBusy(null);
     }
@@ -451,16 +493,21 @@ export function ContextVersionBar({
   }
 
   const openTotal = summary?.total ?? detail.open_drafts?.total ?? 0;
-  if (!draft && openTotal === 0) return null;
+  if (!draft && openTotal === 0 && !earlier?.combined_into_version_id) return null;
 
   // --- render -------------------------------------------------------------
   const author = draft?.author.display_name || t("drafts.unknownAuthor");
   const draftItems = summary?.items ?? [];
   const viewedIsMine = draftItems.find((item) => item.version_id === draftVersionId)?.is_mine ?? false;
-  const behind = draft?.is_behind === true && Boolean(publishedId);
   const conflictCount = shownPreview?.kind === "conflict" ? mergeOverlapCount(shownPreview) : 0;
-  const referenceLimit = shownPreview?.reference_limit;
-  const ready = Boolean(shownPreview && previewMatchesScreen && !referenceLimit);
+  const bringInReferenceLimit = shownBringIn?.reference_limit;
+  const publishReferenceLimit = shownPreview?.reference_limit;
+  const sameReferenceLimit = Boolean(bringInReady && previewMatchesScreen && bringInReferenceLimit && publishReferenceLimit
+    && shownBringIn?.bring_in?.mode !== "combine"
+    && shownBringIn?.target_version_id === shownPreview?.target_version_id
+    && bringInReferenceLimit.count === publishReferenceLimit.count
+    && bringInReferenceLimit.limit === publishReferenceLimit.limit);
+  const ready = Boolean(shownPreview && previewMatchesScreen);
   const publishLabel = openReview ? t("versionBar.approvePublish") : t("versionBar.publish");
 
   return (
@@ -620,6 +667,35 @@ export function ContextVersionBar({
           )}
         </div>
       </div>
+      {earlier?.combined_into_version_id ? (
+        <button className="inline-action" type="button" onClick={() => selectVersion(earlier.combined_into_version_id ?? null)}>
+          {t("versionBar.openCombinedDraft")}
+        </button>
+      ) : null}
+      {behind && bringInState?.status === "error" ? (
+        <p className="context-version-merge is-conflict" role="alert">
+          {t("versionBar.bringInLoadError")}{" "}
+          <button className="text-button" onClick={() => setPreviewReload((value) => value + 1)} type="button">
+            {t("versionBar.mergeRetry")}
+          </button>
+        </p>
+      ) : null}
+      {bringInReferenceLimit && !sameReferenceLimit ? (
+        <p className="context-version-merge is-conflict" role="status">
+          {formatContextMergeReferenceLimit(t, bringInReferenceLimit)}
+        </p>
+      ) : null}
+      {combinedHere ? (
+        <p className="context-version-note" role="status">
+          {t("versionBar.combined")}{" "}
+          {!openReview && draftVersionId ? (
+            <Link to={`${contextEditHref(workspaceId, detail.id)}?version_id=${encodeURIComponent(draftVersionId)}`}>
+              {t("versionBar.reviewCombinedDraft")}
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
+      {mergeNotice ? <p className="context-version-note" role="status">{mergeNotice}</p> : null}
       {draft && publishedId && shownPreview?.kind === "automatic_merge" && shownPreview.result ? (
         <div className="context-version-merge is-merge" role="status">
           <span>{t("versionBar.mergeAutomatic")}</span>
@@ -629,9 +705,9 @@ export function ContextVersionBar({
           </details>
         </div>
       ) : null}
-      {draft && referenceLimit ? (
+      {draft && publishReferenceLimit ? (
         <p className="context-version-merge is-conflict" role="status">
-          {formatContextMergeReferenceLimit(t, referenceLimit)}
+          {formatContextMergeReferenceLimit(t, publishReferenceLimit)}
         </p>
       ) : draft && conflictCount > 0 ? (
         <p className="context-version-merge is-conflict" role="status">
@@ -665,13 +741,14 @@ export function ContextVersionBar({
             {behind ? (
               <button
                 className="icon-button text-button context-version-action"
-                disabled={draftSettling || !ready}
+                disabled={draftSettling || !bringInReady || bringInReferenceLimit != null}
                 onClick={() => void mergePublished()}
                 title={t("versionBar.mergePublishedHint")}
                 type="button"
               >
                 <GitMerge aria-hidden="true" size={16} />
-                <span>{busy === "merge" ? t("versionBar.merging") : t("versionBar.mergePublished")}</span>
+                <span>{busy === "merge" ? t("versionBar.merging") : shownBringIn?.bring_in?.mode === "combine"
+                  ? t("versionBar.combineDrafts") : t("versionBar.mergePublished")}</span>
               </button>
             ) : null}
             <button
@@ -698,7 +775,7 @@ export function ContextVersionBar({
             ) : null}
             <button
               className="icon-button success context-version-action"
-              disabled={draftSettling || !ready || !impactReady}
+              disabled={draftSettling || !ready || !impactReady || publishReferenceLimit != null}
               onClick={() => void (openReview ? decide("approve") : publish())}
               type="button"
             >

@@ -114,12 +114,12 @@ describe("pages api", () => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     ));
     const selected = await readEditablePage(WORKSPACE_ID, "p1");
-    expect(selected).toEqual({ page: published, ended: null, joined: null, startOffer: null });
+    expect(selected).toEqual({ page: published, ended: null, joined: null });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toContain("/p1?for_edit=true");
     // The editor puts the selected commit in the URL; re-entry still only reads.
     await expect(readEditablePage(WORKSPACE_ID, "p1", { versionId: selected.page.version_id }))
-      .resolves.toEqual({ page: published, ended: null, joined: null, startOffer: null });
+      .resolves.toEqual({ page: published, ended: null, joined: null });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain("/p1?version_id=v1");
     expect(fetchMock.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "GET", "GET"]);

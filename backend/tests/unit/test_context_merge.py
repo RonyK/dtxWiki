@@ -8,6 +8,7 @@ from backend.context_versions.adapters.git_merge import Libgit2TextMerge
 from backend.context_versions.application import ContextMergeService
 from backend.context_versions.domain import MergeSnapshot, PageMetadata, VersionNode
 from backend.context_versions.history import HistoryGraph
+from backend.services.context_combine_diff import build_combine_diff
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.block_map import compute_blocks
 
@@ -177,3 +178,46 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
         == result
     )
     assert result.keep_both.result_hash != result.latest.result_hash
+
+
+def test_large_combine_comparison_pages_both_ends_of_changed_ranges():
+    unchanged = [f"Unchanged line {number:04d}" for number in range(3_000)]
+    # The last changed line is larger than one page and continues at a
+    # character offset.
+    long_line = "Edited " + "가" * 9_000
+
+    def body(label, last_line):
+        return "\n".join(
+            [
+                *(f"{label} opening {number:02d}" for number in range(70)),
+                *unchanged,
+                *(f"{label} closing {number:02d}" for number in range(69)),
+                last_line,
+            ]
+        )
+
+    before = body("Before", "Before closing 69")
+    after = body("After", long_line)
+    cursor = None
+    rows = []
+    for _ in range(20):
+        page = build_combine_diff(
+            before,
+            after,
+            cursor=cursor,
+            result_hash="a" * 64,
+            metadata_changes=["title"],
+            references_changed=True,
+        )
+        assert page.granularity == "range" and 0 < len(page.lines) <= 60
+        rows.extend(page.lines)
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+
+    assert cursor is None
+    assert (rows[0].side, rows[0].text) == ("before", "Before opening 00")
+    assert all(row.text != "Unchanged line 1500" for row in rows)
+    after_rows = [row.text for row in rows if row.side == "after"]
+    tail = after_rows[after_rows.index("After closing 68") + 1 :]
+    assert len(tail) > 1 and "".join(tail) == long_line

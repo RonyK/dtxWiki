@@ -11,7 +11,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from threading import RLock
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
@@ -55,9 +54,9 @@ from backend.schemas.document_reference import ReferenceView
 from backend.schemas.page import (
     PAGE_LIST_CURSOR_MAX_OFFSET,
     PAGE_LIST_LIMIT_MAX,
+    ContextCombineDiffRequest,
     DiscardContextEditResult,
     DraftPlacement,
-    DraftStartOffer,
     ListMyContextEditsResult,
     MyContextEditSummary,
     PageBacklink,
@@ -95,6 +94,8 @@ from backend.services.context_editing import (
 )
 from backend.services.context_lifecycle import (
     CLOSE_REASON_WITHDRAWN,
+    combined_context_draft_target_id,
+    combined_context_draft_targets,
     context_closed_reasons,
     project_context_version,
     record_context_decision,
@@ -292,6 +293,7 @@ class PageConflictError(PageServiceError):
         server_snapshot: dict | None = None,
         merge_preview: dict | None = None,
         closed_reason: ContextClosedReason | None = None,
+        combined_into_version_id: UUID | None = None,
     ) -> None:
         self.error_code = error_code or (
             "no_open_edit" if no_open_edit else "stale_base_version"
@@ -301,6 +303,7 @@ class PageConflictError(PageServiceError):
         self.server_snapshot = server_snapshot
         self.merge_preview = merge_preview
         self.closed_reason = closed_reason
+        self.combined_into_version_id = combined_into_version_id
         super().__init__(message or self.error_code.replace("_", " "))
         self.server_version_id = server_version_id
         self.server_content_hash = server_content_hash
@@ -358,6 +361,14 @@ class PageLinkProjectionDelta:
             updated=self.updated + updated,
             deleted=self.deleted + deleted,
         )
+
+
+@dataclass(frozen=True)
+class _SlotEdit:
+    prepared: PreparedBody
+    metadata: dict
+    base_block_map: list[dict] | None = None
+    block_map: list[dict] | None = None
 
 
 ANCHOR_RESOLVE_CACHE_SIZE = 1024
@@ -507,6 +518,51 @@ def _closed_context_draft_conflict(
     )
 
 
+def _combined_context_draft_destination(
+    session: Session, version: ContextPageVersion
+) -> ContextPageVersion | None:
+    current = version
+    seen = {current.id}
+    while current.version_status == "closed":
+        successor = combined_context_draft_target_id(session, current)
+        if successor is None:
+            break
+        target = context_page_repo.get_version(session, successor)
+        if (
+            target is None
+            or target.workspace_id != version.workspace_id
+            or target.page_id != version.page_id
+            or target.id in seen
+        ):
+            raise PageValidationError("Invalid combined Context draft history")
+        seen.add(target.id)
+        current = target
+    return current if current.id != version.id else None
+
+
+def _context_combined_draft_conflict(
+    session: Session, version: ContextPageVersion, *, explicit_start: bool = False
+) -> PageConflictError | None:
+    """Refuse a write that names a combined draft; its successor holds it now.
+
+    An explicit start from that commit is an ordinary start: it continues the
+    commit's own shared draft, or starts one.
+    """
+    if explicit_start:
+        return None
+    target = _combined_context_draft_destination(session, version)
+    if target is None:
+        return None
+    return PageConflictError(
+        server_version_id=target.id,
+        server_content_hash=target.content_hash,
+        server_editing_revision=target.editing_revision,
+        error_code="context_draft_closed",
+        closed_reason="combined",
+        combined_into_version_id=target.id,
+    )
+
+
 class PageService:
     def __init__(
         self,
@@ -632,7 +688,7 @@ class PageService:
         ``for_edit`` without a version reads the version Edit opens: the
         shared draft when there is one, else the default version.
         """
-        page, version, start_offer = self.resolve_page_version_for_read(
+        page, version = self.resolve_page_version_for_read(
             session,
             page_id=page_id,
             workspace_slug=workspace_slug,
@@ -655,7 +711,6 @@ class PageService:
             can_read_drafts=actor_can_read_drafts(actor),
             parent_visibility_actor=actor,
         )
-        payload.start_offer = start_offer
         return page, version, payload
 
     def resolve_page_version_for_read(
@@ -669,12 +724,37 @@ class PageService:
         actor: ActorContext | None = None,
         for_edit: bool = False,
         start_from: UUID | None = None,
-    ) -> tuple[ContextPage, ContextPageVersion, DraftStartOffer | None]:
-        """Resolve the visible version and any offer to bring in the starting commit."""
+    ) -> tuple[ContextPage, ContextPageVersion]:
+        """Resolve the visible version, including the default for an edit."""
         from backend.services.context_drafts import load_draft_slots
 
         page = self._resolve_page(session, page_id, workspace_slug, slug)
         selected_version_id = version_id
+        # A named draft that was combined continues in its successor. A start
+        # from a commit (even a combined draft's) uses that commit's own
+        # shared draft, as any other start does.
+        if (
+            for_edit
+            and version_id is not None
+            and start_from is None
+            and actor_can_read_drafts(actor)
+        ):
+            source = self._require_page_version(session, page, version_id)
+            if context_version_is_visible(source, actor):
+                target = _combined_context_draft_destination(session, source)
+                if target is not None and context_version_is_visible(target, actor):
+                    reason = _context_draft_closed_reason(session, target)
+                    if (
+                        target.version_status not in PUBLISHED_CONTEXT_VERSION_STATUSES
+                        and (
+                            reason != "merged"
+                            and not _is_closed_publication(
+                                session, page, target, reason
+                            )
+                        )
+                    ):
+                        return page, target
+                    version_id = selected_version_id = start_from = None
         if for_edit and (version_id is None or start_from is not None):
             source = None
             if start_from is not None:
@@ -686,22 +766,13 @@ class PageService:
             if actor_can_read_drafts(actor) and context_page_visible(page, actor):
                 slots = load_draft_slots(session, page)
                 anchor_id = start_from or page.current_published_version_id
-                shared_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
+                shared_id = slots.default_draft_of(anchor_id)
                 if shared_id is not None:
                     draft = self._require_page_version(session, page, shared_id)
                     if draft.version_status == "draft" and context_version_is_visible(
                         draft, actor
                     ):
-                        offer = (
-                            DraftStartOffer(
-                                commit_version_id=source.id,
-                                version_no=source.version_no,
-                            )
-                            if source is not None
-                            and not slots.is_ancestor(source.id, draft.id)
-                            else None
-                        )
-                        return page, draft, offer
+                        return page, draft
                     # The selected draft ended after the slot query.
                     session.refresh(page)
                 if source is None:
@@ -710,15 +781,15 @@ class PageService:
                     )
                     if not context_version_is_visible(version, actor):
                         raise PageNotFoundError("page version not found")
-                    return page, version, None
+                    return page, version
             if source is not None:
-                return page, source, None
+                return page, source
         if selected_version_id is None:
             selected_version_id = visible_context_version_id(page, actor)[0]
         version = self._require_page_version(session, page, selected_version_id)
         if not context_version_is_visible(version, actor):
             raise PageNotFoundError("page version not found")
-        return page, version, None
+        return page, version
 
     def read_public_page(
         self,
@@ -1184,9 +1255,15 @@ class PageService:
                     for version in versions
                 },
             )
+            combined_targets = (
+                combined_context_draft_targets(session, versions)
+                if expose_draft_state
+                else {}
+            )
             entries = [
                 PageVersionEntry(
                     closed_reason=closed_reasons.get(version.id),
+                    combined_into_version_id=combined_targets.get(version.id),
                     version_id=version.id,
                     version_no=version.version_no,
                     parent_version_id=context_parent_projection(
@@ -1292,6 +1369,36 @@ class PageService:
             result_hash=result_hash(prepared.body, metadata, block_map),
         )
 
+    def _bring_in_basis(
+        self, session, page, version_id, start_from_version_id, actor_kind, actor_id
+    ):
+        from backend.services.context_lifecycle import combined_context_draft_target_id
+
+        basis = self._require_page_version(session, page, version_id)
+        if start_from_version_id is not None and start_from_version_id != basis.id:
+            raise PageValidationError("start_from_version_id must match version_id")
+        if (
+            start_from_version_id is None
+            and combined_context_draft_target_id(session, basis) is not None
+        ):
+            self._require_named_open_edit(session, page, basis.id, actor_kind, actor_id)
+        if start_from_version_id is not None:
+            if basis.version_status == "draft" or not basis.commit_oid:
+                raise PageValidationError("Draft starting points must be commits")
+            return basis, basis
+        if basis.version_status == "draft":
+            return basis, basis
+        reason = _context_draft_closed_reason(session, basis)
+        if (
+            basis.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
+            or reason == "merged"
+            or _is_closed_publication(session, page, basis, reason)
+        ) and page.current_published_version_id is not None:
+            return basis, self._require_page_version(
+                session, page, page.current_published_version_id
+            )
+        raise _closed_context_draft_conflict(basis, reason)
+
     def preview_context_merge(
         self,
         page_id: UUID,
@@ -1306,13 +1413,14 @@ class PageService:
         commit_version_id: UUID | None = None,
         rest: bool = False,
         purpose: Literal["publish", "bring_in"] | None = None,
+        for_bring_in: bool = False,
+        start_from_version_id: UUID | None = None,
+        combine_diff: ContextCombineDiffRequest | None = None,
     ) -> dict:
         """The merge of a commit into this version, without saving.
 
         The target defaults to the current published version, which is what
-        publication merges; a named commit can be brought into the draft.
-        The reference projection follows the requested purpose, defaulting
-        to publication for an implicit target and bring-in for a named one.
+        publication merges; a named commit is what bring-in would merge.
         `rest` selects the REST projection (both sides, choices only for a
         conflict); MCP keeps its own wire shape.
         """
@@ -1320,6 +1428,8 @@ class PageService:
 
         from backend.services.context_draft_workflow import (
             edit_merge_candidate,
+            matches_commit_content,
+            plan_bring_in,
             preview_merge,
         )
         from backend.services.document_references import (
@@ -1327,7 +1437,11 @@ class PageService:
             document_references_hash,
         )
 
-        if purpose is None:
+        if combine_diff is not None and not for_bring_in:
+            raise PageValidationError("combine_diff requires for_bring_in")
+        if for_bring_in:
+            purpose = "bring_in"
+        elif purpose is None:
             purpose = "bring_in" if commit_version_id is not None else "publish"
 
         with self.session_factory() as session:
@@ -1344,58 +1458,100 @@ class PageService:
                 "published_snapshot",
             }:
                 raise PageNotFoundError("page version not found")
-            self_origins = self.body_preparer.self_origins
 
-            def prepare(candidate):
+            def prepare(owner, candidate):
                 return self._prepare_merge_candidate(
                     session,
                     page,
-                    version,
+                    owner,
                     candidate,
                     actor_kind,
                     actor_id,
                     actor_provenance,
                 )
 
-            preview = preview_merge(
-                session,
-                page,
-                version,
-                commit_version_id=commit_version_id,
-                prepare=prepare,
-                self_origins=self_origins,
-            )
+            self_origins = self.body_preparer.self_origins
+            plan = None
+            if for_bring_in:
+                version, source = self._bring_in_basis(
+                    session,
+                    page,
+                    version_id,
+                    start_from_version_id,
+                    actor_kind,
+                    actor_id,
+                )
+                plan = plan_bring_in(
+                    session,
+                    page,
+                    source,
+                    basis=version,
+                    commit_version_id=commit_version_id,
+                    prepare=prepare,
+                    self_origins=self_origins,
+                )
+                preview = plan.preview
+            else:
+                preview = preview_merge(
+                    session,
+                    page,
+                    version,
+                    commit_version_id=commit_version_id,
+                    prepare=lambda candidate: prepare(version, candidate),
+                    self_origins=self_origins,
+                )
             edited = body_md is not None or page_metadata is not None
 
             def project(value):
+                compact = (
+                    self._project_combine_diff(session, page, plan, value, combine_diff)
+                    if combine_diff is not None
+                    else None
+                )
                 result = (
                     value.rest_payload(
                         page.id,
                         content_hash=version.content_hash,
                         references_hash=document_references_hash(session, version),
+                        include_candidates=compact is None,
                     )
                     if rest
-                    else value.payload()
+                    else value.payload(include_candidates=compact is None)
                 )
-                result["result_references"] = value.result_reference_views(
-                    session,
-                    page=page,
-                    actor=self.actor_context,
-                    self_origins=self_origins,
-                    purpose=purpose,
-                )
+                if plan is not None:
+                    result["bring_in"] = {
+                        **plan.payload(),
+                        "matches_target": compact is None
+                        and matches_commit_content(
+                            session,
+                            page,
+                            value,
+                            self_origins=self_origins,
+                        ),
+                    }
+                if compact is None:
+                    result["result_references"] = value.result_reference_views(
+                        session,
+                        page=page,
+                        actor=self.actor_context,
+                        self_origins=self_origins,
+                        purpose=purpose,
+                    )
+                else:
+                    result["combine_diff"] = compact.model_dump(mode="json")
                 return result
 
             if on_conflict is None and not edited:
                 return project(preview)
-            # `result` is what publication would publish for the same choice
-            # and edits.
+            # Seal the exact choice, including explicit edits that can bring
+            # an over-limit candidate back under the cap.
             try:
                 chosen = preview.choose(on_conflict, edited=edited)
                 if edited:
                     chosen = preview.seal_candidate(
                         session,
                         prepare(
+                            plan.destination if plan is not None else version,
                             edit_merge_candidate(
                                 chosen, body_md=body_md, page_metadata=page_metadata
                             ),
@@ -1417,6 +1573,75 @@ class PageService:
                 )
             )
 
+    def _project_combine_diff(self, session, page, plan, preview, request):
+        from backend.services.context_combine_diff import build_combine_diff
+        from backend.services.context_draft_workflow import (
+            matches_reference_result,
+            metadata_dict,
+            metadata_for,
+        )
+        from backend.services.document_references import ReferenceLimitError
+
+        destination = plan.destination
+        pinned = (
+            request.confirmation_hash is not None or request.result_hash is not None
+        )
+        if plan.mode != "combine" and not pinned:
+            return None
+        candidate = None
+        if preview.reference_error is None:
+            candidate = preview.clean
+            if candidate is None and "keep_both" not in preview.choice_reference_errors:
+                candidate = preview.keep_both
+        result_hash = candidate.result_hash if candidate is not None else None
+        if (
+            plan.mode != "combine"
+            or (
+                request.confirmation_hash is not None
+                and request.confirmation_hash != plan.confirmation_hash
+            )
+            or (request.result_hash is not None and request.result_hash != result_hash)
+        ):
+            raise PageConflictError(
+                destination.id,
+                destination.content_hash,
+                destination.editing_revision,
+            )
+        before = after = ""
+        metadata_changes = []
+        references_changed = False
+        if candidate is not None:
+            before, after = destination.body_md, candidate.body_md
+            previous = metadata_dict(metadata_for(page, destination))
+            result = metadata_dict(candidate.metadata)
+            metadata_changes = [
+                key for key, value in previous.items() if result[key] != value
+            ]
+            try:
+                references_changed = not matches_reference_result(
+                    session,
+                    preview,
+                    candidate,
+                    destination,
+                    self_origins=self.body_preparer.self_origins,
+                    previous_body_md=before,
+                )
+            except ReferenceLimitError:
+                # The candidate passed the limit, while a legacy destination
+                # can still carry a larger bibliography.
+                references_changed = True
+        try:
+            return build_combine_diff(
+                before,
+                after,
+                cursor=request.cursor,
+                result_hash=result_hash,
+                metadata_changes=metadata_changes,
+                references_changed=references_changed,
+            )
+        except ValueError as exc:
+            raise PageValidationError(str(exc)) from exc
+
     def bring_in_context_version(
         self,
         page_id: UUID,
@@ -1433,6 +1658,8 @@ class PageService:
         result_body_md: str | None = None,
         result_page_metadata: dict | None = None,
         retry_only: bool = False,
+        confirmation_hash: str | None = None,
+        start_from_version_id: UUID | None = None,
     ) -> PagePayload:
         """Merge a commit (default: the published version) into a draft.
 
@@ -1441,13 +1668,17 @@ class PageService:
         edited) result must all still match, as for publication.
         """
         from backend.services.context_draft_workflow import (
-            history_for,
-            merge_write_candidate,
+            edit_merge_candidate,
             metadata_dict,
             metadata_for,
-            parents_for,
+            plan_bring_in,
             record_draft_save,
             set_parents,
+        )
+        from backend.services.context_lifecycle import (
+            CLOSE_REASON_COMBINED,
+            CONTEXT_DRAFT_COMBINED_EVENT,
+            combined_draft_requires_human_review,
         )
         from backend.services.document_references import (
             lock_live_merge_reference_targets,
@@ -1455,94 +1686,206 @@ class PageService:
         )
 
         with self.session_factory.begin() as session:
+            if not retry_only:
+                acquire_write_intent(session)
+                self._lock_context_media_usage_intent(session, workspace_id)
 
             def execute():
-                acquire_write_intent(session)
-                self._lock_context_media_usage_intent_for_page(session, page_id)
                 page = context_page_repo.get_page_by_id_for_update(session, page_id)
                 if page is None or page.workspace_id != workspace_id:
                     raise PageNotFoundError("page not found")
-                version = self._require_named_open_edit(
-                    session, page, version_id, actor_kind, actor_id
-                )
-                if version.editing_revision != expected_editing_revision:
-                    raise PageConflictError(
-                        server_version_id=version.id,
-                        server_content_hash=version.content_hash,
-                        server_editing_revision=version.editing_revision,
-                        error_code="editing_revision_conflict",
-                    )
-                target_id = commit_version_id or page.current_published_version_id
-                lock_live_merge_reference_targets(session, page)
-                preview, candidate = merge_write_candidate(
+                session.refresh(page)
+                if page.lifecycle_status == "archived":
+                    raise PageNotFoundError("page not found")
+                basis, source = self._bring_in_basis(
                     session,
                     page,
-                    version,
-                    SimpleNamespace(
-                        expected_editing_revision=expected_editing_revision,
-                        result_hash=result_hash,
-                        on_conflict=on_conflict,
-                        result_body_md=result_body_md,
-                        result_page_metadata=result_page_metadata,
-                    ),
-                    commit_version_id=target_id,
-                    expected_target=commit_version_id,
-                    prepare=lambda candidate: self._prepare_merge_candidate(
+                    version_id,
+                    start_from_version_id,
+                    actor_kind,
+                    actor_id,
+                )
+                if basis.editing_revision != expected_editing_revision:
+                    raise _editing_revision_conflict(basis)
+                lock_live_merge_reference_targets(session, page)
+
+                def prepare(owner, candidate):
+                    return self._prepare_merge_candidate(
                         session,
                         page,
-                        version,
+                        owner,
                         candidate,
                         actor_kind,
                         actor_id,
                         actor_provenance,
-                    ),
-                    self_origins=self.body_preparer.self_origins,
+                    )
+
+                self_origins = self.body_preparer.self_origins
+                plan = plan_bring_in(
+                    session,
+                    page,
+                    source,
+                    basis=basis,
+                    commit_version_id=commit_version_id,
+                    prepare=prepare,
+                    self_origins=self_origins,
+                    lock=True,
                 )
-                if (
-                    preview.kind == "fast_forward"
-                    and candidate.body_md == version.body_md
-                    and candidate.metadata == metadata_for(page, version)
+                preview, destination = plan.preview, plan.destination
+                unchanged = preview.kind == "fast_forward"
+                if plan.mode == "combine" and (
+                    confirmation_hash is None or result_hash is None
                 ):
-                    return self._payload_from_page(session, page, version)
-                version.body_md, version.block_map = (
+                    raise PageConflictError(
+                        destination.id,
+                        destination.content_hash,
+                        destination.editing_revision,
+                        error_code="context_draft_combine_required",
+                    )
+                if (
+                    basis.version_status != "draft"
+                    and (
+                        not unchanged
+                        or result_body_md is not None
+                        or result_page_metadata is not None
+                    )
+                    and (confirmation_hash is None or result_hash is None)
+                ):
+                    raise PageConflictError(
+                        destination.id,
+                        destination.content_hash,
+                        destination.editing_revision,
+                    )
+                if (
+                    confirmation_hash is not None
+                    and confirmation_hash != plan.confirmation_hash
+                ) or (
+                    result_hash is not None
+                    and confirmation_hash is None
+                    and commit_version_id is None
+                ):
+                    raise PageConflictError(
+                        destination.id,
+                        destination.content_hash,
+                        destination.editing_revision,
+                    )
+
+                edited = result_body_md is not None or result_page_metadata is not None
+                candidate = preview.choose(on_conflict, edited=edited)
+                if edited:
+                    candidate = preview.seal_candidate(
+                        session,
+                        prepare(
+                            destination,
+                            edit_merge_candidate(
+                                candidate,
+                                body_md=result_body_md,
+                                page_metadata=result_page_metadata,
+                            ),
+                        ),
+                        self_origins=self_origins,
+                    )
+                if result_hash is not None and result_hash != candidate.result_hash:
+                    raise PageConflictError(
+                        destination.id,
+                        destination.content_hash,
+                        destination.editing_revision,
+                    )
+                if unchanged and (
+                    (result_body_md is None and result_page_metadata is None)
+                    or (
+                        candidate.body_md == destination.body_md
+                        and candidate.metadata == metadata_for(page, destination)
+                    )
+                ):
+                    result = self._payload_from_page(session, page, destination)
+                    # Nothing changed: an explicit start is still a start, so
+                    # the next write names it again, as autosave reports.
+                    if (
+                        start_from_version_id is not None
+                        and destination.version_status != "draft"
+                    ):
+                        result.start_from_version_id = destination.id
+                    return result
+
+                if destination.version_status != "draft":
+                    destination = self._start_draft_from_commit(
+                        session,
+                        page,
+                        destination,
+                        actor_kind=actor_kind,
+                        actor_id=actor_id,
+                    )
+
+                if (source_to_close := plan.source_to_close) is not None:
+                    human_review_required = combined_draft_requires_human_review(
+                        session, source_to_close
+                    ) or any(
+                        review.status == "changes_requested"
+                        or (review.risk_signals or {}).get("human_review_required")
+                        or (review.risk_signals or {}).get("caller_needs_review")
+                        for review in plan.source_reviews
+                    )
+                    record_context_decision(
+                        session,
+                        action="close",
+                        page=page,
+                        version=source_to_close,
+                        context_version_writer=self.context_version_writer,
+                        actor_kind=actor_kind,
+                        actor_id=actor_id,
+                        reason=CLOSE_REASON_COMBINED,
+                        audit_service=self.audit_service,
+                        event_action=CONTEXT_DRAFT_COMBINED_EVENT,
+                        combined_into_version_id=destination.id,
+                        combined_human_review_required=human_review_required,
+                    )
+                    for review in plan.source_reviews:
+                        review.status = "withdrawn"
+                        review.claimed_by = None
+                        review.claimed_at = None
+                    if page.latest_draft_version_id == source_to_close.id:
+                        page.latest_draft_version_id = destination.id
+                    if page.current_version_id == source_to_close.id:
+                        page.current_version_id = destination.id
+
+                destination.body_md, destination.block_map = (
                     candidate.body_md,
                     candidate.block_map,
                 )
-                version.content_hash = content_hash(candidate.body_md)
-                version.page_metadata = metadata_dict(candidate.metadata)
-                if preview.kind != "fast_forward":
+                destination.content_hash = content_hash(candidate.body_md)
+                destination.page_metadata = metadata_dict(candidate.metadata)
+                if not unchanged:
                     replace_authored_document_references(
                         session,
-                        version=version,
+                        version=destination,
                         rows=preview.reference_rows,
-                        self_origins=self.body_preparer.self_origins,
+                        self_origins=self_origins,
+                        inherited_inline_deletions=preview.inherited_inline_deletions,
                     )
-                    history, _ = history_for(session, page)
-                    parents = list(parents_for(session, version))
-                    parents = parents[:1] + [
-                        key
-                        for key in parents[1:]
-                        if not history.is_ancestor(key, target_id)
-                    ]
-                    if target_id not in parents:
-                        parents.append(target_id)
-                    set_parents(session, version, parents)
-                version.editing_revision += 1
-                version.last_saved_at = utc_now()
+                    set_parents(session, destination, plan.parents)
+                destination.editing_revision += 1
+                destination.last_saved_at = utc_now()
                 record_draft_save(
                     session,
                     page,
-                    version,
+                    destination,
                     actor_kind=actor_kind,
                     actor_id=actor_id,
-                    reason="page.bring_in",
+                    reason="page.combine_drafts"
+                    if plan.source_to_close is not None
+                    else "page.bring_in",
+                    lint_registry=self.lint_registry,
                 )
                 self._sync_version_usage(
-                    session, page=page, version=version, body_md=version.body_md
+                    session, page=page, version=destination, body_md=destination.body_md
                 )
-                self._refresh_page_links(session, page=page, version=version)
+                self._refresh_page_links(session, page=page, version=destination)
                 return self._payload_from_page(
-                    session, page, version, current_version_id_override=version.id
+                    session,
+                    page,
+                    destination,
+                    current_version_id_override=destination.id,
                 )
 
             return execute_idempotent_write(
@@ -1562,6 +1905,16 @@ class PageService:
                         "result_hash": result_hash,
                         "result_body_md": result_body_md,
                         "result_page_metadata": result_page_metadata,
+                        **(
+                            {"confirmation_hash": confirmation_hash}
+                            if confirmation_hash is not None
+                            else {}
+                        ),
+                        **(
+                            {"start_from_version_id": start_from_version_id}
+                            if start_from_version_id is not None
+                            else {}
+                        ),
                     }
                 ),
                 result_model=PagePayload,
@@ -1821,6 +2174,8 @@ class PageService:
                 ):
                     raise PageNotFoundError("page not found")
                 staged = self._require_page_version(session, page, version_id)
+                if conflict := _context_combined_draft_conflict(session, staged):
+                    raise conflict
                 from backend.services.document_references import (
                     document_references_hash,
                 )
@@ -2672,24 +3027,30 @@ class PageService:
         from_version_id: UUID | list[UUID] | None = None,
         on_conflict: str | None = None,
     ) -> PagePayload:
-        """Open the latest shared draft or edit from explicitly named versions."""
-        from backend.services.context_draft_workflow import (
-            metadata_dict,
-            preview_merge,
-            set_parents,
+        """Return the observed editing basis without creating a draft."""
+        from backend.services.context_drafts import (
+            load_draft_slots,
+            project_context_draft,
         )
-        from backend.services.context_drafts import latest_shared_draft_id
-        from backend.services.document_references import (
-            lock_live_merge_reference_targets,
-            replace_authored_document_references,
+
+        request = {
+            "page_id": str(page_id),
+            "from": from_version_id,
+            "base_version_id": base_version_id,
+            "base_content_hash": base_content_hash,
+        }
+        previous_fingerprint = request_fingerprint(
+            {**request, "on_conflict": on_conflict}
         )
 
         with self.session_factory.begin() as session:
 
             def execute():
-                acquire_write_intent(session)
-                self._lock_context_media_usage_intent_for_page(session, page_id)
-                page = context_page_repo.get_page_by_id_for_update(session, page_id)
+                if on_conflict is not None:
+                    raise PageValidationError(
+                        "Choose conflicting changes when bringing in a commit"
+                    )
+                page = context_page_repo.get_page_by_id(session, page_id)
                 if page is None or page.workspace_id != workspace_id:
                     raise PageNotFoundError("page not found")
                 ids = (
@@ -2697,17 +3058,14 @@ class PageService:
                     if isinstance(from_version_id, list)
                     else ([from_version_id] if from_version_id else [])
                 )
-                placement = None
-                continue_shared = not ids or ids == [page.current_published_version_id]
-                if continue_shared:
-                    published = (
-                        self._require_page_version(
-                            session, page, page.current_published_version_id
-                        )
-                        if page.current_published_version_id is not None
-                        else None
-                    )
-                    published_hash = published.content_hash if published else None
+                source_id = ids[0] if ids else page.current_published_version_id
+                source = (
+                    self._require_page_version(session, page, source_id)
+                    if source_id is not None
+                    else None
+                )
+                if not ids or source_id == page.current_published_version_id:
+                    published_hash = source.content_hash if source else None
                     if (
                         base_version_id is not None
                         and base_version_id != page.current_published_version_id
@@ -2719,110 +3077,54 @@ class PageService:
                             server_version_id=page.current_published_version_id,
                             server_content_hash=published_hash,
                         )
-                    shared_id = latest_shared_draft_id(session, page)
-                    if shared_id is not None:
-                        version = self._require_page_version(session, page, shared_id)
-                    elif published is not None:
-                        version = self._start_draft_from_commit(
-                            session,
-                            page,
-                            published,
-                            actor_kind=actor_kind,
-                            actor_id=actor_id,
+                elif (
+                    source.version_status != "draft"
+                    and base_version_id is not None
+                    and (
+                        source.id != base_version_id
+                        or source.content_hash != base_content_hash
+                    )
+                ):
+                    raise PageConflictError(source.id, source.content_hash)
+
+                remaining_ids = ids[1:]
+                if remaining_ids and (
+                    not source.commit_oid
+                    or any(
+                        not self._require_page_version(session, page, key).commit_oid
+                        for key in remaining_ids
+                    )
+                ):
+                    raise PageValidationError("Draft starting points must be commits")
+                # A start from a commit, a combined draft's included, joins
+                # that commit's own shared draft like any other start.
+                explicit_start = bool(ids)
+                if source is not None and source.version_status == "draft":
+                    version = source
+                else:
+                    if explicit_start and not source.commit_oid:
+                        raise PageValidationError(
+                            "Draft starting points must be commits"
                         )
-                    else:
+                    slots = load_draft_slots(session, page)
+                    shared_id = slots.default_draft_of(source_id)
+                    shared = (
+                        self._require_page_version(session, page, shared_id)
+                        if shared_id is not None
+                        else None
+                    )
+                    # The response is a read. If a selected draft closed during
+                    # the lookup, return the immutable source as the basis.
+                    version = (
+                        shared
+                        if shared is not None and shared.version_status == "draft"
+                        else source
+                    )
+                    if version is None:
                         raise PageValidationError(
                             "This page has no published version; pass from with "
                             "the draft or commit version_id to start from"
                         )
-                    placement = DraftPlacement(
-                        outcome="started" if shared_id is None else "joined",
-                        version_no=version.version_no,
-                    )
-                else:
-                    if len(ids) > 1:
-                        lock_live_merge_reference_targets(session, page)
-                    sources = [
-                        self._require_page_version(session, page, key) for key in ids
-                    ]
-                    source = sources[0]
-                    if len(sources) == 1 and source.version_status == "draft":
-                        version = source
-                    elif any(not item.commit_oid for item in sources):
-                        raise PageValidationError(
-                            "Draft starting points must be commits"
-                        )
-                    elif base_version_id is not None and (
-                        source.id != base_version_id
-                        or source.content_hash != base_content_hash
-                    ):
-                        raise PageConflictError(
-                            server_version_id=source.id,
-                            server_content_hash=source.content_hash,
-                        )
-                    else:
-                        version = self._start_draft_from_commit(
-                            session,
-                            page,
-                            source,
-                            actor_kind=actor_kind,
-                            actor_id=actor_id,
-                        )
-                    for other in sources[1:]:
-                        # The same preparation as bring-in: the merged body
-                        # passes the body budget, format and media policy.
-                        preview = preview_merge(
-                            session,
-                            page,
-                            version,
-                            commit_version_id=other.id,
-                            prepare=lambda candidate: self._prepare_merge_candidate(
-                                session,
-                                page,
-                                version,
-                                candidate,
-                                actor_kind,
-                                actor_id,
-                                actor_provenance,
-                            ),
-                            self_origins=self.body_preparer.self_origins,
-                        )
-                        candidate = preview.choose(on_conflict)
-                        version.body_md = candidate.body_md
-                        version.content_hash = content_hash(candidate.body_md)
-                        version.block_map = candidate.block_map
-                        version.page_metadata = metadata_dict(candidate.metadata)
-                        if preview.kind != "fast_forward":
-                            replace_authored_document_references(
-                                session,
-                                version=version,
-                                rows=preview.reference_rows,
-                                self_origins=self.body_preparer.self_origins,
-                            )
-                        set_parents(
-                            session, version, [*ids[: sources.index(other)], other.id]
-                        )
-                    if len(sources) > 1:
-                        self._sync_version_usage(
-                            session, page=page, version=version, body_md=version.body_md
-                        )
-                self._refresh_page_links(session, page=page, version=version)
-                AuditService().emit(
-                    session=session,
-                    workspace_id=workspace_id,
-                    actor_kind=actor_kind,
-                    actor_id=actor_id,
-                    action="page.begin_context_edit",
-                    target_kind="context_page",
-                    target_id=page.id,
-                    payload={
-                        "version_id": str(version.id),
-                        "base_version_id": str(version.parent_version_id)
-                        if version.parent_version_id
-                        else None,
-                        "editing_revision": version.editing_revision,
-                    },
-                )
                 result = self._payload_from_page(
                     session,
                     page,
@@ -2837,7 +3139,19 @@ class PageService:
                         actor_provenance=actor_provenance,
                     ),
                 )
-                result.draft_placement = placement
+                opened_draft = version.version_status == "draft"
+                result.draft_placement = DraftPlacement(
+                    outcome="joined" if opened_draft else "unchanged",
+                    version_no=version.version_no if opened_draft else None,
+                )
+                # Without a draft, the basis is a commit: the first write must
+                # name it as its starting point.
+                result.start_from_version_id = None if opened_draft else version.id
+                result.bring_in_version_ids = remaining_ids
+                if opened_draft and self.actor_context is not None:
+                    result._draft_info = project_context_draft(
+                        session, page, version, self.actor_context
+                    )
                 return result
 
             return execute_idempotent_write(
@@ -2847,15 +3161,12 @@ class PageService:
                 actor_id=actor_id,
                 tool_name="begin_context_edit",
                 idempotency_key=idempotency_key,
-                fingerprint=request_fingerprint(
-                    {
-                        "page_id": str(page_id),
-                        "from": from_version_id,
-                        "base_version_id": base_version_id,
-                        "base_content_hash": base_content_hash,
-                        "on_conflict": on_conflict,
-                    }
-                ),
+                fingerprint=request_fingerprint(request)
+                if on_conflict is None
+                else previous_fingerprint,
+                compatible_fingerprints=(previous_fingerprint,)
+                if on_conflict is None
+                else (),
                 result_model=PagePayload,
                 execute=execute,
                 retry_only=retry_only,
@@ -3005,6 +3316,16 @@ class PageService:
                 else None
             )
             effective_risk_signals = dict(risk_signals or {})
+            from backend.services.context_lifecycle import (
+                combined_draft_requires_human_review,
+            )
+
+            inherited_human_review = combined_draft_requires_human_review(
+                session, version
+            )
+            if inherited_human_review:
+                effective_risk_signals["caller_needs_review"] = True
+
             from backend.services.document_references import (
                 authored_document_references,
             )
@@ -3040,7 +3361,7 @@ class PageService:
                 payload={"reason": reason},
                 actor_provenance=actor_provenance,
                 body=version.body_md,
-                needs_review=needs_review,
+                needs_review=needs_review or inherited_human_review,
                 force_pending_review=pending,
                 risk_signals=effective_risk_signals,
                 origin_chat_session_id=chat_session_id,
@@ -3298,14 +3619,17 @@ class PageService:
         expected_editing_revision: int,
         idempotency_key: str,
         chat_session_id: UUID | None = None,
+        start_from_version_id: UUID | None = None,
     ) -> PagePayload:
-        """Apply addressed operations to one named shared draft in place.
+        """Apply addressed operations to the named basis, then save to its draft.
 
         The revision check covers every contributor. The idempotency ledger
         replays a successful receipt before retrying its now-stale revision.
         Body preparation, block identities and projections use the same path
         as a whole-body save.
         """
+        if start_from_version_id is not None and start_from_version_id != version_id:
+            raise PageValidationError("start_from_version_id must match version_id")
 
         with self.session_factory.begin() as session:
 
@@ -3315,26 +3639,25 @@ class PageService:
                 page = context_page_repo.get_page_by_id_for_update(session, page_id)
                 if page is None or page.workspace_id != workspace_id:
                     raise PageNotFoundError("page not found")
-                version = self._own_page_version(
-                    session, page, version_id, actor_kind, actor_id
-                )
-                if version is None or version.version_status != "draft":
-                    version = self._require_page_version(session, page, version_id)
-                    # An ended draft takes no patch: the caller begins the
-                    # page's latest shared draft and rebuilds the change there.
-                    raise PageConflictError(
-                        server_version_id=version.id,
-                        server_content_hash=version.content_hash,
-                        server_editing_revision=version.editing_revision,
-                        no_open_edit=True,
+                version = self._require_page_version(session, page, version_id)
+                explicit_start = start_from_version_id is not None
+                if conflict := _context_combined_draft_conflict(
+                    session, version, explicit_start=explicit_start
+                ):
+                    raise conflict
+                closed_publication = False
+                if not explicit_start and version.version_status in {
+                    "closed",
+                    "discarded",
+                }:
+                    closed_reason = _context_draft_closed_reason(session, version)
+                    closed_publication = _is_closed_publication(
+                        session, page, version, closed_reason
                     )
+                    if closed_reason != "merged" and not closed_publication:
+                        raise _closed_context_draft_conflict(version, closed_reason)
                 if version.editing_revision != expected_editing_revision:
-                    raise PageConflictError(
-                        server_version_id=version.id,
-                        server_content_hash=version.content_hash,
-                        server_editing_revision=version.editing_revision,
-                        error_code="editing_revision_conflict",
-                    )
+                    raise _editing_revision_conflict(version)
 
                 current_body = version.body_md
                 block_only = target_ids_for_operations(operations) is not None
@@ -3391,71 +3714,82 @@ class PageService:
                     )
                     applied = apply_with(block_map)
 
-                prepared = self._autosave_prepare(
-                    session=session,
-                    page=page,
-                    current=version,
-                    title=None,
-                    body_md=applied.body,
-                    page_type=None,
-                    tags=None,
-                    aliases=None,
+                def edit(basis, baseline):
+                    prepared, metadata = self._prepare_slot_edit(
+                        session,
+                        page,
+                        basis,
+                        title=None,
+                        body_md=applied.body,
+                        actor_kind=actor_kind,
+                        actor_id=actor_id,
+                        actor_provenance=actor_provenance,
+                        page_type=None,
+                        tags=None,
+                        aliases=None,
+                        destination_node_id=None,
+                        baseline=baseline,
+                    )
+                    if (
+                        prepared.body == applied.body
+                        and applied.predicted_block_map is not None
+                    ):
+                        next_block_map = applied.predicted_block_map.value
+                    else:
+                        # Explicit replacements keep their identities even if
+                        # save-time formatting makes the new text dissimilar.
+                        next_block_map = compute_block_map_with_ids(
+                            prepared.body,
+                            previous_body_md=current_body,
+                            previous_block_map=block_map,
+                            operation_provenance=block_operation_provenance(
+                                applied.edits
+                            ),
+                            identity_seed=str(version.id),
+                        )
+                    return _SlotEdit(
+                        prepared,
+                        metadata,
+                        base_block_map=block_map,
+                        block_map=next_block_map,
+                    )
+
+                payload, receipt = self._save_to_slot(
+                    session,
+                    page,
+                    version,
+                    edit,
                     actor_kind=actor_kind,
                     actor_id=actor_id,
                     actor_provenance=actor_provenance,
+                    expected_revision=expected_editing_revision,
+                    base_content_hash=None,
+                    base_snapshot=None,
+                    on_conflict=None,
+                    explicit_start=explicit_start,
+                    accept_closed_publication=closed_publication,
                 )
-                new_body = prepared.body
-                next_block_map = (
-                    applied.predicted_block_map.value
-                    if applied.predicted_block_map is not None
-                    else None
-                )
-                if new_body != applied.body:
-                    # The explicit operation proves identity continuity even
-                    # when formatting changes a replacement beyond fuzzy
-                    # similarity (for example, aligning a rewritten table).
-                    next_block_map = compute_block_map_with_ids(
-                        new_body,
-                        previous_body_md=current_body,
-                        previous_block_map=block_map,
-                        operation_provenance=block_operation_provenance(applied.edits),
-                        identity_seed=str(version.id),
+                saved = receipt["version"]
+                saved_block_map = saved.block_map
+                if payload.editing_revision == receipt["revision"]:
+                    saved_block_map, _ = heal_block_map(
+                        payload.body_md, saved_block_map, identity_seed=str(saved.id)
                     )
-                baseline_patch = dict(version.page_metadata or {})
-                metadata_patch = page_metadata_delta(
-                    page,
-                    title=prepared.metadata.title,
-                    page_type=prepared.metadata.page_type,
-                    tags=prepared.metadata.tags,
-                    aliases=prepared.metadata.aliases,
-                    baseline_patch=baseline_patch,
-                )
-                payload = self._autosave_persist_editing_row(
-                    session=session,
-                    page=page,
-                    current=version,
-                    prepared=prepared,
-                    next_title=prepared.metadata.title,
-                    actor_kind=actor_kind,
-                    actor_id=actor_id,
-                    metadata_patch=metadata_patch,
-                    base_block_map=block_map,
-                    prepared_block_map=next_block_map,
-                )
-                AuditService().emit(
-                    session=session,
-                    workspace_id=page.workspace_id,
-                    actor_kind=actor_kind,
-                    actor_id=actor_id,
-                    action="page.patch_context_edit",
-                    target_kind="context_page",
-                    target_id=page.id,
-                    payload={
-                        "version_id": str(version.id),
-                        "editing_revision": version.editing_revision,
-                        "operation_count": len(operations),
-                    },
-                )
+                if payload.editing_revision != receipt["revision"]:
+                    AuditService().emit(
+                        session=session,
+                        workspace_id=page.workspace_id,
+                        actor_kind=actor_kind,
+                        actor_id=actor_id,
+                        action="page.patch_context_edit",
+                        target_kind="context_page",
+                        target_id=page.id,
+                        payload={
+                            "version_id": str(payload.version_id),
+                            "editing_revision": payload.editing_revision,
+                            "operation_count": len(operations),
+                        },
+                    )
                 anchor_operation_count = sum(
                     isinstance(getattr(operation, "at", None), AnchorAddress)
                     for operation in operations
@@ -3483,20 +3817,22 @@ class PageService:
                     )
                 payload._edit_receipt = build_edit_receipt(
                     edit_mode="patch",
-                    before_body=current_body,
-                    after_body=new_body,
-                    editing_revision_before=expected_editing_revision,
-                    editing_revision_after=version.editing_revision,
+                    before_body=receipt["body"],
+                    after_body=payload.body_md,
+                    editing_revision_before=receipt["revision"],
+                    editing_revision_after=payload.editing_revision,
                     operations=patch_operation_receipts(
                         body=current_body,
                         operations=operations,
                         edits=applied.edits,
                         block_map=block_map,
                     ),
+                    # Give the caller every block identity it did not read on
+                    # the addressed basis, including peer edits on a joined draft.
                     before_block_map=block_map,
-                    after_block_map=version.block_map,
+                    after_block_map=saved_block_map,
                     requested_body=applied.body,
-                    server_fixes=prepared.fixes,
+                    server_fixes=receipt["fixes"],
                 )
                 return payload
 
@@ -3516,6 +3852,11 @@ class PageService:
                             operation.model_dump(mode="json")
                             for operation in operations
                         ],
+                        **(
+                            {"start_from_version_id": start_from_version_id}
+                            if start_from_version_id is not None
+                            else {}
+                        ),
                     }
                 ),
                 result_model=PagePayload,
@@ -3646,7 +3987,7 @@ class PageService:
             if source_id is None:
                 from backend.services.context_drafts import load_draft_slots
 
-                source_id = load_draft_slots(session, page).shared_draft_in_slot(None)
+                source_id = load_draft_slots(session, page).default_draft_of(None)
             source = self._require_page_version(session, page, source_id)
             return self._save_page_update_in_session(
                 session,
@@ -3688,7 +4029,15 @@ class PageService:
         tags: list[str] | None = None,
         aliases: list[str] | None = None,
         destination_node_id: UUID | None = None,
+        start_from_version_id: UUID | None = None,
     ) -> PagePayload:
+        if (
+            start_from_version_id is not None
+            and start_from_version_id != base_version_id
+        ):
+            raise PageValidationError(
+                "start_from_version_id must match base_version_id"
+            )
         with self.session_factory.begin() as session:
             acquire_write_intent(session)
             self._lock_context_media_usage_intent_for_page(session, page_id)
@@ -3716,6 +4065,7 @@ class PageService:
                 tags=tags,
                 aliases=aliases,
                 destination_node_id=destination_node_id,
+                explicit_start=start_from_version_id is not None,
             )
 
     def _save_page_update_in_session(
@@ -3735,6 +4085,7 @@ class PageService:
         tags: list[str] | None,
         aliases: list[str] | None,
         destination_node_id: UUID | None,
+        explicit_start: bool = False,
     ) -> PagePayload:
         from backend.services.context_draft_workflow import metadata_dict, metadata_for
 
@@ -3745,13 +4096,19 @@ class PageService:
             )
         closed_publication = False
         if not is_draft:
+            if conflict := _context_combined_draft_conflict(
+                session, source, explicit_start=explicit_start
+            ):
+                raise conflict
             closed_reason = _context_draft_closed_reason(session, source)
-            if expected_editing_revision is not None or not source.commit_oid:
+            if (
+                expected_editing_revision is not None and not explicit_start
+            ) or not source.commit_oid:
                 raise _closed_context_draft_conflict(source, closed_reason)
             closed_publication = _is_closed_publication(
                 session, page, source, closed_reason
             )
-            if not (
+            if not explicit_start and not (
                 source.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
                 or closed_reason == "merged"
                 or closed_publication
@@ -3787,7 +4144,7 @@ class PageService:
                 )
             ):
                 # A save with no authored edit must not re-resolve older links.
-                return (
+                return _SlotEdit(
                     PreparedBody(
                         version.body_md,
                         version.content_hash,
@@ -3800,7 +4157,7 @@ class PageService:
                     ),
                     metadata_dict(metadata),
                 )
-            prepared, metadata = self._prepare_slot_edit(
+            prepared, data = self._prepare_slot_edit(
                 session,
                 page,
                 version,
@@ -3819,7 +4176,7 @@ class PageService:
                 prepared = replace(
                     prepared, body=version.body_md, content_hash=version.content_hash
                 )
-            return prepared, metadata
+            return _SlotEdit(prepared, data)
 
         result, receipt = self._save_to_slot(
             session,
@@ -3833,6 +4190,7 @@ class PageService:
             base_content_hash=base_content_hash,
             base_snapshot=None,
             on_conflict=None,
+            explicit_start=explicit_start,
             accept_closed_publication=closed_publication,
         )
         if result.draft_placement is None:
@@ -4170,7 +4528,7 @@ class PageService:
                 current = self._require_page_version(session, page, target_id)
 
                 def prepare_on(version, baseline=None):
-                    return self._prepare_slot_edit(
+                    prepared, metadata = self._prepare_slot_edit(
                         session,
                         page,
                         version,
@@ -4185,6 +4543,7 @@ class PageService:
                         destination_node_id=destination_node_id,
                         baseline=baseline,
                     )
+                    return _SlotEdit(prepared, metadata)
 
                 def merge_conflict(destination, outcome, ours, theirs, server_snapshot):
                     # The person settles this in the browser: send both
@@ -4308,6 +4667,26 @@ class PageService:
     ) -> tuple[PreparedBody, dict]:
         from backend.services.context_draft_workflow import metadata_dict, metadata_for
 
+        metadata = (
+            baseline.metadata if baseline is not None else metadata_for(page, version)
+        )
+        previous_body = baseline.body_md if baseline is not None else version.body_md
+        if (
+            version.version_status != "draft"
+            and body_md == previous_body
+            and (title is None or title == metadata.title)
+            and (page_type is None or page_type == metadata.page_type)
+            and (tags is None or tuple(tags) == metadata.tags)
+            and (aliases is None or tuple(aliases) == metadata.aliases)
+            and (
+                destination_node_id is None
+                or destination_node_id == metadata.placement_parent_node_id
+            )
+        ):
+            # Opening a commit and resending its content is no authored change.
+            return PreparedBody(
+                previous_body, content_hash(previous_body)
+            ), metadata_dict(metadata)
         prepared = self._autosave_prepare(
             session=session,
             page=page,
@@ -4322,9 +4701,7 @@ class PageService:
             actor_provenance=actor_provenance,
             baseline=baseline,
         )
-        data = metadata_dict(
-            baseline.metadata if baseline is not None else metadata_for(page, version)
-        )
+        data = metadata_dict(metadata)
         data.update(
             {
                 "title": prepared.metadata.title,
@@ -4354,19 +4731,7 @@ class PageService:
             request_base.id if explicit_start else page.current_published_version_id
         )
         slots = load_draft_slots(session, page)
-        destination_id = slots.shared_draft_in_slot(slots.slot_of(anchor_id))
-        if (
-            explicit_start
-            and destination_id is not None
-            and not slots.is_ancestor(request_base.id, destination_id)
-        ):
-            destination = self._require_page_version(session, page, destination_id)
-            raise PageConflictError(
-                server_version_id=destination.id,
-                server_content_hash=destination.content_hash,
-                server_editing_revision=destination.editing_revision,
-                error_code="context_start_has_shared_draft",
-            )
+        destination_id = slots.default_draft_of(anchor_id)
         return self._require_page_version(session, page, destination_id or anchor_id)
 
     def _save_to_slot(
@@ -4374,9 +4739,7 @@ class PageService:
         session: Session,
         page: ContextPage,
         request_base: ContextPageVersion,
-        edit: Callable[
-            [ContextPageVersion, MergeSnapshot | None], tuple[PreparedBody, dict]
-        ],
+        edit: Callable[[ContextPageVersion, MergeSnapshot | None], _SlotEdit],
         *,
         actor_kind: str,
         actor_id: str,
@@ -4418,19 +4781,39 @@ class PageService:
 
         current = request_base
         needs_destination = request_base.version_status != "draft"
+        combined_target = (
+            None
+            if explicit_start
+            else _combined_context_draft_destination(session, request_base)
+        )
+        if combined_target is not None and (
+            base_snapshot is None or actor_provenance != "browser_session"
+        ):
+            raise _context_combined_draft_conflict(session, request_base)
         if explicit_start and (not needs_destination or not request_base.commit_oid):
             raise PageValidationError("Draft starting points must be commits")
         ended_reason = None
         if needs_destination:
+            destination_base = combined_target or request_base
             if not explicit_start:
-                closed_reason = _context_draft_closed_reason(session, request_base)
+                closed_reason = _context_draft_closed_reason(session, destination_base)
                 if (
-                    request_base.version_status in {"closed", "discarded"}
+                    destination_base.version_status in {"closed", "discarded"}
                     and closed_reason != "merged"
                     and not accept_closed_publication
+                    and not (
+                        combined_target is not None
+                        and _is_closed_publication(
+                            session, page, destination_base, closed_reason
+                        )
+                    )
                 ):
-                    raise _closed_context_draft_conflict(request_base, closed_reason)
+                    raise _closed_context_draft_conflict(
+                        destination_base, closed_reason
+                    )
                 ended_reason = "merged" if closed_reason == "merged" else "published"
+                if combined_target is not None:
+                    ended_reason = "combined"
             if base_snapshot is None and not matches_revision(request_base):
                 raise _editing_revision_conflict(request_base)
             if base_snapshot is not None and actor_provenance != "browser_session":
@@ -4440,7 +4823,7 @@ class PageService:
             current = self._select_slot_destination(
                 session,
                 page,
-                request_base,
+                destination_base,
                 explicit_start=explicit_start,
             )
 
@@ -4461,18 +4844,26 @@ class PageService:
         if needs_destination:
             if base_snapshot is not None:
                 base = browser_base()
-            prepared, data = edit(request_base, base)
+            slot_edit = edit(request_base, base)
             base = base or snapshot(page, request_base)
+            if slot_edit.base_block_map is not None:
+                base = replace(base, block_map=slot_edit.base_block_map)
             stale = base.body_md != before or base.metadata != destination_metadata
+            if slot_edit.base_block_map is not None and source.id != current.id:
+                stale = stale or slot_edit.base_block_map != current.block_map
         else:
-            prepared, data = edit(current, None)
             stale = not matches_revision(current)
+            if stale and base_snapshot is None:
+                raise _editing_revision_conflict(current)
+            slot_edit = edit(current, None)
             if base_snapshot is not None:
                 stale = (
                     stale
                     or base_snapshot.get("body_md") != before
                     or base_data != destination_data
                 )
+        prepared, data = slot_edit.prepared, slot_edit.metadata
+        block_map = slot_edit.block_map
         merged = False
         if stale:
             if base is None:
@@ -4489,6 +4880,7 @@ class PageService:
                 body_md=prepared.body,
                 metadata=metadata_from_dict(page, data),
                 last_saved_at=utc_now(),
+                block_map=block_map if block_map is not None else theirs.block_map,
             )
             outcome = build_context_merger().merge(
                 base,
@@ -4519,20 +4911,37 @@ class PageService:
                     theirs,
                     {"body_md": before, "page_metadata": destination_data},
                 )
+            metadata = candidate.metadata
+            text_patch = block_map is not None
             prepared = self._autosave_prepare(
                 session=session,
                 page=page,
                 current=current,
-                title=candidate.metadata.title,
+                title=metadata.title,
                 body_md=candidate.body_md,
-                page_type=candidate.metadata.page_type,
-                tags=list(candidate.metadata.tags),
-                aliases=list(candidate.metadata.aliases),
+                page_type=None
+                if text_patch and metadata.page_type == destination_metadata.page_type
+                else metadata.page_type,
+                tags=None
+                if text_patch and metadata.tags == destination_metadata.tags
+                else list(metadata.tags),
+                aliases=None
+                if text_patch and metadata.aliases == destination_metadata.aliases
+                else list(metadata.aliases),
                 actor_kind=actor_kind,
                 actor_id=actor_id,
                 actor_provenance=actor_provenance,
             )
-            data = metadata_dict(candidate.metadata)
+            data = metadata_dict(metadata)
+            if block_map is not None:
+                block_map = candidate.block_map
+                if candidate.body_md != prepared.body:
+                    block_map = compute_block_map_with_ids(
+                        prepared.body,
+                        previous_body_md=candidate.body_md,
+                        previous_block_map=block_map,
+                        identity_seed=str(current.id),
+                    )
             merged = True
         # Nothing to add when the merge gave back the destination
         # itself, however its re-preparation renders it.
@@ -4585,8 +4994,12 @@ class PageService:
                 actor_kind=actor_kind,
                 actor_id=actor_id,
                 metadata_patch=data,
+                base_block_map=slot_edit.base_block_map if not merged else None,
+                prepared_block_map=block_map,
             )
         result.draft_placement = placement
+        if explicit_start and result.version_status != "draft":
+            result.start_from_version_id = request_base.id
         # Only a merge with someone else's saved text changes what the
         # editor holds; save-time formatting alone does not.
         result.autosave_merged = merged
@@ -4594,6 +5007,7 @@ class PageService:
             "body": before,
             "revision": revision_before,
             "fixes": prepared.fixes,
+            "version": current,
         }
 
     def _save_prepared_context_edit_in_session(
@@ -5103,11 +5517,16 @@ class PageService:
             direct_publication_risk,
             merge_write_candidate,
         )
+        from backend.services.context_lifecycle import (
+            combined_draft_requires_human_review,
+        )
         from backend.services.document_references import (
             ReferenceLimitError,
             lock_live_merge_reference_targets,
         )
 
+        if combined_draft_requires_human_review(session, version):
+            return True
         try:
             with session.begin_nested():
                 lock_live_merge_reference_targets(session, page)
@@ -5293,6 +5712,9 @@ class PageService:
     ) -> ContextPageVersion:
         version = self._require_page_version(session, page, version_id)
         if version.version_status != "draft":
+            combined = _context_combined_draft_conflict(session, version)
+            if combined is not None:
+                raise combined
             raise PageConflictError(
                 server_version_id=version.id,
                 server_content_hash=version.content_hash,
@@ -5428,6 +5850,11 @@ class PageService:
             version_status=version.version_status,
             history_status=projection.history_status,
             closed_reason=context_closed_reasons(session, (version,)).get(version.id),
+            combined_into_version_id=(
+                combined_context_draft_target_id(session, version)
+                if can_read_drafts
+                else None
+            ),
             inconsistency_reasons=list(projection.inconsistency_reasons),
             graph_status=projection.graph_status,
             is_visible_head=projection.is_visible_head,
@@ -5556,6 +5983,11 @@ class PageService:
             version_status=version.version_status,
             history_status=projection.history_status,
             closed_reason=context_closed_reasons(session, (version,)).get(version.id),
+            combined_into_version_id=(
+                combined_context_draft_target_id(session, version)
+                if can_read_drafts
+                else None
+            ),
             inconsistency_reasons=list(projection.inconsistency_reasons),
             graph_status=projection.graph_status,
             is_visible_head=projection.is_visible_head,

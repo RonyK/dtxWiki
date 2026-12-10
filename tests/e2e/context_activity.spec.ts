@@ -91,8 +91,8 @@ test("Context activity shows changes, decisions and exact links", async ({ page,
 
   const panel=page.locator('#context-reader-panel-activity');
   // Renaming a published page also publishes its version-owned metadata.
-  await expect(panel.locator('.context-event-card')).toHaveCount(12);
-  await expect(panel.locator('.context-event-chip')).toHaveCount(12);
+  await expect(panel.locator('.context-event-card')).toHaveCount(11);
+  await expect(panel.locator('.context-event-chip')).toHaveCount(11);
   await expect(panel.locator('[data-action="context_page.draft.publish"]')).toHaveCount(3);
   const moved=panel.locator('[data-action="tree.node.move"]');
   await expect(moved.locator('.context-event-before')).toHaveText('Inbox');

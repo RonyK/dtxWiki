@@ -1,4 +1,5 @@
 import { ApiError, apiRequest, getApiBaseUrl, getApiToken } from "./client";
+import type { ContextDraftInfo } from "./context";
 import type { components, paths } from "./types.gen";
 
 // P8.5: one idempotency key per autosave attempt, generated before the first
@@ -27,7 +28,9 @@ export function newIdempotencyKey(): string {
 // Editor state uses the fields shared by reads and write responses. Draft
 // discovery metadata belongs to the richer read response only.
 export type PageSummary = components["schemas"]["ContextPageSummary"];
-export type PagePayload = components["schemas"]["ContextPageWriteDetail"];
+export type PagePayload = components["schemas"]["ContextPageWriteDetail"] & {
+  draft?: ContextDraftInfo | null;
+};
 
 export type PageVersionEntry = components["schemas"]["PageVersionEntry"];
 
@@ -195,32 +198,38 @@ export type EditableEntry = {
   page: PageDetail;
   ended: PageDetail | null;
   joined: { versionNo: number | null } | null;
-  /** History start from a closed commit whose slot already has a shared
-   * draft: that draft opens, and the chosen commit is offered to merge in. */
-  startOffer: { commitVersionId: string; versionNo: number | null } | null;
 };
 
 // Opening the editor writes nothing: the first saved change starts a draft.
-// Every version has one slot (its latest published ancestor) and each slot one
-// shared draft. A named open draft is edited as it is. A version chosen to
-// start from (History) opens its slot's shared draft, or the version itself
-// when the slot has none. Every other entry -- none named, a finished version,
-// or an ended draft -- opens the published version's slot the same way.
+// Each commit has at most one shared draft: the open draft that has it as a
+// direct parent. A named open draft is edited as it is. A version chosen to
+// start from (History) opens its shared draft, or the version itself when it
+// has none. Every other entry -- none named, a finished version, or an ended
+// draft -- opens the published version's shared draft the same way.
 export async function readEditablePage(
   workspaceId: string,
   id: string,
   { versionId, startFrom }: { versionId?: string; startFrom?: string } = {},
 ): Promise<EditableEntry> {
   const named = !startFrom && versionId ? await readPage(workspaceId, id, versionId) : null;
-  if (named?.version_status === "draft") return { page: named, ended: null, joined: null, startOffer: null };
+  if (named?.version_status === "draft") return { page: named, ended: null, joined: null };
   const ended = named?.version_status === "closed" || named?.version_status === "discarded" ? named : null;
+  let successor = ended?.combined_into_version_id;
+  const seen = new Set([ended?.version_id]);
+  while (successor && !seen.has(successor)) {
+    seen.add(successor);
+    const destination = await readPage(workspaceId, id, successor);
+    if (destination.version_status === "draft") {
+      const versionNo = destination.open_drafts?.items?.find((draft) => draft.version_id === destination.version_id)?.version_no;
+      return { page: destination, ended, joined: { versionNo: versionNo ?? null } };
+    }
+    successor = destination.combined_into_version_id;
+  }
   const page = await readPage(workspaceId, id, undefined, { forEdit: true, startFrom });
   const joined = page.version_status === "draft"
     ? { versionNo: page.open_drafts?.items?.find((draft) => draft.version_id === page.version_id)?.version_no ?? null }
     : null;
-  const offer = page.start_offer;
-  const startOffer = offer ? { commitVersionId: offer.commit_version_id, versionNo: offer.version_no ?? null } : null;
-  return { page, ended, joined, startOffer };
+  return { page, ended, joined };
 }
 
 export async function submitPageForReview(
@@ -353,6 +362,7 @@ export async function autosavePage(
   return response.data;
 }
 
+export type ContextCombineDiff = components["schemas"]["ContextCombineDiff"];
 export type ContextMergePreview = components["schemas"]["ContextMergePreviewData"];
 export type ContextMergeCandidate = components["schemas"]["ContextMergeCandidate"];
 export type ContextMergeChoiceValue = "keep_both" | "latest";
@@ -415,7 +425,7 @@ export function contextWriteStateMoved(error: unknown) {
 }
 
 /** The preview facts a merge write is bound to. */
-type MergePreviewPins = Pick<ContextMergePreview, "editing_revision" | "target_version_id" | "content_hash" | "references_hash">;
+type MergePreviewPins = Pick<ContextMergePreview, "editing_revision" | "target_version_id" | "content_hash" | "references_hash" | "bring_in">;
 
 /**
  * A merge result bound to the preview it came from. `chosen` when a person
@@ -437,6 +447,7 @@ function previewPins(preview: ContextMergePreview): MergePreviewPins {
     target_version_id: preview.target_version_id,
     content_hash: preview.content_hash,
     references_hash: preview.references_hash,
+    bring_in: preview.bring_in,
   };
 }
 
@@ -445,6 +456,8 @@ export async function previewPageMerge(workspaceId: string, id: string, versionI
     signal?: AbortSignal;
     commitVersionId?: string | null;
     purpose?: ContextMergePurpose;
+    forBringIn?: boolean;
+    combineDiff?: components["schemas"]["ContextCombineDiffRequest"];
     onConflict?: ContextMergeChoiceValue;
     bodyMd?: string;
     pageMetadata?: ContextMergeMetadataInput;
@@ -455,6 +468,8 @@ export async function previewPageMerge(workspaceId: string, id: string, versionI
       version_id: versionId,
       ...(options.commitVersionId ? { commit_version_id: options.commitVersionId } : {}),
       ...(options.purpose ? { purpose: options.purpose } : {}),
+      ...(options.forBringIn ? { for_bring_in: true } : {}),
+      ...(options.combineDiff ? { combine_diff: options.combineDiff } : {}),
       ...(options.onConflict ? { on_conflict: options.onConflict } : {}),
       ...(options.bodyMd !== undefined ? { body_md: options.bodyMd } : {}),
       ...(options.pageMetadata ? { page_metadata: options.pageMetadata } : {}),
@@ -464,10 +479,56 @@ export async function previewPageMerge(workspaceId: string, id: string, versionI
   return response.data;
 }
 
+/** Whether both previews were calculated from the same revisions and targets. */
+export function mergePreviewMatches(shown: ContextMergePreview, checked: ContextMergePreview): boolean {
+  return checked.page_id === shown.page_id
+    && checked.version_id === shown.version_id
+    && checked.editing_revision === shown.editing_revision
+    && checked.target_version_id === shown.target_version_id
+    && checked.published_version_id === shown.published_version_id
+    && checked.content_hash === shown.content_hash
+    && checked.references_hash === shown.references_hash
+    && checked.bring_in?.mode === shown.bring_in?.mode
+    && checked.bring_in?.target_version_id === shown.bring_in?.target_version_id
+    && checked.bring_in?.destination_version_id === shown.bring_in?.destination_version_id
+    && checked.bring_in?.destination_editing_revision === shown.bring_in?.destination_editing_revision
+    && checked.bring_in?.confirmation_hash === shown.bring_in?.confirmation_hash;
+}
+
+/** Fetch a diff page from the same reviewed combine result. */
+export async function readPageCombineDiff(workspaceId: string, id: string, shown: ContextMergePreview,
+  { cursor, ...options }: {
+    cursor: string | null;
+    onConflict?: ContextMergeChoiceValue;
+    bodyMd?: string;
+    pageMetadata?: ContextMergeMetadataInput;
+    signal?: AbortSignal;
+  }): Promise<ContextCombineDiff> {
+  const pins = shown.bring_in;
+  const diff = shown.combine_diff;
+  if (pins?.mode !== "combine" || !pins.target_version_id || !pins.confirmation_hash || !diff
+    || (cursor !== null && diff.result_hash === null)) {
+    throw new ContextMergePreviewChanged();
+  }
+  const checked = await previewPageMerge(workspaceId, id, shown.version_id, {
+    ...options,
+    commitVersionId: pins.target_version_id,
+    forBringIn: true,
+    combineDiff: { cursor, confirmation_hash: pins.confirmation_hash, result_hash: diff.result_hash },
+  });
+  if (!mergePreviewMatches(shown, checked) || checked.bring_in?.mode !== "combine" || !checked.combine_diff
+    || checked.combine_diff.result_hash !== diff.result_hash) {
+    throw new ContextMergePreviewChanged();
+  }
+  return checked.combine_diff;
+}
+
 /** The merge needs no choice: what the server previewed is what it writes. */
 export function cleanMergeChoice(preview: ContextMergePreview): PreparedMergeChoice {
-  if (!preview.result) throw new Error("A conflicting merge preview has no clean result.");
-  return { source: "clean", preview: previewPins(preview), result_hash: preview.result.result_hash };
+  const resultHash = preview.result?.result_hash
+    ?? (preview.bring_in?.mode === "combine" ? preview.combine_diff?.result_hash : null);
+  if (preview.kind === "conflict" || !resultHash) throw new Error("A conflicting merge preview has no clean result.");
+  return { source: "clean", preview: previewPins(preview), result_hash: resultHash };
 }
 
 /**
@@ -485,9 +546,14 @@ export async function prepareMergeChoice(workspaceId: string, id: string, previe
   const candidate = preview[choice.onConflict];
   let resultHash: string;
   if (Object.keys(edits).length > 0 || !candidate) {
-    const target = { signal: options.signal, commitVersionId: preview.target_version_id, purpose: options.purpose };
+    const target = {
+      signal: options.signal,
+      commitVersionId: preview.bring_in?.target_version_id ?? preview.target_version_id,
+      purpose: options.purpose,
+      forBringIn: Boolean(preview.bring_in),
+    };
     const checked = await previewPageMerge(workspaceId, id, preview.version_id, { ...target, onConflict: choice.onConflict, ...edits });
-    if (checked.editing_revision !== preview.editing_revision || checked.target_version_id !== preview.target_version_id) {
+    if (!mergePreviewMatches(preview, checked)) {
       throw new ContextMergePreviewChanged();
     }
     if (checked.reference_limit) throw new ContextMergeReferenceLimitError(checked.reference_limit);
@@ -533,8 +599,14 @@ export function publicationPins(choice: PreparedMergeChoice, saved: PublicationS
 
 /** Bring-in pins: the commit the preview merged is the commit brought in. */
 export function bringInPins(choice: PreparedMergeChoice) {
-  if (!choice.preview.target_version_id) throw new Error("A bring-in preview names the commit it merges.");
-  return { ...mergeResultPins(choice), commit_version_id: choice.preview.target_version_id };
+  const commitVersionId = choice.preview.bring_in?.target_version_id ?? choice.preview.target_version_id;
+  if (!commitVersionId) throw new Error("A bring-in preview names the commit it merges.");
+  const confirmationHash = choice.preview.bring_in?.confirmation_hash;
+  return {
+    ...mergeResultPins(choice),
+    commit_version_id: commitVersionId,
+    ...(confirmationHash ? { confirmation_hash: confirmationHash } : {}),
+  };
 }
 
 export async function publishPageVersion(
@@ -567,12 +639,20 @@ export async function publishPageVersion(
   return executePreparedPagePublication(workspaceId, id, command, options);
 }
 
-/** Brings the commit a merge preview named into a draft. */
-export async function bringInPageVersion(workspaceId: string, id: string, versionId: string,
-  choice: PreparedMergeChoice, options: { signal?: AbortSignal } = {}) {
+export type PreparedPageBringIn = {
+  version_id: string;
+  idempotency_key: string;
+} & ReturnType<typeof bringInPins>;
+
+export function preparePageBringIn(versionId: string, choice: PreparedMergeChoice): PreparedPageBringIn {
+  return { version_id: versionId, ...bringInPins(choice), idempotency_key: newIdempotencyKey() };
+}
+
+export async function bringInPageVersion(workspaceId: string, id: string, command: PreparedPageBringIn,
+  options: { signal?: AbortSignal } = {}) {
   const response = await apiRequest<PageResponse>(pagesPath(workspaceId, `/${id}/bring-in`), {
     method: "POST",
-    body: JSON.stringify({ version_id: versionId, ...bringInPins(choice), idempotency_key: newIdempotencyKey() }),
+    body: JSON.stringify(command),
     signal: options.signal,
   });
   return response.data;

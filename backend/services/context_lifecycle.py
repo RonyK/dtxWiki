@@ -17,6 +17,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.models.audit import AuditEvent
 from backend.models.base import utc_now
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
@@ -131,10 +132,13 @@ class ContextHistoryRepairFailedError(RuntimeError):
 CLOSE_REASON_WITHDRAWN = "Draft withdrawn"
 CLOSE_REASON_MERGED = "Draft included in published merge"
 CLOSE_REASON_REJECTED = "Context review rejected"
+CLOSE_REASON_COMBINED = "Draft combined into a shared draft"
+CONTEXT_DRAFT_COMBINED_EVENT = "context_page.draft.combine"
 _CLOSED_REASON_BY_RECORD = {
     CLOSE_REASON_WITHDRAWN: "discarded",
     CLOSE_REASON_MERGED: "merged",
     CLOSE_REASON_REJECTED: "rejected",
+    CLOSE_REASON_COMBINED: "combined",
 }
 
 
@@ -190,6 +194,62 @@ def context_closed_reasons(session, versions, *, dispositions=None):
             if dispositions.get(version.id) == "rejected":
                 recorded[version.id] = "rejected"
     return recorded
+
+
+def combined_context_draft_targets(session, versions):
+    """Read immutable F → D close records without treating them as Git edges."""
+    closed = {
+        (row.workspace_id, row.page_id, str(row.id)): row.id
+        for row in versions
+        if row.version_status == "closed"
+    }
+    result = {}
+    for workspace_id in {workspace_id for workspace_id, _page, _id in closed}:
+        keys = [key for key in closed if key[0] == workspace_id]
+        for start in range(0, len(keys), 350):
+            batch = keys[start : start + 350]
+            source_id = AuditEvent.payload["version_id"].as_string()
+            target_id = AuditEvent.payload["combined_into_version_id"].as_string()
+            for page_id, source, target in session.execute(
+                select(AuditEvent.target_id, source_id, target_id)
+                .where(
+                    AuditEvent.workspace_id == workspace_id,
+                    AuditEvent.target_kind == "context_page",
+                    AuditEvent.target_id.in_({key[1] for key in batch}),
+                    AuditEvent.action == CONTEXT_DRAFT_COMBINED_EVENT,
+                    source_id.in_({key[2] for key in batch}),
+                )
+                .order_by(AuditEvent.created_at, AuditEvent.id)
+            ):
+                source_key = closed.get((workspace_id, page_id, source))
+                target_key = parse_uuid_or_none(target)
+                if source_key is not None and target_key not in {None, source_key}:
+                    result[source_key] = target_key
+    return result
+
+
+def combined_context_draft_target_id(session, version) -> UUID | None:
+    return combined_context_draft_targets(session, (version,)).get(version.id)
+
+
+def combined_draft_requires_human_review(session, version) -> bool:
+    """A withdrawn source review's human requirement follows its merged bytes."""
+    return (
+        session.scalar(
+            select(AuditEvent.id)
+            .where(
+                AuditEvent.workspace_id == version.workspace_id,
+                AuditEvent.target_kind == "context_page",
+                AuditEvent.target_id == version.page_id,
+                AuditEvent.action == CONTEXT_DRAFT_COMBINED_EVENT,
+                AuditEvent.payload["combined_into_version_id"].as_string()
+                == str(version.id),
+                AuditEvent.payload["human_review_required"].as_boolean().is_(True),
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def project_context_version(page, version, *, visible_version_id, expose_draft_state):
@@ -1412,6 +1472,8 @@ def record_context_decision(
     existing_change_set: ChangeSet | None = None,
     existing_audit_event=None,
     event_action: str | None = None,
+    combined_into_version_id: UUID | None = None,
+    combined_human_review_required: bool = False,
 ) -> ContextDecisionRecord:
     """Commit a Context transition and its durable operation/audit together.
 
@@ -1533,6 +1595,14 @@ def record_context_decision(
                 **(
                     {"review_decision_id": str(review_decision_id)}
                     if review_decision_id
+                    else {}
+                ),
+                **(
+                    {
+                        "combined_into_version_id": str(combined_into_version_id),
+                        "human_review_required": combined_human_review_required,
+                    }
+                    if combined_into_version_id is not None
                     else {}
                 ),
             },

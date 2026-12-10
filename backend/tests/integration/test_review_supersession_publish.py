@@ -110,8 +110,9 @@ def test_approving_a_twice_revised_draft_publishes_it(page_service):
             editing_revision,
             revision,
         )
-        assert base_version == created["version_id"]
         if revision == 0:
+            assert base_version != created["version_id"]
+            draft_version = base_version
             _submit(
                 client,
                 headers,
@@ -120,6 +121,8 @@ def test_approving_a_twice_revised_draft_publishes_it(page_service):
                 base_version,
                 editing_revision,
             )
+        else:
+            assert base_version == draft_version
 
     for name, value in session_cookies.items():
         client.cookies.set(name, value)

@@ -416,7 +416,7 @@ def get_context_page_inspector(
             request, actor, workspace_id, required_role="viewer"
         )
         with page_service.session_factory() as session:
-            page, version, _ = page_service.resolve_page_version_for_read(
+            page, version = page_service.resolve_page_version_for_read(
                 session, page_id=page_id, version_id=version_id, actor=actor
             )
             data = services.domain_read.context_page_inspector(
@@ -671,7 +671,7 @@ def begin_context_edit(
     request_body: BeginContextEditRequest,
     actor: RestActorDep,
 ):
-    """Idempotently join a named draft or start a draft from commits."""
+    """Return an editing basis. The first actual write creates a draft if needed."""
 
     try:
         actor, page_service = _workspace_page_service(
@@ -882,6 +882,7 @@ def update_page(
             base_content_hash=request_body.base_content_hash,
             expected_editing_revision=request_body.expected_editing_revision,
             destination_node_id=request_body.destination_node_id,
+            start_from_version_id=request_body.start_from_version_id,
         )
     except PageServiceError as exc:
         return service_error_response(exc)
@@ -1143,6 +1144,8 @@ def service_error_response(exc: PageServiceError) -> JSONResponse:
         }
         if exc.error_code == "context_draft_closed":
             extra["closed_reason"] = exc.closed_reason
+        if exc.combined_into_version_id is not None:
+            extra["combined_into_version_id"] = exc.combined_into_version_id
         if exc.merge_preview is not None:
             body_model = ContextMergeConflictBody
             extra.update(
@@ -1219,6 +1222,9 @@ def preview_context_merge(
                 page_metadata=request_body.page_metadata,
                 commit_version_id=request_body.commit_version_id,
                 purpose=request_body.purpose,
+                for_bring_in=request_body.for_bring_in,
+                start_from_version_id=request_body.start_from_version_id,
+                combine_diff=request_body.combine_diff,
                 actor_kind=actor.actor_kind,
                 actor_id=actor.actor_id,
                 actor_provenance=actor.provenance,
@@ -1252,10 +1258,12 @@ def bring_in_context_version(
             version_id=request_body.version_id,
             workspace_id=workspace_id,
             commit_version_id=request_body.commit_version_id,
+            start_from_version_id=request_body.start_from_version_id,
             expected_editing_revision=request_body.expected_editing_revision,
             idempotency_key=request_body.idempotency_key,
             on_conflict=request_body.on_conflict,
             result_hash=request_body.result_hash,
+            confirmation_hash=request_body.confirmation_hash,
             result_body_md=request_body.result_body_md,
             result_page_metadata=(
                 request_body.result_page_metadata.model_dump(exclude_unset=True)
@@ -1265,6 +1273,7 @@ def bring_in_context_version(
             actor_kind=actor.actor_kind,
             actor_id=actor.actor_id,
             actor_provenance=actor.provenance,
+            retry_only=request_body.retry_only,
         )
         return page_write_response(
             _to_detail(page), lint_registry=service.lint_registry

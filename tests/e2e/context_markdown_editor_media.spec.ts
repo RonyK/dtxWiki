@@ -934,7 +934,7 @@ test("preserves a five-image batch through retry, publication, revocation, and r
       );
       expect(beginResponse.ok(), await beginResponse.text()).toBeTruthy();
       const opened = (await beginResponse.json()).data as PagePayload;
-      expect(opened.version_id).not.toBe(created.version_id);
+      expect(opened.version_id).toBe(created.version_id);
       const updateResponse = await page.request.post(
         `${backendBaseUrl}/api/v1/workspaces/${workspace.id}/context/pages/${created.id}/autosave`,
         {

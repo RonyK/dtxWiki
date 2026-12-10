@@ -439,6 +439,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
                 CiteRequest(
                     page_id=owner.id,
                     version_id=draft.version_id,
+                    start_from_version_id=draft.start_from_version_id,
                     expected_editing_revision=draft.editing_revision,
                     idempotency_key=str(uuid4()),
                     add=[
@@ -451,7 +452,13 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
                 ),
                 actor=ACTOR,
             )
-        return draft.model_copy(update={"editing_revision": result.editing_revision})
+        return draft.model_copy(
+            update={
+                "version_id": result.version_id,
+                "editing_revision": result.editing_revision,
+                "start_from_version_id": None,
+            }
+        )
 
     def publish(draft):
         seen = pages.preview_context_merge(owner.id, draft.version_id, ws_id)
@@ -468,9 +475,24 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
             result_hash=seen["result"]["result_hash"],
         ).page
 
-    seed = publish(begin())
-    sources = [seed.version_id, owner.version_id]
-    left, right = begin(sources), begin(sources)
+    basis = begin()
+    seed_draft = pages.autosave_page(
+        page_id=owner.id,
+        workspace_id=ws_id,
+        version_id=basis.version_id,
+        base_version_id=basis.version_id,
+        base_content_hash=basis.content_hash,
+        expected_editing_revision=basis.editing_revision,
+        start_from_version_id=basis.start_from_version_id,
+        title=basis.title,
+        body_md=basis.body_md + "\nSeed publication.\n",
+        actor_kind="human",
+        actor_id=ACTOR.actor_id,
+        actor_provenance="browser_session",
+        idempotency_key=str(uuid4()),
+    )
+    seed = publish(seed_draft)
+    left, right = begin(seed.version_id), begin(owner.version_id)
     left = cite(left, target_a, "Publication note")
     right = cite(right, target_b)
     publish(left)
@@ -524,7 +546,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         ACTOR.actor_id,
         "browser_session",
     )
-    multi = begin([right.version_id, merged.version_id])
     with session_factory() as session:
         rows = read_document_references(
             session,
@@ -535,12 +556,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         assert next(row.note for row in rows if row.target_id == target_b.id) == (
             "note from the second parent"
         )
-        rows = read_document_references(
-            session,
-            version=session.get(ContextPageVersion, multi.version_id),
-            actor=ACTOR,
-        )
-        assert {row.target_id for row in rows} == {target_a.id, target_b.id}
 
     immutable = CiteRequest(
         page_id=owner.id,
@@ -556,7 +571,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         ],
     )
     with session_factory.begin() as session:
-        _, destination, _ = pages.resolve_page_version_for_read(
+        _, destination = pages.resolve_page_version_for_read(
             session, page_id=owner.id, actor=ACTOR, for_edit=True
         )
         first = cite_command(

@@ -13,6 +13,7 @@ from backend.models.context import ContextPageVersion
 from backend.models.mcp_chat import McpChatSession, McpChatToolCallArtifact
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import Workspace
+from backend.services.context_draft_workflow import parents_for
 
 
 def test_merge_tools_publish_and_recover_the_prepared_result(
@@ -46,21 +47,22 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
 
     initial, reference = create("merge-tools"), create("merge-reference")
 
-    def changed(text, from_versions):
+    def changed(text, from_version=None, *, tags=None, page=initial):
         draft = page_service.begin_context_edit(
-            initial.id,
+            page.id,
             workspace_id,
             "human",
             str(actor.user_id),
             "browser_session",
             str(uuid4()),
-            from_version_id=from_versions,
+            from_version_id=from_version,
         )
         return page_service.autosave_page(
-            page_id=initial.id,
+            page_id=page.id,
             workspace_id=workspace_id,
             title=draft.title,
             body_md=text,
+            tags=tags,
             actor_kind="human",
             actor_id=str(actor.user_id),
             actor_provenance="browser_session",
@@ -68,15 +70,16 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             expected_editing_revision=draft.editing_revision,
             base_version_id=draft.version_id,
             base_content_hash=draft.content_hash,
+            start_from_version_id=draft.start_from_version_id,
             idempotency_key=str(uuid4()),
         )
 
-    def publish(draft, key):
+    def publish(draft, key, page=initial):
         seen = page_service.preview_context_merge(
-            initial.id, draft.version_id, workspace_id
+            page.id, draft.version_id, workspace_id
         )
         return page_service.publish_draft(
-            page_id=initial.id,
+            page_id=page.id,
             version_id=draft.version_id,
             workspace_id=workspace_id,
             reason="Prepare the newer head",
@@ -90,10 +93,10 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             idempotency_key=key,
         ).page
 
-    seed = publish(changed(initial.body_md, initial.version_id), "merge-seed")
-    sources = [seed.version_id, initial.version_id]
+    seed = publish(changed(initial.body_md, tags=["baseline"]), "merge-seed")
     draft = changed(
-        initial.body_md.replace("Last paragraph.", "Draft contribution."), sources
+        initial.body_md.replace("Last paragraph.", "Draft contribution."),
+        initial.version_id,
     )
     cited = dispatch(
         "cite",
@@ -109,9 +112,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         page_service=page_service,
     )
     assert cited.envelope.result_status == "succeeded", cited.envelope
-    head = changed(
-        initial.body_md.replace("First paragraph.", "Published contribution."), sources
-    )
+    head = changed(seed.body_md.replace("First paragraph.", "Published contribution."))
     publish(head, "merge-head")
     token = "new"
     common = {
@@ -165,9 +166,11 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     assert "Draft contribution." in preview["result"]["body_md"]
     with page_service.session_factory() as session:
         assert session.scalar(select(McpChatSession.write_count)) == 0
+    import_preview = call("preview_context_merge", for_bring_in=True)
     bring_arguments = {
-        "expected_editing_revision": preview["editing_revision"],
-        "commit_version_id": preview["published_version_id"],
+        "expected_editing_revision": import_preview["editing_revision"],
+        "confirmation_hash": import_preview["bring_in"]["confirmation_hash"],
+        "result_hash": import_preview["result"]["result_hash"],
         "idempotency_key": "merge-bring",
     }
     brought = call("bring_in_context_version", **bring_arguments)
@@ -179,7 +182,6 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     again = call(
         "bring_in_context_version",
         **{
-            **bring_arguments,
             "expected_editing_revision": brought["editing_revision"],
             "idempotency_key": "merge-again",
         },
@@ -190,7 +192,6 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         "bring_in_context_version",
         expect_error="not_found",
         **{
-            **bring_arguments,
             "expected_editing_revision": brought["editing_revision"],
             "commit_version_id": str(reference.version_id),
             "idempotency_key": "merge-foreign",
@@ -263,7 +264,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         assert "Prepared final result." in stored.body_md
         assert missing_citation in stored.body_md
         assert stored.page_metadata["tags"] == ["merge-result"]
-        assert stored.parent_version_id == seed.version_id
+        assert stored.parent_version_id == initial.version_id
         from backend.services.document_references import read_document_references
 
         references = read_document_references(session, version=stored)
@@ -303,3 +304,49 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         # Bodies are kept as digests only, as for the other edit tools.
         assert "Prepared final result." not in captured
         assert "result_body_md_digest" in captured and "body_md_digest" in captured
+
+    # Bringing a commit whose own shared draft is open combines into that draft:
+    # the requested draft closes and becomes the destination's merge parent.
+    body = reference.body_md
+    newer = publish(
+        changed(body.replace("Middle paragraph.", "Newer middle."), page=reference),
+        "reference-newer",
+        page=reference,
+    )
+    source = changed(
+        body.replace("First paragraph.", "Source contribution."),
+        reference.version_id,
+        page=reference,
+    )
+    destination = changed(
+        newer.body_md.replace("Last paragraph.", "Destination contribution."),
+        page=reference,
+    )
+    on_source = {
+        "page_id": f"/p/{workspace_id}/{reference.id}",
+        "version_id": str(source.version_id),
+    }
+    seen = call("preview_context_merge", for_bring_in=True, **on_source)
+    assert seen["bring_in"]["mode"] == "combine"
+    assert seen["bring_in"]["destination_version_id"] == str(destination.version_id)
+    combined = call(
+        "bring_in_context_version",
+        expected_editing_revision=seen["editing_revision"],
+        confirmation_hash=seen["bring_in"]["confirmation_hash"],
+        result_hash=seen["result"]["result_hash"],
+        idempotency_key="merge-combine",
+        **on_source,
+    )
+    assert combined["version_id"] == str(destination.version_id)
+    with page_service.session_factory() as session:
+        assert session.get(ContextPageVersion, source.version_id).version_status == (
+            "closed"
+        )
+        survivor = session.get(ContextPageVersion, destination.version_id)
+        for text in (
+            "Source contribution.",
+            "Newer middle.",
+            "Destination contribution.",
+        ):
+            assert text in survivor.body_md
+        assert source.version_id in parents_for(session, survivor)

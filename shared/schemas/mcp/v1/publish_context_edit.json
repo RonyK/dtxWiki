@@ -356,6 +356,19 @@
             "title": "Stable Url",
             "x-wire-explicit": true
           },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start From Version Id"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -398,7 +411,8 @@
               {
                 "enum": [
                   "published",
-                  "merged"
+                  "merged",
+                  "combined"
                 ],
                 "type": "string"
               },

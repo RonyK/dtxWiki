@@ -30,7 +30,6 @@ from backend.policy.rbac import grant_workspace_membership, remove_workspace_mem
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
 from backend.services.context_draft_workflow import snapshot
-from backend.services.context_drafts import load_draft_slots
 from backend.services.credential_hashing import CredentialHasher
 from backend.services.document_references import document_references_hash
 from backend.services.extraction_service import ExtractionService
@@ -329,17 +328,9 @@ def _upsert_page(
             baseline=baseline,
             **actor,
         )
-        slot_id = (
-            load_draft_slots(session, page).slot_of(published_id)
-            if published_id
-            else None
+        references_hash = document_references_hash(
+            session, expected_base if published_id is not None else None
         )
-        slot_commit = (
-            page_service._require_page_version(session, page, slot_id)
-            if slot_id is not None
-            else None
-        )
-        references_hash = document_references_hash(session, slot_commit)
     try:
         preview = page_service.preview_context_merge(
             saved.id, saved.version_id, saved.workspace_id, rest=True, **actor

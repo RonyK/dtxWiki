@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.base import utc_now
 from backend.models.mcp_trace import MCPWriteIdempotency
+from backend.schemas.context_drafts import ContextDraftInfo
 from backend.schemas.context_write import ReferenceCommandResult
 from backend.schemas.edit_receipt import EditReceipt
 from backend.schemas.page import PagePayload
@@ -132,6 +133,8 @@ def execute_idempotent_write[ResultT: BaseModel](
             # Keep command metadata internal; PagePayload's REST schema and
             # ordinary model serialization still omit this private receipt.
             payload["_edit_receipt"] = result._edit_receipt.model_dump(mode="json")
+        if isinstance(result, PagePayload) and result._draft_info is not None:
+            payload["_draft_info"] = result._draft_info.model_dump(mode="json")
         if isinstance(result, PagePayload) and result._can_submit_for_review:
             payload["_can_submit_for_review"] = True
         if isinstance(result, PagePayload) and result._metadata_overrides:
@@ -193,6 +196,7 @@ def restore_ledger_result[ResultT: BaseModel](
 
     payload = dict(stored)
     receipt = payload.pop("_edit_receipt", None)
+    draft_info = payload.pop("_draft_info", None)
     can_submit_for_review = payload.pop("_can_submit_for_review", False) is True
     metadata_overrides = payload.pop("_metadata_overrides", [])
     placement_changed = payload.pop("_placement_changed", False)
@@ -200,12 +204,15 @@ def restore_ledger_result[ResultT: BaseModel](
     if issubclass(result_model, PagePayload):
         payload.pop("alternative_draft_id", None)
         payload.pop("preserved_as_alternative", None)
+        payload.pop("start_offer", None)
     if result_model is ReferenceCommandResult:
         payload.pop("references", None)
     result = result_model.model_validate(payload)
     if isinstance(result, PagePayload):
         if receipt is not None:
             result._edit_receipt = _stored_edit_receipt(receipt)
+        if draft_info is not None:
+            result._draft_info = ContextDraftInfo.model_validate(draft_info)
         result._can_submit_for_review = can_submit_for_review
         result._metadata_overrides = metadata_overrides
         result._placement_changed = placement_changed

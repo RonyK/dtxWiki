@@ -37,7 +37,22 @@ Python commands. See DEVELOPMENT.md for setup and validation commands.
 ## Test Scope and Migration Budget
 
 - Per ordinary PR, default to 0–2 new backend cases (DB/transport: at most 1)
-  and 0 E2E cases; see DEVELOPMENT.md for exceptions and validation scope.
+  and 0 E2E cases; see DEVELOPMENT.md for validation scope.
+- The budget is a ceiling, not a target. When a change seems to need more tests,
+  cut tests; do not argue for an exception in comments, reports or replies. Only
+  the owner can approve an exception, before the test is written.
+- Every test is code that must change with the feature it checks. Long scenario
+  tests that chain several behaviors, re-check what another test already
+  catches, or guard states nothing can reach make every later change slower.
+  Do not write them.
+- Before adding a test, search for an existing test that already fails on the
+  same defect. If one exists, add nothing, or add one assertion to it. A scenario
+  appended to an existing test still counts as a new case.
+- Do not test situations that cannot happen in a supported install: data only an
+  unreleased development build could have written, impossible orderings, or
+  hypothetical clients and upgrades.
+- When behavior is removed or replaced, delete or adapt the tests that covered
+  it; do not keep the old scenario alive next to a new one.
 - Count parameter and loop inputs, including viewport, locale and writer combinations.
 - Add only tests with a distinct, observable failure mechanism. Do not add
   duplicate checks, implementation-mirroring assertions, or tests that cannot fail.
@@ -48,8 +63,9 @@ Python commands. See DEVELOPMENT.md for setup and validation commands.
   Check data, defaults, constraints and intermediate states in that traversal;
   do not create separate tests per column, value, stage or parent revision.
 - Extend existing chain/package checks instead of duplicating them per revision.
-  Extra scenarios require an explicit test comment explaining the independent
-  failure path and why the existing traversal or a unit test cannot cover it.
+  Extra scenarios need the owner's approval first, then a test comment explaining
+  the independent failure path and why the existing traversal or a unit test
+  cannot cover it.
 - Count parametrized cases in the budget. Report newly added cases separately
   from the existing regression suite; running many tests does not authorize
   adding that many tests for every migration. See DEVELOPMENT.md for details.

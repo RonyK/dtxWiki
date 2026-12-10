@@ -16,10 +16,10 @@ Never write against a base you did not read. `update_context_edit` and `patch_co
 ## Choose the write shape
 
 1. For a new Context page, call `create_context_page`. Title/body/tags/aliases are all optional; an omitted title defaults to a placeholder. If `placement_parent_node_id` is omitted, the page goes to Inbox -- to choose a location, walk `get_index(format='nodes')` from `/context` (pass a child's `node_id` as `node` to descend) and pass the chosen `node_id` as `placement_parent_node_id`.
-2. For an existing page, call `begin_context_edit`. Pass `from` with an open draft version to edit that same shared draft; pass a commit version to start a new draft from it. Omitting `from` starts from the published version. Keep the returned `version_id` for the task: patch that draft as often as needed and submit once at the end. Drafts are readable and editable by workspace actors allowed to edit Context pages.
+2. For an existing page, call `begin_context_edit` for the editing basis. Pass `from` with an open draft version to read that draft or a commit to read its shared slot. Omit `from` to read the current published slot. The first actual write creates a draft if needed. Forward `start_from_version_id` when returned and continue with the version and revision the write saves. Drafts are readable and editable by workspace actors allowed to edit Context pages.
 3. Prefer a partial edit over a full rewrite:
    - Call `read_structure_map` for the target page to obtain block ids, row ids, and content hashes. Call `read_context_outline` when you need heading text or one section's body.
-   - Call `patch_context_edit` with typed operations addressed by block or row id and hash -- this tool applies against the shared draft identified by `version_id`; there is no conflict-resolution operation to send.
+   - Call `patch_context_edit` with typed operations addressed by block or row id and hash from the observed `version_id`.
    - Requires the `expected_editing_revision` you last saw as a CAS input; a stale value returns a conflict rather than silently overwriting a newer save.
    - The response does not repeat the body. Take the next `editing_revision` and the new block ids and hashes (`edit_receipt.changed_blocks`) from it, and check the result in `edit_receipt.changes`, which quotes each replaced region as stored. Do not re-read the page after a successful patch; read the necessary range with `page_id` and that exact `version_id` only when text or a target hash needed for your next task is missing from the receipt.
 4. Use `update_context_edit` for a full-document autosave -- title/body/tags/aliases/placement together, always sending the complete `body_md`. Changing tags, aliases, or placement requires the unchanged body too. Use `cite` for reference-only additions, note changes, or removals; it does not rewrite the body.
@@ -34,7 +34,7 @@ Publish only when the user asked for publication; saving or requesting review is
 2. Call `publish_context_edit` with the preview's `editing_revision`, `published_version_id` (omit it when null) and `result.result_hash`, the same `on_conflict` and edits (as `result_body_md` and `result_page_metadata`), a `reason` and a retained `idempotency_key`. The workspace review policy decides whether it publishes or waits for a person's approval.
 3. If the preview went stale, preview again and use a new key. Use the returned `version_id`; a merge publication creates a new one.
 
-`bring_in_context_version` merges a commit (by default the current published version) into a draft; send the draft's `expected_editing_revision` and use the returned revision. A draft that already contains the commit is not saved again; on a conflict, `preview_context_merge` with the same `commit_version_id` shows both choices.
+To bring in a commit, call `preview_context_merge` with `for_bring_in=true`. Omit `commit_version_id` for the current publication. Forward `start_from_version_id` to both requests when begin returns it. Send the preview's revision, `bring_in.confirmation_hash` and `result.result_hash` to `bring_in_context_version`. Confirm a combination with the shared destination shown, then continue with the version and revision returned.
 
 If a publication or bring-in preview returns `reference_limit`, remove the excess references and preview again before confirming.
 
@@ -48,9 +48,9 @@ If a publication or bring-in preview returns `reference_limit`, remove the exces
 
 ## Use the safe image flow
 
-Call `upload_image` first. It always requires an existing `page_id` and the currently-open draft `version_id` for that page -- there is no page-less upload. Verify that a successful result contains the expected `data.logical_ref` and matching `data.markdown` before storing either value. Store only `data.markdown` or `data.logical_ref` in the draft. Treat `data.content_url` and every `/api/v1/...` value as preview transport only; never persist them in Markdown.
+Call `upload_image` with an existing `page_id` and the `version_id` you read. There is no page-less upload. Verify that a successful result contains the expected `data.logical_ref` and matching `data.markdown` before storing either value. Store only `data.markdown` or `data.logical_ref` in the draft. Treat `data.content_url` and every `/api/v1/...` value as preview transport only. In particular, never persist them in Markdown.
 
-For a brand-new page, call `create_context_page` first to obtain its `page_id` and editing version, then call `upload_image` with those, then insert the returned `data.markdown` with `update_context_edit` or `patch_context_edit`. For an existing page, call `begin_context_edit` to obtain or select a shared draft version, pass its `page_id` and `version_id` to `upload_image`, then insert the returned `data.markdown` with `patch_context_edit` or `update_context_edit`.
+For a brand-new page, call `create_context_page` first. For an existing page, call `begin_context_edit` for the editing basis. Pass its `page_id`, `version_id` and any `start_from_version_id` to `upload_image`. Insert the returned `data.markdown` into the version and revision returned by the upload with `patch_context_edit` or `update_context_edit`.
 
 If upload or verification fails, stop the image path and report the failure.
 

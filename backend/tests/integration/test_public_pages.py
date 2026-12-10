@@ -828,7 +828,7 @@ def test_public_read_title_from_published_body_not_draft_page_row(page_service):
         actor_provenance="browser_session",
         idempotency_key="reference-title-open",
     )
-    page_service.autosave_page(
+    saved = page_service.autosave_page(
         page_id=created.id,
         workspace_id=created.workspace_id,
         title="Private staged title",
@@ -855,7 +855,7 @@ def test_public_read_title_from_published_body_not_draft_page_row(page_service):
             )[reference.key].title
             == visible_title
         )
-        private = session.get(ContextPageVersion, opened.version_id)
+        private = session.get(ContextPageVersion, saved.version_id)
         assert private.version_status == "draft"
 
     anon = _anon_client(page_service)

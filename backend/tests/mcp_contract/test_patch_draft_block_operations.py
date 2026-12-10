@@ -113,7 +113,7 @@ def test_replace_block_lands_and_updates_the_structure_map(page_service, actor):
         page.id,
         actor,
         page_service,
-        version_id=str(draft.version_id),
+        version_id=str(result.data.version_id),
     )
     after_paragraph = next(b for b in after_map.blocks if b.id == first_paragraph.id)
     assert after_paragraph.preview.startswith("first, edited")
@@ -199,7 +199,7 @@ def test_insert_row_lands_a_new_table_row(page_service, actor):
         page.id,
         actor,
         page_service,
-        version_id=str(draft.version_id),
+        version_id=str(result.data.version_id),
     )
     after_table = next(b for b in after_map.blocks if b.kind == "table")
     assert len(after_table.rows) == 2

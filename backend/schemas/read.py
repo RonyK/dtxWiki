@@ -227,6 +227,7 @@ class VersionInfo(BaseModel):
     history_status: ContextHistoryStatus | None = None
     # history_status="closed" only: why the draft ended.
     closed_reason: ContextClosedReason | None = None
+    combined_into_version_id: UUID | None = None
     graph_status: str | None = None
     parent_version_id: UUID | None = None
     parent_version_ids: list[UUID] = Field(default_factory=list)
@@ -507,6 +508,7 @@ class VersionEntry(BaseModel):
     history_status: ContextHistoryStatus | None = None
     # history_status="closed" only: why the draft ended.
     closed_reason: ContextClosedReason | None = None
+    combined_into_version_id: UUID | None = None
     graph_status: str | None = None
     actor_type: str
     actor_display_name: str | None = None

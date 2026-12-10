@@ -9,16 +9,23 @@
   of an open draft and removes `session_version_id`, `preserve_as_alternative`,
   and `alternative_draft_id`. Autosave still accepts `session_version_id`.
   HTTP 409 conflict responses can include `server_editing_revision`.
-- Context saves continue the shared draft in the corresponding publication
-  slot. History starts can send `start_from_version_id` on autosave, and
-  edit reads may return `start_offer` when the starting commit can be merged
-  into the slot's shared draft. An explicit start returns
-  `context_start_has_shared_draft` when the slot's shared draft lacks the
-  starting commit in its ancestry.
+- Context saves default to the shared draft with the current published
+  commit as a direct parent. A historical start can send
+  `start_from_version_id` on autosave to continue the shared draft for that
+  commit or start one from it.
 - Context reference commands and image uploads take the version you read and
   return the version they changed. REST autosave and begin-edit no longer
   accept `new_draft_key`, and Context page responses omit
   `preserved_as_alternative`.
+- REST and MCP Context begin return the editing basis. The first actual change
+  creates a shared draft when needed. Forward `start_from_version_id` when
+  supplied and continue with the saved version and revision. To bring in
+  additional commits, use `bring_in_version_ids` from begin. Merge choices
+  belong to bring-in and publication requests.
+- Context bring-in previews show the destination and provide a confirmation
+  hash. When bringing changes into an occupied slot, confirm combining them
+  into its shared draft. The browser shows the changes a page at a time, and
+  History links the original version to the draft it was combined into.
 - Context merge previews for publication, approval, and bring-in show the
   resulting references. Each document has one entry. A change to an entry
   takes precedence over an unchanged entry, and the later save decides when

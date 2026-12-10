@@ -386,7 +386,7 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
     token = foreign_workspace["envelope"]["conversation_token"]
 
     # This round verifies independent historical image usage: v1 is now a
-    # published commit, and a new edit starts v2 from it.
+    # published commit. The upload starts v2 from that basis.
     reopened = _mcp_structured(
         rest,
         headers,
@@ -400,9 +400,8 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
         },
     )
     assert reopened["envelope"]["result_status"] == "succeeded"
-    assert reopened["data"]["version_id"] != v1_id
+    assert reopened["data"]["version_id"] == v1_id
     assert reopened["data"]["body_md"] == v1_body
-    v2_id = reopened["data"]["version_id"]
 
     third = _mcp_structured(
         rest,
@@ -412,7 +411,7 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
         {
             "workspace_id": str(workspace_id),
             "page_id": page_id,
-            "version_id": v2_id,
+            "version_id": reopened["data"]["version_id"],
             "filename": "third.png",
             "mime_type": "image/png",
             "content_base64": base64.b64encode(third_png).decode("ascii"),
@@ -422,6 +421,8 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
         },
     )
     assert third["envelope"]["result_status"] == "succeeded"
+    v2_id = third["data"]["version_id"]
+    assert v2_id != v1_id
     assert "/api/v1/" not in third["data"]["markdown"]
     v2_body = v1_body + "\n" + third["data"]["markdown"] + "\n"
 
@@ -435,7 +436,7 @@ def test_pat_http_context_images_survive_page_round_trips_and_actor_boundaries(
             "page_id": page_id,
             "body_md": v2_body,
             "version_id": v2_id,
-            "expected_editing_revision": reopened["data"]["editing_revision"],
+            "expected_editing_revision": third["data"]["editing_revision"],
             "idempotency_key": "p0-3-http-update-v2",
             "conversation_token": third["envelope"]["conversation_token"],
         },

@@ -320,6 +320,7 @@ class DraftMergePreview:
     sides: dict | None = None
     reference_owner: ContextPageVersion | None = None
     reference_rows: tuple = ()
+    inherited_inline_deletions: dict = field(default_factory=dict)
     reference_error: ReferenceLimitError | None = None
     choice_reference_errors: dict[str, ReferenceLimitError] = field(
         default_factory=dict
@@ -345,7 +346,7 @@ class DraftMergePreview:
             raise error
         return self.clean
 
-    def payload(self):
+    def payload(self, *, include_candidates=True):
         def dump(name, candidate):
             result = {
                 "body_md": candidate.body_md,
@@ -366,7 +367,7 @@ class DraftMergePreview:
                 result["reference_limit"] = {"count": error.count, "limit": error.limit}
             return result
 
-        include_candidates = self.reference_error is None
+        include_candidates = include_candidates and self.reference_error is None
         return {
             "version_id": str(self.version_id),
             "editing_revision": self.editing_revision,
@@ -411,6 +412,7 @@ class DraftMergePreview:
             rows=self.reference_rows,
             body_md=candidate.body_md,
             self_origins=self_origins,
+            inline_deletions=self.inherited_inline_deletions,
         )
         return replace(
             candidate,
@@ -442,7 +444,10 @@ class DraftMergePreview:
         self_origins,
         purpose: Literal["publish", "bring_in"],
     ):
-        from backend.services.document_references import read_document_references
+        from backend.services.document_references import (
+            deleted_document_references,
+            read_document_references,
+        )
 
         if (
             self.clean is None
@@ -451,11 +456,18 @@ class DraftMergePreview:
         ):
             return None
         publication = purpose == "publish"
+        deleted = None
+        if self.inherited_inline_deletions:
+            deleted = {
+                **self.inherited_inline_deletions,
+                **deleted_document_references(session, self.reference_owner),
+            }
         return read_document_references(
             session,
             version=self.reference_owner,
             actor=actor,
             self_origins=self_origins,
+            _deleted=deleted,
             _prepared_body=self.clean.body_md,
             _prepared_rows=self.reference_rows,
             _publication_preview=publication,
@@ -479,9 +491,10 @@ class DraftMergePreview:
         *,
         content_hash: str,
         references_hash: str,
+        include_candidates: bool = True,
     ):
         """REST projection: the choices only for a conflict, plus both sides."""
-        data = self.payload()
+        data = self.payload(include_candidates=include_candidates)
         conflict = self.kind == "conflict"
         return {
             **data,
@@ -679,6 +692,35 @@ def _bind_preview_references(session, preview, owner, references, *, self_origin
     )
 
 
+def matches_commit_content(session, page, preview, *, self_origins):
+    if (
+        preview.clean is None
+        or preview.reference_error is not None
+        or preview.target_version_id is None
+    ):
+        return False
+    target = get_in_workspace(
+        session,
+        ContextPageVersion,
+        workspace_id=page.workspace_id,
+        resource_id=preview.target_version_id,
+    )
+    if target is None or target.page_id != page.id:
+        return False
+    candidate = preview.clean
+    if candidate.body_md != target.body_md or candidate.metadata != metadata_for(
+        page, target
+    ):
+        return False
+    try:
+        return matches_reference_result(
+            session, preview, candidate, target, self_origins=self_origins
+        )
+    except ReferenceLimitError:
+        # An older target can exceed the cap even when the result fits.
+        return False
+
+
 def matches_reference_result(
     session,
     preview,
@@ -689,21 +731,377 @@ def matches_reference_result(
     previous_body_md=None,
 ):
     from backend.services.document_reference_merge import authored_reference_snapshot
-    from backend.services.document_references import merged_document_references_hash
+    from backend.services.document_references import (
+        deleted_document_references,
+        merged_document_references_hash,
+    )
 
     target_refs = authored_reference_snapshot(session, version).values()
+    target_deletions, result_deletions = None, None
+    if preview.inherited_inline_deletions:
+        target_deletions = deleted_document_references(session, version)
+        result_deletions = {
+            **preview.inherited_inline_deletions,
+            **deleted_document_references(session, preview.reference_owner),
+        }
     return merged_document_references_hash(
         session,
         version=version,
         rows=target_refs,
         body_md=candidate.body_md if previous_body_md is None else previous_body_md,
         self_origins=self_origins,
+        inline_deletions=target_deletions,
     ) == merged_document_references_hash(
         session,
         version=preview.reference_owner,
         rows=preview.reference_rows,
         body_md=candidate.body_md,
         self_origins=self_origins,
+        inline_deletions=result_deletions,
+    )
+
+
+@dataclass(frozen=True)
+class BringInPlan:
+    mode: str
+    preview: DraftMergePreview
+    destination: ContextPageVersion
+    source_to_close: ContextPageVersion | None
+    parents: tuple[UUID, ...]
+    source_reviews: tuple
+    destination_reviews: tuple
+    confirmation_hash: str | None
+
+    def payload(self):
+        occupied = self.destination.id != self.preview.version_id
+        return {
+            "mode": self.mode,
+            "target_version_id": self.preview.target_version_id,
+            "destination_version_id": self.destination.id if occupied else None,
+            "destination_version_no": self.destination.version_no if occupied else None,
+            "destination_editing_revision": self.destination.editing_revision
+            if occupied
+            else None,
+            "source_open_review_count": len(self.source_reviews),
+            "destination_open_review_count": len(self.destination_reviews),
+            "confirmation_hash": self.confirmation_hash,
+        }
+
+
+def _bring_in_review_state(session, page, source, destination, *, lock):
+    from backend.models.review import ReviewDecision, ReviewItem
+    from backend.services.context_review_disposition import (
+        select_context_version_reviews,
+    )
+
+    refs = {context_version_ref(version.id) for version in (source, destination)}
+    statement = (
+        select_context_version_reviews(
+            page.workspace_id,
+            {page.id},
+            conditions=(
+                ChangeOperation.diff_ref.in_(refs),
+                ReviewItem.status.in_(("pending", "changes_requested")),
+            ),
+        )
+        .add_columns(ChangeOperation.diff_ref)
+        .order_by(ReviewItem.id)
+    )
+    if lock:
+        statement = statement.with_for_update(of=ReviewItem).execution_options(
+            populate_existing=True
+        )
+    rows = session.execute(statement).unique().all()
+    latest = {}
+    if rows:
+        decisions = session.execute(
+            select_in_workspace(
+                ReviewDecision,
+                workspace_id=page.workspace_id,
+                conditions=(
+                    ReviewDecision.review_item_id.in_(
+                        {review.id for review, _ref in rows}
+                    ),
+                ),
+            )
+            .with_only_columns(ReviewDecision.review_item_id, ReviewDecision.id)
+            .order_by(
+                ReviewDecision.created_at.desc(),
+                ReviewDecision.id.desc(),
+            )
+        )
+        for review_id, decision_id in decisions:
+            latest.setdefault(review_id, decision_id)
+    states = [
+        (
+            review.id,
+            ref,
+            review.status,
+            latest.get(review.id),
+            review.claimed_by,
+            review.claimed_at,
+            review.risk_level,
+            review.risk_signals,
+        )
+        for review, ref in rows
+    ]
+    source_ref = context_version_ref(source.id)
+    return (
+        tuple(review for review, ref in rows if ref == source_ref),
+        tuple(review for review, ref in rows if ref != source_ref),
+        states,
+    )
+
+
+def _append_bring_in_parent(
+    history: HistoryGraph, parents: tuple[UUID, ...], incoming_id: UUID
+) -> tuple[UUID, ...]:
+    """Keep the first parent and retire additional keys covered by the new parent."""
+    return (
+        *parents[:1],
+        *(key for key in parents[1:] if not history.is_ancestor(key, incoming_id)),
+        incoming_id,
+    )
+
+
+def _combined_preview(
+    session,
+    page,
+    source,
+    destination,
+    target_id,
+    history,
+    rows,
+    *,
+    prepare,
+    self_origins,
+):
+    from backend.services.document_reference_merge import (
+        authored_reference_snapshot,
+        merge_authored_references_from_history,
+        saved_later,
+    )
+    from backend.services.document_references import deleted_document_references
+
+    ancestors = history.ancestors(source.id) | history.ancestors(destination.id)
+    snapshots = {key: snapshot(page, rows[key]) for key in ancestors}
+    merger = build_context_merger()
+    seed = (
+        f"context-combine:{source.id}:{source.editing_revision}:"
+        f"{destination.id}:{destination.editing_revision}:{target_id}"
+    )
+    outcome = merger.merge_from_history(
+        history,
+        snapshots,
+        source.id,
+        destination.id,
+        published_side="theirs",
+        identity_seed=seed,
+    )
+    clean, both, latest = outcome.clean, outcome.keep_both, outcome.latest
+    preview = DraftMergePreview(
+        source.id,
+        source.editing_revision,
+        page.current_published_version_id,
+        parents_for(session, source),
+        "automatic_merge" if clean is not None else "conflict",
+        prepare(destination, clean) if clean is not None else None,
+        prepare(destination, both),
+        prepare(destination, latest),
+        metadata_conflicts=outcome.metadata_conflicts,
+        base_conflicted=outcome.base_conflicted,
+        latest_side="ours"
+        if prefer_ours(snapshots[source.id], snapshots[destination.id])
+        else "theirs",
+        conflict_bodies={"keep_both": both.body_md, "latest": latest.body_md},
+        target_version_id=target_id,
+        sides={
+            "ours": merge_side(source, snapshots[source.id]),
+            "theirs": merge_side(destination, snapshots[destination.id]),
+        },
+    )
+
+    def reference_snapshot(key):
+        return authored_reference_snapshot(session, rows[key])
+
+    references = merge_authored_references_from_history(
+        history,
+        source.id,
+        destination.id,
+        reference_snapshot,
+        prefer_source=saved_later(source, destination),
+    ).rows
+    # Body merges can keep inline citations whose deletion evidence belongs
+    # exclusively to an incoming version. This evidence is separate from
+    # authored bibliography notes and matters only if the chosen body keeps
+    # the inline marker.
+    destination_deletions = deleted_document_references(session, destination)
+    preview = _bind_preview_references(
+        session,
+        replace(
+            preview,
+            inherited_inline_deletions={
+                key: value
+                for key, value in deleted_document_references(session, source).items()
+                if key not in destination_deletions
+            },
+        ),
+        destination,
+        references,
+        self_origins=self_origins,
+    )
+    parents = parents_for(session, destination)
+    if not history.is_ancestor(source.id, destination.id):
+        parents = _append_bring_in_parent(history, parents, source.id)
+    return preview, parents
+
+
+def plan_bring_in(
+    session,
+    page,
+    source,
+    *,
+    basis,
+    commit_version_id,
+    prepare,
+    self_origins=None,
+    lock=False,
+):
+    from backend.services.context_drafts import load_draft_slots
+    from backend.services.document_references import document_references_hash
+    from backend.services.mcp_write_idempotency import request_fingerprint
+    from backend.services.temporal_read import publish_timeline
+
+    history, rows = history_for(session, page)
+    target_id = commit_version_id or page.current_published_version_id
+    if source.id not in rows or (target_id is not None and target_id not in rows):
+        raise ReadNotFoundError("context page version not found")
+    if target_id is not None and not rows[target_id].commit_oid:
+        raise ReadValidationError("Merge target must be a commit from this page")
+    slots = load_draft_slots(session, page)
+    draft_keys: dict[UUID, UUID | None] = {}
+    working_source = source
+    if source.version_status != "draft":
+        source_draft_id = slots.default_draft_of(source.id)
+        draft_keys[source.id] = source_draft_id
+        if source_draft_id is not None:
+            working_source = rows.get(source_draft_id)
+            if (
+                working_source is None
+                or working_source.version_status != "draft"
+                or source.id not in history.parents(working_source.id)
+            ):
+                raise StaleBaseVersionError(
+                    "The merge preview changed; request a new preview"
+                )
+    already_included = target_id is None or history.is_ancestor(
+        target_id, working_source.id
+    )
+    destination = working_source
+    if target_id is not None and not already_included:
+        occupied_id = slots.default_draft_of(target_id)
+        draft_keys[target_id] = occupied_id
+        if occupied_id is not None:
+            destination = rows.get(occupied_id)
+            if (
+                destination is None
+                or destination.version_status != "draft"
+                or target_id not in history.parents(destination.id)
+                or history.is_ancestor(destination.id, working_source.id)
+            ):
+                raise StaleBaseVersionError(
+                    "The merge preview changed; request a new preview"
+                )
+
+    combines_tips = destination.id != working_source.id
+    source_to_close = None
+    if combines_tips and working_source.version_status == "draft":
+        source_to_close = working_source
+    reviews = _bring_in_review_state(
+        session, page, source_to_close or source, destination, lock=lock
+    )
+    if combines_tips and (
+        source_to_close is not None
+        or not history.is_ancestor(working_source.id, destination.id)
+    ):
+        preview, parents = _combined_preview(
+            session,
+            page,
+            working_source,
+            destination,
+            target_id,
+            history,
+            rows,
+            prepare=prepare,
+            self_origins=self_origins,
+        )
+    else:
+        preview = preview_merge(
+            session,
+            page,
+            destination,
+            commit_version_id=target_id,
+            prepare=lambda value: prepare(destination, value),
+            self_origins=self_origins,
+        )
+        parents = (
+            preview.parent_version_ids
+            if destination.version_status == "draft"
+            else (destination.id,)
+        )
+        if target_id is not None and preview.kind != "fast_forward":
+            parents = _append_bring_in_parent(history, parents, target_id)
+    mode = (
+        "combine" if combines_tips else "unchanged" if already_included else "bring_in"
+    )
+    publication = next(
+        (
+            event.change_set_id
+            for event in reversed(publish_timeline(session, page.id))
+            if event.is_publish
+            and event.version_id == page.current_published_version_id
+        ),
+        None,
+    )
+    versions = dict.fromkeys(
+        (basis.id, source.id, working_source.id, destination.id, target_id)
+    )
+    confirmation_hash = request_fingerprint(
+        {
+            "page": page.id,
+            "mode": mode,
+            "basis": basis.id,
+            "source": source.id,
+            "destination": destination.id,
+            "commit": target_id,
+            "publication": (page.current_published_version_id, publication),
+            "draft_keys": list(draft_keys.items()),
+            "reviews": reviews[2],
+            "parents": parents,
+            "versions": [
+                (
+                    row.id,
+                    row.version_status,
+                    row.editing_revision,
+                    document_references_hash(session, row),
+                )
+                for key in versions
+                if key is not None
+                for row in (rows[key],)
+            ],
+        }
+    )
+    preview = replace(
+        preview, version_id=basis.id, editing_revision=basis.editing_revision
+    )
+    return BringInPlan(
+        mode,
+        preview,
+        destination,
+        source_to_close,
+        parents,
+        *reviews[:2],
+        confirmation_hash,
     )
 
 
@@ -873,6 +1271,7 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
     """
     from backend.models.workspace import Workspace
     from backend.services.auto_approval import evaluate_context_write
+    from backend.services.context_lifecycle import combined_draft_requires_human_review
     from backend.services.context_write_service import (
         ContextWriteService,
         _measure_update_event,
@@ -919,6 +1318,7 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
         body=version.body_md,
         lint_registry=lint_registry,
     )
+    inherited_human_review = combined_draft_requires_human_review(session, version)
     for review in reviews:
         old_signals = dict(review.risk_signals or {})
         signals = {
@@ -942,6 +1342,8 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
                 **gate.force_signals(),
             }
         )
+        if inherited_human_review:
+            signals["caller_needs_review"] = True
         resolution = ReviewRiskResolver().resolve(
             workspace=workspace,
             event=measured_event,

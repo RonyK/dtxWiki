@@ -90,6 +90,8 @@ from backend.services.context_draft_workflow import (
 )
 from backend.services.context_drafts import project_context_draft, project_open_drafts
 from backend.services.context_lifecycle import (
+    combined_context_draft_target_id,
+    combined_context_draft_targets,
     context_closed_reasons,
     project_context_version,
 )
@@ -2307,6 +2309,11 @@ class DomainReadService:
             ),
             history_status=projection.history_status,
             closed_reason=context_closed_reasons(session, (version,)).get(version.id),
+            combined_into_version_id=(
+                combined_context_draft_target_id(session, version)
+                if actor_can_read_drafts(actor)
+                else None
+            ),
             graph_status=projection.graph_status,
             parent_version_id=visible_parent_id,
             parent_version_ids=DomainReadService._visible_parent_ids(
@@ -2558,6 +2565,11 @@ class DomainReadService:
                 for version in versions
             },
         )
+        combined_targets = (
+            combined_context_draft_targets(session, versions)
+            if expose_draft_state
+            else {}
+        )
         entries: list[VersionEntry] = []
         for version in versions:
             prior_relation, visible_parent_id = context_parent_projection(
@@ -2589,6 +2601,7 @@ class DomainReadService:
                     review_disposition=review_metadata[version.id].disposition,
                     history_status=projection.history_status,
                     closed_reason=closed_reasons.get(version.id),
+                    combined_into_version_id=combined_targets.get(version.id),
                     graph_status=projection.graph_status,
                     actor_type=version.actor_type,
                     actor_display_name=version.actor_display_name

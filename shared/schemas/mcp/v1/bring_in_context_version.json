@@ -1,5 +1,105 @@
 {
   "input": {
+    "$defs": {
+      "PageMetadataPatch": {
+        "additionalProperties": false,
+        "description": "Metadata-only subset shared by REST page writes and MCP context writes.",
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "maxItems": 32,
+            "title": "Aliases",
+            "x-normalized-item-maxLength": 80,
+            "x-normalized-item-minLength": 1
+          },
+          "page_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "overview",
+                  "source",
+                  "entity",
+                  "concept",
+                  "synthesis",
+                  "comparison",
+                  "decision",
+                  "contradiction",
+                  "query",
+                  "guide"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page Type"
+          },
+          "placement_parent_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placement Parent Node Id"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "maxItems": 32,
+            "title": "Tags",
+            "x-normalized-item-maxLength": 48,
+            "x-normalized-item-minLength": 1
+          },
+          "title": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Maximum 256 Unicode code points after approved edge-space normalization. Explicit input is never truncated.",
+            "title": "Title",
+            "x-normalized-maxLength": 256
+          }
+        },
+        "title": "PageMetadataPatch",
+        "type": "object"
+      }
+    },
     "additionalProperties": false,
     "properties": {
       "commit_version_id": {
@@ -15,6 +115,19 @@
         "default": null,
         "description": "A commit of this page; omit for the current published version.",
         "title": "Commit Version Id"
+      },
+      "confirmation_hash": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Confirmation Hash"
       },
       "conversation_token": {
         "anyOf": [
@@ -69,6 +182,59 @@
         "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|/p/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?(?:#[^\\s]*)?)$",
         "title": "Page Id",
         "type": "string"
+      },
+      "result_body_md": {
+        "anyOf": [
+          {
+            "maxLength": 1000000,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The final stored Markdown, including managed frontmatter, must contain at most 1000000 Unicode code points.",
+        "maxLength": 1000000,
+        "title": "Result Body Md",
+        "x-final-maxLength": 1000000
+      },
+      "result_hash": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Result Hash"
+      },
+      "result_page_metadata": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageMetadataPatch"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "start_from_version_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Start From Version Id"
       },
       "version_id": {
         "description": "The draft to preview, merge into or publish.",
@@ -214,6 +380,19 @@
             "title": "Stable Url",
             "x-wire-explicit": true
           },
+          "start_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start From Version Id"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -256,7 +435,8 @@
               {
                 "enum": [
                   "published",
-                  "merged"
+                  "merged",
+                  "combined"
                 ],
                 "type": "string"
               },

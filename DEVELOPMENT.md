@@ -353,9 +353,21 @@ inventory 단위 테스트와 제품 테스트의 DB 준비 fixture는 PR 검증
 함수 수가 아니라 `parametrize`와 함수 내부 반복 입력도 셉니다. viewport·locale·writer
 조합을 포함한 논리 케이스 수와 수집 건수를 함께 보고하고, E2E는 엔진별 실행 건수도
 구분합니다. 이동·통합 시 추가·삭제·순증감을 각각 보고하며, 큰 반복문으로 예산을
-우회하지 않습니다. 예외가 필요하면 해당 테스트 주석에 독립된 실패 경로와 기존 테스트
-또는 하위 계층에서 검증할 수 없는 이유를 적습니다. Migration에는 아래의
+우회하지 않습니다. Migration에는 아래의
 [기존 예산](#migration-테스트-수-제한)을 적용합니다.
+
+예산은 상한입니다. 테스트가 더 필요해 보이면 테스트를 줄이고, 주석·보고·답글로 예외를
+주장하지 않습니다. 예외는 테스트를 쓰기 전에 오너가 승인한 경우에만 둡니다. 다음
+테스트는 만들지 않습니다.
+
+- 같은 결함에서 이미 실패하는 기존 테스트가 있는 검사. 먼저 찾고, 있으면 추가하지
+  않거나 그 테스트에 assertion 하나만 더합니다. 기존 테스트 끝에 붙인 시나리오도
+  신규 케이스로 셉니다.
+- 여러 동작을 한 함수에 이어 붙인 긴 시나리오 테스트. 기능을 바꿀 때마다 함께 고쳐야
+  하는 코드가 되어 이후 모든 변경을 느리게 합니다.
+- 지원하는 설치에서 일어나지 않는 상황을 가정한 테스트. 미릴리스 개발 빌드만 남길 수
+  있는 데이터, 일어날 수 없는 순서, 가상의 클라이언트·업그레이드가 여기에 해당합니다.
+- 제거하거나 대체한 동작의 옛 시나리오. 해당 테스트는 삭제하거나 새 동작에 맞춥니다.
 
 Graph View 확장 검증(`tests/graph_view/`, `frontend/src/features/graph/tests/extended/`)은
 PR CI가 실행하지 않습니다. 펼친 묶음 재생과 지도 화면 상태처럼 경계 상황이 많은 기능의
@@ -974,8 +986,9 @@ SQL 생성·입력 경계·변환 규칙처럼 Alembic 실행 없이 검증할 �
 확장합니다. 기존 동작 검증과 중복되거나, 구현을 그대로 반복하거나, 실제 결함으로
 실패할 수 없는 무의미한 테스트는 추가하지 않습니다.
 
-예산을 넘는 독립 시나리오가 꼭 필요하면 해당 테스트 주석에 **별도 실패 경로**와
-**기존 시나리오 또는 단위 테스트로 통합할 수 없는 이유**를 명시합니다. 테스트 수를
+예산을 넘는 시나리오는 테스트를 쓰기 전에 오너가 승인한 경우에만 둡니다. 승인을 받은
+시나리오는 해당 테스트 주석에 **별도 실패 경로**와 **기존 시나리오 또는 단위 테스트로
+통합할 수 없는 이유**를 적습니다. 테스트 수를
 줄이려고 assertion을 삭제하거나 실행을 생략해서는 안 됩니다. 검증 결과를 보고할 때는
 이번에 추가한 테스트 수와 기존 회귀 테스트 실행 수를 구분합니다.
 
@@ -1212,13 +1225,19 @@ MCP revision does not add that metadata to read responses.
 
 <!-- mcp-tool-catalog:end -->
 
-For partial edits, read the structure with `read_structure_map`, open an edit
-with `begin_context_edit`, and apply `patch_context_edit`. Use
+For partial edits, call `begin_context_edit` for the editing basis, read that
+version with `read_structure_map`, and apply `patch_context_edit`. Use
 `update_context_edit` for a full body replacement or page metadata changes.
 Keep one draft version for the task and submit it once. `begin_context_edit`
-accepts `from`: an open draft joins that shared row, a commit starts a new draft,
-and omission starts from the published version. A submitted draft remains
-editable at the same `version_id`; it does not need to be reopened.
+reads a named open draft, the shared slot of a selected commit, or the current
+published slot when `from` is omitted. A slot without a draft returns its
+commit. The first actual write creates a draft if needed. Forward
+`start_from_version_id` when supplied, then use the saved `version_id` and
+`editing_revision` returned by the write. If `from` lists multiple commits,
+the first selects the slot and `bring_in_version_ids` lists the remaining
+commits. Begin accepts the deprecated `on_conflict` field for legacy receipt
+replay. Send merge choices when previewing and writing a merge. A submitted
+draft remains editable at the same `version_id`.
 MCP editing commands use `page_id`, `version_id`, `expected_editing_revision`,
 and `idempotency_key` to detect conflicting updates. Partial reads require a
 top-level `page_id` (UUID or relative `/p/` path). Optional
@@ -1299,15 +1318,18 @@ caller that needs a person gets `human_approval_required`. A merge publication
 returns a new `version_id`. Review approval can be undone only while no
 other version descends from its published version.
 
-`bring_in_context_version` merges a commit of the page (by default the current
-published version) into a draft with the draft's `expected_editing_revision`. A
-draft that already contains it is not saved; a conflict saves nothing until
-`on_conflict` is chosen, and `preview_context_merge` with the same
-`commit_version_id` shows both choices. Both writes are keyed and recoverable
-through `get_operation_status`. Chats records a preview as a reference and each
-write against the version it produced, and a publication, like a submission,
-offers the chat's cumulative diff; like the other edit tools, capture keeps a
-digest of a submitted body.
+To bring in a commit, call `preview_context_merge` with `for_bring_in=true`
+and the commit's `commit_version_id`. Omit the commit to bring in the current
+publication. Forward `start_from_version_id` to both requests when begin
+returns it. Send the preview's `editing_revision` as
+`expected_editing_revision` along with `bring_in.confirmation_hash` and
+`result.result_hash` to `bring_in_context_version`. Confirm a combination with
+the destination shown in the preview. Continue with the saved `version_id`
+and revision. A changed preview requires new confirmation. Both writes are
+keyed and recoverable through `get_operation_status`. Chats records a preview
+as a reference and attributes each write to the version it produced. Publication
+and submission offer the chat's cumulative diff. Capture keeps a digest of the
+submitted body.
 
 An MCP call that names a Context page, in any accepted form, is refused as
 `not_found` unless the page belongs to the authorized workspace, the same

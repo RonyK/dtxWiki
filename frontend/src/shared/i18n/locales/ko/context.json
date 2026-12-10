@@ -321,6 +321,10 @@
         "label": "병합됨",
         "description": "다른 버전에 병합된 초안입니다. 게시할 때 병합된 경우처럼, 변경 내용은 그 버전에 들어 있습니다."
       },
+      "closed_combined": {
+        "label": "합쳐짐",
+        "description": "다른 공동 초안에 합친 초안입니다. 히스토리에 남습니다."
+      },
       "closed_rejected": {
         "label": "거절됨",
         "description": "리뷰에서 거절된 초안입니다. 이 버전에서 다시 시작할 수 있습니다."
@@ -384,6 +388,13 @@
     "review": "리뷰",
     "mergePublished": "게시본 병합",
     "mergePublishedHint": "현재 게시본의 변경을 이 초안에 병합합니다",
+    "bringInUnchanged": "병합했습니다. 게시본과 비교해 변경 없음.",
+    "broughtIn": "게시본을 이 초안에 병합했습니다.",
+    "bringInLoadError": "게시본을 병합한 결과를 확인하지 못했습니다.",
+    "combineDrafts": "공동 초안에 합치기",
+    "combined": "이 공동 초안에 합쳤습니다.",
+    "openCombinedDraft": "합친 대상 버전 열기",
+    "reviewCombinedDraft": "편집기에서 리뷰 요청",
     "merging": "병합하는 중…",
     "discard": "초안 폐기",
     "discardVersion": "v{{version}} 초안 폐기",
@@ -407,6 +418,36 @@
   },
   "merge": {
     "title": "변경 내용 병합",
+    "combineTitle": "공동 초안에 합칠까요?",
+    "combineIntoDraft": "이 초안을 닫고 변경 내용을 대상 공동 초안에 합칩니다.",
+    "combineIntoVersion": "이 초안을 닫고 변경 내용을 공동 초안 v{{version}}에 합칩니다.",
+    "combineReviewWithdrawn_one": "이 초안의 열린 리뷰 {{count}}건이 철회됩니다.",
+    "combineReviewWithdrawn_other": "이 초안의 열린 리뷰 {{count}}건이 철회됩니다.",
+    "combineReviewUpdated": "대상 초안에 열린 리뷰는 합친 초안을 검토합니다.",
+    "combineSummaryConflict": "겹치는 변경을 어떻게 처리할지 선택하세요.",
+    "combineResolveIndividually": "겹친 곳별로 해결",
+    "combineInspectResult": "결과 확인",
+    "combineDiffLabel": "대상 초안에서 바뀌는 내용",
+    "combineDiffLines": "바뀐 줄",
+    "combineDiffLoading": "변경 내용을 불러오는 중…",
+    "combineDiffLoadError": "변경 내용을 불러오지 못했습니다. 다시 시도하세요.",
+    "combineDiffPage": "{{page}}페이지",
+    "combineDiffRange": "변경 범위가 넓습니다. 영향을 받은 구간의 변경 전후 내용을 표시합니다.",
+    "combineDiffBefore": "변경 전 · {{line}}줄 {{column}}열",
+    "combineDiffAfter": "변경 후 · {{line}}줄 {{column}}열",
+    "combineDiffRemoved": "삭제 · {{line}}줄 {{column}}열",
+    "combineDiffAdded": "추가 · {{line}}줄 {{column}}열",
+    "combineRegionExcerpt": "겹친 내용 구간",
+    "combineMetadataChanges": "바뀐 속성 · {{fields}}",
+    "combineMetadata": {
+      "title": "제목",
+      "pageType": "페이지 유형",
+      "tags": "태그",
+      "aliases": "별칭",
+      "placement": "위치"
+    },
+    "combineReferencesChanged": "참조가 바뀝니다.",
+    "combineBodyUnchanged": "대상 초안의 본문은 같습니다.",
     "referenceLimit": "병합하면 참조가 {{count}}개가 되어 한도 {{limit}}개를 넘습니다. 이 초안에서 참조를 {{excess}}개 이상 지운 뒤 다시 병합하세요.",
     "someone": "다른 사람",
     "sides": {
@@ -416,7 +457,10 @@
       "published": "게시본",
       "publishedVersion": "게시본 v{{version}}",
       "personOwner": "{{name}}님",
-      "publishedOwner": "게시본"
+      "publishedOwner": "게시본",
+      "sourceDraft": "원본 초안",
+      "destinationDraft": "대상 공동 초안",
+      "destinationVersion": "대상 초안 v{{version}}"
     },
     "sideMeta": "{{name}} · {{time}}",
     "notice_one": "겹치는 곳 {{count}}곳은 아래 병합 방법으로 정해집니다.",
@@ -424,12 +468,17 @@
     "noticeAuto_one": "겹치지 않는 변경 {{count}}곳은 자동으로 병합했습니다.",
     "noticeAuto_other": "겹치지 않는 변경 {{count}}곳은 자동으로 병합했습니다.",
     "methodLabel": "병합 방법",
+    "combineMethodLabel": "합치기 방법",
     "keepBoth": "양쪽 변경 모두 유지",
+    "keepCombined": "변경 모두 유지",
     "keepBothHint": "겹친 곳에 두 내용을 모두 남깁니다",
+    "combineKeepHint": "겹친 본문 변경을 모두 남깁니다",
     "latest": "최신 변경 우선",
     "latestHint": "겹친 곳은 나중에 저장한 쪽({{side}} · {{time}})으로 정합니다",
+    "combineLatestHint": "겹친 곳은 최신 변경으로 정합니다",
     "custom": "사용자 설정",
     "customHint": "겹친 곳마다 {{theirs}}과 {{ours}} 중에서 고릅니다",
+    "combineCustomHint": "겹친 곳마다 결과를 고르거나 직접 편집합니다",
     "customPicked_one": "직접 고른 곳 {{count}} / {{total}}",
     "customPicked_other": "직접 고른 곳 {{count}} / {{total}}",
     "switched": "{{number}}번을 직접 정해 병합 방법이 사용자 설정으로 바뀌었습니다. 나머지 곳은 이전 방법({{method}})의 결과를 그대로 둡니다. 다른 병합 방법을 고르면 모든 곳이 그 방법으로 다시 정해집니다.",
@@ -465,6 +514,7 @@
     "cardLabel": "겹친 곳 {{number}} · {{place}}",
     "outcome": {
       "both": "양쪽 모두",
+      "combined": "모두 유지",
       "edit": "직접 편집"
     },
     "state": {
@@ -503,12 +553,14 @@
       "publish": "이 결과로 게시",
       "approve": "이 결과로 승인 및 게시",
       "bring_in": "이 결과로 병합",
+      "combine": "합치기",
       "save": "이 결과로 저장"
     },
     "confirming": {
       "publish": "게시하는 중…",
       "approve": "승인 및 게시하는 중…",
       "bring_in": "병합하는 중…",
+      "combine": "합치는 중…",
       "save": "저장하는 중…"
     },
     "switchTitle": "병합 방법을 바꿀까요?",
@@ -516,6 +568,8 @@
     "switchBody": {
       "keep_both_one": "양쪽 변경 모두 유지로 바꾸면 겹친 곳 {{count}}곳이 그 방법으로 다시 정해집니다.",
       "keep_both_other": "양쪽 변경 모두 유지로 바꾸면 겹친 곳 {{count}}곳이 모두 그 방법으로 다시 정해집니다.",
+      "keep_combined_one": "‘변경 모두 유지’로 바꾸면 겹친 곳 {{count}}곳의 결과를 다시 정합니다.",
+      "keep_combined_other": "‘변경 모두 유지’로 바꾸면 겹친 곳 {{count}}곳의 결과를 모두 다시 정합니다.",
       "latest_one": "최신 변경 우선으로 바꾸면 겹친 곳 {{count}}곳이 그 방법으로 다시 정해집니다.",
       "latest_other": "최신 변경 우선으로 바꾸면 겹친 곳 {{count}}곳이 모두 그 방법으로 다시 정해집니다."
     },
