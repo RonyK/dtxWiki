@@ -124,7 +124,6 @@ import {
 } from "../../shared/api/contextMedia";
 import { uploadImage as uploadEditorImage } from "../../shared/api/uploads";
 import {
-  listTree,
   listWorkspaces,
 } from "../../shared/api/workspace";
 import type { TreeNodePayload } from "../../shared/api/workspace";
@@ -139,6 +138,7 @@ import { KeyboardShortcutsModal } from "../../shared/components/KeyboardShortcut
 import { MobileDrawer } from "../../shared/components/MobileDrawer";
 import { PanelVisibilityIcon } from "../../shared/components/PanelVisibilityIcon";
 import { useWorkspaceRailState } from "../../shared/components/useWorkspaceRailState";
+import { findPrimaryContextPageNode, usePageEditorTree } from "./usePageEditorTree";
 import { StatusBanner } from "../../shared/components/StatusBanner";
 import { TreePickerDropdown } from "../../shared/components/TreePickerDropdown";
 import { TreeRail } from "../../shared/components/TreeRail";
@@ -288,11 +288,12 @@ type SaveOptions = {
 };
 type PageLoadState = "loading" | "ready" | "not_found" | "read_only" | "error";
 type MediaUploadCapabilityState = "loading" | "ready" | "error";
+type DestinationChange = Readonly<{ nodeId: string }>;
 type DraftSnapshot = {
   title: string;
   slug: string;
   body: string;
-  destinationNodeId: string;
+  destinationChange: DestinationChange | null;
   icon: PageIcon;
   pageType: PageType;
   tags: string[];
@@ -588,8 +589,7 @@ export function PageEditor({
     useState<ContextMediaCapabilities>(PENDING_CONTEXT_MEDIA_CAPABILITIES);
   const [mediaUploadCapabilityState, setMediaUploadCapabilityState] =
     useState<MediaUploadCapabilityState>("loading");
-  const [contextTree, setContextTree] = useState<TreeNodePayload[]>([]);
-  const [destinationNodeId, setDestinationNodeId] = useState("");
+  const [destinationChange, setDestinationChangeState] = useState<DestinationChange | null>(null);
   const [isEditorReady, setIsEditorReady] = useState(false);
   const [pageLoadState, setPageLoadState] = useState<PageLoadState>("loading");
   const [editorMode, setEditorMode] = useState<EditorMode>("source");
@@ -723,8 +723,13 @@ export function PageEditor({
   const sourceSuggestionsRef = useRef<LibraryItemSummary[]>([]);
   const pageIdRef = useRef<string | null>(null);
   const baseVersionIdRef = useRef<string | null>(null);
-  const pageCreationPromiseRef = useRef<Promise<PagePayload> | null>(null);
-  const destinationNodeIdRef = useRef(destinationNodeId);
+  const pageCreationRef = useRef<{
+    promise: Promise<PagePayload>;
+    destinationNodeId: string;
+    destinationChange: DestinationChange | null;
+  } | null>(null);
+  const destinationChangeRef = useRef<DestinationChange | null>(null);
+  const defaultCreateDestinationRef = useRef("");
   const contextMediaCapabilitiesRef = useRef<ContextMediaCapabilities>(
     PENDING_CONTEXT_MEDIA_CAPABILITIES,
   );
@@ -783,6 +788,15 @@ export function PageEditor({
   const inFlightRevisionRef = useRef<number | null>(null);
   const reviewEditCompletedRef = useRef(false);
   const latestDraftRef = useRef<DraftSnapshot>(emptyDraft(mode, slug));
+  const setDestinationChange = useCallback((change: DestinationChange | null) => {
+    destinationChangeRef.current = change;
+    latestDraftRef.current = { ...latestDraftRef.current, destinationChange: change };
+    setDestinationChangeState(change);
+  }, []);
+  const acknowledgeDestinationChange = useCallback((sent: DestinationChange | null) => {
+    // A later choice, even of the same folder, belongs to a different write.
+    if (sent && destinationChangeRef.current === sent) setDestinationChange(null);
+  }, [setDestinationChange]);
   const lastSavedRef = useRef<DraftSnapshot>(emptyDraft(mode, slug));
   const lastSavedFingerprintRef = useRef<string | null>(null);
   const [draftContainsChanges, setDraftContainsChanges] = useState(false);
@@ -948,6 +962,23 @@ export function PageEditor({
   // they chose to open stay the same. Saves, references and uploads that move
   // the editor to another draft of the same document do not end them.
   const routeVersionKey = JSON.stringify([selectedEditVersionId ?? null, startFromVersionId ?? null]);
+  const {
+    nodes: contextTree,
+    status: contextTreeStatus,
+    error: contextTreeError,
+    hasTree: hasContextTree,
+    refresh: refreshContextTree,
+    readInitial: readInitialContextTree,
+    reread: rereadContextTree,
+    refreshRun: contextTreeRefreshRun,
+  } = usePageEditorTree(routeWorkspaceId, actorId ?? "", JSON.stringify([mode, pageId, routeVersionKey]));
+  const defaultCreateDestination = useMemo(
+    () => mode === "create" ? chooseCreateDestination(contextTree, createParentNodeId) : "",
+    [contextTree, createParentNodeId, mode],
+  );
+  useLayoutEffect(() => {
+    defaultCreateDestinationRef.current = defaultCreateDestination;
+  }, [defaultCreateDestination]);
   const routeVersionKeyRef = useRef(routeVersionKey);
   routeVersionKeyRef.current = routeVersionKey;
   const uploadAuthorityKeyOf = useCallback((actor: string | null | undefined, workspace: string | null | undefined,
@@ -1012,24 +1043,36 @@ export function PageEditor({
   // is not an authority change for the uploads waiting on it.
   const createEditorPage = useCallback((
     workspace: string,
-    request: Parameters<typeof createPage>[1],
+    request: Omit<Parameters<typeof createPage>[1], "placement_parent_node_id">,
     options: { signal?: AbortSignal; onCreated?: (created: PagePayload) => PagePayload } = {},
   ): { promise: Promise<PagePayload>; started: boolean } => {
-    const inFlight = pageCreationPromiseRef.current;
-    if (inFlight) return { promise: inFlight, started: false };
+    const inFlight = pageCreationRef.current;
+    if (inFlight) return { promise: inFlight.promise, started: false };
     const generation = editorGenerationRef.current;
-    const creation = createPage(workspace, request, { signal: options.signal }).then((created) => {
+    const sentDestination = destinationChangeRef.current;
+    const placement = sentDestination?.nodeId ?? defaultCreateDestinationRef.current;
+    const creation = createPage(workspace, {
+      ...request, placement_parent_node_id: placement || null,
+    }, { signal: options.signal }).then((created) => {
       if (editorGenerationRef.current === generation && workspaceIdRef.current === workspace) {
         uploadAuthorityKeyRef.current = uploadAuthorityKeyOf(actorIdRef.current, workspace, created.id);
+        acknowledgeDestinationChange(sentDestination);
+        void rereadContextTree().catch(() => {
+          // The shared rail reports the tree read error and offers Retry.
+        });
       }
       return options.onCreated ? options.onCreated(created) : created;
     });
     const tracked = creation.finally(() => {
-      if (pageCreationPromiseRef.current === tracked) pageCreationPromiseRef.current = null;
+      if (pageCreationRef.current?.promise === tracked) pageCreationRef.current = null;
     });
-    pageCreationPromiseRef.current = tracked;
+    pageCreationRef.current = {
+      promise: tracked,
+      destinationNodeId: placement,
+      destinationChange: sentDestination,
+    };
     return { promise: tracked, started: true };
-  }, [uploadAuthorityKeyOf]);
+  }, [acknowledgeDestinationChange, rereadContextTree, uploadAuthorityKeyOf]);
   const imageUploadOptions = useMemo<EditorPasteOptions>(() => ({
     getWorkspaceId: () => workspaceIdRef.current,
     getUploadBatchCapabilities() {
@@ -1066,7 +1109,6 @@ export function PageEditor({
         // id at once, so the upload targets the normal /pages/{id}/media
         // route from its very first attempt.
         const { promise: creationPromise } = createEditorPage(workspaceId, {
-          placement_parent_node_id: destinationNodeIdRef.current || null,
           body_md: "",
         }, {
           onCreated(created) {
@@ -1417,10 +1459,15 @@ export function PageEditor({
     ],
     [],
   );
-  const contextActiveNodeId = useMemo(
-    () => contextTree.find((node) => node.target_id === page?.id)?.id ?? null,
+  const contextActiveNode = useMemo(
+    () => findPrimaryContextPageNode(contextTree, page?.id),
     [contextTree, page?.id],
   );
+  const contextActiveNodeId = contextActiveNode?.id ?? null;
+  const resolvedDestinationNodeId = page
+    ? page.draft_destination_node_id ?? contextActiveNode?.parent_id ?? ""
+    : defaultCreateDestination;
+  const destinationNodeId = destinationChange?.nodeId ?? resolvedDestinationNodeId;
   const editorBreadcrumbItems = useMemo<BreadcrumbItem[]>(() => {
     const contextLabel = t("editor.rail.context", { defaultValue: "Context" });
     const contextRootHref = workspacePath(routeWorkspaceId, "context");
@@ -1472,7 +1519,7 @@ export function PageEditor({
   const currentDraft: DraftSnapshot = {
     aliases: pageMetadata.aliases,
     body,
-    destinationNodeId,
+    destinationChange,
     icon: pageMetadata.icon,
     pageType: pageMetadata.type,
     slug: pageSlug,
@@ -1533,7 +1580,7 @@ export function PageEditor({
     normalizedSlug.length > 0 &&
     !aliasValidationMessage &&
     !hasPendingImageUpload &&
-    (mode === "edit" || destinationOptions.length === 0 || Boolean(destinationNodeId));
+    (mode === "edit" || hasPersistedPage || destinationOptions.length === 0 || Boolean(destinationNodeId));
   const missingTitle = title.trim().length === 0 || normalizedSlug.length === 0;
   const titleValidationMessage = !titleValidationRequested
     ? null
@@ -1547,7 +1594,7 @@ export function PageEditor({
           })
         : null;
   const missingDestination =
-    mode === "create" && destinationOptions.length > 0 && !destinationNodeId;
+    mode === "create" && !hasPersistedPage && destinationOptions.length > 0 && !destinationNodeId;
   const saveBlockedReason = referenceRetryAvailable ? t("references.retryRequired") : !isEditorReady
     ? null
     : missingTitle
@@ -1741,8 +1788,8 @@ export function PageEditor({
     setPageSlug(draft.slug);
     bodyRef.current = draft.body;
     setBody(draft.body);
-    setDestinationNodeId(draft.destinationNodeId);
-  }, []);
+    setDestinationChange(draft.destinationChange);
+  }, [setDestinationChange]);
 
   /** Records a draft as the last saved state the editor compares against. */
   const markEditorContentSaved = useCallback((draft: DraftSnapshot) => {
@@ -1853,7 +1900,7 @@ export function PageEditor({
     editorGenerationRef.current += 1;
     uploadsForCombinedDraftRef.current.clear();
     uploadAuthorityKeyRef.current = nextAuthorityKey;
-    pageCreationPromiseRef.current = null;
+    pageCreationRef.current = null;
     invalidateAllImageUploads(imageUploadOptions);
     if (editorViewRef.current) {
       clearEditorUploadSlots(editorViewRef.current);
@@ -2009,10 +2056,6 @@ export function PageEditor({
   }, [workspaceId]);
 
   useEffect(() => {
-    destinationNodeIdRef.current = destinationNodeId;
-  }, [destinationNodeId]);
-
-  useEffect(() => {
     contextMediaCapabilitiesRef.current = contextMediaCapabilities;
   }, [contextMediaCapabilities]);
 
@@ -2020,14 +2063,23 @@ export function PageEditor({
     latestDraftRef.current = {
       aliases: pageMetadata.aliases,
       body,
-      destinationNodeId,
+      destinationChange,
       icon: pageMetadata.icon,
       pageType: pageMetadata.type,
       slug: pageSlug,
       tags: pageMetadata.tags,
       title,
     };
-  }, [body, destinationNodeId, pageMetadata, pageSlug, title]);
+  }, [body, destinationChange, pageMetadata, pageSlug, title]);
+
+  useEffect(() => {
+    if (contextTreeStatus !== "ready") return;
+    const knownNodeIds = new Set(contextTree.map((node) => node.id));
+    setContextExpandedNodeIds((current) => {
+      const preserved = current.filter((id) => knownNodeIds.has(id));
+      return preserved.length === current.length ? current : preserved;
+    });
+  }, [contextTree, contextTreeStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2046,7 +2098,7 @@ export function PageEditor({
       setDraftContainsChanges(false);
       pageIdRef.current = null;
       shownReferencesHashRef.current = null;
-      pageCreationPromiseRef.current = null;
+      pageCreationRef.current = null;
       contextMediaCapabilitiesRef.current = PENDING_CONTEXT_MEDIA_CAPABILITIES;
       mediaUploadCapabilityCurrentRef.current = false;
       setContextMediaCapabilities(PENDING_CONTEXT_MEDIA_CAPABILITIES);
@@ -2068,12 +2120,13 @@ export function PageEditor({
       bodyRef.current = "";
       setBody("");
       resetPageMetadata([]);
-      setDestinationNodeId("");
+      setDestinationChange(null);
       setPublicationState(mode === "create" ? "never-published" : "published");
       setFencePublishPrompt(null);
       reviewEditCompletedRef.current = false;
       lastSavedRef.current = emptyDraft(mode, slug);
       const workspaceResponse = await listWorkspaces();
+      if (cancelled) return;
       const selectedWorkspaceId = routeWorkspaceId;
       const selectedWorkspace =
         workspaceResponse.data.workspaces.find(
@@ -2086,9 +2139,7 @@ export function PageEditor({
         selectedWorkspaceId
           ? listPages(selectedWorkspaceId)
           : Promise.resolve({ data: [] as PageSummary[], next_cursor: null }),
-        selectedWorkspaceId
-          ? listTree(selectedWorkspaceId, "context")
-          : Promise.resolve([] as TreeNodePayload[]),
+        readInitialContextTree(),
         selectedWorkspaceId
           ? loadSourceSuggestions(selectedWorkspaceId)
           : Promise.resolve({ sources: [] as LibraryItemSummary[], warning: null }),
@@ -2108,7 +2159,7 @@ export function PageEditor({
             }),
       ]);
       if (cancelled) return;
-      const contextNodes = Array.isArray(treeResult) ? treeResult : [];
+      const contextNodes = treeResult;
       const sources = sourceResult.sources;
       const mediaCapabilities = mediaCapabilitiesResult.capabilities;
       if (mode === "edit" && selectedWorkspaceSlug) {
@@ -2134,7 +2185,6 @@ export function PageEditor({
       if (sourceResult.warning) {
         setStatus(translationRef.current("references.suggestionsUnavailable"));
       }
-      setContextTree(contextNodes);
       if (mode === "create") {
         sessionVersionIdRef.current = null;
         const defaultDestination = chooseCreateDestination(
@@ -2151,14 +2201,13 @@ export function PageEditor({
         );
         setTitle(createInitialTitle);
         setPageSlug(createInitialTitle ? slugify(createInitialTitle) : "");
-        setDestinationNodeId(defaultDestination);
         if (createInitialTitle) {
           markDraftMutation();
         }
         lastSavedRef.current = {
           aliases: [],
           body: "",
-          destinationNodeId: defaultDestination,
+          destinationChange: null,
           icon: DEFAULT_PAGE_METADATA.icon,
           pageType: DEFAULT_PAGE_METADATA.type,
           slug: "",
@@ -2198,7 +2247,7 @@ export function PageEditor({
           setIsEditorReady(true);
           return;
         }
-        const content = editorContentOf(serverDraftOf(loaded), contextNodes);
+        const content = editorContentOf(loaded);
         const restoredPublication = readPagePublicationState(loaded);
         if (cancelled) return;
         // Expand the edited page's actual path so the tree opens to it. The
@@ -2206,7 +2255,7 @@ export function PageEditor({
         // left ancestorPathNodeIds empty and collapsed the selected path
         // (item 23 follow-up).
         setContextExpandedNodeIds(
-          ancestorPathNodeIds(contextNodes, content.draft.destinationNodeId),
+          ancestorPathNodeIds(contextNodes, findPrimaryContextPageNode(contextNodes, loaded.id)?.parent_id ?? null),
         );
         sessionVersionIdRef.current = restoredPublication.sessionVersionId;
         setPublicationState(restoredPublication.state);
@@ -2274,7 +2323,7 @@ export function PageEditor({
     return () => {
       cancelled = true;
     };
-  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkUnlessHeld]);
+  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkUnlessHeld, readInitialContextTree, setDestinationChange]);
 
   useEffect(() => {
     if (mode === "create") {
@@ -3343,6 +3392,9 @@ export function PageEditor({
     const dispatchedRevision = editorRevisionRef.current;
     const dispatchedDraft = authored;
     const dispatchedFingerprint = fingerprintOf(dispatchedDraft);
+    const savedFingerprint = dispatchedDraft.destinationChange
+      ? fingerprintOf({ ...dispatchedDraft, destinationChange: null })
+      : dispatchedFingerprint;
     const contentUnchanged =
       dispatchedFingerprint === lastSavedFingerprintRef.current &&
       !(source === "manual" && page?.version_status === "draft" && page.block_map_stale);
@@ -3376,7 +3428,6 @@ export function PageEditor({
           page_type: submittedDraft.pageType,
           tags: submittedDraft.tags,
           aliases: submittedDraft.aliases,
-          placement_parent_node_id: submittedDraft.destinationNodeId || null,
         }, {
           signal: controller.signal,
         });
@@ -3391,7 +3442,7 @@ export function PageEditor({
         const createdWithText = creation.started;
         if (createdWithText) {
           acknowledgeEditorRevision(dispatchedRevision);
-          markEditorContentSaved({ ...submittedDraft, title: created.title, slug: created.slug });
+          markEditorContentSaved({ ...submittedDraft, title: created.title, slug: created.slug, destinationChange: null });
         }
         let savedPage = created;
         let savedDraft = submittedDraft;
@@ -3400,8 +3451,7 @@ export function PageEditor({
         if (
           !createdWithText || (
             followUpRevision > dispatchedRevision &&
-            latestDraft.slug === submittedDraft.slug &&
-            latestDraft.destinationNodeId === submittedDraft.destinationNodeId
+            latestDraft.slug === submittedDraft.slug
           )
         ) {
           const followUpDraft = {
@@ -3423,7 +3473,7 @@ export function PageEditor({
             expected_editing_revision: created.editing_revision,
             version_id: created.version_id,
             base_snapshot: draftBaseSnapshotOf(created),
-            destination_node_id: followUpDraft.destinationNodeId || null,
+            destination_node_id: followUpDraft.destinationChange?.nodeId ?? null,
             idempotency_key: newIdempotencyKey(),
             on_stale: "conflict",
             retry_only: false,
@@ -3435,9 +3485,12 @@ export function PageEditor({
         }
         const superseded = adoptionSeqRef.current !== adoptedBefore &&
           !isNewerServerResult(savedPage.version_id, savedPage.editing_revision, adoptedBefore);
-        if (!superseded) adoptEditablePage(savedPage);
+        if (!superseded) {
+          adoptEditablePage(savedPage);
+          acknowledgeDestinationChange(savedDraft.destinationChange);
+        }
         setSaveRelativeNow(Date.now());
-        markEditorContentSaved({ ...savedDraft, title: savedPage.title, slug: savedPage.slug });
+        markEditorContentSaved({ ...savedDraft, title: savedPage.title, slug: savedPage.slug, destinationChange: null });
         setPublicationState("never-published");
         if (editorRevisionRef.current > acknowledgedRevisionRef.current) {
           return;
@@ -3556,7 +3609,7 @@ export function PageEditor({
         expected_editing_revision: saveBase.editing_revision,
         version_id: requestedSessionVersionId ?? saveBase.version_id,
         base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
-        destination_node_id: submittedDraft.destinationNodeId || null,
+        destination_node_id: submittedDraft.destinationChange?.nodeId ?? null,
         idempotency_key: newIdempotencyKey(),
         start_from_version_id: startFromFor(saveBase),
         on_stale: "conflict" as const,
@@ -3611,6 +3664,7 @@ export function PageEditor({
         reviewEditCompletedRef.current = true;
       }
       acknowledgeEditorRevision(dispatchedRevision);
+      acknowledgeDestinationChange(submittedDraft.destinationChange);
       if (!fromReview && (updated.superseded_review_count ?? 0) > 0) {
         setStatus(t("editor.reviewRequestWithdrawn"));
       }
@@ -3633,19 +3687,20 @@ export function PageEditor({
         ? { body_md: payload.body_md, page_metadata: {
           title: submittedDraft.title, page_type: submittedDraft.pageType,
           tags: submittedDraft.tags, aliases: submittedDraft.aliases,
-          placement_parent_node_id: submittedDraft.destinationNodeId || null,
+          placement_parent_node_id: payload.destination_node_id ??
+            payload.base_snapshot.page_metadata?.placement_parent_node_id ?? null,
         } }
         : draftBaseSnapshotOf(updated);
       if (updated.autosave_merged && !hasLaterInput && !combinedInto) {
-        const merged = editorContentOf(serverDraftOf(updated), contextTree);
+        const merged = editorContentOf(updated);
         showEditorContent(merged);
         markEditorContentSaved(merged.draft);
       } else {
         lastSavedRef.current = {
           ...submittedDraft, title: updated.title, slug: updated.slug,
-          destinationNodeId: submittedDraft.destinationNodeId,
+          destinationChange: null,
         };
-        lastSavedFingerprintRef.current = dispatchedFingerprint;
+        lastSavedFingerprintRef.current = savedFingerprint;
       }
       if (combinedInto) {
         // Acknowledge the write's own basis before following so that text
@@ -3995,7 +4050,7 @@ export function PageEditor({
         expected_editing_revision: saveBase.editing_revision,
         version_id: sessionVersionIdRef.current ?? saveBase.version_id,
         base_snapshot: draftBaseSnapshotRef.current ?? draftBaseSnapshotOf(saveBase),
-        destination_node_id: draft.destinationNodeId || null,
+        destination_node_id: draft.destinationChange?.nodeId ?? null,
         idempotency_key: newIdempotencyKey(),
         start_from_version_id: startFromFor(saveBase),
         on_stale: "conflict",
@@ -4025,7 +4080,7 @@ export function PageEditor({
 
   // Shows the draft the editor writes to as it stands, text and references.
   function showServerDraft(target: PagePayload) {
-    const content = editorContentOf(serverDraftOf(target), contextTree);
+    const content = editorContentOf(target);
     showEditorContent(content);
     markEditorContentSaved(content.draft);
     draftBaseSnapshotRef.current = draftBaseSnapshotOf(target);
@@ -4064,7 +4119,19 @@ export function PageEditor({
       refreshed,
       async apply(resolution) {
         const result = resolvedMergeResult(resolution);
-        const content = editorContentOf({ ...result.page_metadata, id: pageId, slug: pageSlug, body_md: result.body_md }, contextTree);
+        const selectedPlacement = result.page_metadata.placement_parent_node_id;
+        const serverPlacement = overlap.server_snapshot.page_metadata?.placement_parent_node_id ?? null;
+        let change: DestinationChange | null = null;
+        if (selectedPlacement !== serverPlacement) {
+          // Merge metadata can explicitly choose Inbox. Autosave requires its
+          // node ID because a null autosave destination leaves placement alone.
+          const nodeId = selectedPlacement ?? contextTree.find(
+            (node) => node.slug === "inbox" && node.can_have_children,
+          )?.id;
+          if (!nodeId) throw new Error(t("editor.mergeDestinationUnavailable"));
+          change = { nodeId };
+        }
+        const content = editorContentOf({ ...result.page_metadata, slug: pageSlug, body_md: result.body_md }, change);
         showEditorContent(content);
         markDraftMutation();
         rebaseOntoServerDraft(overlap);
@@ -4177,7 +4244,10 @@ export function PageEditor({
       if (options.keepInputSince !== undefined &&
           (hasInputSince(options.keepInputSince) || hasPendingUploadSlots())) return false;
       const restoredPublication = readPagePublicationState(latest);
-      const content = editorContentOf(serverDraftOf(latest), contextTree);
+      const content = editorContentOf(latest);
+      void rereadContextTree().catch(() => {
+        // A tree read failure does not discard a valid draft response.
+      });
       // Reload replaces the editing baseline even if the published ID is the same.
       adoptEditablePage(latest);
       shownReferencesHashRef.current = latest.references_hash ?? "";
@@ -4341,7 +4411,16 @@ export function PageEditor({
     if (nextDestinationNodeId === destinationNodeId) {
       return;
     }
-    setDestinationNodeId(nextDestinationNodeId);
+    const creation = pageCreationRef.current;
+    if (creation?.destinationNodeId === nextDestinationNodeId && creation.destinationChange) {
+      // This choice is already in the POST. Restore its identity so the
+      // response can acknowledge it and a failed POST can still be retried.
+      setDestinationChange(creation.destinationChange);
+    } else {
+      const unchangedDestination = creation?.destinationNodeId ?? resolvedDestinationNodeId;
+      setDestinationChange(nextDestinationNodeId === unchangedDestination &&
+        nextDestinationNodeId === resolvedDestinationNodeId ? null : { nodeId: nextDestinationNodeId });
+    }
     markDraftMutation();
   }
 
@@ -4356,7 +4435,7 @@ export function PageEditor({
       navigate(-1);
       return;
     }
-    const contextTarget = contextActiveNodeId ?? page?.id ?? null;
+    const contextTarget = page?.id ?? null;
     navigate(contextTarget ? contextPageHref(routeWorkspaceId, contextTarget) : workspacePath(routeWorkspaceId, "context"));
   }
 
@@ -4366,30 +4445,6 @@ export function PageEditor({
     }
     setContextRailOpen(false);
     navigate(contextEditHref(routeWorkspaceId, node.target_id));
-  }
-
-  async function refreshContextTree() {
-    if (!workspaceId) {
-      return;
-    }
-    try {
-      const nextTree = await listTree(workspaceId, "context");
-      const knownNodeIds = new Set(nextTree.map((node) => node.id));
-      setContextTree(nextTree);
-      setContextExpandedNodeIds((current) => {
-        const preserved = current.filter((nodeId) => knownNodeIds.has(nodeId));
-        return preserved;
-      });
-    } catch (exc) {
-      setStatus(
-        apiErrorMessage(
-          exc,
-          t("editor.refreshContextTreeFailed", {
-            defaultValue: "Failed to refresh Context tree",
-          }),
-        ),
-      );
-    }
   }
 
   function handleModeTabKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -4701,7 +4756,7 @@ export function PageEditor({
     try {
       const pending = pendingReferenceCommandRef.current?.scope === owner.scope ? pendingReferenceCommandRef.current : null;
       base = pending?.page ?? (page && editablePageRef.current?.id === page.id ? editablePageRef.current : page);
-      if (!base && pageCreationPromiseRef.current) base = await pageCreationPromiseRef.current;
+      if (!base && pageCreationRef.current) base = await pageCreationRef.current.promise;
       if (!isCurrent()) return;
       if (!base) {
         // A page that does not exist yet starts with the editor's text.
@@ -4709,14 +4764,15 @@ export function PageEditor({
           title: snapshot.title.trim() || undefined,
           body_md: serializeDraftBody(snapshot, frontmatterExtraLinesRef.current),
           page_type: snapshot.pageType, tags: snapshot.tags, aliases: snapshot.aliases,
-          placement_parent_node_id: snapshot.destinationNodeId || null,
         }).promise;
         if (!isCurrent()) return;
         adoptEditablePage(base);
         setPageSlug(base.slug);
         acknowledgeEditorRevision(dispatchedRevision);
-        lastSavedRef.current = { ...snapshot, title: base.title, slug: base.slug };
-        lastSavedFingerprintRef.current = draftSaveFingerprint(snapshot, frontmatterExtraLinesRef.current);
+        lastSavedRef.current = { ...snapshot, title: base.title, slug: base.slug, destinationChange: null };
+        lastSavedFingerprintRef.current = draftSaveFingerprint(
+          { ...snapshot, destinationChange: null }, frontmatterExtraLinesRef.current,
+        );
         setPublicationState("never-published");
       }
       // The command names the version the editor shows; the server writes to
@@ -4816,7 +4872,7 @@ export function PageEditor({
     const unsaved = (dispatchedRevision !== undefined && hasInputSince(dispatchedRevision)) ||
       draftDiffersFromSaved(latestDraftRef.current) || hasPendingUploadSlots();
     if (!unsaved) {
-      const content = editorContentOf(serverDraftOf(written), contextTree);
+      const content = editorContentOf(written);
       showEditorContent(content);
       markEditorContentSaved(content.draft);
     } else if (keptBase) {
@@ -5493,6 +5549,15 @@ export function PageEditor({
             onClose={contextRailUsesDrawer ? undefined : () => contextRail.setOpen(false)}
             onExpandedNodeIdsChange={setContextExpandedNodeIds}
             onRefresh={refreshContextTree}
+            refreshRun={contextTreeRefreshRun}
+            treeStatus={contextTreeStatus === "error" ? {
+              kind: "error",
+              message: apiErrorMessage(contextTreeError, t("editor.refreshContextTreeFailed", {
+                defaultValue: "Failed to refresh Context tree",
+              })),
+              retained: hasContextTree,
+              onRetry: refreshContextTree,
+            } : contextTreeStatus === "pending" && !hasContextTree ? { kind: "loading" } : undefined}
             onSelectTarget={(node) => {
               if (contextRailUsesDrawer) {
                 closeContextRail();
@@ -6306,9 +6371,7 @@ export function PageEditor({
                       isSaving ||
                       (mode === "create" && hasPersistedPage)
                     }
-                    emptyLabel={t("editor.destinationEmptyLabel", {
-                      defaultValue: "Context / Inbox",
-                    })}
+                    emptyLabel={t("editor.mergeDestinationUnavailable")}
                     nodes={destinationOptions}
                     onMenuElementChange={setPropertiesDestinationMenu}
                     selectedId={destinationNodeId}
@@ -6783,51 +6846,28 @@ function ToolbarButton({
 
 /** The fields of a server draft the editor shows: a saved page or a merge result. */
 type ServerDraft = {
-  id: string;
   slug: string;
   body_md: string;
   title: string;
   page_type: string;
   tags?: string[] | null;
   aliases?: string[] | null;
-  /** The draft's recorded placement: null is Context / Inbox; absent is none recorded. */
-  placement_parent_node_id?: string | null;
 };
 type EditorContent = { draft: DraftSnapshot; metadata: PageMetadata };
 
-function serverDraftOf(page: PagePayload): ServerDraft {
-  const metadata = page.page_metadata ?? {};
-  const placement = metadata.placement_parent_node_id;
-  return {
-    ...page,
-    placement_parent_node_id: "placement_parent_node_id" in metadata
-      ? typeof placement === "string" ? placement : null
-      : undefined,
-  };
-}
-
-/**
- * The editor's content for a server draft. A recorded placement wins; null
- * (Context / Inbox) is the default destination, named by its node because a
- * save reads a null destination as "unchanged". A draft that records none
- * stays where the tree has it, otherwise at the default destination.
- */
-function editorContentOf(server: ServerDraft, nodes: TreeNodePayload[]): EditorContent {
+function editorContentOf(server: ServerDraft, destinationChange: DestinationChange | null = null): EditorContent {
   const parsed = parsePageDocument(server.body_md, {
     aliases: server.aliases ?? [],
     tags: server.tags ?? [],
     type: server.page_type as PageType,
   });
   const metadata = metadataFromPagePayload(parsed.metadata, server);
-  const destinationNodeId = server.placement_parent_node_id !== undefined
-    ? server.placement_parent_node_id ?? chooseDefaultDestination(nodes)
-    : nodes.find((node) => node.target_id === server.id)?.parent_id ?? chooseDefaultDestination(nodes);
   return {
     metadata,
     draft: {
       aliases: metadata.aliases,
       body: parsed.body,
-      destinationNodeId,
+      destinationChange,
       icon: metadata.icon,
       pageType: metadata.type,
       slug: server.slug,
@@ -7940,7 +7980,7 @@ function emptyDraft(mode: "create" | "edit", slug: string): DraftSnapshot {
   return {
     aliases: [],
     body: "",
-    destinationNodeId: "",
+    destinationChange: null,
     icon: DEFAULT_PAGE_METADATA.icon,
     pageType: DEFAULT_PAGE_METADATA.type,
     slug: mode === "create" ? "" : slug,
@@ -7968,7 +8008,7 @@ function draftSaveFingerprint(draft: DraftSnapshot, extraLines: string[]) {
   return JSON.stringify({
     aliases: draft.aliases,
     body_md: serializeDraftBody(draft, extraLines),
-    destination_node_id: draft.destinationNodeId || null,
+    destination_node_id: draft.destinationChange?.nodeId ?? null,
     page_type: draft.pageType,
     tags: draft.tags,
     title: draft.title.trim(),

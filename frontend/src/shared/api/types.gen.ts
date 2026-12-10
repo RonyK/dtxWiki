@@ -6629,6 +6629,11 @@ export interface components {
             /** Current Version Id */
             current_version_id?: string | null;
             draft?: components["schemas"]["ContextDraftInfo"] | null;
+            /**
+             * Draft Destination Node Id
+             * @description Saved draft destination when publishing would change placement. Null when the draft has no pending move or the version is not a draft.
+             */
+            draft_destination_node_id?: string | null;
             draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Draft Saved At */
             draft_saved_at?: string | null;
@@ -6939,6 +6944,11 @@ export interface components {
             current_published_version_id?: string | null;
             /** Current Version Id */
             current_version_id?: string | null;
+            /**
+             * Draft Destination Node Id
+             * @description Saved draft destination when publishing would change placement. Null when the draft has no pending move or the version is not a draft.
+             */
+            draft_destination_node_id?: string | null;
             draft_placement?: components["schemas"]["DraftPlacement"] | null;
             /** Draft Saved At */
             draft_saved_at?: string | null;

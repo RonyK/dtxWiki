@@ -1534,9 +1534,9 @@ def test_pages_api_create_list_read_update(page_service):
     published = _publish_created_version(client, page_service, created)
     assert published.status_code == 200, published.text
     created = published.json()["data"]
-    update_response = save_then_publish(
-        client.patch,
-        f"{pages_url(page_service)}/{created['id']}",
+    page_url = f"{pages_url(page_service)}/{created['id']}"
+    staged = client.patch(
+        page_url,
         json={
             "title": "Hello v2",
             "body_md": "# Hello v2",
@@ -1548,8 +1548,30 @@ def test_pages_api_create_list_read_update(page_service):
             "destination_node_id": str(destination_id),
         },
     )
+    assert staged.status_code == 200, staged.text
+    staged_page = staged.json()["data"]
+    assert staged_page["draft_destination_node_id"] == str(destination_id)
+    detail = client.get(page_url, params={"version_id": staged_page["version_id"]})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["draft_destination_node_id"] == str(destination_id)
+    assert detail.json()["data"]["parent_node_id"] == str(inbox.id)
+    request = {
+        "body_md": staged_page["body_md"],
+        "version_id": staged_page["version_id"],
+        "expected_editing_revision": staged_page["editing_revision"],
+        "idempotency_key": "keep-staged-destination",
+    }
+    checkpoint = client.post(f"{page_url}/autosave", json=request)
+    assert checkpoint.status_code == 200, checkpoint.text
+    checkpoint_page = checkpoint.json()["data"]
+    assert checkpoint_page["draft_destination_node_id"] == str(destination_id)
+    update_response = _publish_created_version(client, page_service, checkpoint_page)
     assert update_response.status_code == 200
     updated = update_response.json()["data"]
+    assert updated["draft_destination_node_id"] is None
+    retry = client.post(f"{page_url}/autosave", json={**request, "retry_only": True})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["data"] == checkpoint_page
     assert updated["body_md"].startswith("---\n")
     assert "type: guide" in updated["body_md"]
     assert "tags: []" in updated["body_md"]
@@ -1592,6 +1614,8 @@ def test_pages_api_create_list_read_update(page_service):
     )
     assert autosave_response.status_code == 200
     autosaved = autosave_response.json()["data"]
+    assert autosaved["page_metadata"]["placement_parent_node_id"] == str(destination_id)
+    assert autosaved["draft_destination_node_id"] is None
     assert autosaved["title"] == "Hello v3"
     assert autosaved["body_md"].endswith("# Hello v3")
     assert autosaved["tags"] == ["autosaved"]

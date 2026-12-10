@@ -576,6 +576,8 @@ class PageService:
         actor_context: ActorContext | None = None,
         context_version_writer=None,
         audit_service: AuditService | None = None,
+        *,
+        include_draft_destination: bool = False,
     ) -> None:
         self.context_version_writer = context_version_writer
         self.session_factory = session_factory
@@ -599,6 +601,7 @@ class PageService:
         )
         self.job_queue = job_queue or JobQueueService()
         self.context_media_repository_factory = context_media_repository_factory
+        self.include_draft_destination = include_draft_destination
 
     def list_pages(
         self,
@@ -5945,7 +5948,7 @@ class PageService:
                 parent_visibility_actor,
             )[1]
         deleted_references = deleted_document_references(session, version)
-        from backend.services.context_draft_workflow import parents_for
+        from backend.services.context_draft_workflow import metadata_for, parents_for
 
         visible_parents = []
         for key in parents_for(session, version):
@@ -6038,6 +6041,15 @@ class PageService:
         payload._can_submit_for_review = self._can_submit_for_review(
             session, page, version, parent_visibility_actor or self.actor_context
         )
+        if self.include_draft_destination and version.version_status == "draft":
+            # Match publication's metadata comparison, with the page row as
+            # the prior state before the first publication.
+            destination = metadata_for(page, version).placement_parent_node_id
+            payload._has_draft_destination = (
+                destination is not None
+                and destination
+                != metadata_for(page, published_version).placement_parent_node_id
+            )
         if prepared is not None:
             payload._metadata_overrides = list(prepared.metadata_overrides)
         return payload

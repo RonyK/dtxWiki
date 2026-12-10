@@ -79,6 +79,7 @@ from backend.schemas.page import (
     PageInlineCommentCreateRequest,
     PageInlineCommentListResponse,
     PageInlineCommentResponse,
+    PagePayload,
     PageRestoreRequest,
     PageTagListResponse,
     PageUpdateRequest,
@@ -109,6 +110,7 @@ from backend.services.page_service import (
 )
 from backend.services.read_errors import ReadServiceError, RejectedByPolicyError
 from backend.utils.request_markdown_memo import with_request_markdown_memo
+from backend.utils.uuid import parse_uuid_or_none
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/context/pages", tags=["context-pages"]
@@ -206,6 +208,7 @@ def read_page_by_slug(
         body_preparer=services.body_preparer,
         lint_registry=services.lint_registry,
         context_media_repository_factory=services.context_media_repository_factory,
+        include_draft_destination=True,
     )
     try:
         with session_factory() as session:
@@ -234,6 +237,7 @@ def read_page_by_slug(
                 **{
                     **payload.model_dump(),
                     "can_submit_for_review": payload._can_submit_for_review,
+                    "draft_destination_node_id": _draft_destination(payload),
                     "latest_draft_version_id": summary.latest_draft_version_id,
                     "open_review_count": count_drafts_in_review(session, page, actor),
                     **enrichment,
@@ -386,6 +390,7 @@ def get_context_page(
         **{
             **payload.model_dump(),
             "can_submit_for_review": payload._can_submit_for_review,
+            "draft_destination_node_id": _draft_destination(payload),
             "latest_draft_version_id": latest_draft_version_id,
             "open_review_count": open_review_count,
             **enrichment,
@@ -947,19 +952,26 @@ def autosave_page(
     )
 
 
-def _to_detail(page) -> ContextPageWriteDetail:
+def _draft_destination(page: PagePayload) -> UUID | None:
+    if not page._has_draft_destination:
+        return None
+    return parse_uuid_or_none(page.page_metadata.get("placement_parent_node_id"))
+
+
+def _to_detail(page: PagePayload) -> ContextPageWriteDetail:
     """Wrap a write command's ``PagePayload`` without draft discovery metadata.
 
     Deliberately does not run ``context_page_read_enrichment`` (tree
     placement, backlinks, reconciliation availability, pending review): that
     projection needs its own page/version read and is only computed for the
-    dedicated ``GET /{page_id}`` detail route, exactly matching the old
-    ``/pages/*`` write endpoints, which never returned it either. Every field
-    the original common enrichment fields remain at their defaults.
+    dedicated detail routes. The draft destination is computed from the
+    response version's metadata and publication baseline for both reads and writes.
     """
 
     return ContextPageWriteDetail(
-        **page.model_dump(), can_submit_for_review=page._can_submit_for_review
+        **page.model_dump(),
+        can_submit_for_review=page._can_submit_for_review,
+        draft_destination_node_id=_draft_destination(page),
     )
 
 
@@ -1110,6 +1122,7 @@ def _workspace_page_service(
             body_preparer=services.body_preparer,
             lint_registry=services.lint_registry,
             context_media_repository_factory=services.context_media_repository_factory,
+            include_draft_destination=True,
         ),
     )
 

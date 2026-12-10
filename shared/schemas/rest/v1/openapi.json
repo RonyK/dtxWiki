@@ -7929,6 +7929,19 @@
               }
             ]
           },
+          "draft_destination_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved draft destination when publishing would change placement. Null when the draft has no pending move or the version is not a draft.",
+            "title": "Draft Destination Node Id"
+          },
           "draft_placement": {
             "anyOf": [
               {
@@ -8707,6 +8720,19 @@
               }
             ],
             "title": "Current Version Id"
+          },
+          "draft_destination_node_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved draft destination when publishing would change placement. Null when the draft has no pending move or the version is not a draft.",
+            "title": "Draft Destination Node Id"
           },
           "draft_placement": {
             "anyOf": [
