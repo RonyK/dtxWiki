@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime
+from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from backend.context_media.domain.image_formats import ContextImageMediaType
 from backend.context_media.domain.policy import MAX_CONTEXT_IMAGE_UPLOAD_BYTES
@@ -26,7 +29,20 @@ class UploadImageInput(BaseModel):
     workspace_id: UUID
     filename: str = Field(min_length=1, max_length=255)
     mime_type: ImageMimeType
-    content_base64: str = Field(min_length=1, max_length=MAX_ENCODED_IMAGE_CHARS)
+    content_base64: (
+        Annotated[str, Field(min_length=1, max_length=MAX_ENCODED_IMAGE_CHARS)]
+        | SkipJsonSchema[None]
+    ) = Field(
+        default=None,
+        description="Base64 image bytes when direct HTTP upload is unavailable.",
+    )
+    sha256: (
+        Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
+        | SkipJsonSchema[None]
+    ) = Field(
+        default=None,
+        description="Lowercase SHA-256 of the image bytes for direct HTTP upload.",
+    )
     marker_uuid: UUID
     page_id: MCPPageInput
     version_id: UUID = Field(
@@ -60,7 +76,22 @@ class UploadImageInput(BaseModel):
             )
         return value
 
-    model_config = ConfigDict(extra="forbid")
+    @model_validator(mode="after")
+    def _require_one_image_source(self) -> Self:
+        provided = self.model_fields_set & {"content_base64", "sha256"}
+        if len(provided) != 1 or (self.content_base64 is None and self.sha256 is None):
+            raise ValueError("Provide exactly one of content_base64 or sha256")
+        return self
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "oneOf": [
+                {"type": "object", "required": ["content_base64"]},
+                {"type": "object", "required": ["sha256"]},
+            ]
+        },
+    )
 
 
 class UploadImageResult(BaseModel):
@@ -97,9 +128,23 @@ class UploadImageResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class UploadImageTicket(BaseModel):
+    url: str
+    authorization: str
+    expires_at: datetime
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UploadImageTicketResult(BaseModel):
+    upload: UploadImageTicket
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class UploadImageToolOutput(BaseModel):
     envelope: MCPResultEnvelope
-    data: UploadImageResult | None = None
+    data: UploadImageResult | UploadImageTicketResult | None = None
 
     model_config = ConfigDict(extra="forbid")
 

@@ -15,9 +15,11 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Security,
     UploadFile,
 )
 from fastapi.responses import Response, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 
 from backend.api.context_media_upload_limits import (
     ContextMediaUploadRoute,
@@ -42,6 +44,7 @@ from backend.context_media.domain import (
     MediaUsedInHistoryError,
     StaleUsageTokenError,
 )
+from backend.domain.credential_input import authorization_header_is_valid
 from backend.media.application import (
     DEFAULT_MAX_HTTP_RANGE_BYTES,
     ByteRangeNotSatisfiable,
@@ -49,8 +52,17 @@ from backend.media.application import (
     if_range_allows_range,
     parse_http_byte_range,
 )
-from backend.policy.auth import ActorContext
-from backend.policy.rest_scopes import scope_actor_to_resolved_workspace
+from backend.policy.auth import (
+    ActorContext,
+    _bind_request_actor,
+    bearer_scheme,
+    get_rest_actor,
+    raise_unauthorized,
+)
+from backend.policy.rest_scopes import (
+    defer_token_scope_until_target,
+    scope_actor_to_resolved_workspace,
+)
 from backend.schemas.common import RESTConflictErrorBody, RESTErrorBody
 from backend.schemas.context_media import (
     ContextMediaAssetListResponse,
@@ -66,6 +78,11 @@ from backend.services.context_image_ingest import (
 from backend.services.context_media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
+)
+from backend.services.context_media_ticket import (
+    TICKET_PREFIX,
+    ContextMediaUploadBinding,
+    InvalidContextMediaTicket,
 )
 from backend.services.library_blob_storage import LibraryBlobStorageError
 from backend.services.page_service import PageConflictError
@@ -165,6 +182,31 @@ class ContextMediaAccessPort(Protocol):
 ContentResponder = Callable[[ContentCapability, Request], Response]
 
 
+def _upload_page_media_actor(
+    request: Request,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Security(bearer_scheme)
+    ],
+) -> tuple[ActorContext, ContextMediaUploadBinding | None]:
+    token = credentials.credentials.strip(" \t") if credentials is not None else ""
+    if not token.startswith(TICKET_PREFIX):
+        return (
+            defer_token_scope_until_target(
+                request, get_rest_actor(request, credentials)
+            ),
+            None,
+        )
+    if not authorization_header_is_valid(request.headers.get("authorization", "")):
+        raise_unauthorized("Authorization header is invalid")
+    tickets = get_container_from_app(request).get_services().context_media_ticket
+    try:
+        actor, ticket = tickets.authenticate(token)
+    except InvalidContextMediaTicket as exc:
+        raise_unauthorized(str(exc))
+    _bind_request_actor(request, actor)
+    return defer_token_scope_until_target(request, actor), ticket
+
+
 def create_context_media_router(
     get_service: Callable[..., ContextMediaService],
     get_access_policy: Callable[..., ContextMediaAccessPort],
@@ -219,7 +261,10 @@ def create_context_media_router(
         workspace_id: UUID,
         page_id: UUID,
         request: Request,
-        actor: TargetResolvedRestActorDep,
+        upload_auth: Annotated[
+            tuple[ActorContext, ContextMediaUploadBinding | None],
+            Depends(_upload_page_media_actor),
+        ],
         services: ServicesDep,
         access: AccessDep,
         file: Annotated[UploadFile, File()],
@@ -236,6 +281,18 @@ def create_context_media_router(
             Header(alias="X-DTX-Media-Policy-Revision"),
         ] = None,
     ):
+        actor, ticket = upload_auth
+        if ticket is not None and (
+            ticket.workspace_id != workspace_id
+            or ticket.page_id != page_id
+            or ticket.marker_uuid != marker_uuid
+            or ticket.editing_version_id != editing_version_id
+        ):
+            return build_rest_error_response(
+                "scope_denied",
+                "Context image upload ticket does not match this upload.",
+                status_code=403,
+            )
         try:
             true_workspace_id = access.require_page(
                 actor,
@@ -263,6 +320,7 @@ def create_context_media_router(
             actor=actor,
             services=services,
             session_factory=session_factory,
+            ticket=ticket,
             policy_revision=(
                 policy_revision or CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision
             ),
@@ -437,29 +495,43 @@ async def _register_upload(
     services,
     session_factory,
     policy_revision: str,
+    ticket: ContextMediaUploadBinding | None,
 ):
     declared_mime = (file.content_type or "").split(";", 1)[0].strip().lower()
     # Multipart parsing and bounded transport reads remain adapter concerns.
     # Canonical format/size/decode/digest/policy admission lives in the shared
     # ContextImageIngestService used by both REST and MCP.
     content = await file.read(CONTEXT_MEDIA_UPLOAD_POLICY.max_upload_bytes + 1)
+    command = ContextImageIngestCommand(
+        workspace_id=workspace_id,
+        marker_uuid=marker_uuid,
+        filename=ticket.filename if ticket is not None else (file.filename or "image"),
+        declared_media_type=declared_mime,
+        content=content,
+        page_id=page_id,
+        editing_version_id=editing_version_id,
+        start_from_version_id=start_from_version_id,
+        actor_kind=actor.actor_kind,
+        actor_id=actor.actor_id,
+        policy_revision=policy_revision,
+    )
+    ingest = services.context_image_ingest
     try:
-        result = services.context_image_ingest.ingest(
-            session_factory=session_factory,
-            command=ContextImageIngestCommand(
-                workspace_id=workspace_id,
-                marker_uuid=marker_uuid,
-                filename=file.filename or "image",
-                declared_media_type=declared_mime,
-                content=content,
-                page_id=page_id,
-                editing_version_id=editing_version_id,
-                start_from_version_id=start_from_version_id,
-                actor_kind=actor.actor_kind,
-                actor_id=actor.actor_id,
-                policy_revision=policy_revision,
-            ),
-        )
+        if ticket is None:
+            result = ingest.ingest(session_factory=session_factory, command=command)
+        else:
+            prepared = ingest.prepare(command)
+            if (
+                prepared.sha256 != ticket.sha256
+                or prepared.canonical_media_type != ticket.mime_type
+            ):
+                raise ContextImageIngestError(
+                    "media_content_mismatch",
+                    "Uploaded image does not match the upload ticket.",
+                )
+            result = ingest.ingest_prepared(
+                session_factory=session_factory, command=command, prepared=prepared
+            )
     except ContextImageIngestError as exc:
         return _context_image_ingest_error_response(exc)
     except PageConflictError as exc:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -381,6 +382,10 @@ class ServiceRegistry:
     # (Callable[[UUID], sessionmaker[Session]]) -- get_services() stamps
     # self.db.session_for -- not one session_factory pinned to a plane.
     context_media_session_for: object | None = None
+    # Ticket authentication reads only identity-plane credentials and users.
+    context_media_ticket_session_factory: Callable[[], sessionmaker[Session]] | None = (
+        None
+    )
 
     @cached_property
     def context_storage(self):
@@ -621,6 +626,16 @@ class ServiceRegistry:
         from backend.services.context_image_ingest import ContextImageIngestService
 
         return ContextImageIngestService(self.context_media_upload)
+
+    @cached_property
+    def context_media_ticket(self):
+        from backend.services.context_media_ticket import ContextMediaTicketService
+
+        if self.settings is None or self.context_media_ticket_session_factory is None:
+            raise RuntimeError("Context media tickets require identity services")
+        return ContextMediaTicketService(
+            self.settings, self.context_media_ticket_session_factory()
+        )
 
     def durable_media_installer_factory(
         self,
@@ -1223,6 +1238,9 @@ class AppContainer:
         # Resolve link origins from this container even before get_services()
         # initializes another cached service.
         self.services.settings = self.settings
+        self.services.context_media_ticket_session_factory = (
+            self.db.control_session_factory
+        )
         # Inherit an explicitly injected/cached factory without eagerly opening
         # a database: liveness and unconfigured readiness must still work.
         provider_state = getattr(self.db, "__dict__", {})

@@ -7,6 +7,14 @@ forbidden from importing ``backend.mcp`` -- so the data lives here, in the
 layer both are allowed to depend on.
 """
 
+MCP_IMAGE_UPLOAD_GUIDANCE = (
+    "If your shell can reach this server over HTTP, call upload_image with sha256. "
+    "POST to data.upload.url with data.upload.authorization as the Authorization "
+    "header, multipart file (with its MIME type), marker_uuid, and editing_version_id "
+    "(the version_id you sent). Retry with the same marker. Otherwise send "
+    "content_base64. Use the returned logical_ref, version_id, and editing_revision."
+)
+
 KOREAN_TOOL_TITLES = {
     "get_operation_status": "작업 상태 조회",
     "list_my_workspaces": "내 워크스페이스 목록",

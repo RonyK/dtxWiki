@@ -179,6 +179,7 @@ def dispatch(
     ctx = replace(
         tool_context,
         actor=scoped_actor,
+        credential_scopes=actor.scopes,
         workspace_id=(
             scoped_actor.workspace_id
             if TOOL_REQUIRED_ROLES[tool_name] is not None

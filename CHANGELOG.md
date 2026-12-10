@@ -26,6 +26,7 @@
   hash. When bringing changes into an occupied slot, confirm combining them
   into its shared draft. The browser shows the changes a page at a time, and
   History links the original version to the draft it was combined into.
+- MCP `upload_image` can issue a short-lived, SHA-256-bound ticket for uploading the file directly over HTTP.
 - Context merge previews for publication, approval, and bring-in show the
   resulting references. Each document has one entry. A change to an entry
   takes precedence over an unchanged entry, and the later save decides when

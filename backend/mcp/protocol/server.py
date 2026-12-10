@@ -38,6 +38,7 @@ def create_mcp_server(
     container: AppContainer | None = None,
     session_factory=None,
     mcp_session_id: str | None = None,
+    public_base_url: str | None = None,
 ) -> Server:
     # Built from this server's resolved settings so semantic/hybrid retrieval is
     # served when an embedding provider is configured (Codex F2 / merged I2).
@@ -72,6 +73,7 @@ def create_mcp_server(
         search_service=search_service,
         services=services,
         conversation_token=mcp_session_id,
+        public_base_url=public_base_url,
     )
     resource_context = tool_context if container is not None else None
     server = Server(

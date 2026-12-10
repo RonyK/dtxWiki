@@ -1042,17 +1042,31 @@ def redact_tool_capture(
         arguments,
         payload=payload,
     )
+    redacted_payload = scrub_tool_payload(tool_name, arguments, payload)
+    if tool_name == UPLOAD_IMAGE_TOOL:
+        data = redacted_payload.get("data")
+        upload = data.get("upload") if isinstance(data, dict) else None
+        if isinstance(upload, dict):
+            upload.pop("authorization", None)
+    return redacted_arguments, redacted_payload
+
+
+def scrub_tool_payload(
+    tool_name: str, arguments: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Copy a result and remove embedded image bytes."""
+
     if tool_name != UPLOAD_IMAGE_TOOL:
-        return redacted_arguments, copy.deepcopy(payload)
+        return copy.deepcopy(payload)
 
     secret = arguments.get("content_base64")
-    redacted_payload = _scrub(copy.deepcopy(payload), secret=secret)
-    envelope = redacted_payload.get("envelope")
+    scrubbed_payload = _scrub(payload, secret=secret)
+    envelope = scrubbed_payload.get("envelope")
     if isinstance(envelope, dict):
         params_summary = envelope.get("params_summary")
         if isinstance(params_summary, dict):
             envelope["params_summary"] = _scrub(params_summary, secret=secret)
-    return redacted_arguments, redacted_payload
+    return scrubbed_payload
 
 
 def _scrub(value: Any, *, secret: Any) -> Any:

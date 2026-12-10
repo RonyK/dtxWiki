@@ -9,6 +9,8 @@ from backend.mcp.envelope import error_envelope, ok_envelope, validation_error_e
 from backend.schemas.mcp.upload_tools import (
     UploadImageInput,
     UploadImageResult,
+    UploadImageTicket,
+    UploadImageTicketResult,
     UploadImageToolOutput,
     decode_image_base64,
 )
@@ -20,6 +22,11 @@ from backend.services.context_media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )
+from backend.services.context_media_ticket import (
+    ContextMediaUploadBinding,
+    InvalidContextMediaTicket,
+)
+from backend.services.context_media_upload import normalize_context_media_filename
 from backend.services.page_service import PageConflictError, PageValidationError
 
 
@@ -49,6 +56,9 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
         ).assert_page_not_archived(
             request.page_id, expected_workspace_id=ctx.workspace_id
         )
+        if request.sha256 is not None:
+            return _issue_upload(request, ctx)
+        assert request.content_base64 is not None
         result = ctx.services.context_image_ingest.ingest(
             session_factory=session_factory,
             command=ContextImageIngestCommand(
@@ -80,6 +90,10 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
                 exc.error_code,
                 message=str(exc),
             )
+        )
+    except InvalidContextMediaTicket as exc:
+        return UploadImageToolOutput(
+            envelope=error_envelope(actor, "scope_denied", message=str(exc))
         )
     except ContextImageIngestError as exc:
         return UploadImageToolOutput(
@@ -116,6 +130,48 @@ def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:
             sha256=result.sha256,
             marker_uuid=request.marker_uuid,
             reused=result.reused,
+        ),
+    )
+
+
+def _issue_upload(
+    request: UploadImageInput, ctx: ToolCallContext
+) -> UploadImageToolOutput:
+    settings = ctx.services.settings
+    base_url = ctx.public_base_url or (settings.public_base_url if settings else None)
+    if settings is None or not base_url:
+        raise InvalidContextMediaTicket("The server's public base URL is unavailable")
+    filename = normalize_context_media_filename(request.filename)
+    # Registration normalizes again. Bind the name that will be stored.
+    filename = normalize_context_media_filename(filename)
+    binding = ContextMediaUploadBinding(
+        workspace_id=ctx.workspace_id,
+        page_id=request.page_id,
+        editing_version_id=request.version_id,
+        marker_uuid=request.marker_uuid,
+        sha256=request.sha256,
+        mime_type=request.mime_type,
+        filename=filename,
+    )
+    token, expires_at = ctx.services.context_media_ticket.issue(
+        actor=ctx.actor,
+        credential_scopes=(
+            ctx.credential_scopes
+            if ctx.credential_scopes is not None
+            else ctx.actor.scopes
+        ),
+        binding=binding,
+    )
+    url = (
+        f"{base_url.rstrip('/')}/api/v1/workspaces/{binding.workspace_id}"
+        f"/context/pages/{binding.page_id}/media"
+    )
+    return UploadImageToolOutput(
+        envelope=ok_envelope(ctx.actor),
+        data=UploadImageTicketResult(
+            upload=UploadImageTicket(
+                url=url, authorization=f"Bearer {token}", expires_at=expires_at
+            )
         ),
     )
 

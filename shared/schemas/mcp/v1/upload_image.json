@@ -12,6 +12,20 @@
       }
     },
     "additionalProperties": false,
+    "oneOf": [
+      {
+        "required": [
+          "content_base64"
+        ],
+        "type": "object"
+      },
+      {
+        "required": [
+          "sha256"
+        ],
+        "type": "object"
+      }
+    ],
     "properties": {
       "alt_text": {
         "anyOf": [
@@ -27,6 +41,8 @@
         "title": "Alt Text"
       },
       "content_base64": {
+        "default": null,
+        "description": "Base64 image bytes when direct HTTP upload is unavailable.",
         "maxLength": 13981016,
         "minLength": 1,
         "title": "Content Base64",
@@ -61,6 +77,15 @@
         "title": "Page Id",
         "type": "string"
       },
+      "sha256": {
+        "default": null,
+        "description": "Lowercase SHA-256 of the image bytes for direct HTTP upload.",
+        "maxLength": 64,
+        "minLength": 64,
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Sha256",
+        "type": "string"
+      },
       "start_from_version_id": {
         "anyOf": [
           {
@@ -91,7 +116,6 @@
       "workspace_id",
       "filename",
       "mime_type",
-      "content_base64",
       "marker_uuid",
       "page_id",
       "version_id",
@@ -645,6 +669,44 @@
         ],
         "title": "UploadImageResult",
         "type": "object"
+      },
+      "UploadImageTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "authorization": {
+            "title": "Authorization",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "authorization",
+          "expires_at"
+        ],
+        "title": "UploadImageTicket",
+        "type": "object"
+      },
+      "UploadImageTicketResult": {
+        "additionalProperties": false,
+        "properties": {
+          "upload": {
+            "$ref": "#/$defs/UploadImageTicket"
+          }
+        },
+        "required": [
+          "upload"
+        ],
+        "title": "UploadImageTicketResult",
+        "type": "object"
       }
     },
     "additionalProperties": false,
@@ -655,10 +717,14 @@
             "$ref": "#/$defs/UploadImageResult"
           },
           {
+            "$ref": "#/$defs/UploadImageTicketResult"
+          },
+          {
             "type": "null"
           }
         ],
-        "default": null
+        "default": null,
+        "title": "Data"
       },
       "envelope": {
         "$ref": "#/$defs/MCPResultEnvelope"

@@ -125,7 +125,7 @@ class ContextMediaUploadService:
         image_format = context_image_format_for_media_type(canonical_media_type)
         if image_format is None:
             raise ValueError("Context media supports PNG, JPEG, GIF, and WebP only")
-        normalized_filename = _normalized_filename(original_filename)
+        normalized_filename = normalize_context_media_filename(original_filename)
         if not policy_revision or len(policy_revision) > 160:
             raise ValueError("Context media policy revision is invalid")
         if legacy_upload_asset_id is not None and not isinstance(
@@ -507,7 +507,7 @@ def _lock_workspace_media_uploads(session: Session, workspace_id: UUID) -> None:
     assert intent.state == "open"
 
 
-def _normalized_filename(value: str) -> str:
+def normalize_context_media_filename(value: str) -> str:
     candidate = unicodedata.normalize("NFKC", value or "image")
     candidate = re.split(r"[\\/]", candidate)[-1]
     candidate = "".join(

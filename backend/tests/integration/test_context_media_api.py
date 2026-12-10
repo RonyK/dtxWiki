@@ -1,5 +1,6 @@
 import os
 import sys
+from hashlib import sha256
 from io import BytesIO
 from uuid import UUID, uuid4
 
@@ -367,6 +368,93 @@ def _upload_editing_png(
         },
         files={"file": ("canonical.png", content, media_type)},
     )
+
+
+def test_pat_upload_ticket_rejects_different_image(
+    session_factory, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
+    monkeypatch.setenv("DTXWIKI_MCP_HTTP_MODE", "json_stateless")
+    client = _make_client(session_factory)
+    workspace_id = _workspace_id(client)
+    page = _create_editing_page(client, workspace_id)
+    marker = uuid4()
+    issued = client.post(
+        "/api/v1/auth/tokens",
+        json={
+            "workspace_grants": [{"workspace_id": str(workspace_id)}],
+            "name": "Context image upload",
+            "scopes": ["mcp:write"],
+        },
+    )
+    assert issued.status_code == 201, issued.text
+    pat = issued.json()["data"]["plain_token"]
+    client.cookies.clear()
+    response = client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {pat}"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "upload_image",
+                "arguments": {
+                    "workspace_id": str(workspace_id),
+                    "page_id": page["id"],
+                    "version_id": page["version_id"],
+                    "marker_uuid": str(marker),
+                    "filename": "bound.png",
+                    "mime_type": "image/png",
+                    "sha256": sha256(PNG_BYTES).hexdigest(),
+                    "conversation_token": "new",
+                },
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]["structuredContent"]
+    assert result["envelope"]["result_status"] == "succeeded", result["envelope"]
+    upload = result["data"]["upload"]
+    assert upload["url"] == (
+        f"{client.base_url}/api/v1/workspaces/{workspace_id}/context/pages/{page['id']}/media"
+    )
+    headers = {"Authorization": upload["authorization"]}
+    form = {"marker_uuid": str(marker), "editing_version_id": page["version_id"]}
+    rejected = client.post(
+        upload["url"],
+        headers=headers,
+        data=form,
+        files={"file": ("multipart.png", SECOND_PNG_BYTES, "image/png")},
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error_code"] == "media_content_mismatch"
+    with session_factory() as session:
+        assert (
+            session.scalar(
+                select(ContextMediaAsset).where(
+                    ContextMediaAsset.page_id == UUID(page["id"])
+                )
+            )
+            is None
+        )
+
+    accepted = client.post(
+        upload["url"],
+        headers=headers,
+        data=form,
+        files={"file": ("multipart.png", PNG_BYTES, "image/png")},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["data"]["logical_ref"] == f"dtx-media://asset/{marker}"
+    with session_factory() as session:
+        asset = session.scalar(
+            select(ContextMediaAsset).where(
+                ContextMediaAsset.page_id == UUID(page["id"])
+            )
+        )
+        assert asset.original_filename == "bound.png"
 
 
 @pytest.mark.parametrize(
