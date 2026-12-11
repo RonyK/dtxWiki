@@ -11,7 +11,7 @@ export function findPrimaryContextPageNode(nodes: readonly TreeNodePayload[], pa
 
 /** The editor shares the tree reads but keeps its own rail expansion and draft lifecycle. */
 export function usePageEditorTree(workspaceId: string | null, authorityKey: string, visitKey: string) {
-  const { records: { tree }, read, readCurrent, refresh: refreshResources, refreshRun } = useTreeScreenResources<never, object>({
+  const { records: { tree }, read, refresh: refreshResources, refreshRun } = useTreeScreenResources<never, object>({
     scope: { workspaceId: workspaceId ?? "", authorityKey, section: "context" },
     visitKey,
     expandedParam: null,
@@ -29,11 +29,7 @@ export function usePageEditorTree(workspaceId: string | null, authorityKey: stri
       load: async () => ({ rows: [], nextCursor: null, hasMore: false, total: null }),
     },
   });
-  const readInitial = useCallback(async () => (await readCurrent("tree"))?.nodes ?? NO_NODES, [readCurrent]);
-  const reread = useCallback(() => {
-    void read(["tree"]);
-    return readInitial();
-  }, [read, readInitial]);
+  const reread = useCallback(() => void read(["tree"]), [read]);
   const refresh = useCallback(() => refreshResources(["tree"]), [refreshResources]);
 
   return {
@@ -41,7 +37,6 @@ export function usePageEditorTree(workspaceId: string | null, authorityKey: stri
     status: tree.status,
     error: tree.error,
     hasTree: tree.value !== null,
-    readInitial,
     reread,
     refresh,
     refreshRun,

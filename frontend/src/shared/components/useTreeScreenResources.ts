@@ -527,8 +527,6 @@ export type TreeScreenResources<Row, Extra extends object> = {
   loadMore(): void;
   /** Reads resources again with their current keys, keeping what is shown. */
   read(slots: readonly Slot<ScreenValues<Row, Extra>>[], options?: { append?: Slot<ScreenValues<Row, Extra>> }): Promise<void>;
-  /** Joins the current read without superseding it. */
-  readCurrent<K extends Slot<ScreenValues<Row, Extra>>>(slot: K): Promise<ScreenValues<Row, Extra>[K] | null>;
   /** Revalidates a displayed target quietly, with foreground reads taking precedence. */
   readInBackground<K extends Slot<ScreenValues<Row, Extra>>>(
     origin: Origin, slot: K, targetId: string, versionId: string | undefined,
@@ -1197,26 +1195,6 @@ export function useTreeScreenResources<Row, Extra extends object>(
     await Promise.allSettled([...tickets.values()].map((ticket) => ticket.promise));
   }, [startBatch]);
 
-  const readCurrent = useCallback(async <K extends Slot<V>>(slot: K): Promise<V[K] | null> => {
-    const key = effectiveKey(slot);
-    if (key === null) return null;
-    const visit = visitRef.current;
-    const existing = ticketsRef.current.get(slot);
-    let ticket = existing?.key === key ? existing : startBatch([slot]).get(slot);
-    while (ticket && ticket.key === key && visitRef.current === visit) {
-      try {
-        const value = await ticket.promise;
-        if (isLive(ticket) && visitRef.current === visit) return value as V[K];
-      } catch (error) {
-        if (isLive(ticket) && visitRef.current === visit) throw error;
-      }
-      const next = ticketsRef.current.get(slot);
-      if (next === ticket) return null;
-      ticket = next;
-    }
-    return null;
-  }, [effectiveKey, isLive, startBatch]);
-
   const readInBackground = useCallback(async <K extends Slot<V>>(
     origin: Origin, slot: K, targetId: string, versionId: string | undefined,
   ): Promise<V[K] | undefined> => {
@@ -1463,7 +1441,6 @@ export function useTreeScreenResources<Row, Extra extends object>(
     append: listShown ? state.append : { pending: false, error: null },
     loadMore,
     read,
-    readCurrent,
     readInBackground,
     refresh,
     refreshRun: scoped ? state.refreshRun : null,

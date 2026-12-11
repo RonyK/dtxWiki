@@ -3346,8 +3346,9 @@ class ContextWriteService:
             )
 
             was_archived = page.lifecycle_status == "archived"
-            # The commit carries every metadata field; only the fields this
-            # publication changes relative to the live head reach the tree.
+            # Inherited placement fields do not override moves made in the
+            # tree. Capture an explicit return before publication consumes it.
+            placement_reasserted = metadata_for(page, version).placement_reasserted
             previous_metadata = metadata_for(
                 page,
                 get_in_workspace(
@@ -3378,7 +3379,8 @@ class ContextWriteService:
             change_set, audit_event = recorded.change_set, recorded.audit_event
             published_metadata = metadata_for(page, version)
             placement_changed = (
-                published_metadata.placement_parent_node_id
+                placement_reasserted
+                or published_metadata.placement_parent_node_id
                 != previous_metadata.placement_parent_node_id
             )
             # Publishing an archived page (draft created before the folder
@@ -4277,9 +4279,16 @@ class ContextWriteService:
             if isinstance(metadata_patch, PageMetadataPatch)
             else dict(metadata_patch or {})
         )
-        metadata = metadata_dict(metadata_for(page, version))
-        metadata.update(patch)
-        version.page_metadata = metadata
+        metadata = metadata_for(page, version)
+        stored = metadata_dict(metadata)
+        if (
+            "placement_parent_node_id" in patch
+            and parse_uuid_or_none(patch["placement_parent_node_id"])
+            != metadata.placement_parent_node_id
+        ):
+            stored.pop("placement_reasserted", None)
+        stored.update(patch)
+        version.page_metadata = stored
 
     @staticmethod
     def _metadata_patch_changes(

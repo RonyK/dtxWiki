@@ -1723,14 +1723,18 @@ describe("PageEditor", () => {
     });
   });
 
-  it("prefills new page title and destination from tree item query params", async () => {
+  it("uses the requested destination after retrying a failed tree read for a new page", async () => {
     vi.stubGlobal("innerWidth", 768);
+    let treeReads = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        if (++treeReads === 1) {
+          return jsonResponse({ error_code: "internal_error", message: "tree read failed", warnings: [] }, 500);
+        }
         return jsonResponse({ data: contextTreeNodes() });
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
@@ -1758,6 +1762,11 @@ describe("PageEditor", () => {
       </>,
     );
 
+    const error = await screen.findByRole("heading", { name: "Load failed" });
+    expect(screen.queryByTestId("page-title-editor")).toBeNull();
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(writeCalls(fetchMock)).toHaveLength(0);
+    await typist().click(within(error.closest("[role=alert]") as HTMLElement).getByRole("button", { name: "Retry" }));
     await expectEditorTitle("Nested Brief");
     const drawer = await openContextExplorer();
     const contextTree = within(drawer).getByLabelText("Context tree");
@@ -2174,14 +2183,16 @@ describe("PageEditor", () => {
     });
   });
 
-  it("shows a non-editable failure state when the page body cannot be loaded", async () => {
+  it("shows the page body read failure even while Explorer is still loading", async () => {
+    let finishTree!: (response: Response) => void;
+    const pendingTree = new Promise<Response>((resolve) => { finishTree = resolve; });
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
-        return jsonResponse({ data: contextTreeNodes() });
+        return pendingTree;
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
         return jsonResponse({ data: [] });
@@ -2217,6 +2228,7 @@ describe("PageEditor", () => {
     expect(screen.queryByTestId("page-title-editor")).toBeNull();
     expect(document.querySelector(".cm-editor")).toBeNull();
     expect(screen.queryByText(/database read failed/)).toBeNull();
+    await act(async () => finishTree(jsonResponse({ data: contextTreeNodes() })));
   });
 
   it("uses API metadata over stale frontmatter when loading properties", async () => {
@@ -2760,6 +2772,56 @@ describe("PageEditor", () => {
     await expectEditorTitle("Hello");
     await waitFor(() => expect(document.querySelector(".page-workspace")).toHaveAttribute("data-save-state", "clean"));
     expect(screen.queryByRole("button", { name: "Merge changes" })).toBeNull();
+  });
+
+  it("saves the Inbox node when the author chooses the Inbox side of a destination conflict", async () => {
+    const [root, inbox, pageNode] = contextTreeNodesWithPageBranch();
+    const projects = { ...inbox, id: "88888888-8888-4888-8888-888888888888", title: "Projects", slug: "projects" };
+    const tree = [root, inbox, projects, { ...pageNode, parent_id: projects.id, breadcrumb: [root, projects] }];
+    const original = { title: page.title, page_type: page.page_type, tags: [], aliases: [], placement_parent_node_id: projects.id };
+    const ours = { ...original, placement_parent_node_id: root.id };
+    const theirs = { ...original, placement_parent_node_id: null };
+    const draft = { ...page, version_status: "draft", page_metadata: original };
+    const candidate = { body_md: page.body_md, page_metadata: ours, block_map: [], result_hash: "d".repeat(64),
+      conflicts: [], offset_unit: "unicode_code_points" };
+    const overlap = {
+      error_code: "context_merge_conflict", message: "conflict", request_id: "r1", warnings: [],
+      server_version_id: "v1", server_content_hash: page.content_hash, server_editing_revision: 2,
+      server_snapshot: { body_md: page.body_md, page_metadata: theirs },
+      merge_preview: {
+        page_id: page.id, version_id: "v1", content_hash: page.content_hash, references_hash: page.references_hash,
+        editing_revision: 2, published_version_id: null, target_version_id: "v1", parent_version_ids: [],
+        kind: "conflict", result: null, keep_both: candidate, latest: candidate,
+        metadata_conflicts: ["placement_parent_node_id"], base_conflicted: false, latest_side: "ours",
+        offset_unit: "unicode_code_points",
+        sides: { ours: { metadata: ours }, theirs: { metadata: theirs, saved_by: { display_name: "Alex" } } },
+      },
+    };
+    let saves = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url.endsWith("/tree?section=context")) return jsonResponse({ data: tree });
+      if (url.includes("/context/pages?")) return jsonResponse({ data: [page], next_cursor: null });
+      if (init?.method === "POST" && url.endsWith("/autosave")) {
+        return ++saves < 3 ? jsonResponse(overlap, 409) : jsonResponse({ data: { ...draft, editing_revision: 3 } });
+      }
+      return jsonResponse({ data: draft });
+    });
+    renderWithRouter("/pages/hello/edit", <></>);
+    await expectEditorTitle("Hello");
+    await openPageProperties();
+    await typist().click(pageProperties().getByRole("button", { name: "Destination" }));
+    const picker = await screen.findByRole("tree", { name: "Destination tree" });
+    await typist().click(within(picker).getByText("Context", { exact: true }));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await typist().click(await screen.findByRole("button", { name: "Merge changes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge changes" });
+    await typist().click(within(dialog).getByRole("button", { name: /^Alex's changes/ }));
+    await typist().click(within(dialog).getByRole("button", { name: "Save this result" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(3));
+    const confirmation = autosaveCalls(fetchMock)[2];
+    expect(JSON.parse(String(confirmation[1]?.body))).toMatchObject({ destination_node_id: inbox.id });
   });
 
   it("shows a conflict banner on stale updates and blocks stale retry saves", async () => {

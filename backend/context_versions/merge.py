@@ -10,9 +10,21 @@ from uuid import UUID
 
 from backend.context_versions.domain import MergeSnapshot, PageMetadata
 
-MetadataValue = str | UUID | None
+MetadataValue = str | UUID | tuple[UUID, bool] | None
 MetadataOptions = Mapping[str, frozenset[MetadataValue]]
-_SCALAR_FIELDS = ("title", "page_type", "placement_parent_node_id")
+_PLACEMENT = "placement_parent_node_id"
+_SCALAR_FIELDS = ("title", "page_type", _PLACEMENT)
+
+
+def _field_value(metadata: PageMetadata, field: str) -> MetadataValue:
+    value = getattr(metadata, field)
+    if field == _PLACEMENT and value is not None and metadata.placement_reasserted:
+        return (value, True)
+    return value
+
+
+def _placement_id(value: MetadataValue) -> MetadataValue:
+    return value[0] if isinstance(value, tuple) else value
 
 
 def saved_at_utc(value: datetime) -> datetime:
@@ -39,7 +51,10 @@ def merge_metadata(
             values[field] = next(iter(possibilities))
         else:
             conflicts.append(field)
-            values[field] = getattr(ours if prefer_ours else theirs, field)
+            values[field] = _field_value(ours if prefer_ours else theirs, field)
+    placement = values[_PLACEMENT]
+    if isinstance(placement, tuple):
+        values[_PLACEMENT], values["placement_reasserted"] = placement
     for field in ("tags", "aliases"):
         old, mine, other = (
             set(getattr(value, field)) for value in (base, ours, theirs)
@@ -67,7 +82,7 @@ def merge_metadata_options(
     result = {}
     for field in _SCALAR_FIELDS:
         old, mine, other = (
-            (options or {}).get(field, frozenset((getattr(metadata, field),)))
+            (options or {}).get(field, frozenset((_field_value(metadata, field),)))
             for metadata, options in (
                 (base, base_options),
                 (ours, ours_options),
@@ -80,6 +95,10 @@ def merge_metadata_options(
                 possibilities.add(left)
             elif old == {left}:
                 possibilities.add(right)
+            elif field == _PLACEMENT and _placement_id(left) == _placement_id(right):
+                # Each side chose the same folder. Carry the explicit intent
+                # without presenting two identical choices to the user.
+                possibilities.add(left if isinstance(left, tuple) else right)
             else:
                 possibilities.update((left, right))
         result[field] = frozenset(possibilities)
@@ -89,6 +108,8 @@ def merge_metadata_options(
 def result_hash(body_md: str, metadata: PageMetadata, block_map: list[dict]) -> str:
     """Hash exact reviewed bytes and all metadata; preserve Markdown hard breaks."""
     page_metadata = asdict(metadata)
+    if not metadata.placement_reasserted:
+        page_metadata.pop("placement_reasserted")
     placement = metadata.placement_parent_node_id
     page_metadata["placement_parent_node_id"] = str(placement) if placement else None
     data = json.dumps(

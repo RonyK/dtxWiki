@@ -102,6 +102,8 @@ class PageMetadata:
     tags: tuple[str, ...] = ()
     aliases: tuple[str, ...] = ()
     placement_parent_node_id: UUID | None = None
+    # A draft explicitly returned to the recorded placement after the tree moved.
+    placement_reasserted: bool = False
 
 
 @dataclass(frozen=True)

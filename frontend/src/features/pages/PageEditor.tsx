@@ -535,6 +535,27 @@ export function PageEditor({
   const slug = pageId;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const selectedEditVersionId = searchParams.get("version_id") ?? undefined;
+  // History "Start from this version": the version a new draft starts from.
+  const startFromVersionId = mode === "edit" ? searchParams.get("start_from") ?? undefined : undefined;
+  const routeVersionKey = JSON.stringify([selectedEditVersionId ?? null, startFromVersionId ?? null]);
+  const {
+    nodes: contextTree,
+    status: contextTreeStatus,
+    error: contextTreeError,
+    hasTree: hasContextTree,
+    refresh: refreshContextTree,
+    reread: rereadContextTree,
+    refreshRun: contextTreeRefreshRun,
+  } = usePageEditorTree(routeWorkspaceId, actorId ?? "", JSON.stringify([mode, pageId, routeVersionKey]));
+  const inboxNodeIdRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // A merge dialog can outlive the tree render that opened it.
+    const root = contextTree.find((node) => node.slug === "context" && node.parent_id === null);
+    inboxNodeIdRef.current = contextTree.find(
+      (node) => node.slug === "inbox" && node.parent_id === root?.id && node.can_have_children,
+    )?.id ?? null;
+  }, [contextTree]);
   const [pages, setPages] = useState<PageSummary[]>([]);
   const [page, setPage] = useState<PagePayload | null>(null);
   const [editorMergePreview, setEditorMergePreview] = useState<{ key: string; value: ContextMergePreview } | null>(null);
@@ -590,8 +611,16 @@ export function PageEditor({
   const [mediaUploadCapabilityState, setMediaUploadCapabilityState] =
     useState<MediaUploadCapabilityState>("loading");
   const [destinationChange, setDestinationChangeState] = useState<DestinationChange | null>(null);
-  const [isEditorReady, setIsEditorReady] = useState(false);
-  const [pageLoadState, setPageLoadState] = useState<PageLoadState>("loading");
+  const [pageDataLoadState, setPageLoadState] = useState<PageLoadState>("loading");
+  // Creating a page, including on image paste, needs the first tree to
+  // resolve its destination. Editing an existing document can proceed while
+  // Explorer loads independently.
+  const createNeedsTree = mode === "create" && !page && Boolean(routeWorkspaceId) && !hasContextTree;
+  const waitingForCreateTree = pageDataLoadState === "ready" && createNeedsTree;
+  const createTreeError = waitingForCreateTree && contextTreeStatus === "error";
+  const createTreeLoadState = createTreeError ? "error" : "loading";
+  const pageLoadState = waitingForCreateTree ? createTreeLoadState : pageDataLoadState;
+  const isEditorReady = pageDataLoadState !== "loading" && !createNeedsTree;
   const [editorMode, setEditorMode] = useState<EditorMode>("source");
   const [splitPercent, setSplitPercent] = useState(50);
   const [linkedScrolling, setLinkedScrolling] = useState(true);
@@ -638,6 +667,7 @@ export function PageEditor({
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [showAdvancedProperties, setShowAdvancedProperties] = useState(false);
   const [contextExpandedNodeIds, setContextExpandedNodeIds] = useState<string[]>([]);
+  const initialContextPathExpandedRef = useRef(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [mediaManagerOpen, setMediaManagerOpen] = useState(false);
   const [inlineToolbar, setInlineToolbar] = useState<InlineToolbarState>({
@@ -945,9 +975,6 @@ export function PageEditor({
   const suggestLinkPageId =
     suggestLinkParam && isContextId(suggestLinkParam) ? suggestLinkParam : null;
   const createInitialTitle = mode === "create" ? normalizeInitialTitle(searchParams.get("title")) : "";
-  const selectedEditVersionId = searchParams.get("version_id") ?? undefined;
-  // History "Start from this version": the version a new draft starts from.
-  const startFromVersionId = mode === "edit" ? searchParams.get("start_from") ?? undefined : undefined;
   const isLinkDialogOpen = Boolean(linkDialog);
   const isCommentPreviewOpen = Boolean(commentPreview);
   const isCurrentUploadTarget = useCallback((snapshot: UploadTargetSnapshot) => {
@@ -958,20 +985,6 @@ export function PageEditor({
       snapshot.pageId === pageIdRef.current
     );
   }, []);
-  // Uploads stay valid while the person, workspace, document and the version
-  // they chose to open stay the same. Saves, references and uploads that move
-  // the editor to another draft of the same document do not end them.
-  const routeVersionKey = JSON.stringify([selectedEditVersionId ?? null, startFromVersionId ?? null]);
-  const {
-    nodes: contextTree,
-    status: contextTreeStatus,
-    error: contextTreeError,
-    hasTree: hasContextTree,
-    refresh: refreshContextTree,
-    readInitial: readInitialContextTree,
-    reread: rereadContextTree,
-    refreshRun: contextTreeRefreshRun,
-  } = usePageEditorTree(routeWorkspaceId, actorId ?? "", JSON.stringify([mode, pageId, routeVersionKey]));
   const defaultCreateDestination = useMemo(
     () => mode === "create" ? chooseCreateDestination(contextTree, createParentNodeId) : "",
     [contextTree, createParentNodeId, mode],
@@ -979,6 +992,9 @@ export function PageEditor({
   useLayoutEffect(() => {
     defaultCreateDestinationRef.current = defaultCreateDestination;
   }, [defaultCreateDestination]);
+  // Uploads stay valid while the person, workspace, document and the version
+  // they chose to open stay the same. Saves, references and uploads that move
+  // the editor to another draft of the same document do not end them.
   const routeVersionKeyRef = useRef(routeVersionKey);
   routeVersionKeyRef.current = routeVersionKey;
   const uploadAuthorityKeyOf = useCallback((actor: string | null | undefined, workspace: string | null | undefined,
@@ -1057,9 +1073,7 @@ export function PageEditor({
       if (editorGenerationRef.current === generation && workspaceIdRef.current === workspace) {
         uploadAuthorityKeyRef.current = uploadAuthorityKeyOf(actorIdRef.current, workspace, created.id);
         acknowledgeDestinationChange(sentDestination);
-        void rereadContextTree().catch(() => {
-          // The shared rail reports the tree read error and offers Retry.
-        });
+        rereadContextTree();
       }
       return options.onCreated ? options.onCreated(created) : created;
     });
@@ -2073,19 +2087,28 @@ export function PageEditor({
   }, [body, destinationChange, pageMetadata, pageSlug, title]);
 
   useEffect(() => {
+    if (pageLoadState === "ready" && hasContextTree && !initialContextPathExpandedRef.current) {
+      // Reveal the actual placement for an edit, or the resolved default for
+      // creation. Later refreshes preserve the person's expansion choices.
+      const initialParentId = mode === "create" ? defaultCreateDestination : contextActiveNode?.parent_id ?? null;
+      initialContextPathExpandedRef.current = true;
+      setContextExpandedNodeIds(ancestorPathNodeIds(contextTree, initialParentId));
+      if (mode === "create" && createInitialTitle) markDraftMutation();
+      return;
+    }
     if (contextTreeStatus !== "ready") return;
     const knownNodeIds = new Set(contextTree.map((node) => node.id));
     setContextExpandedNodeIds((current) => {
       const preserved = current.filter((id) => knownNodeIds.has(id));
       return preserved.length === current.length ? current : preserved;
     });
-  }, [contextTree, contextTreeStatus]);
+  }, [contextActiveNode?.parent_id, contextTree, contextTreeStatus, createInitialTitle, defaultCreateDestination, hasContextTree, mode, pageLoadState]);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      setIsEditorReady(false);
       setPageLoadState("loading");
+      initialContextPathExpandedRef.current = false;
       setStatus(null);
       setConflict(null);
       setStalePublishState("idle");
@@ -2135,11 +2158,10 @@ export function PageEditor({
       const selectedWorkspaceSlug = selectedWorkspace?.slug ?? null;
       setWorkspaceVisibility(selectedWorkspace?.visibility ?? "private");
       setWorkspaceRole(selectedWorkspace?.role ?? null);
-      const [listResult, treeResult, sourceResult, mediaCapabilitiesResult] = await Promise.all([
+      const [listResult, sourceResult, mediaCapabilitiesResult] = await Promise.all([
         selectedWorkspaceId
           ? listPages(selectedWorkspaceId)
           : Promise.resolve({ data: [] as PageSummary[], next_cursor: null }),
-        readInitialContextTree(),
         selectedWorkspaceId
           ? loadSourceSuggestions(selectedWorkspaceId)
           : Promise.resolve({ sources: [] as LibraryItemSummary[], warning: null }),
@@ -2159,7 +2181,6 @@ export function PageEditor({
             }),
       ]);
       if (cancelled) return;
-      const contextNodes = treeResult;
       const sources = sourceResult.sources;
       const mediaCapabilities = mediaCapabilitiesResult.capabilities;
       if (mode === "edit" && selectedWorkspaceSlug) {
@@ -2187,23 +2208,8 @@ export function PageEditor({
       }
       if (mode === "create") {
         sessionVersionIdRef.current = null;
-        const defaultDestination = chooseCreateDestination(
-          contextNodes,
-          createParentNodeId,
-        );
-        // Expand only the resolved destination's ancestor chain — the path the
-        // new page actually lands in — collapsing the rest. Keying off the
-        // resolved destination (not the raw parentNodeId param) keeps the
-        // selected path open even when the param is absent or invalid and we
-        // fall back to a default destination (item 23 follow-up).
-        setContextExpandedNodeIds(
-          ancestorPathNodeIds(contextNodes, defaultDestination),
-        );
         setTitle(createInitialTitle);
         setPageSlug(createInitialTitle ? slugify(createInitialTitle) : "");
-        if (createInitialTitle) {
-          markDraftMutation();
-        }
         lastSavedRef.current = {
           aliases: [],
           body: "",
@@ -2244,19 +2250,11 @@ export function PageEditor({
         if (!loaded) {
           setPageLoadState("not_found");
           setStatus(translationRef.current("editor.notFound"));
-          setIsEditorReady(true);
           return;
         }
         const content = editorContentOf(loaded);
         const restoredPublication = readPagePublicationState(loaded);
         if (cancelled) return;
-        // Expand the edited page's actual path so the tree opens to it. The
-        // create-only parentNodeId param is null in edit mode, which previously
-        // left ancestorPathNodeIds empty and collapsed the selected path
-        // (item 23 follow-up).
-        setContextExpandedNodeIds(
-          ancestorPathNodeIds(contextNodes, findPrimaryContextPageNode(contextNodes, loaded.id)?.parent_id ?? null),
-        );
         sessionVersionIdRef.current = restoredPublication.sessionVersionId;
         setPublicationState(restoredPublication.state);
         pageIdRef.current = loaded.id;
@@ -2295,20 +2293,17 @@ export function PageEditor({
         setAcknowledgedRevision(editorRevisionRef.current);
       }
       setPageLoadState("ready");
-      setIsEditorReady(true);
     }
     load().catch((exc: unknown) => {
       if (!cancelled) {
         if (exc instanceof PageEditingUnavailableError) {
           setPageLoadState("read_only");
           setStatus(null);
-          setIsEditorReady(true);
           return;
         }
         if (exc instanceof ApiError && [403, 404, 422].includes(exc.status)) {
           setPageLoadState("not_found");
           setStatus(translationRef.current("editor.notFound"));
-          setIsEditorReady(true);
           return;
         }
         setPageLoadState("error");
@@ -2317,13 +2312,12 @@ export function PageEditor({
         // The dedicated error branch below is intentionally non-editable and
         // uses localized copy rather than a raw server message.
         setStatus(null);
-        setIsEditorReady(true);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkUnlessHeld, readInitialContextTree, setDestinationChange]);
+  }, [createInitialTitle, createParentNodeId, mode, pageId, routeWorkspaceId, slug, selectedEditVersionId, startFromVersionId, publicationKey, pendingPublication, clearPendingPublication, navigate, showEditorContent, markEditorContentSaved, leaveReviewLinkUnlessHeld, setDestinationChange]);
 
   useEffect(() => {
     if (mode === "create") {
@@ -3683,12 +3677,18 @@ export function PageEditor({
       // body on the next load; the explicit "Format now" button is how an
       // author pulls normalization into the live buffer.
       const hasLaterInput = hasInputSince(dispatchedRevision) || hasPendingUploadSlots();
+      const baseMetadata = payload.base_snapshot.page_metadata;
+      const savedMove = payload.destination_node_id === null
+        ? baseMetadata?.placement_reasserted === true
+        : updated.page_metadata?.placement_parent_node_id === payload.destination_node_id &&
+          updated.page_metadata.placement_reasserted === true;
       draftBaseSnapshotRef.current = updated.autosave_merged && (hasLaterInput || combinedInto)
         ? { body_md: payload.body_md, page_metadata: {
           title: submittedDraft.title, page_type: submittedDraft.pageType,
           tags: submittedDraft.tags, aliases: submittedDraft.aliases,
           placement_parent_node_id: payload.destination_node_id ??
-            payload.base_snapshot.page_metadata?.placement_parent_node_id ?? null,
+            baseMetadata?.placement_parent_node_id ?? null,
+          ...(savedMove ? { placement_reasserted: true } : {}),
         } }
         : draftBaseSnapshotOf(updated);
       if (updated.autosave_merged && !hasLaterInput && !combinedInto) {
@@ -4121,14 +4121,17 @@ export function PageEditor({
         const result = resolvedMergeResult(resolution);
         const selectedPlacement = result.page_metadata.placement_parent_node_id;
         const serverPlacement = overlap.server_snapshot.page_metadata?.placement_parent_node_id ?? null;
+        const choseInbox = selectedPlacement === null &&
+          overlap.merge_preview.metadata_conflicts.includes("placement_parent_node_id");
         let change: DestinationChange | null = null;
-        if (selectedPlacement !== serverPlacement) {
+        if (selectedPlacement !== serverPlacement || choseInbox) {
           // Merge metadata can explicitly choose Inbox. Autosave requires its
           // node ID because a null autosave destination leaves placement alone.
-          const nodeId = selectedPlacement ?? contextTree.find(
-            (node) => node.slug === "inbox" && node.can_have_children,
-          )?.id;
-          if (!nodeId) throw new Error(t("editor.mergeDestinationUnavailable"));
+          const nodeId = selectedPlacement ?? inboxNodeIdRef.current;
+          if (!nodeId) {
+            setStatus(t("editor.mergeDestinationUnavailable"));
+            return;
+          }
           change = { nodeId };
         }
         const content = editorContentOf({ ...result.page_metadata, slug: pageSlug, body_md: result.body_md }, change);
@@ -4245,9 +4248,7 @@ export function PageEditor({
           (hasInputSince(options.keepInputSince) || hasPendingUploadSlots())) return false;
       const restoredPublication = readPagePublicationState(latest);
       const content = editorContentOf(latest);
-      void rereadContextTree().catch(() => {
-        // A tree read failure does not discard a valid draft response.
-      });
+      rereadContextTree();
       // Reload replaces the editing baseline even if the published ID is the same.
       adoptEditablePage(latest);
       shownReferencesHashRef.current = latest.references_hash ?? "";
@@ -5475,6 +5476,10 @@ export function PageEditor({
   const contextRailLabel = t("editor.rail.context", { defaultValue: "Context" });
   const contextExplorerLabel = t("editor.explorer", { defaultValue: "Explorer" });
   const contextRailStyle = { "--workspace-left-w": `${contextRail.width}px` } as CSSProperties;
+  const contextTreeFailureMessage = contextTreeStatus === "error" ? apiErrorMessage(
+    contextTreeError,
+    t("editor.refreshContextTreeFailed", { defaultValue: "Failed to refresh Context tree" }),
+  ) : "";
   const openContextRail = () => {
     contextRail.setOpen(true);
     setContextRailOpen(true);
@@ -5552,9 +5557,7 @@ export function PageEditor({
             refreshRun={contextTreeRefreshRun}
             treeStatus={contextTreeStatus === "error" ? {
               kind: "error",
-              message: apiErrorMessage(contextTreeError, t("editor.refreshContextTreeFailed", {
-                defaultValue: "Failed to refresh Context tree",
-              })),
+              message: contextTreeFailureMessage,
               retained: hasContextTree,
               onRetry: refreshContextTree,
             } : contextTreeStatus === "pending" && !hasContextTree ? { kind: "loading" } : undefined}
@@ -5715,18 +5718,23 @@ export function PageEditor({
               ? t("editor.editingUnavailable")
               : t("editor.loadFailed", { defaultValue: "Load failed" })}</h2>
             <p>
-              {pageLoadState === "read_only" ? t("editor.editingUnavailableBody") : t("editor.loadFailedBody", {
+              {createTreeError ? contextTreeFailureMessage : pageLoadState === "read_only" ? t("editor.editingUnavailableBody") : t("editor.loadFailedBody", {
                 defaultValue:
                   "This page could not be loaded, so editing is disabled to protect its existing content.",
               })}
             </p>
             <div className="empty-state-actions">
+              {createTreeError ? (
+                <button className="icon-button text-button primary" type="button" onClick={refreshContextTree}>
+                  {t("shell:actions.retry")}
+                </button>
+              ) : null}
               {pageLoadState === "read_only" ? (
                 <Link className="icon-button text-button primary" to={contextPageHref(routeWorkspaceId, pageId)}>
                   {t("editor.viewPage")}
                 </Link>
               ) : null}
-              <Link className={`icon-button text-button${pageLoadState === "error" ? " primary" : ""}`} to={workspacePath(routeWorkspaceId, "context")}>
+              <Link className={`icon-button text-button${pageLoadState === "error" && !createTreeError ? " primary" : ""}`} to={workspacePath(routeWorkspaceId, "context")}>
                 {t("editor.returnToContext", { defaultValue: "Return to Context" })}
               </Link>
             </div>

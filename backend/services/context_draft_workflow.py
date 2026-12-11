@@ -23,10 +23,12 @@ from backend.context_versions.merge import prefer_ours, result_hash
 from backend.models.base import utc_now
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import (
+    ContextPage,
     ContextPageVersion,
     ContextVersionHistoryParent,
     ContextVersionParent,
 )
+from backend.repositories.context_visibility import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.repositories.workspace_scoped import (
     delete_in_workspace,
     get_in_workspace,
@@ -44,8 +46,10 @@ from backend.utils.content_hash import content_hash
 from backend.utils.uuid import parse_uuid_or_none
 
 
-def metadata_dict(value: PageMetadata) -> dict:
+def metadata_dict(value: PageMetadata, *, include_reassertion: bool = True) -> dict:
     data = asdict(value)
+    if not include_reassertion or not value.placement_reasserted:
+        data.pop("placement_reasserted")
     data["tags"] = list(value.tags)
     data["aliases"] = list(value.aliases)
     data["placement_parent_node_id"] = (
@@ -54,19 +58,72 @@ def metadata_dict(value: PageMetadata) -> dict:
     return data
 
 
+def version_metadata(version=None) -> dict:
+    data = getattr(version, "page_metadata", None) or {}
+    if (
+        "placement_reasserted" in data
+        and version.version_status in PUBLISHED_CONTEXT_VERSION_STATUSES
+    ):
+        # Publication consumes the intent, but review undo can make this
+        # immutable version an unpublished commit again.
+        data = dict(data)
+        data.pop("placement_reasserted")
+    return data
+
+
 def metadata_for(page, version=None) -> PageMetadata:
-    return metadata_from_dict(page, getattr(version, "page_metadata", None) or {})
+    return metadata_from_dict(page, version_metadata(version))
 
 
 def metadata_from_dict(page, data: Mapping) -> PageMetadata:
+    placement = (
+        parse_uuid_or_none(data.get("placement_parent_node_id"))
+        if "placement_parent_node_id" in data
+        else page.placement_parent_node_id
+    )
     return PageMetadata(
         data.get("title", page.title),
         data.get("page_type", page.page_type),
         tuple(data.get("tags", page.tags or []) or []),
         tuple(data.get("aliases", page.aliases or []) or []),
-        parse_uuid_or_none(data.get("placement_parent_node_id"))
-        if "placement_parent_node_id" in data
-        else page.placement_parent_node_id,
+        placement,
+        placement is not None and data.get("placement_reasserted") is True,
+    )
+
+
+def select_draft_placement(
+    session, page: ContextPage, metadata: PageMetadata, destination: UUID | None
+) -> PageMetadata:
+    """Retain an explicit move back to the same recorded published folder."""
+    if destination is None:
+        return replace(
+            metadata, placement_parent_node_id=None, placement_reasserted=False
+        )
+    if (
+        destination == metadata.placement_parent_node_id
+        and metadata.placement_reasserted
+    ):
+        return metadata
+    prior = (
+        get_in_workspace(
+            session,
+            ContextPageVersion,
+            workspace_id=page.workspace_id,
+            resource_id=page.current_published_version_id,
+        )
+        if page.current_published_version_id is not None
+        else None
+    )
+    reasserted = False
+    if destination == metadata_for(page, prior).placement_parent_node_id:
+        from backend.services.tree_service import primary_node_for_target
+
+        node = primary_node_for_target(
+            session, page.workspace_id, "context_page", page.id
+        )
+        reasserted = node is not None and node.parent_id != destination
+    return replace(
+        metadata, placement_parent_node_id=destination, placement_reasserted=reasserted
     )
 
 
@@ -350,7 +407,9 @@ class DraftMergePreview:
         def dump(name, candidate):
             result = {
                 "body_md": candidate.body_md,
-                "page_metadata": metadata_dict(candidate.metadata),
+                "page_metadata": metadata_dict(
+                    candidate.metadata, include_reassertion=False
+                ),
                 "block_map": candidate.block_map,
                 "result_hash": candidate.result_hash,
                 "conflicts": [asdict(item) for item in candidate.conflicts],
@@ -1157,7 +1216,9 @@ def merge_write_candidate(
         candidate = preview.seal_candidate(
             session,
             prepare(
-                edit_merge_candidate(candidate, body_md=body, page_metadata=metadata)
+                edit_merge_candidate(
+                    session, page, candidate, body_md=body, page_metadata=metadata
+                )
             ),
             self_origins=self_origins,
         )
@@ -1455,7 +1516,7 @@ def materialize_publication(
     return target
 
 
-def edit_merge_candidate(candidate, *, body_md=None, page_metadata=None):
+def edit_merge_candidate(session, page, candidate, *, body_md=None, page_metadata=None):
     """Apply a reviewer's explicit result edit before preparation and hashing."""
     from backend.schemas.page import PageMetadataPatch
 
@@ -1465,15 +1526,21 @@ def edit_merge_candidate(candidate, *, body_md=None, page_metadata=None):
         # Placement is the one field whose null is a value (Context / Inbox):
         # it changes when the edit sets it, as the metadata patch writer reads
         # it (context_write_service). The other fields change when not null.
-        metadata = PageMetadata(
-            edit.title if edit.title is not None else metadata.title,
-            edit.page_type if edit.page_type is not None else metadata.page_type,
-            tuple(edit.tags) if edit.tags is not None else metadata.tags,
-            tuple(edit.aliases) if edit.aliases is not None else metadata.aliases,
-            edit.placement_parent_node_id
-            if "placement_parent_node_id" in edit.model_fields_set
-            else metadata.placement_parent_node_id,
+        metadata = replace(
+            metadata,
+            title=edit.title if edit.title is not None else metadata.title,
+            page_type=edit.page_type
+            if edit.page_type is not None
+            else metadata.page_type,
+            tags=tuple(edit.tags) if edit.tags is not None else metadata.tags,
+            aliases=tuple(edit.aliases)
+            if edit.aliases is not None
+            else metadata.aliases,
         )
+        if "placement_parent_node_id" in edit.model_fields_set:
+            metadata = select_draft_placement(
+                session, page, metadata, edit.placement_parent_node_id
+            )
     body = candidate.body_md if body_md is None else body_md
     block_map = (
         candidate.block_map
