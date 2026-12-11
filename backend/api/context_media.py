@@ -1,6 +1,7 @@
 """Router factory for Context-owned media associations and exact content reads."""
 
 from collections.abc import Callable
+from functools import partial
 from hashlib import sha256
 from typing import Annotated, Literal, Protocol
 from urllib.parse import quote
@@ -85,6 +86,7 @@ from backend.services.context_media_ticket import (
     InvalidContextMediaTicket,
 )
 from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.mcp_trace_capture import record_context_media_ticket_upload
 from backend.services.page_service import PageConflictError
 
 CONTEXT_MEDIA_UPLOAD_RESPONSES = {
@@ -249,6 +251,7 @@ def create_context_media_router(
                 "max_parallel_uploads": (
                     CONTEXT_MEDIA_UPLOAD_POLICY.max_parallel_uploads
                 ),
+                "exact_draft_upload": True,
             }
         }
 
@@ -280,6 +283,10 @@ def create_context_media_router(
             str | None,
             Header(alias="X-DTX-Media-Policy-Revision"),
         ] = None,
+        upload_target: Annotated[
+            Literal["exact-draft"] | None,
+            Header(alias="X-DTX-Context-Upload-Target"),
+        ] = None,
     ):
         actor, ticket = upload_auth
         if ticket is not None and (
@@ -307,6 +314,13 @@ def create_context_media_router(
             actor = _target_scoped_route_actor(request, actor, workspace_id)
         except ContextMediaAccessError as exc:
             return _access_error_response(exc)
+        require_open_draft = ticket is not None or upload_target == "exact-draft"
+        if require_open_draft and start_from_version_id is not None:
+            return build_rest_error_response(
+                "validation_failed",
+                "An exact draft upload cannot start from a commit",
+                status_code=422,
+            )
         # Context media is workspace-owned data, so the write goes to the same plane
         # as the page/editing version it is registered against.
         session_factory = get_container_from_app(request).db.session_for(workspace_id)
@@ -321,6 +335,7 @@ def create_context_media_router(
             services=services,
             session_factory=session_factory,
             ticket=ticket,
+            require_open_draft=require_open_draft,
             policy_revision=(
                 policy_revision or CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision
             ),
@@ -496,6 +511,7 @@ async def _register_upload(
     session_factory,
     policy_revision: str,
     ticket: ContextMediaUploadBinding | None,
+    require_open_draft: bool,
 ):
     declared_mime = (file.content_type or "").split(";", 1)[0].strip().lower()
     # Multipart parsing and bounded transport reads remain adapter concerns.
@@ -514,23 +530,32 @@ async def _register_upload(
         actor_kind=actor.actor_kind,
         actor_id=actor.actor_id,
         policy_revision=policy_revision,
+        require_open_draft=require_open_draft,
     )
     ingest = services.context_image_ingest
     try:
         if ticket is None:
             result = ingest.ingest(session_factory=session_factory, command=command)
         else:
-            prepared = ingest.prepare(command)
-            if (
-                prepared.sha256 != ticket.sha256
-                or prepared.canonical_media_type != ticket.mime_type
-            ):
-                raise ContextImageIngestError(
-                    "media_content_mismatch",
-                    "Uploaded image does not match the upload ticket.",
+            prepared = ingest.prepare(
+                command,
+                expected_sha256=ticket.sha256,
+                expected_mime_type=ticket.mime_type,
+            )
+            on_registered = None
+            if ticket.mcp_request_id is not None and actor.user_id is not None:
+                on_registered = partial(
+                    record_context_media_ticket_upload,
+                    workspace_id=workspace_id,
+                    request_id=ticket.mcp_request_id,
+                    asset_id=marker_uuid,
+                    actor_user_id=actor.user_id,
                 )
             result = ingest.ingest_prepared(
-                session_factory=session_factory, command=command, prepared=prepared
+                session_factory=session_factory,
+                command=command,
+                prepared=prepared,
+                on_registered=on_registered,
             )
     except ContextImageIngestError as exc:
         return _context_image_ingest_error_response(exc)

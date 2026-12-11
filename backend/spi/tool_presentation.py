@@ -8,11 +8,20 @@ layer both are allowed to depend on.
 """
 
 MCP_IMAGE_UPLOAD_GUIDANCE = (
-    "If your shell can reach this server over HTTP, call upload_image with sha256. "
-    "POST to data.upload.url with data.upload.authorization as the Authorization "
-    "header, multipart file (with its MIME type), marker_uuid, and editing_version_id "
-    "(the version_id you sent). Retry with the same marker. Otherwise send "
-    "content_base64. Use the returned logical_ref, version_id, and editing_revision."
+    "Use one open draft for the file batch. If begin_context_edit returns a "
+    "start_from_version_id, save the first intended edit using that basis and "
+    "use the resulting draft version. For an image-only change without a "
+    "draft, the browser can upload the first file and open the draft. "
+    "With a local OAuth access token or "
+    "PAT, run dtxwiki context upload-images to send the original files. If OAuth "
+    "is only available inside MCP, use the uploader's --prepare output for "
+    "upload_image with sha256 when the connected tool advertises that input, "
+    "then pass data.upload to the uploader through --tickets-stdin. The "
+    "multipart POST uses file, marker_uuid and editing_version_id. Reuse the "
+    "same marker when retrying to the same open draft. If the draft closes, "
+    "report the conflict. Use the confirmed logical_ref, version_id, and "
+    "editing_revision. If direct file transfer is unavailable, use the "
+    "browser uploader. Do not automatically retry with content_base64."
 )
 
 KOREAN_TOOL_TITLES = {

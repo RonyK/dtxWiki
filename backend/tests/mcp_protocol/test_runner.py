@@ -1280,6 +1280,7 @@ def test_upload_ticket_authorization_is_only_in_wire_payload():
                 "url": "https://wiki.example/api/v1/upload",
                 "authorization": authorization,
                 "expires_at": "2026-12-10T09:10:00Z",
+                "exact_draft_upload": True,
             }
         },
     )

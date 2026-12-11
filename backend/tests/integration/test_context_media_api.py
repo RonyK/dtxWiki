@@ -23,6 +23,7 @@ from backend.models.context_media import (
     ContextMediaAsset,
     ContextMediaLogicalCharge,
     ContextMediaLogicalQuotaUsage,
+    ContextMediaUploadRequest,
     ContextMediaUsage,
 )
 from backend.models.library import (
@@ -30,6 +31,7 @@ from backend.models.library import (
     LibraryLogicalCharge,
     LibraryLogicalQuotaUsage,
 )
+from backend.models.mcp_chat import McpChatSession, McpChatToolCallArtifact
 from backend.models.media import (
     BlobIncarnationRow,
     MediaInstallRequest,
@@ -255,6 +257,7 @@ def test_context_media_capabilities_publish_central_upload_policy(
         "max_files_per_batch": CONTEXT_MEDIA_UPLOAD_POLICY.max_files_per_batch,
         "max_batch_bytes": CONTEXT_MEDIA_UPLOAD_POLICY.max_batch_bytes,
         "max_parallel_uploads": CONTEXT_MEDIA_UPLOAD_POLICY.max_parallel_uploads,
+        "exact_draft_upload": True,
     }
 
 
@@ -370,17 +373,8 @@ def _upload_editing_png(
     )
 
 
-def test_pat_upload_ticket_rejects_different_image(
-    session_factory, monkeypatch, tmp_path
-):
-    monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
-    monkeypatch.setenv("DTXWIKI_MCP_HTTP_MODE", "json_stateless")
-    client = _make_client(session_factory)
-    workspace_id = _workspace_id(client)
-    page = _create_editing_page(client, workspace_id)
-    marker = uuid4()
-    issued = client.post(
+def _issue_upload_ticket(owner, workspace_id, page, marker):
+    issued = owner.post(
         "/api/v1/auth/tokens",
         json={
             "workspace_grants": [{"workspace_id": str(workspace_id)}],
@@ -390,7 +384,7 @@ def test_pat_upload_ticket_rejects_different_image(
     )
     assert issued.status_code == 201, issued.text
     pat = issued.json()["data"]["plain_token"]
-    client.cookies.clear()
+    client = TestClient(owner.app)
     response = client.post(
         "/mcp",
         headers={"Authorization": f"Bearer {pat}"},
@@ -417,17 +411,65 @@ def test_pat_upload_ticket_rejects_different_image(
     result = response.json()["result"]["structuredContent"]
     assert result["envelope"]["result_status"] == "succeeded", result["envelope"]
     upload = result["data"]["upload"]
+    assert upload["exact_draft_upload"] is True
     assert upload["url"] == (
         f"{client.base_url}/api/v1/workspaces/{workspace_id}/context/pages/{page['id']}/media"
     )
-    headers = {"Authorization": upload["authorization"]}
-    form = {"marker_uuid": str(marker), "editing_version_id": page["version_id"]}
-    rejected = client.post(
+    return client, upload, result["envelope"]["conversation_token"]
+
+
+def _redeem_upload_ticket(client, upload, *, page, marker, content):
+    return client.post(
         upload["url"],
-        headers=headers,
-        data=form,
-        files={"file": ("multipart.png", SECOND_PNG_BYTES, "image/png")},
+        headers={"Authorization": upload["authorization"]},
+        data={"marker_uuid": str(marker), "editing_version_id": page["version_id"]},
+        files={"file": ("multipart.png", content, "image/png")},
     )
+
+
+def test_pat_upload_ticket_rejects_different_image(
+    session_factory, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
+    monkeypatch.setenv("DTXWIKI_MCP_HTTP_MODE", "json_stateless")
+    owner = _make_client(session_factory)
+    workspace_id = _workspace_id(owner)
+    page = _create_editing_page(owner, workspace_id)
+    marker = uuid4()
+    client, upload, conversation_token = _issue_upload_ticket(
+        owner, workspace_id, page, marker
+    )
+
+    def chat_write_count(session):
+        return session.scalar(
+            select(McpChatSession.write_count).where(
+                McpChatSession.workspace_id == workspace_id,
+                McpChatSession.mcp_session_id == conversation_token,
+            )
+        )
+
+    creation_edges = (
+        select(func.count())
+        .select_from(McpChatToolCallArtifact)
+        .where(
+            McpChatToolCallArtifact.workspace_id == workspace_id,
+            McpChatToolCallArtifact.resource_id == marker,
+            McpChatToolCallArtifact.verb == "created",
+        )
+    )
+
+    def unexpected_image_decode(*_args, **_kwargs):
+        pytest.fail("ticket digest mismatch reached the image decoder")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "backend.services.context_image_ingest.validate_context_image",
+            unexpected_image_decode,
+        )
+        rejected = _redeem_upload_ticket(
+            client, upload, page=page, marker=marker, content=SECOND_PNG_BYTES
+        )
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["error_code"] == "media_content_mismatch"
     with session_factory() as session:
@@ -438,6 +480,68 @@ def test_pat_upload_ticket_rejects_different_image(
                 )
             )
             is None
+        )
+        assert session.scalar(creation_edges) == 0
+        assert chat_write_count(session) == 0
+
+    accepted = _redeem_upload_ticket(
+        client, upload, page=page, marker=marker, content=PNG_BYTES
+    )
+    assert accepted.status_code == 200, accepted.text
+    result = accepted.json()["data"]
+    assert result["version_id"] == page["version_id"]
+    assert result["logical_ref"] == f"dtx-media://asset/{marker}"
+    assert result["sha256"] == sha256(PNG_BYTES).hexdigest()
+    retry = _redeem_upload_ticket(
+        client, upload, page=page, marker=marker, content=PNG_BYTES
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["data"] == result
+    with session_factory() as session:
+        assert session.scalar(creation_edges) == 1
+        assert chat_write_count(session) == 1
+
+
+def test_ticket_does_not_create_another_draft_when_published_during_upload(
+    session_factory, monkeypatch, tmp_path
+):
+    from backend.media.application import InstallValidatedBlob
+
+    monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
+    monkeypatch.setenv("DTXWIKI_MCP_HTTP_MODE", "json_stateless")
+    owner = _make_client(session_factory)
+    workspace_id = _workspace_id(owner)
+    page = _create_editing_page(owner, workspace_id)
+    marker = uuid4()
+    client, upload, _ = _issue_upload_ticket(owner, workspace_id, page, marker)
+
+    execute = InstallValidatedBlob.execute
+
+    def publish_after_install(installer, **kwargs):
+        result = execute(installer, **kwargs)
+        _publish_editing(owner, page, body_md="# Published during upload")
+        return result
+
+    monkeypatch.setattr(InstallValidatedBlob, "execute", publish_after_install)
+    rejected = _redeem_upload_ticket(
+        client, upload, page=page, marker=marker, content=PNG_BYTES
+    )
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error_code"] == "context_draft_closed"
+    with session_factory() as session:
+        assert session.get(ContextMediaAsset, (workspace_id, marker)) is None
+        assert session.get(ContextMediaUploadRequest, (workspace_id, marker)) is None
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ContextPageVersion)
+                .where(
+                    ContextPageVersion.page_id == UUID(page["id"]),
+                    ContextPageVersion.version_status == "draft",
+                )
+            )
+            == 0
         )
 
 

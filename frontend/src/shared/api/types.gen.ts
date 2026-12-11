@@ -6151,6 +6151,11 @@ export interface components {
         };
         /** ContextMediaCapabilitiesPayload */
         ContextMediaCapabilitiesPayload: {
+            /**
+             * Exact Draft Upload
+             * @default false
+             */
+            exact_draft_upload: boolean;
             /** Max Batch Bytes */
             max_batch_bytes?: number | null;
             /** Max Files Per Batch */
@@ -23331,6 +23336,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-DTX-Media-Policy-Revision"?: string | null;
+                "X-DTX-Context-Upload-Target"?: "exact-draft" | null;
             };
             path: {
                 workspace_id: string;

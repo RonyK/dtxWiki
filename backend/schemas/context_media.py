@@ -20,6 +20,7 @@ class ContextMediaCapabilitiesPayload(BaseModel):
     max_files_per_batch: int | None = Field(default=None, ge=1)
     max_batch_bytes: int | None = Field(default=None, ge=1)
     max_parallel_uploads: int | None = Field(default=None, ge=1)
+    exact_draft_upload: bool = False
 
     model_config = ConfigDict(extra="forbid")
 

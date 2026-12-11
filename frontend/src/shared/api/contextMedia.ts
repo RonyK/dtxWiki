@@ -16,6 +16,7 @@ type GeneratedContextMediaCapabilities =
 
 export type ContextMediaCapabilities = Omit<
   GeneratedContextMediaCapabilities,
+  | "exact_draft_upload"
   | "uploadable_media_types"
   | "max_files_per_batch"
   | "max_batch_bytes"

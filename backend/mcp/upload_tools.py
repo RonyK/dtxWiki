@@ -143,16 +143,19 @@ def _issue_upload(
     base_url = _public_base_url(ctx)
     if base_url is None:
         raise InvalidContextMediaTicket("The server's public base URL is unavailable")
-    # The result names asset_id so the chat records the image this ticket
-    # creates. Refuse a marker that already belongs to another page or user,
-    # which registration would refuse too. A marker taken by someone else
-    # after issuance leaves only a link to an asset this ticket cannot write.
+    ctx.services.context_image_ingest.assert_open_draft(
+        session_factory=ctx.session_factory,
+        workspace_id=ctx.workspace_id,
+        page_id=request.page_id,
+        editing_version_id=request.version_id,
+    )
     with ctx.session_factory() as session:
         existing = ctx.services.context_media_repository_factory(session).get_asset(
             ctx.workspace_id, request.marker_uuid
         )
     if existing is not None and (
         existing.page_id != request.page_id
+        or existing.created_for_version_id != request.version_id
         or existing.created_by
         != ActorIdentity(ctx.actor.actor_kind, ctx.actor.actor_id)
     ):
@@ -160,6 +163,7 @@ def _issue_upload(
             "media_state_changed",
             "The upload marker conflicts with existing media state.",
         )
+    envelope = ok_envelope(ctx.actor)
     binding = ContextMediaUploadBinding(
         workspace_id=ctx.workspace_id,
         page_id=request.page_id,
@@ -168,6 +172,7 @@ def _issue_upload(
         sha256=request.sha256,
         mime_type=request.mime_type,
         filename=request.filename,
+        mcp_request_id=envelope.request_id,
     )
     token, expires_at = ctx.services.context_media_ticket.issue(
         actor=ctx.actor,
@@ -178,11 +183,14 @@ def _issue_upload(
         f"/context/pages/{binding.page_id}/media"
     )
     return UploadImageToolOutput(
-        envelope=ok_envelope(ctx.actor),
+        envelope=envelope,
         data=UploadImageTicketResult(
             asset_id=binding.marker_uuid,
             upload=UploadImageTicket(
-                url=url, authorization=f"Bearer {token}", expires_at=expires_at
+                url=url,
+                authorization=f"Bearer {token}",
+                expires_at=expires_at,
+                exact_draft_upload=True,
             ),
         ),
     )

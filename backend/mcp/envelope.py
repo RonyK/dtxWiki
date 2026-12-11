@@ -225,8 +225,8 @@ ERROR_CODE_GUIDANCE = {
         'call in this conversation, or the literal "new" to start one.'
     ),
     "embedded_image_requires_upload": (
-        "Create a new page before uploading. Call upload_image with its page_id "
-        "and the version_id you read. Never persist data.content_url or a data: URI. "
+        "Create the page first for a new document. Never persist data.content_url "
+        "or a data: URI. "
         "Store data.markdown or data.logical_ref. " + MCP_IMAGE_UPLOAD_GUIDANCE
     ),
     "media_content_mismatch": (

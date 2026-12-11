@@ -180,9 +180,8 @@ REQUIRED_WORKFLOW = [
     ),
     MCP_CONTEXT_LINK_GUIDANCE,
     (
-        "for an image: upload_image first; store data.markdown or "
-        "data.logical_ref, never data.content_url or an /api/v1 transport URL; "
-        "upload_image takes an existing page_id and the version_id you read. "
+        "Upload images before referencing them. Store data.markdown or "
+        "data.logical_ref. Keep data.content_url and /api/v1 URLs for preview. "
         "Create the page first for a new page. Never fall back to data: URIs. "
         + MCP_IMAGE_UPLOAD_GUIDANCE
     ),
@@ -259,10 +258,9 @@ RECOMMENDED_AGENT_GUIDANCE_FLOW = [
         "inputs."
     ),
     (
-        "For images, call upload_image first and store data.markdown or "
-        "data.logical_ref. Never persist data.content_url or another /api/v1 "
-        "transport URL. upload_image takes an existing page_id and the "
-        "version_id you read. Create the page first for a new page. "
+        "Upload images before referencing them. Store data.markdown or "
+        "data.logical_ref. Keep data.content_url and /api/v1 URLs for preview. "
+        "Create the page first for a new document. "
         "If upload fails, stop and report the failure; "
         "never substitute a data: URI. " + MCP_IMAGE_UPLOAD_GUIDANCE
     ),

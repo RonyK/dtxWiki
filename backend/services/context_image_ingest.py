@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.context_media.domain import (
     CONTEXT_MEDIA_UPLOAD_POLICY,
     ContextMediaError,
+    ContextMediaNotFoundError,
     context_image_format_for_media_type,
 )
 from backend.context_media.ports import ContextLogicalQuotaExceededError
@@ -90,6 +92,7 @@ class ContextImageIngestCommand:
     policy_revision: str
     legacy_upload_asset_id: UUID | None = None
     start_from_version_id: UUID | None = None
+    require_open_draft: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +127,26 @@ class ContextImageIngestService:
     def __init__(self, context_media_upload: ContextMediaUploadService) -> None:
         self._context_media_upload = context_media_upload
 
+    def assert_open_draft(
+        self,
+        *,
+        session_factory: sessionmaker[Session],
+        workspace_id: UUID,
+        page_id: UUID,
+        editing_version_id: UUID,
+    ) -> None:
+        try:
+            self._context_media_upload.assert_open_draft(
+                session_factory=session_factory,
+                workspace_id=workspace_id,
+                page_id=page_id,
+                editing_version_id=editing_version_id,
+            )
+        except ContextMediaNotFoundError as exc:
+            raise _downstream_error(
+                "not_found", _safe_downstream_message("not_found")
+            ) from exc
+
     def ingest(
         self,
         *,
@@ -139,6 +162,9 @@ class ContextImageIngestService:
     def prepare(
         self,
         command: ContextImageIngestCommand,
+        *,
+        expected_sha256: str | None = None,
+        expected_mime_type: str | None = None,
     ) -> PreparedContextImageIngest:
         if not command.policy_revision or len(command.policy_revision) > 160:
             raise ContextImageIngestError(
@@ -181,6 +207,17 @@ class ContextImageIngestService:
                 reason_code="byte_limit_exceeded",
             )
 
+        digest = sha256(command.content).hexdigest()
+        if (expected_sha256 is not None and digest != expected_sha256) or (
+            expected_mime_type is not None
+            and canonical_media_type != expected_mime_type
+        ):
+            raise ContextImageIngestError(
+                "media_content_mismatch",
+                "Uploaded image does not match the upload ticket.",
+                reason_code="upload_ticket_mismatch",
+            )
+
         try:
             validated_image = validate_context_image(
                 command.content,
@@ -201,7 +238,7 @@ class ContextImageIngestService:
             canonical_media_type=validated_image.canonical_media_type,
             validated_image=validated_image,
             byte_size=byte_size,
-            sha256=sha256(command.content).hexdigest(),
+            sha256=digest,
         )
 
     def ingest_prepared(
@@ -210,6 +247,7 @@ class ContextImageIngestService:
         session_factory: sessionmaker[Session],
         command: ContextImageIngestCommand,
         prepared: PreparedContextImageIngest,
+        on_registered: Callable[[Session], None] | None = None,
     ) -> ContextImageIngestResult:
         if not isinstance(prepared, PreparedContextImageIngest):
             raise ContextImageIngestError(
@@ -262,6 +300,8 @@ class ContextImageIngestService:
                 validated_image=prepared.validated_image,
                 legacy_upload_asset_id=command.legacy_upload_asset_id,
                 start_from_version_id=command.start_from_version_id,
+                require_open_draft=command.require_open_draft,
+                on_registered=on_registered,
             )
         except ContextLogicalQuotaExceededError as exc:
             raise _downstream_error(

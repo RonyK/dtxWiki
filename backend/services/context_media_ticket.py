@@ -41,6 +41,8 @@ class ContextMediaUploadBinding(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     mime_type: ContextImageMediaType
     filename: str = Field(min_length=1, max_length=255)
+    # Receipts can skip attribution when redeeming a ticket issued before this field.
+    mcp_request_id: UUID | None = None
 
     model_config = ConfigDict(extra="forbid")
 
