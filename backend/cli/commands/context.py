@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.db import make_session_factory_from_settings
 from backend.app.settings import Settings
+from backend.cli.context_media_upload import upload_images
 from backend.repositories.context_page_repo import iter_version_block_maps
 from backend.services.context_lifecycle import (
     ContextHistoryAuditReport,
@@ -18,9 +19,10 @@ from backend.services.context_lifecycle import (
 )
 from backend.utils.block_identity import heal_block_map
 
-context_app = typer.Typer(help="Inspect and repair Context operational state.")
+context_app = typer.Typer(help="Upload images and inspect Context operational state.")
 context_storage_app = typer.Typer(help="Verify Context Git storage.")
 context_history_app = typer.Typer(help="Inspect and repair Context version history.")
+context_app.command(name="upload-images")(upload_images)
 
 
 @context_history_app.command(name="repair")

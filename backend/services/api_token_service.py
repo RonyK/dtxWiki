@@ -146,6 +146,7 @@ class ApiTokenActor:
     token_id: UUID
     workspace_ids: tuple[UUID, ...]
     scopes: tuple[str, ...]
+    expires_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -686,40 +687,61 @@ class ApiTokenService:
             model = session.scalar(
                 api_token_by_lookup_hash_for_update_statement(lookup_hash)
             )
-            if model is None:
-                raise InvalidApiTokenError("API token is invalid")
-            if model.revoked_at is not None:
-                raise InvalidApiTokenError("API token is revoked")
-            if (
-                model.expires_at is not None
-                and to_aware_utc(model.expires_at) <= utc_now()
-            ):
-                raise InvalidApiTokenError("API token is expired")
+            model = self._require_live_token(model)
             if not self.credential_hasher.verify_api_token(token, model.hashed_token):
                 raise InvalidApiTokenError("API token is invalid")
-            user = session.get(User, model.user_id)
-            if user is None or user.status != "active":
-                raise InvalidApiTokenError("API token user is inactive")
-            workspace_ids = tuple(
-                session.scalars(
-                    select(ApiTokenWorkspace.workspace_id)
-                    .where(
-                        ApiTokenWorkspace.token_id == model.id,
-                        ApiTokenWorkspace.removed_at.is_(None),
-                    )
-                    .order_by(ApiTokenWorkspace.workspace_id)
-                ).all()
+            return self._authenticate_token_record(session, model)
+
+    def authenticate_token_by_id(
+        self, *, token_id: UUID, user_id: UUID
+    ) -> ApiTokenActor:
+        with self.session_factory.begin() as session:
+            acquire_write_intent(session)
+            model = session.scalar(api_token_by_id_for_update_statement(token_id))
+            if model is None or model.user_id != user_id:
+                raise InvalidApiTokenError("API token is invalid")
+            return self._authenticate_token_record(
+                session, self._require_live_token(model)
             )
-            if not workspace_ids:
-                raise InvalidApiTokenError("API token has no allowed Workspace")
-            model.last_used_at = utc_now()
-            session.flush()
-            return ApiTokenActor(
-                user=authenticated_user(user),
-                token_id=model.id,
-                workspace_ids=workspace_ids,
-                scopes=tuple(model.scopes),
-            )
+
+    @staticmethod
+    def _require_live_token(model: ApiToken | None) -> ApiToken:
+        if model is None:
+            raise InvalidApiTokenError("API token is invalid")
+        if model.revoked_at is not None:
+            raise InvalidApiTokenError("API token is revoked")
+        if model.expires_at is not None and to_aware_utc(model.expires_at) <= utc_now():
+            raise InvalidApiTokenError("API token is expired")
+        return model
+
+    @staticmethod
+    def _authenticate_token_record(session: Session, model: ApiToken) -> ApiTokenActor:
+        user = session.get(User, model.user_id)
+        if user is None or user.status != "active":
+            raise InvalidApiTokenError("API token user is inactive")
+        workspace_ids = tuple(
+            session.scalars(
+                select(ApiTokenWorkspace.workspace_id)
+                .where(
+                    ApiTokenWorkspace.token_id == model.id,
+                    ApiTokenWorkspace.removed_at.is_(None),
+                )
+                .order_by(ApiTokenWorkspace.workspace_id)
+            ).all()
+        )
+        if not workspace_ids:
+            raise InvalidApiTokenError("API token has no allowed Workspace")
+        model.last_used_at = utc_now()
+        session.flush()
+        return ApiTokenActor(
+            user=authenticated_user(user),
+            token_id=model.id,
+            workspace_ids=workspace_ids,
+            scopes=tuple(model.scopes),
+            expires_at=(
+                to_aware_utc(model.expires_at) if model.expires_at is not None else None
+            ),
+        )
 
     def _encode_access_key_cursor(
         self,

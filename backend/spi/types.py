@@ -62,6 +62,7 @@ class ActorContext:
     token_workspace_ids: tuple[UUID, ...] = ()
     # Authentication-channel provenance; actor_kind retains legacy identity.
     provenance: ActorProvenance = "internal"
+    token_jti: str | None = None
 
 
 SearchResultType = Literal[

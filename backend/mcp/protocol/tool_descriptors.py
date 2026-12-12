@@ -17,6 +17,7 @@ from backend.scripts.export_mcp_schemas import build_mcp_schemas
 from backend.spi.tool_presentation import (
     KOREAN_TOOL_TITLES,
     MCP_CONTEXT_LINK_GUIDANCE,
+    MCP_IMAGE_UPLOAD_GUIDANCE,
     TOOL_ACTIONS,
 )
 
@@ -377,14 +378,13 @@ TOOL_META = {
     ),
     "upload_image": (
         "Upload image",
-        "Upload a PNG, JPEG, GIF, or WebP image before referencing it in a "
-        "Context draft. Store data.markdown or data.logical_ref; content_url is "
-        "preview transport only and must never be persisted in Markdown. "
-        "Use the existing page_id and the version_id you read. "
-        "The result identifies the draft where the image was registered. "
-        "Never fall back to a data: URI when upload fails. "
-        "Requires conversation_token: "
-        "echo one from an earlier envelope or pass the literal 'new'.",
+        "Issue a signed HTTP upload ticket with sha256 or upload a PNG, JPEG, "
+        "GIF, or WebP using legacy content_base64. Store data.markdown or "
+        "data.logical_ref after registration. Keep content_url for preview. "
+        "Use the existing page_id and the open draft's version_id for a ticket. "
+        "Requires conversation_token. "
+        "echo one from an earlier envelope or pass the literal 'new'. "
+        + MCP_IMAGE_UPLOAD_GUIDANCE,
         False,
         False,
         True,

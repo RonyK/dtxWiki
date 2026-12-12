@@ -402,6 +402,7 @@ class OAuthAccessTokenActor:
     user: AuthenticatedUser
     client_id: str
     scopes: tuple[str, ...]
+    jti: str
     grant_id: UUID | None = None
 
 
@@ -3370,6 +3371,7 @@ class OAuthService:
                 user=authenticated_user(user),
                 client_id=str(payload.get("client_id") or ""),
                 scopes=tuple(str(payload.get("scope") or "").split()),
+                jti=jti,
                 grant_id=_optional_uuid_claim(payload.get("grant_id")),
             )
 

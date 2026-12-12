@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from backend.context_media.domain.image_formats import ContextImageMediaType
 from backend.context_media.domain.policy import MAX_CONTEXT_IMAGE_UPLOAD_BYTES
@@ -26,19 +29,34 @@ class UploadImageInput(BaseModel):
     workspace_id: UUID
     filename: str = Field(min_length=1, max_length=255)
     mime_type: ImageMimeType
-    content_base64: str = Field(min_length=1, max_length=MAX_ENCODED_IMAGE_CHARS)
+    content_base64: (
+        Annotated[str, Field(min_length=1, max_length=MAX_ENCODED_IMAGE_CHARS)]
+        | SkipJsonSchema[None]
+    ) = Field(
+        default=None,
+        description="Base64 bytes for explicit legacy uploads.",
+    )
+    sha256: (
+        Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
+        | SkipJsonSchema[None]
+    ) = Field(
+        default=None,
+        description="Locally computed SHA-256 of the bytes for a signed upload ticket.",
+    )
     marker_uuid: UUID
     page_id: MCPPageInput
     version_id: UUID = Field(
         description=(
-            "The version of this page you read. A published or merged version "
-            "continues the shared draft for the current publication."
+            "For a signed ticket, the exact open draft to receive the image. "
+            "For a legacy base64 upload, the version you read. A published or "
+            "merged base continues the shared draft for the current publication."
         ),
     )
     start_from_version_id: UUID | None = Field(
         default=None,
         description=(
-            "Pass the commit basis returned by begin_context_edit, when present."
+            "For legacy base64 uploads, pass the commit basis returned by "
+            "begin_context_edit when present. Signed tickets require an open draft."
         ),
     )
     alt_text: str | None = Field(default=None, max_length=1000)
@@ -60,7 +78,24 @@ class UploadImageInput(BaseModel):
             )
         return value
 
-    model_config = ConfigDict(extra="forbid")
+    @model_validator(mode="after")
+    def _require_one_image_source(self) -> Self:
+        provided = self.model_fields_set & {"content_base64", "sha256"}
+        if len(provided) != 1 or (self.content_base64 is None and self.sha256 is None):
+            raise ValueError("Provide exactly one of content_base64 or sha256")
+        if self.sha256 is not None and self.start_from_version_id is not None:
+            raise ValueError("Use an open draft version for a signed upload ticket")
+        return self
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "oneOf": [
+                {"type": "object", "required": ["content_base64"]},
+                {"type": "object", "required": ["sha256"]},
+            ]
+        },
+    )
 
 
 class UploadImageResult(BaseModel):
@@ -97,9 +132,25 @@ class UploadImageResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class UploadImageTicket(BaseModel):
+    url: str
+    authorization: str
+    expires_at: datetime
+    exact_draft_upload: Literal[True]
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UploadImageTicketResult(BaseModel):
+    asset_id: UUID = Field(description="The asset ID planned for this upload.")
+    upload: UploadImageTicket
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class UploadImageToolOutput(BaseModel):
     envelope: MCPResultEnvelope
-    data: UploadImageResult | None = None
+    data: UploadImageResult | UploadImageTicketResult | None = None
 
     model_config = ConfigDict(extra="forbid")
 

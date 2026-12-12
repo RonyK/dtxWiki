@@ -24,7 +24,10 @@ from backend.services.citation_policy import normalized_citation_policy
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review_risk_policy import ai_writes_require_human_review
 from backend.services.settings_service import normalized_library_policy
-from backend.spi.tool_presentation import MCP_CONTEXT_LINK_GUIDANCE
+from backend.spi.tool_presentation import (
+    MCP_CONTEXT_LINK_GUIDANCE,
+    MCP_IMAGE_UPLOAD_GUIDANCE,
+)
 from backend.spi.types import AI_PROVENANCES
 
 CONTEXT_PAGE_TAXONOMY = [
@@ -177,11 +180,10 @@ REQUIRED_WORKFLOW = [
     ),
     MCP_CONTEXT_LINK_GUIDANCE,
     (
-        "for an image: upload_image first; store data.markdown or "
-        "data.logical_ref, never data.content_url or an /api/v1 transport URL; "
-        "upload_image takes an existing page_id and the version_id you read. "
-        "Create the page first for a new page. Use the returned version_id "
-        "and editing_revision for update_context_edit; never fall back to data:"
+        "Upload images before referencing them. Store data.markdown or "
+        "data.logical_ref. Keep data.content_url and /api/v1 URLs for preview. "
+        "Create the page first for a new page. Never fall back to data: URIs. "
+        + MCP_IMAGE_UPLOAD_GUIDANCE
     ),
 ]
 # Above this, the guide sends agents to search and get_index instead of
@@ -256,13 +258,11 @@ RECOMMENDED_AGENT_GUIDANCE_FLOW = [
         "inputs."
     ),
     (
-        "For images, call upload_image first and store data.markdown or "
-        "data.logical_ref. Never persist data.content_url or another /api/v1 "
-        "transport URL. upload_image takes an existing page_id and the "
-        "version_id you read. Create the page first for a new page. Use the "
-        "returned version_id and editing_revision for update_context_edit. "
+        "Upload images before referencing them. Store data.markdown or "
+        "data.logical_ref. Keep data.content_url and /api/v1 URLs for preview. "
+        "Create the page first for a new document. "
         "If upload fails, stop and report the failure; "
-        "never substitute a data: URI."
+        "never substitute a data: URI. " + MCP_IMAGE_UPLOAD_GUIDANCE
     ),
 ]
 

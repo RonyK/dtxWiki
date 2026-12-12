@@ -8,6 +8,7 @@ from backend.schemas.common import (
     MCPErrorDetail,
     MCPResultEnvelope,
 )
+from backend.spi.tool_presentation import MCP_IMAGE_UPLOAD_GUIDANCE
 
 # Cap the per-field list so one malformed payload cannot return hundreds of
 # entries; the count of the remainder is reported instead.
@@ -224,12 +225,9 @@ ERROR_CODE_GUIDANCE = {
         'call in this conversation, or the literal "new" to start one.'
     ),
     "embedded_image_requires_upload": (
-        "Call upload_image first and store data.markdown or data.logical_ref. "
-        "For a new page, create it (page-first) before uploading -- "
-        "upload_image always requires an existing page_id and an open draft "
-        "version_id, never a page-less upload. Never persist "
-        "data.content_url or another /api/v1 transport URL, and never fall "
-        "back to a data: URI."
+        "Create the page first for a new document. Never persist data.content_url "
+        "or a data: URI. "
+        "Store data.markdown or data.logical_ref. " + MCP_IMAGE_UPLOAD_GUIDANCE
     ),
     "media_content_mismatch": (
         "Provide a complete PNG, JPEG, GIF, or WebP whose bytes match its "

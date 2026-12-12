@@ -70,8 +70,10 @@ from backend.services.mcp_operation_attempt import (
 )
 from backend.services.mcp_trace_capture import persist_mcp_tool_trace
 from backend.services.mcp_trace_redaction import (
+    UPLOAD_IMAGE_TOOL,
     redact_tool_arguments,
     redact_tool_capture,
+    scrub_tool_payload,
 )
 from backend.services.page_service import PageService
 
@@ -998,8 +1000,13 @@ def _capture_trace_and_wire_payload(
         # test_call_tool_async_fails_closed_on_a_violation_the_wire_phase_cannot_see.
         validate_tool_output(name, payload)
     trace_arguments, trace_payload = redact_tool_capture(name, arguments, payload)
+    wire_source = (
+        scrub_tool_payload(name, arguments, payload)
+        if name == UPLOAD_IMAGE_TOOL
+        else trace_payload
+    )
     wire_payload = omit_declared_defaults(
-        output_model, _slim_envelope_for_wire(trace_payload)
+        output_model, _slim_envelope_for_wire(wire_source)
     )
     if validate_contract:
         validate_tool_output(name, wire_payload, phase="wire")

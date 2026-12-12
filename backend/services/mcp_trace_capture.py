@@ -8,9 +8,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.models.base import utc_now
 from backend.models.context import ContextClaim, ContextPageVersion
 from backend.models.library import LibraryArtifact, LibraryItemVersion
-from backend.models.mcp_chat import McpChatArtifactKind, McpChatArtifactVerb
+from backend.models.mcp_chat import (
+    McpChatArtifactKind,
+    McpChatArtifactVerb,
+    McpChatSession,
+)
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient
 from backend.policy.auth import ActorContext
@@ -28,6 +33,7 @@ from backend.services.mcp_read_projection import (
     validate_read_projection,
 )
 from backend.services.mcp_trace_redaction import (
+    UPLOAD_IMAGE_TOOL,
     null_previews,
     redact_edit_receipt,
     redact_error_details,
@@ -37,6 +43,7 @@ from backend.services.retrieval.identity import ranked_result_document_id
 
 ERROR_RESULT_STATUSES = {"failed", "rejected_by_policy", "conflict"}
 MCP_CLIENT_LAST_USED_COALESCE = timedelta(minutes=5)
+_IMAGE_UPLOAD_TICKET_DETAIL = "context_image_upload_ticket"
 
 
 def touch_mcp_client_last_used(client: MCPClient, *, used_at: datetime) -> bool:
@@ -148,6 +155,10 @@ def persist_mcp_tool_trace(
     if not create_chat_session:
         return tool_call
 
+    data = _data(payload)
+    ticket_issued = tool_name == UPLOAD_IMAGE_TOOL and isinstance(
+        data.get("upload"), dict
+    )
     chat_service = chat_service or McpChatService()
     chat = chat_service.upsert_session_from_tool_call(
         session=session,
@@ -156,7 +167,16 @@ def persist_mcp_tool_trace(
         mcp_session_id=mcp_session_id,
         tool_call=tool_call,
         owner_user_id=actor.user_id,
+        count_write=False if ticket_issued else None,
     )
+    if ticket_issued and (asset_id := _uuid_or_none(data.get("asset_id"))):
+        tool_call.result_detail = {
+            **(tool_call.result_detail or {}),
+            _IMAGE_UPLOAD_TICKET_DETAIL: {
+                "asset_id": str(asset_id),
+                "chat_session_id": str(chat.id),
+            },
+        }
     if tool_call.result_status not in ERROR_RESULT_STATUSES:
         candidates = derive_artifact_links(
             session=session,
@@ -198,6 +218,62 @@ def persist_mcp_tool_trace(
                 root_hash=candidate.root_hash,
             )
     return tool_call
+
+
+def record_context_media_ticket_upload(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    request_id: UUID,
+    asset_id: UUID,
+    actor_user_id: UUID,
+) -> None:
+    """Credit the issuing chat within the transaction that creates the asset."""
+
+    tool_call = session.scalar(
+        select_in_workspace(
+            MCPToolCall,
+            workspace_id=workspace_id,
+            conditions=(
+                MCPToolCall.request_id == request_id,
+                MCPToolCall.tool_name == UPLOAD_IMAGE_TOOL,
+                MCPToolCall.result_status == "succeeded",
+            ),
+        )
+    )
+    if tool_call is None:
+        return
+    detail = (tool_call.result_detail or {}).get(_IMAGE_UPLOAD_TICKET_DETAIL)
+    if (
+        not isinstance(detail, dict)
+        or _uuid_or_none(detail.get("asset_id")) != asset_id
+    ):
+        return
+    chat_id = _uuid_or_none(detail.get("chat_session_id"))
+    if chat_id is None:
+        return
+    chat = session.scalar(
+        select_in_workspace(
+            McpChatSession,
+            workspace_id=workspace_id,
+            conditions=(
+                McpChatSession.id == chat_id,
+                McpChatSession.owner_user_id == actor_user_id,
+            ),
+        )
+    )
+    if chat is None:
+        return
+    chat.write_count = McpChatSession.write_count + 1
+    McpChatService().link_artifact(
+        session=session,
+        chat_session=chat,
+        tool_call=tool_call,
+        resource_kind=McpChatArtifactKind.CONTEXT_MEDIA_ASSET,
+        resource_id=asset_id,
+        verb=McpChatArtifactVerb.CREATED,
+        occurred_at=utc_now(),
+    )
 
 
 def derive_artifact_links(
@@ -349,13 +425,7 @@ def derive_artifact_links(
         candidates.extend(_grep_links(payload))
     elif tool_name == "cite":
         candidates.extend(_cite_links(session, data))
-    elif tool_name == "upload_image":
-        # The response always carries asset_id, whether the call was page-bound
-        # or session-bound (mutually exclusive owners on ContextMediaAsset) --
-        # so a single branch covers both call shapes without inspecting
-        # arguments. asset_id also survives a later claim onto a page (Phase
-        # 5a moves session_id -> page_id in place, same id), so this edge
-        # stays resolvable for Phase 5c's orphan check either way.
+    elif tool_name == UPLOAD_IMAGE_TOOL and not isinstance(data.get("upload"), dict):
         asset_id = _uuid_or_none(data.get("asset_id"))
         candidates.extend(
             _link_if_uuid(

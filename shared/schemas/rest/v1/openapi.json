@@ -6504,6 +6504,11 @@
       "ContextMediaCapabilitiesPayload": {
         "additionalProperties": false,
         "properties": {
+          "exact_draft_upload": {
+            "default": false,
+            "title": "Exact Draft Upload",
+            "type": "boolean"
+          },
           "max_batch_bytes": {
             "anyOf": [
               {
@@ -43569,6 +43574,23 @@
                 }
               ],
               "title": "X-Dtx-Media-Policy-Revision"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-DTX-Context-Upload-Target",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "exact-draft",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dtx-Context-Upload-Target"
             }
           }
         ],

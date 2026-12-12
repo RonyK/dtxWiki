@@ -41,6 +41,7 @@ from backend.services.entity_ref import parse_context_resource_uri
 from backend.services.index_refs import looks_like_index_ref
 from backend.services.mcp_surface_service import McpSurfaceNotFoundError
 from backend.services.workspace_read import WorkspaceReadService
+from backend.spi.tool_presentation import MCP_IMAGE_UPLOAD_GUIDANCE
 from backend.utils.uuid import parse_uuid_or_none
 
 PROMPT_AGENT_PAGE_CATEGORIES = frozenset({"persona", "agent_guide"})
@@ -234,15 +235,13 @@ def get_dtxwiki_prompt(
                             "or judge "
                             "support. Then submit_context_edit_for_review; "
                             "publish only when asked, with preview_context_merge "
-                            "then publish_context_edit. A new "
-                            "image must be uploaded with upload_image first. Store "
+                            "then publish_context_edit. Upload images before "
+                            "referencing them. Store "
                             "data.markdown or data.logical_ref, never data.content_url "
-                            "or another /api/v1 transport URL. upload_image always "
-                            "requires an existing page_id and an open draft "
-                            "version_id -- for a new page, create it first, "
-                            "then upload into it and call update_context_edit. Never "
-                            "fall back to a data: "
-                            "URI. A new "
+                            "or another /api/v1 transport URL. "
+                            "Create new pages before uploading. Never use a data: URI. "
+                            + MCP_IMAGE_UPLOAD_GUIDANCE
+                            + " A new "
                             "page with no placement goes to Inbox; to choose a "
                             "location, walk get_index(format='nodes') and pass a "
                             "node_id as placement_parent_node_id. "

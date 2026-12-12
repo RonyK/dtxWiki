@@ -12,6 +12,20 @@
       }
     },
     "additionalProperties": false,
+    "oneOf": [
+      {
+        "required": [
+          "content_base64"
+        ],
+        "type": "object"
+      },
+      {
+        "required": [
+          "sha256"
+        ],
+        "type": "object"
+      }
+    ],
     "properties": {
       "alt_text": {
         "anyOf": [
@@ -27,6 +41,8 @@
         "title": "Alt Text"
       },
       "content_base64": {
+        "default": null,
+        "description": "Base64 bytes for explicit legacy uploads.",
         "maxLength": 13981016,
         "minLength": 1,
         "title": "Content Base64",
@@ -61,6 +77,15 @@
         "title": "Page Id",
         "type": "string"
       },
+      "sha256": {
+        "default": null,
+        "description": "Locally computed SHA-256 of the bytes for a signed upload ticket.",
+        "maxLength": 64,
+        "minLength": 64,
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Sha256",
+        "type": "string"
+      },
       "start_from_version_id": {
         "anyOf": [
           {
@@ -72,11 +97,11 @@
           }
         ],
         "default": null,
-        "description": "Pass the commit basis returned by begin_context_edit, when present.",
+        "description": "For legacy base64 uploads, pass the commit basis returned by begin_context_edit when present. Signed tickets require an open draft.",
         "title": "Start From Version Id"
       },
       "version_id": {
-        "description": "The version of this page you read. A published or merged version continues the shared draft for the current publication.",
+        "description": "For a signed ticket, the exact open draft to receive the image. For a legacy base64 upload, the version you read. A published or merged base continues the shared draft for the current publication.",
         "format": "uuid",
         "title": "Version Id",
         "type": "string"
@@ -91,7 +116,6 @@
       "workspace_id",
       "filename",
       "mime_type",
-      "content_base64",
       "marker_uuid",
       "page_id",
       "version_id",
@@ -645,6 +669,57 @@
         ],
         "title": "UploadImageResult",
         "type": "object"
+      },
+      "UploadImageTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "authorization": {
+            "title": "Authorization",
+            "type": "string"
+          },
+          "exact_draft_upload": {
+            "const": true,
+            "title": "Exact Draft Upload",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "authorization",
+          "expires_at",
+          "exact_draft_upload"
+        ],
+        "title": "UploadImageTicket",
+        "type": "object"
+      },
+      "UploadImageTicketResult": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "description": "The asset ID planned for this upload.",
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "upload": {
+            "$ref": "#/$defs/UploadImageTicket"
+          }
+        },
+        "required": [
+          "asset_id",
+          "upload"
+        ],
+        "title": "UploadImageTicketResult",
+        "type": "object"
       }
     },
     "additionalProperties": false,
@@ -655,10 +730,14 @@
             "$ref": "#/$defs/UploadImageResult"
           },
           {
+            "$ref": "#/$defs/UploadImageTicketResult"
+          },
+          {
             "type": "null"
           }
         ],
-        "default": null
+        "default": null,
+        "title": "Data"
       },
       "envelope": {
         "$ref": "#/$defs/MCPResultEnvelope"

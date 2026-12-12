@@ -102,6 +102,23 @@ class ContextMediaUploadService:
         self._context_media_repository_factory = context_media_repository_factory
         self._clock = clock or (lambda: datetime.now(UTC))
 
+    def assert_open_draft(
+        self,
+        *,
+        session_factory: sessionmaker[Session],
+        workspace_id: UUID,
+        page_id: UUID,
+        editing_version_id: UUID,
+    ) -> None:
+        with session_factory() as session:
+            _require_open_upload_draft(
+                session,
+                workspace_id=workspace_id,
+                page_id=page_id,
+                editing_version_id=editing_version_id,
+                lock=False,
+            )
+
     def register(
         self,
         *,
@@ -121,6 +138,8 @@ class ContextMediaUploadService:
         policy_revision: str = CONTEXT_MEDIA_POLICY_REVISION,
         legacy_upload_asset_id: UUID | None = None,
         start_from_version_id: UUID | None = None,
+        require_open_draft: bool = False,
+        on_registered: Callable[[Session], None] | None = None,
     ) -> ContextMediaUploadResult:
         image_format = context_image_format_for_media_type(canonical_media_type)
         if image_format is None:
@@ -132,13 +151,15 @@ class ContextMediaUploadService:
             legacy_upload_asset_id, UUID
         ):
             raise ValueError("legacy_upload_asset_id must be a UUID")
-        if (
-            start_from_version_id is not None
-            and start_from_version_id != editing_version_id
-        ):
-            raise PageValidationError(
-                "start_from_version_id must match editing_version_id"
-            )
+        if start_from_version_id is not None:
+            if require_open_draft:
+                raise PageValidationError(
+                    "An exact draft upload cannot start from a commit"
+                )
+            if start_from_version_id != editing_version_id:
+                raise PageValidationError(
+                    "start_from_version_id must match editing_version_id"
+                )
         staging_actor_id = _stable_actor_uuid(actor_kind, actor_id)
         actor = ActorIdentity(actor_kind, actor_id)
         now = self._clock()
@@ -153,6 +174,13 @@ class ContextMediaUploadService:
             legacy_upload_asset_id=legacy_upload_asset_id,
             start_from_version_id=start_from_version_id,
         )
+
+        def assert_exact_destination(existing):
+            if (
+                require_open_draft
+                and existing.created_for_version_id != editing_version_id
+            ):
+                raise ValueError(_MARKER_CONFLICT)
 
         def replay(transaction, request, existing):
             _assert_upload_replay(
@@ -169,6 +197,7 @@ class ContextMediaUploadService:
                 legacy_upload_asset_id=legacy_upload_asset_id,
             )
             assert existing is not None
+            assert_exact_destination(existing)
             inspection = _read_inspection(
                 transaction, workspace_id, existing.inspection_id
             )
@@ -179,6 +208,7 @@ class ContextMediaUploadService:
             return _upload_result(transaction, existing, reused=True)
 
         def assert_recoverable_asset(transaction, existing):
+            assert_exact_destination(existing)
             _assert_asset_install_binding(
                 transaction,
                 asset=existing,
@@ -197,8 +227,8 @@ class ContextMediaUploadService:
         # then close it before Shared Media performs its durable DB/filesystem
         # install.  Publishing through a journal bound to this domain UoW would
         # let a later association rollback erase every charge/request row while
-        # leaving the already-published file behind. Revalidate the editing
-        # basis under lock in the association transaction.
+        # leaving the already-published file behind. Check the upload basis here
+        # and revalidate it under lock in the association transaction.
         with session_factory.begin() as transaction:
             _lock_workspace_media_uploads(transaction, workspace_id)
             context_repository = self._context_media_repository_factory(transaction)
@@ -217,12 +247,22 @@ class ContextMediaUploadService:
             existing = context_repository.get_asset(workspace_id, asset_id)
             if request is not None:
                 return replay(transaction, request, existing)
+            if require_open_draft:
+                _require_open_upload_draft(
+                    transaction,
+                    workspace_id=workspace_id,
+                    page_id=page_id,
+                    editing_version_id=editing_version_id,
+                    lock=False,
+                )
             if existing is not None:
                 assert_recoverable_asset(transaction, existing)
-            else:
-                _require_upload_basis(
+            elif not require_open_draft:
+                _validate_upload_basis(
                     transaction,
-                    _page_version_query(workspace_id, page_id, editing_version_id),
+                    transaction.scalar(
+                        _page_version_query(workspace_id, page_id, editing_version_id)
+                    ),
                     explicit_start=start_from_version_id is not None,
                 )
 
@@ -319,6 +359,15 @@ class ContextMediaUploadService:
             existing = context_repository.get_asset(workspace_id, asset_id)
             if request is not None:
                 return replay(transaction, request, existing)
+            destination = None
+            if require_open_draft:
+                destination = _require_open_upload_draft(
+                    transaction,
+                    workspace_id=workspace_id,
+                    page_id=page_id,
+                    editing_version_id=editing_version_id,
+                    lock=True,
+                )
             if existing is not None:
                 assert_recoverable_asset(transaction, existing)
                 if (
@@ -328,19 +377,21 @@ class ContextMediaUploadService:
                     raise ValueError(_MARKER_CONFLICT)
                 asset = existing
             else:
-                page_service = PageService(
-                    session_factory,
-                    context_media_repository_factory=self._context_media_repository_factory,
-                )
-                destination = _select_upload_draft(
-                    transaction,
-                    page_service,
-                    workspace_id=workspace_id,
-                    page_id=page_id,
-                    editing_version_id=editing_version_id,
-                    explicit_start=start_from_version_id is not None,
-                    actor=actor,
-                )
+                if destination is None:
+                    destination = _select_upload_draft(
+                        transaction,
+                        PageService(
+                            session_factory,
+                            context_media_repository_factory=(
+                                self._context_media_repository_factory
+                            ),
+                        ),
+                        workspace_id=workspace_id,
+                        page_id=page_id,
+                        editing_version_id=editing_version_id,
+                        explicit_start=start_from_version_id is not None,
+                        actor=actor,
+                    )
                 logical_quota.reserve(
                     workspace_id,
                     asset_id=asset_id,
@@ -379,6 +430,9 @@ class ContextMediaUploadService:
             transaction.flush()
             if existing is not None:
                 return _upload_result(transaction, asset, reused=True)
+            if on_registered is not None:
+                on_registered(transaction)
+            assert destination is not None
             return ContextMediaUploadResult(
                 asset=asset,
                 reused=False,
@@ -397,21 +451,14 @@ def _select_upload_draft(
     explicit_start: bool,
     actor: ActorIdentity,
 ) -> ContextPageVersion:
-    page = session.scalar(
-        select_in_workspace(
-            ContextPage,
-            workspace_id=workspace_id,
-            conditions=(ContextPage.id == page_id,),
-        ).with_for_update()
-    )
-    if page is None or page.lifecycle_status == "archived":
-        raise ContextMediaNotFoundError("Context Page was not found")
-    statement = _page_version_query(workspace_id, page_id, editing_version_id)
-    base = _require_upload_basis(
+    page, base = _load_upload_base(
         session,
-        statement.with_for_update(),
-        explicit_start=explicit_start,
+        workspace_id=workspace_id,
+        page_id=page_id,
+        editing_version_id=editing_version_id,
+        lock=True,
     )
+    _validate_upload_basis(session, base, explicit_start=explicit_start)
     if base.version_status == "draft":
         return base
     if not explicit_start:
@@ -433,10 +480,9 @@ def _select_upload_draft(
     )
 
 
-def _require_upload_basis(
-    session: Session, statement, *, explicit_start: bool
+def _validate_upload_basis(
+    session: Session, base: ContextPageVersion | None, *, explicit_start: bool
 ) -> ContextPageVersion:
-    base = session.scalar(statement)
     if base is None:
         raise ContextMediaNotFoundError("editing version not found")
     if conflict := _context_combined_draft_conflict(
@@ -446,6 +492,53 @@ def _require_upload_basis(
     if explicit_start and (base.version_status == "draft" or not base.commit_oid):
         raise PageValidationError("Draft starting points must be commits")
     return base
+
+
+def _require_open_upload_draft(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    page_id: UUID,
+    editing_version_id: UUID,
+    lock: bool,
+) -> ContextPageVersion:
+    _, version = _load_upload_base(
+        session,
+        workspace_id=workspace_id,
+        page_id=page_id,
+        editing_version_id=editing_version_id,
+        lock=lock,
+    )
+    if version.version_status != "draft":
+        if combined := _context_combined_draft_conflict(session, version):
+            raise combined
+        raise _closed_context_draft_conflict(
+            version, _context_draft_closed_reason(session, version)
+        )
+    return version
+
+
+def _load_upload_base(
+    session: Session,
+    *,
+    workspace_id: UUID,
+    page_id: UUID,
+    editing_version_id: UUID,
+    lock: bool,
+) -> tuple[ContextPage, ContextPageVersion]:
+    page_query = select_in_workspace(
+        ContextPage,
+        workspace_id=workspace_id,
+        conditions=(ContextPage.id == page_id,),
+    )
+    page = session.scalar(page_query.with_for_update() if lock else page_query)
+    if page is None or page.lifecycle_status == "archived":
+        raise ContextMediaNotFoundError("Context Page was not found")
+    version_query = _page_version_query(workspace_id, page_id, editing_version_id)
+    version = session.scalar(version_query.with_for_update() if lock else version_query)
+    if version is None:
+        raise ContextMediaNotFoundError("editing version not found")
+    return page, version
 
 
 def _page_version_query(workspace_id: UUID, page_id: UUID, version_id: UUID):

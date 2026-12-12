@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.mcp import router as router_module
-from backend.mcp.envelope import ERROR_CODE_GUIDANCE
+from backend.mcp.envelope import ERROR_CODE_GUIDANCE, ok_envelope
 from backend.mcp.protocol import runner as runner_module
 from backend.mcp.protocol.output_validation import (
     MCPOutputContractViolation,
@@ -30,6 +30,7 @@ from backend.models.workspace import MCPClient, Workspace
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
+from backend.schemas.mcp.upload_tools import UploadImageToolOutput
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.context_version_storage import ContextStorageServiceError
 from backend.services.mcp_client_service import runtime_binding_key_for_actor
@@ -1267,6 +1268,31 @@ def test_capture_trace_and_wire_payload_keeps_full_envelope_for_trace():
     # default) is left off.
     assert set(wire_payload["envelope"]) == {"result_status"}
     assert trace_arguments == {}
+
+
+def test_upload_ticket_authorization_is_only_in_wire_payload():
+    authorization = "Bearer dtximg_signed-ticket"
+    output = UploadImageToolOutput(
+        envelope=ok_envelope(ActorContext(actor_kind="human", actor_id="test")),
+        data={
+            "asset_id": "00000000-0000-4000-8000-000000000001",
+            "upload": {
+                "url": "https://wiki.example/api/v1/upload",
+                "authorization": authorization,
+                "expires_at": "2026-12-10T09:10:00Z",
+                "exact_draft_upload": True,
+            }
+        },
+    )
+    _, capture, wire = runner_module._capture_trace_and_wire_payload(
+        "upload_image",
+        {"sha256": "a" * 64},
+        output.model_dump(mode="json"),
+        output_model=UploadImageToolOutput,
+    )
+    assert wire["data"]["upload"]["authorization"] == authorization
+    assert "authorization" not in capture["data"]["upload"]
+    assert authorization not in json.dumps(capture)
 
 
 def test_call_tool_async_fails_closed_on_a_violation_the_wire_phase_cannot_see(

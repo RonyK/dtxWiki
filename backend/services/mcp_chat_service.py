@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -343,6 +343,7 @@ class McpChatService:
         mcp_session_id: str,
         tool_call: MCPToolCall,
         owner_user_id: UUID | None = None,
+        count_write: bool | None = None,
     ) -> McpChatSession:
         from backend.services.citation_trace import citation_write_count
 
@@ -402,12 +403,13 @@ class McpChatService:
         # Flush immediately: the expression UPDATE expires the counters, so the
         # label/summary refresh below re-reads the post-increment values.
         chat.tool_call_count = McpChatSession.tool_call_count + 1
-        write_override = citation_write_count(tool_call)
-        count_write = (
-            tool_call.tool_name in WRITE_TOOLS
-            if write_override is None
-            else write_override
-        )
+        if count_write is None:
+            write_override = citation_write_count(tool_call)
+            count_write = (
+                tool_call.tool_name in WRITE_TOOLS
+                if write_override is None
+                else write_override
+            )
         if count_write:
             chat.write_count = McpChatSession.write_count + 1
         if tool_call.result_status in ERROR_STATUSES:
@@ -432,8 +434,11 @@ class McpChatService:
         verb: McpChatArtifactVerb,
         version_id: UUID | None = None,
         root_hash: str | None = None,
+        occurred_at: datetime | None = None,
     ) -> McpChatArtifactLink:
-        occurred_at = tool_call.completed_at or tool_call.started_at or utc_now()
+        occurred_at = (
+            occurred_at or tool_call.completed_at or tool_call.started_at or utc_now()
+        )
 
         def _advance_read_pointer(existing: McpChatArtifactLink) -> None:
             if version_id is None:

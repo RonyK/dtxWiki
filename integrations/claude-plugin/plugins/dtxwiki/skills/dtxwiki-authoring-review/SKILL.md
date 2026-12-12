@@ -48,11 +48,15 @@ If a publication or bring-in preview returns `reference_limit`, remove the exces
 
 ## Use the safe image flow
 
-Call `upload_image` with an existing `page_id` and the `version_id` you read. There is no page-less upload. Verify that a successful result contains the expected `data.logical_ref` and matching `data.markdown` before storing either value. Store only `data.markdown` or `data.logical_ref` in the draft. Treat `data.content_url` and every `/api/v1/...` value as preview transport only. In particular, never persist them in Markdown.
+Create a new page once with `create_context_page`. For an existing page, call `begin_context_edit` for the editing basis. If it returns `start_from_version_id`, forward that field with the first intended `patch_context_edit` or `update_context_edit` and use the resulting draft. For an image-only change from a published version, the browser can upload the first image and open the draft. Keep the open draft's `workspace_id`, `page_id`, and `version_id` for the whole batch. There is no page-less upload.
 
-For a brand-new page, call `create_context_page` first. For an existing page, call `begin_context_edit` for the editing basis. Pass its `page_id`, `version_id` and any `start_from_version_id` to `upload_image`. Insert the returned `data.markdown` into the version and revision returned by the upload with `patch_context_edit` or `update_context_edit`.
+With an OAuth access token or PAT available to the local process, run `dtxwiki context upload-images` with the target IDs and local paths. The command sends original files and saves the markers in a local manifest for retry. Pass credentials using `--token-env` or `--token-stdin`.
 
-If upload or verification fails, stop the image path and report the failure.
+When only the MCP client has OAuth, check that the connected `upload_image` tool advertises `sha256`. Use `dtxwiki context upload-images --prepare` to compute the arguments, then pass each returned `data.upload` object to the same command with `--tickets-stdin`. Use a host integration that can pass structured results directly when available. On ticket expiry, request a fresh ticket for the same marker and open draft. If the draft closes, report the conflict and stop the batch.
+
+If the execution environment cannot send files, use the browser uploader and continue with the resulting image references. For explicitly selected legacy `content_base64` calls, forward `start_from_version_id` when `begin_context_edit` returned it.
+
+Verify that registration returned the expected `data.logical_ref` for the selected draft before adding an image. Use `patch_context_edit` to insert the image Markdown and use the exact draft's current editing revision. Store only `data.markdown` or `data.logical_ref` (or the image Markdown built from it). Use `data.content_url` and `/api/v1/...` URLs for preview and never persist them in Markdown.
 
 Never fall back to a `data:` URI. The sanitizer strips it, and the Context edit path refuses raw data images outright.
 
