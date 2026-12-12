@@ -1723,14 +1723,18 @@ describe("PageEditor", () => {
     });
   });
 
-  it("prefills new page title and destination from tree item query params", async () => {
+  it("uses the requested destination after retrying a failed tree read for a new page", async () => {
     vi.stubGlobal("innerWidth", 768);
+    let treeReads = 0;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
+        if (++treeReads === 1) {
+          return jsonResponse({ error_code: "internal_error", message: "tree read failed", warnings: [] }, 500);
+        }
         return jsonResponse({ data: contextTreeNodes() });
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
@@ -1758,6 +1762,11 @@ describe("PageEditor", () => {
       </>,
     );
 
+    const error = await screen.findByRole("heading", { name: "Load failed" });
+    expect(screen.queryByTestId("page-title-editor")).toBeNull();
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(writeCalls(fetchMock)).toHaveLength(0);
+    await typist().click(within(error.closest("[role=alert]") as HTMLElement).getByRole("button", { name: "Retry" }));
     await expectEditorTitle("Nested Brief");
     const drawer = await openContextExplorer();
     const contextTree = within(drawer).getByLabelText("Context tree");
@@ -2174,14 +2183,16 @@ describe("PageEditor", () => {
     });
   });
 
-  it("shows a non-editable failure state when the page body cannot be loaded", async () => {
+  it("shows the page body read failure even while Explorer is still loading", async () => {
+    let finishTree!: (response: Response) => void;
+    const pendingTree = new Promise<Response>((resolve) => { finishTree = resolve; });
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
-        return jsonResponse({ data: contextTreeNodes() });
+        return pendingTree;
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
         return jsonResponse({ data: [] });
@@ -2217,16 +2228,18 @@ describe("PageEditor", () => {
     expect(screen.queryByTestId("page-title-editor")).toBeNull();
     expect(document.querySelector(".cm-editor")).toBeNull();
     expect(screen.queryByText(/database read failed/)).toBeNull();
+    await act(async () => finishTree(jsonResponse({ data: contextTreeNodes() })));
   });
 
   it("uses API metadata over stale frontmatter when loading properties", async () => {
+    const [root, inbox, pageNode] = contextTreeNodesWithPageBranch();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
-        return jsonResponse({ data: contextTreeNodes() });
+        return jsonResponse({ data: [root, inbox, { ...pageNode, parent_id: root.id, breadcrumb: [root] }] });
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
         return jsonResponse({ data: [] });
@@ -2238,6 +2251,8 @@ describe("PageEditor", () => {
         data: {
           ...page,
           page_type: "guide",
+          version_status: "draft",
+          draft_destination_node_id: inbox.id,
           tags: ["Server Tag, stable", "R&D"],
           aliases: ["API Alias, stable"],
           body_md: [
@@ -2278,6 +2293,7 @@ describe("PageEditor", () => {
       expect(request).toBeDefined();
       expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
         aliases: ["API Alias, stable"], tags: ["Server Tag, stable", "R&D"],
+        destination_node_id: null,
       });
     });
   });
@@ -2326,21 +2342,45 @@ describe("PageEditor", () => {
     expect(screen.queryByRole("treeitem", { name: /Nested Folder/ })).not.toBeInTheDocument();
   });
 
-  it("expands the context rail to the page being edited (item 23 follow-up)", async () => {
+  it("expands the edited page path and uses its refreshed folder until the editor chooses a move", async () => {
     vi.stubGlobal("innerWidth", 768);
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const [root, inbox, pageNode, child] = contextTreeNodesWithPageBranch();
+    const projects = {
+      ...inbox,
+      id: "88888888-8888-4888-8888-888888888888",
+      slug: "projects",
+      title: "Projects",
+    };
+    const inboxFolder = {
+      ...inbox,
+      id: "99999999-9999-4999-8999-999999999999",
+      parent_id: inbox.id,
+      slug: "subfolder",
+      title: "Subfolder",
+      breadcrumb: [root, inbox],
+    };
+    let treeReadCount = 0;
+    let draft = {
+      ...page,
+      version_status: "draft",
+      draft_destination_node_id: null as string | null,
+      page_metadata: { title: page.title, page_type: page.page_type, aliases: [], tags: [], placement_parent_node_id: null as string | null },
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === `${BASE}/api/v1/workspaces`) {
         return workspaceResponse();
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/tree?section=context`) {
-        return jsonResponse({
-          data: contextTreeNodesWithPageBranch().map((node) =>
-            node.id === "77777777-7777-4777-8777-777777777777"
-              ? { ...node, children_count: 1 }
-              : node,
-          ),
-        });
+        const parent = ++treeReadCount === 1 ? inbox : projects;
+        return jsonResponse({ data: [
+          root,
+          { ...inbox, children_count: 1 + Number(parent === inbox) },
+          { ...projects, children_count: Number(parent === projects) },
+          { ...pageNode, parent_id: parent.id, breadcrumb: [root, parent] },
+          inboxFolder,
+          child,
+        ] });
       }
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`) {
         return jsonResponse({ data: [] });
@@ -2348,7 +2388,17 @@ describe("PageEditor", () => {
       if (url.includes("/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages?")) {
         return jsonResponse({ data: [page], next_cursor: null });
       }
-      return jsonResponse({ data: page });
+      if (init?.method === "POST" && url.endsWith("/autosave")) {
+        const { body_md, destination_node_id } = JSON.parse(String(init.body));
+        draft = {
+          ...draft,
+          body_md,
+          editing_revision: draft.editing_revision + 1,
+          draft_destination_node_id: destination_node_id,
+          page_metadata: { ...draft.page_metadata, placement_parent_node_id: destination_node_id },
+        };
+      }
+      return jsonResponse({ data: draft });
     });
 
     renderWithRouter(
@@ -2359,7 +2409,7 @@ describe("PageEditor", () => {
     );
 
     await expectEditorTitle("Hello");
-    await openContextExplorer();
+    const drawer = await openContextExplorer();
     // Edit mode carries no parentNodeId query param, but the rail must still
     // expand the edited page's resolved path (Inbox > Hello Page) instead of
     // collapsing it. Deeper branches (Nested Folder) stay collapsed.
@@ -2375,11 +2425,43 @@ describe("PageEditor", () => {
     await typist().click(
       screen.getByRole("button", { name: "Refresh Context tree" }),
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Expand Inbox" })).toBeEnabled(),
-    );
-    expect(screen.queryByRole("treeitem", { name: /Hello Page/ }))
-      .not.toBeInTheDocument();
+    expect(await within(drawer).findByRole("button", { name: "Expand Projects" })).toBeEnabled();
+    expect(within(drawer).getByRole("button", { name: "Expand Inbox" })).toBeEnabled();
+    await typist().click(within(drawer).getByRole("button", { name: "Close Context explorer" }));
+    await openPageProperties();
+    const destination = pageProperties().getByRole("button", { name: "Destination" });
+    expect(destination).toHaveTextContent(/Projects/);
+
+    async function selectDestination(name: string) {
+      await openPageProperties();
+      await typist().click(pageProperties().getByRole("button", { name: "Destination" }));
+      const picker = await screen.findByRole("tree", { name: "Destination tree" });
+      await typist().click(await within(picker).findByText(name, { exact: true }));
+    }
+
+    // Backing out of a folder choice must keep the next save a body-only edit.
+    await selectDestination("Inbox");
+    await selectDestination("Projects");
+    const editor = codeMirrorView();
+    const body = "\n\nBody edited after refresh.";
+    act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: body } }));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(1));
+    const [bodySave] = autosaveCalls(fetchMock);
+    expect(JSON.parse(String(bodySave[1]?.body))).toMatchObject({
+      body_md: expect.stringContaining(body),
+      destination_node_id: null,
+    });
+    await waitFor(() => expect(destination).toBeEnabled());
+
+    await selectDestination("Inbox");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(2));
+    const [, moveSave] = autosaveCalls(fetchMock);
+    expect(JSON.parse(String(moveSave[1]?.body))).toMatchObject({ destination_node_id: inbox.id });
+    await waitFor(() => expect(document.querySelector(".page-workspace")).toHaveAttribute("data-save-state", "clean"));
+    await openPageProperties();
+    expect(pageProperties().getByRole("button", { name: "Destination" })).toHaveTextContent(/Inbox/);
   });
 
   it("expands the context rail to the fallback destination on a no-parent create (item 23 follow-up)", async () => {
@@ -2600,7 +2682,7 @@ describe("PageEditor", () => {
     // Text typed while the Merge retry is in flight is sent again before the
     // dialog asks. When the draft moved again, the dialog shows the newer
     // preview instead of overwriting it, and the next confirm uses the newer base.
-    // The page sits in a folder; the chosen result places it in Context / Inbox.
+    // The page sits in Projects. Neither version has a pending move.
     const metadata = { title: "Hello", page_type: "overview", tags: [], aliases: [], placement_parent_node_id: null };
     const folderId = "88888888-8888-4888-8888-888888888888";
     const tree = contextTreeNodesWithPageBranch()
@@ -2645,7 +2727,7 @@ describe("PageEditor", () => {
         return jsonResponse({ data: [page], next_cursor: null });
       }
       if (init?.method === "POST" && url.endsWith("/autosave")) return responses.shift()!;
-      return jsonResponse({ data: { ...page, version_status: "draft" } });
+      return jsonResponse({ data: { ...page, version_status: "draft", page_metadata: metadata } });
     });
     renderWithRouter(
       "/pages/hello/edit",
@@ -2676,10 +2758,9 @@ describe("PageEditor", () => {
     expect(saves[3]).toMatchObject({
       version_id: "v1", expected_editing_revision: 2, base_content_hash: "2".repeat(64),
       base_snapshot: { body_md: "# Hello\n\nTheirs", page_metadata: metadata },
-      // The chosen result is saved like any editor text (with its front matter),
-      // in Context / Inbox (its null placement), not the folder the tree shows.
+      // Combining the text leaves the folder unchanged.
       body_md: expect.stringMatching(/\n# Hello\n\nMine\nTheirs$/),
-      destination_node_id: inbox.id,
+      destination_node_id: null,
     });
     expect(saves[4]).toMatchObject({
       expected_editing_revision: 3,
@@ -2691,6 +2772,56 @@ describe("PageEditor", () => {
     await expectEditorTitle("Hello");
     await waitFor(() => expect(document.querySelector(".page-workspace")).toHaveAttribute("data-save-state", "clean"));
     expect(screen.queryByRole("button", { name: "Merge changes" })).toBeNull();
+  });
+
+  it("saves the Inbox node when the author chooses the Inbox side of a destination conflict", async () => {
+    const [root, inbox, pageNode] = contextTreeNodesWithPageBranch();
+    const projects = { ...inbox, id: "88888888-8888-4888-8888-888888888888", title: "Projects", slug: "projects" };
+    const tree = [root, inbox, projects, { ...pageNode, parent_id: projects.id, breadcrumb: [root, projects] }];
+    const original = { title: page.title, page_type: page.page_type, tags: [], aliases: [], placement_parent_node_id: projects.id };
+    const ours = { ...original, placement_parent_node_id: root.id };
+    const theirs = { ...original, placement_parent_node_id: null };
+    const draft = { ...page, version_status: "draft", page_metadata: original };
+    const candidate = { body_md: page.body_md, page_metadata: ours, block_map: [], result_hash: "d".repeat(64),
+      conflicts: [], offset_unit: "unicode_code_points" };
+    const overlap = {
+      error_code: "context_merge_conflict", message: "conflict", request_id: "r1", warnings: [],
+      server_version_id: "v1", server_content_hash: page.content_hash, server_editing_revision: 2,
+      server_snapshot: { body_md: page.body_md, page_metadata: theirs },
+      merge_preview: {
+        page_id: page.id, version_id: "v1", content_hash: page.content_hash, references_hash: page.references_hash,
+        editing_revision: 2, published_version_id: null, target_version_id: "v1", parent_version_ids: [],
+        kind: "conflict", result: null, keep_both: candidate, latest: candidate,
+        metadata_conflicts: ["placement_parent_node_id"], base_conflicted: false, latest_side: "ours",
+        offset_unit: "unicode_code_points",
+        sides: { ours: { metadata: ours }, theirs: { metadata: theirs, saved_by: { display_name: "Alex" } } },
+      },
+    };
+    let saves = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === `${BASE}/api/v1/workspaces`) return workspaceResponse();
+      if (url.endsWith("/tree?section=context")) return jsonResponse({ data: tree });
+      if (url.includes("/context/pages?")) return jsonResponse({ data: [page], next_cursor: null });
+      if (init?.method === "POST" && url.endsWith("/autosave")) {
+        return ++saves < 3 ? jsonResponse(overlap, 409) : jsonResponse({ data: { ...draft, editing_revision: 3 } });
+      }
+      return jsonResponse({ data: draft });
+    });
+    renderWithRouter("/pages/hello/edit", <></>);
+    await expectEditorTitle("Hello");
+    await openPageProperties();
+    await typist().click(pageProperties().getByRole("button", { name: "Destination" }));
+    const picker = await screen.findByRole("tree", { name: "Destination tree" });
+    await typist().click(within(picker).getByText("Context", { exact: true }));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await typist().click(await screen.findByRole("button", { name: "Merge changes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge changes" });
+    await typist().click(within(dialog).getByRole("button", { name: /^Alex's changes/ }));
+    await typist().click(within(dialog).getByRole("button", { name: "Save this result" }));
+    await waitFor(() => expect(autosaveCalls(fetchMock)).toHaveLength(3));
+    const confirmation = autosaveCalls(fetchMock)[2];
+    expect(JSON.parse(String(confirmation[1]?.body))).toMatchObject({ destination_node_id: inbox.id });
   });
 
   it("shows a conflict banner on stale updates and blocks stale retry saves", async () => {
@@ -2931,7 +3062,7 @@ describe("PageEditor", () => {
       title: "Autosaved title",
       base_version_id: "v1",
       version_id: "v1",
-      destination_node_id: "77777777-7777-4777-8777-777777777777",
+      destination_node_id: null,
     });
     expect(screen.queryByText("reader page")).not.toBeInTheDocument();
     // PUB-09: autosaving a published page moves publicationState to
@@ -7655,8 +7786,22 @@ describe("PageEditor", () => {
     await Promise.resolve();
   });
 
-  it("eagerly creates the page on first paste and targets its editing version", async () => {
+  it("uploads to the eagerly created draft and preserves a destination chosen during creation", async () => {
     const assetId = "123e4567-e89b-12d3-a456-426614174000";
+    const [root, inbox] = contextTreeNodes();
+    let resolveCreate!: (response: Response) => void;
+    const createResponse = new Promise<Response>((resolve) => { resolveCreate = resolve; });
+    const created = {
+      ...page,
+      id: "55555555-5555-4555-8555-555555555555",
+      slug: "media-brief",
+      title: "Media Brief",
+      version_id: "version-1",
+      version_status: "draft",
+      current_version_id: "version-1",
+      draft_destination_node_id: null,
+      page_metadata: { placement_parent_node_id: root.id },
+    };
     vi.spyOn(crypto, "randomUUID").mockReturnValue(assetId);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -7680,17 +7825,7 @@ describe("PageEditor", () => {
       }
       // Page-first creation: no slug in the request body.
       if (url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages` && init?.method === "POST") {
-        return jsonResponse({
-          data: {
-            ...page,
-            id: "55555555-5555-4555-8555-555555555555",
-            slug: "media-brief",
-            title: "Media Brief",
-            version_id: "version-1",
-            version_status: "draft",
-            current_version_id: "version-1",
-          },
-        }, 201);
+        return createResponse;
       }
       if (
         url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/55555555-5555-4555-8555-555555555555/media` &&
@@ -7712,17 +7847,7 @@ describe("PageEditor", () => {
         url === `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/context/pages/55555555-5555-4555-8555-555555555555/autosave` &&
         init?.method === "POST"
       ) {
-        return jsonResponse({
-          data: {
-            ...page,
-            id: "55555555-5555-4555-8555-555555555555",
-            slug: "media-brief",
-            title: "Media Brief",
-            version_id: "version-1",
-            version_status: "draft",
-            current_version_id: "version-1",
-          },
-        });
+        return jsonResponse({ data: { ...created, draft_destination_node_id: inbox.id } });
       }
       return jsonResponse({ data: page });
     });
@@ -7746,6 +7871,19 @@ describe("PageEditor", () => {
         getData: () => "",
       },
     });
+
+    const createCall = await waitFor(() => {
+      const call = writeCalls(fetchMock).find(([request]) => String(request).endsWith("/context/pages"));
+      expect(call).toBeDefined();
+      return call;
+    });
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ placement_parent_node_id: root.id });
+    await openPageProperties();
+    await typist().click(pageProperties().getByRole("button", { name: "Destination" }));
+    const picker = await screen.findByRole("tree", { name: "Destination tree" });
+    await typist().click(within(picker).getByRole("button", { name: "Expand Context" }));
+    await typist().click(await within(picker).findByRole("treeitem", { name: /^Inbox/ }));
+    await act(async () => { resolveCreate(jsonResponse({ data: created }, 201)); });
 
     await waitFor(() => {
       expect(editor.textContent).toContain(
@@ -7794,6 +7932,7 @@ describe("PageEditor", () => {
     });
     expect(JSON.parse(String(autosaveCall?.[1]?.body))).toMatchObject({
       body_md: expect.stringContaining(`dtx-media://asset/${assetId}`),
+      destination_node_id: inbox.id,
     });
     // The page already existed (eagerly created on paste), so "Save draft"
     // updates it in place instead of creating a second page. The explicit

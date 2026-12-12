@@ -181,6 +181,10 @@ class PagePayload(PageSummary):
     # version for review now. Private so MCP tool schemas stay unchanged; REST
     # exposes it as ``ContextPageDetail.can_submit_for_review``.
     _can_submit_for_review: bool = PrivateAttr(default=False)
+    # Whether the stored placement in page_metadata is a pending move.
+    # REST projects the node ID from that snapshot. Receipts retain only this
+    # comparison result, which would change once the draft is published.
+    _has_draft_destination: bool = PrivateAttr(default=False)
 
 
 class PublicPagePayload(BaseModel):
@@ -728,6 +732,13 @@ class ContextPageWriteDetail(PagePayload):
     published_version_info: PublishedVersionInfo | None = None
     tree_path: list[TreePathEntry] = Field(default_factory=list)
     parent_node_id: UUID | None = None
+    draft_destination_node_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Saved draft destination when publishing would change placement. "
+            "Null when the draft has no pending move or the version is not a draft."
+        ),
+    )
     children_count: int | None = Field(
         default=None,
         description="Direct child count; null until requested by the inspector.",

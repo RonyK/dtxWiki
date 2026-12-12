@@ -1534,9 +1534,9 @@ def test_pages_api_create_list_read_update(page_service):
     published = _publish_created_version(client, page_service, created)
     assert published.status_code == 200, published.text
     created = published.json()["data"]
-    update_response = save_then_publish(
-        client.patch,
-        f"{pages_url(page_service)}/{created['id']}",
+    page_url = f"{pages_url(page_service)}/{created['id']}"
+    staged = client.patch(
+        page_url,
         json={
             "title": "Hello v2",
             "body_md": "# Hello v2",
@@ -1548,8 +1548,17 @@ def test_pages_api_create_list_read_update(page_service):
             "destination_node_id": str(destination_id),
         },
     )
+    assert staged.status_code == 200, staged.text
+    staged_page = staged.json()["data"]
+    assert staged_page["draft_destination_node_id"] == str(destination_id)
+    detail = client.get(page_url, params={"version_id": staged_page["version_id"]})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"]["draft_destination_node_id"] == str(destination_id)
+    assert detail.json()["data"]["parent_node_id"] == str(inbox.id)
+    update_response = _publish_created_version(client, page_service, staged_page)
     assert update_response.status_code == 200
     updated = update_response.json()["data"]
+    assert updated["draft_destination_node_id"] is None
     assert updated["body_md"].startswith("---\n")
     assert "type: guide" in updated["body_md"]
     assert "tags: []" in updated["body_md"]
@@ -1568,6 +1577,14 @@ def test_pages_api_create_list_read_update(page_service):
             )
         )
     assert moved_placement.parent_id == destination_id
+    # Explorer can move the live node without changing the published version's
+    # metadata. A text save must leave it there; explicitly choosing Specs
+    # again must stage an intent the next publication can apply.
+    external_move = client.post(
+        f"/api/v1/workspaces/{workspace.id}/tree/move",
+        json={"node_id": str(moved_placement.id), "new_parent_id": str(inbox.id)},
+    )
+    assert external_move.status_code == 200, external_move.text
 
     begun = client.post(
         f"{pages_url(page_service)}/{created['id']}/begin-edit",
@@ -1592,34 +1609,42 @@ def test_pages_api_create_list_read_update(page_service):
     )
     assert autosave_response.status_code == 200
     autosaved = autosave_response.json()["data"]
+    assert autosaved["page_metadata"]["placement_parent_node_id"] == str(destination_id)
+    assert autosaved["draft_destination_node_id"] is None
     assert autosaved["title"] == "Hello v3"
     assert autosaved["body_md"].endswith("# Hello v3")
     assert autosaved["tags"] == ["autosaved"]
     assert autosaved["aliases"] == ["Autosaved Alias"]
     assert autosaved["parent_version_id"] == updated["version_id"]
 
-    session_autosave_response = client.post(
-        f"{pages_url(page_service)}/{created['id']}/autosave",
-        json={
-            "version_id": autosaved["version_id"],
-            "idempotency_key": "t-43",
-            "title": "Hello v4",
-            "body_md": "# Hello v4",
-            "page_type": "guide",
-            "tags": ["autosaved"],
-            "aliases": ["Autosaved Alias"],
-            "base_version_id": autosaved["version_id"],
-            "base_content_hash": autosaved["content_hash"],
-            "expected_editing_revision": autosaved["editing_revision"],
-            "session_version_id": autosaved["version_id"],
-        },
-    )
+    request = {
+        "version_id": autosaved["version_id"],
+        "idempotency_key": "t-43",
+        "title": "Hello v4",
+        "body_md": "# Hello v4",
+        "page_type": "guide",
+        "tags": ["autosaved"],
+        "aliases": ["Autosaved Alias"],
+        "base_version_id": autosaved["version_id"],
+        "base_content_hash": autosaved["content_hash"],
+        "expected_editing_revision": autosaved["editing_revision"],
+        "session_version_id": autosaved["version_id"],
+        "destination_node_id": str(destination_id),
+    }
+    session_autosave_response = client.post(f"{page_url}/autosave", json=request)
     assert session_autosave_response.status_code == 200
     session_autosaved = session_autosave_response.json()["data"]
     assert session_autosaved["version_id"] == autosaved["version_id"]
     assert session_autosaved["title"] == "Hello v4"
     assert session_autosaved["body_md"].endswith("# Hello v4")
     assert session_autosaved["parent_version_id"] == updated["version_id"]
+    assert session_autosaved["draft_destination_node_id"] == str(destination_id)
+    final = _publish_created_version(client, page_service, session_autosaved)
+    assert final.status_code == 200, final.text
+    assert client.get(page_url).json()["data"]["parent_node_id"] == str(destination_id)
+    retry = client.post(f"{page_url}/autosave", json={**request, "retry_only": True})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["data"] == session_autosaved
 
     versions_response = client.get(
         f"{pages_url(page_service)}/{created['id']}/versions"

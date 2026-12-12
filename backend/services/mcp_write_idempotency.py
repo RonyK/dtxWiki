@@ -137,6 +137,8 @@ def execute_idempotent_write[ResultT: BaseModel](
             payload["_draft_info"] = result._draft_info.model_dump(mode="json")
         if isinstance(result, PagePayload) and result._can_submit_for_review:
             payload["_can_submit_for_review"] = True
+        if isinstance(result, PagePayload) and result._has_draft_destination:
+            payload["_has_draft_destination"] = True
         if isinstance(result, PagePayload) and result._metadata_overrides:
             payload["_metadata_overrides"] = result._metadata_overrides
         if isinstance(result, PagePayload) and result._placement_changed:
@@ -198,6 +200,7 @@ def restore_ledger_result[ResultT: BaseModel](
     receipt = payload.pop("_edit_receipt", None)
     draft_info = payload.pop("_draft_info", None)
     can_submit_for_review = payload.pop("_can_submit_for_review", False) is True
+    has_draft_destination = payload.pop("_has_draft_destination", False) is True
     metadata_overrides = payload.pop("_metadata_overrides", [])
     placement_changed = payload.pop("_placement_changed", False)
     placement_parent_node_id = payload.pop("_placement_parent_node_id", None)
@@ -214,6 +217,7 @@ def restore_ledger_result[ResultT: BaseModel](
         if draft_info is not None:
             result._draft_info = ContextDraftInfo.model_validate(draft_info)
         result._can_submit_for_review = can_submit_for_review
+        result._has_draft_destination = has_draft_destination
         result._metadata_overrides = metadata_overrides
         result._placement_changed = placement_changed
         result._placement_parent_node_id = (

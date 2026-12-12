@@ -1,5 +1,6 @@
-"""Two observable merge failures: adjacent conflict structure and DAG identity."""
+"""Context merge regressions for conflict structure, history, and metadata."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from backend.context_versions.adapters.git_merge import Libgit2TextMerge
 from backend.context_versions.application import ContextMergeService
 from backend.context_versions.domain import MergeSnapshot, PageMetadata, VersionNode
 from backend.context_versions.history import HistoryGraph
+from backend.context_versions.merge import merge_metadata
 from backend.services.context_combine_diff import build_combine_diff
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.block_map import compute_blocks
@@ -41,6 +43,17 @@ def test_adjacent_conflicts_keep_one_table_and_preserve_uncontested_edits():
         "| a | b |\n|---|---|\n| 1 | 20 |\n| 1 | 2 |\n| 3 | 4 |\n"
     )
     assert result.latest[conflict.latest_start : conflict.latest_end] == conflict.ours
+
+
+def test_explicit_move_back_conflicts_with_another_saved_destination():
+    base = PageMetadata(placement_parent_node_id=UUID(int=1))
+    ours = replace(base, placement_reasserted=True)
+    theirs = replace(base, placement_parent_node_id=UUID(int=2))
+
+    chosen, conflicts = merge_metadata(base, ours, theirs, prefer_ours=True)
+
+    assert conflicts == ("placement_parent_node_id",)
+    assert chosen == ours
 
 
 def test_recursive_bases_bind_metadata_and_two_source_block_identity():

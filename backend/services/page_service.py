@@ -576,6 +576,8 @@ class PageService:
         actor_context: ActorContext | None = None,
         context_version_writer=None,
         audit_service: AuditService | None = None,
+        *,
+        include_draft_destination: bool = False,
     ) -> None:
         self.context_version_writer = context_version_writer
         self.session_factory = session_factory
@@ -599,6 +601,7 @@ class PageService:
         )
         self.job_queue = job_queue or JobQueueService()
         self.context_media_repository_factory = context_media_repository_factory
+        self.include_draft_destination = include_draft_destination
 
     def list_pages(
         self,
@@ -1312,7 +1315,6 @@ class PageService:
     ):
         from dataclasses import replace
 
-        from backend.context_versions.domain import PageMetadata
         from backend.context_versions.merge import result_hash
 
         prepared = self._prepare_body(
@@ -1344,12 +1346,9 @@ class PageService:
                 actor_provenance=actor_provenance,
             ),
         )
-        metadata = PageMetadata(
-            candidate.metadata.title,
-            candidate.metadata.page_type,
-            tuple(candidate.metadata.tags),
-            tuple(normalize_page_aliases(list(candidate.metadata.aliases))),
-            candidate.metadata.placement_parent_node_id,
+        metadata = replace(
+            candidate.metadata,
+            aliases=tuple(normalize_page_aliases(list(candidate.metadata.aliases))),
         )
         block_map = (
             candidate.block_map
@@ -1553,7 +1552,11 @@ class PageService:
                         prepare(
                             plan.destination if plan is not None else version,
                             edit_merge_candidate(
-                                chosen, body_md=body_md, page_metadata=page_metadata
+                                session,
+                                page,
+                                chosen,
+                                body_md=body_md,
+                                page_metadata=page_metadata,
                             ),
                         ),
                         self_origins=self_origins,
@@ -1612,11 +1615,18 @@ class PageService:
         references_changed = False
         if candidate is not None:
             before, after = destination.body_md, candidate.body_md
-            previous = metadata_dict(metadata_for(page, destination))
-            result = metadata_dict(candidate.metadata)
+            prior_metadata = metadata_for(page, destination)
+            previous = metadata_dict(prior_metadata, include_reassertion=False)
+            result = metadata_dict(candidate.metadata, include_reassertion=False)
             metadata_changes = [
                 key for key, value in previous.items() if result[key] != value
             ]
+            if (
+                prior_metadata.placement_reasserted
+                != candidate.metadata.placement_reasserted
+                and "placement_parent_node_id" not in metadata_changes
+            ):
+                metadata_changes.append("placement_parent_node_id")
             try:
                 references_changed = not matches_reference_result(
                     session,
@@ -1778,6 +1788,8 @@ class PageService:
                         prepare(
                             destination,
                             edit_merge_candidate(
+                                session,
+                                page,
                                 candidate,
                                 body_md=result_body_md,
                                 page_metadata=result_page_metadata,
@@ -4087,7 +4099,11 @@ class PageService:
         destination_node_id: UUID | None,
         explicit_start: bool = False,
     ) -> PagePayload:
-        from backend.services.context_draft_workflow import metadata_dict, metadata_for
+        from backend.services.context_draft_workflow import (
+            metadata_dict,
+            metadata_for,
+            select_draft_placement,
+        )
 
         is_draft = source.version_status == "draft"
         if is_draft and expected_editing_revision is None:
@@ -4144,6 +4160,11 @@ class PageService:
                 )
             ):
                 # A save with no authored edit must not re-resolve older links.
+                selected = (
+                    select_draft_placement(session, page, metadata, destination_node_id)
+                    if destination_node_id is not None
+                    else metadata
+                )
                 return _SlotEdit(
                     PreparedBody(
                         version.body_md,
@@ -4155,7 +4176,7 @@ class PageService:
                             aliases=list(metadata.aliases),
                         ),
                     ),
-                    metadata_dict(metadata),
+                    metadata_dict(selected),
                 )
             prepared, data = self._prepare_slot_edit(
                 session,
@@ -4665,10 +4686,19 @@ class PageService:
         destination_node_id: UUID | None,
         baseline: MergeSnapshot | None,
     ) -> tuple[PreparedBody, dict]:
-        from backend.services.context_draft_workflow import metadata_dict, metadata_for
+        from backend.services.context_draft_workflow import (
+            metadata_dict,
+            metadata_for,
+            select_draft_placement,
+        )
 
         metadata = (
             baseline.metadata if baseline is not None else metadata_for(page, version)
+        )
+        selected = (
+            select_draft_placement(session, page, metadata, destination_node_id)
+            if destination_node_id is not None
+            else metadata
         )
         previous_body = baseline.body_md if baseline is not None else version.body_md
         if (
@@ -4686,7 +4716,7 @@ class PageService:
             # Opening a commit and resending its content is no authored change.
             return PreparedBody(
                 previous_body, content_hash(previous_body)
-            ), metadata_dict(metadata)
+            ), metadata_dict(selected)
         prepared = self._autosave_prepare(
             session=session,
             page=page,
@@ -4701,7 +4731,7 @@ class PageService:
             actor_provenance=actor_provenance,
             baseline=baseline,
         )
-        data = metadata_dict(metadata)
+        data = metadata_dict(selected)
         data.update(
             {
                 "title": prepared.metadata.title,
@@ -4710,8 +4740,6 @@ class PageService:
                 "aliases": prepared.metadata.aliases or [],
             }
         )
-        if destination_node_id is not None:
-            data["placement_parent_node_id"] = str(destination_node_id)
         return prepared, data
 
     def _select_slot_destination(
@@ -5197,6 +5225,8 @@ class PageService:
                 ),
             }
         )
+        if "placement_parent_node_id" in metadata_patch:
+            data.pop("placement_reasserted", None)
         data.update(metadata_patch)
         if (
             prepared.body == current.body_md
@@ -5945,7 +5975,11 @@ class PageService:
                 parent_visibility_actor,
             )[1]
         deleted_references = deleted_document_references(session, version)
-        from backend.services.context_draft_workflow import parents_for
+        from backend.services.context_draft_workflow import (
+            metadata_for,
+            parents_for,
+            version_metadata,
+        )
 
         visible_parents = []
         for key in parents_for(session, version):
@@ -6018,7 +6052,7 @@ class PageService:
             editing_revision=version.editing_revision,
             parent_version_id=parent_version_id,
             parent_version_ids=visible_parents,
-            page_metadata=dict(version.page_metadata or {}),
+            page_metadata=dict(version_metadata(version)),
             created_at=version.created_at,
             change_set_id=change_set_id,
             review_item_id=review_item_id,
@@ -6038,6 +6072,16 @@ class PageService:
         payload._can_submit_for_review = self._can_submit_for_review(
             session, page, version, parent_visibility_actor or self.actor_context
         )
+        if self.include_draft_destination and version.version_status == "draft":
+            # Match publication's metadata comparison, with the page row as
+            # the prior state before the first publication.
+            draft_metadata = metadata_for(page, version)
+            destination = draft_metadata.placement_parent_node_id
+            payload._has_draft_destination = destination is not None and (
+                draft_metadata.placement_reasserted
+                or destination
+                != metadata_for(page, published_version).placement_parent_node_id
+            )
         if prepared is not None:
             payload._metadata_overrides = list(prepared.metadata_overrides)
         return payload

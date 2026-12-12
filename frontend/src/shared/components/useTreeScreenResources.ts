@@ -507,8 +507,10 @@ export type TreeScreenInput<Row, Extra extends object> = {
   /** Read whose accepted canonical target supplies a deferred entry reveal. */
   entryRevealFrom?: Slot<ScreenValues<Row, Extra>>;
   defaultExpandMode?: "none" | "active-path" | "roots" | "all";
+  /** Skip the section's stored expansion when the caller owns its own. */
+  persistExpansion?: boolean;
   reads: ReadConfigs<ScreenValues<Row, Extra>>;
-  tree: { load(): Promise<TreeListData> };
+  tree: { enabled?: boolean; load(): Promise<TreeListData> };
   list: {
     key: string | null;
     pageSize: number;
@@ -547,6 +549,7 @@ function declaredKey<Row, Extra extends object>(
   scope: string,
   slot: string,
 ): string | null {
+  if (slot === "tree" && input.tree.enabled === false) return null;
   const key = slot === "tree" ? "tree" : slot === "list" ? input.list.key
     : (input.reads as Record<string, { key: string | null }>)[slot]?.key ?? null;
   return key === null ? null : JSON.stringify([scope, slot, key]);
@@ -774,7 +777,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
       }
       let initialExpansion: string[] | undefined;
       let initialStoredExpansion: string[] | undefined;
-      if (ticket.slot === "tree") {
+      if (ticket.slot === "tree" && current.persistExpansion !== false) {
         const nodes = (shown as TreeListData).nodes;
         initialStoredExpansion = resolveExpandedNodeIds(nodes, null, null, {
           defaultMode: current.defaultExpandMode ?? "none",
@@ -1084,9 +1087,10 @@ export function useTreeScreenResources<Row, Extra extends object>(
 
   // Store the expansion under the scope it belongs to, only after a change.
   const { expansion } = state;
+  const persistExpansion = input.persistExpansion !== false;
   const writtenExpansion = useRef<{ scope: string; changes: number } | null>(null);
   useLayoutEffect(() => {
-    if (!expansion.initialized || expansion.changes === 0) {
+    if (!persistExpansion || !expansion.initialized || expansion.changes === 0) {
       writtenExpansion.current = null;
       return;
     }
@@ -1095,7 +1099,7 @@ export function useTreeScreenResources<Row, Extra extends object>(
     }
     writeExpandedNodeIdsToStorage(expansion.section, expansion.storedIds, expansion.workspaceId);
     writtenExpansion.current = { scope: state.scope, changes: expansion.changes };
-  }, [expansion.changes, expansion.storedIds, expansion.initialized, expansion.section, expansion.workspaceId, state.scope]);
+  }, [expansion.changes, expansion.storedIds, expansion.initialized, expansion.section, expansion.workspaceId, persistExpansion, state.scope]);
 
   const loadMore = useCallback(() => {
     const current = inputRef.current;
