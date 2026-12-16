@@ -17,7 +17,7 @@ from sqlalchemy import select
 from backend.models.ask import AskSession
 from backend.models.base import UTCDateTime
 from backend.schemas.ask import AskSessionCreate
-from backend.services.ask_service import AskService
+from backend.services.ask.service import AskService
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 # Deliberately naive (no tzinfo) to mimic what SQLite hands back from storage.

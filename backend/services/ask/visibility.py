@@ -31,7 +31,7 @@ from backend.services.actor_visible_read import (
     context_page_visible,
     context_version_is_visible,
 )
-from backend.services.ask_types import AskEvidence
+from backend.services.ask.types import AskEvidence
 from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
 )

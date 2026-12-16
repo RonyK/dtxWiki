@@ -48,7 +48,7 @@ from backend.repositories.workspace_scoped import (
 from backend.schemas.graph import GraphQueryRequest
 from backend.schemas.mcp_chat import McpChatPresentationDescriptor
 from backend.services.actor_visible_read import actor_can_read_audit_records
-from backend.services.ask_visibility import (
+from backend.services.ask.visibility import (
     hidden_ask_turn_ids,
     visible_ask_placement_ids,
 )

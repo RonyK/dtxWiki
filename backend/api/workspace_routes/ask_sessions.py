@@ -29,7 +29,7 @@ from backend.schemas.context_ingress import (
     AskTurnPromoteRequest,
     ContextIngressProposalResponse,
 )
-from backend.services.ask_types import InvalidUserMessageError
+from backend.services.ask.types import InvalidUserMessageError
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
 from backend.services.read_errors import ReadServiceError
 

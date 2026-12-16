@@ -20,9 +20,9 @@ from backend.models.ask import AskTurn
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.ask_runtime import AskTurnPreview
-from backend.services.ask_turn_store import fail_interrupted_ask_turns
-from backend.services.ask_types import (
+from backend.services.ask.runtime import AskTurnPreview
+from backend.services.ask.turn_store import fail_interrupted_ask_turns
+from backend.services.ask.types import (
     LLM_COMPOSER_RETRYABLE_WARNING,
     AskGenerationError,
     ComposedTurn,

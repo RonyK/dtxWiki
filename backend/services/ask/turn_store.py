@@ -22,8 +22,8 @@ from backend.schemas.ask import (
     AskTurnCreate,
 )
 from backend.schemas.input_policy import validate_request_inputs
-from backend.services.ask_session_service import AskSessionService
-from backend.services.ask_types import (
+from backend.services.ask.session_service import AskSessionService
+from backend.services.ask.types import (
     ASK_FORWARDABLE_WARNINGS,
     ASK_SELF_WARNINGS,
     ASK_TURN_SERVER_RESTARTED,

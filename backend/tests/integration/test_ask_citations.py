@@ -34,9 +34,9 @@ from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskSessionCreate, AskTurnCreate
 from backend.schemas.context_ingress import AskTurnPromoteRequest
 from backend.schemas.read import RankedResult, SearchPayload
-from backend.services.ask_service import AskService
-from backend.services.ask_types import AskEvidence
-from backend.services.ask_visibility import ask_evidence_visible
+from backend.services.ask.service import AskService
+from backend.services.ask.types import AskEvidence
+from backend.services.ask.visibility import ask_evidence_visible
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.context_link_targets import ask_context_link_targets
 from backend.services.graph_service import GraphService

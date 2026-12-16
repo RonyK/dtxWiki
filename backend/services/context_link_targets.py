@@ -500,7 +500,7 @@ def _server_navigation_target(
             if navigation_batch is not None:
                 exists = target_id in navigation_batch.ask_sessions
             else:
-                from backend.services.ask_visibility import ask_session_visible
+                from backend.services.ask.visibility import ask_session_visible
 
                 ask_session = get_in_workspace(
                     session,

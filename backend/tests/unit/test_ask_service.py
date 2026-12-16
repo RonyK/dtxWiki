@@ -8,14 +8,14 @@ from backend.models.ask import ASK_TURN_COMPLETED, AskSession, AskTurn
 from backend.models.context import ContextPage
 from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
-from backend.services.ask_session_service import derive_title_snippet
-from backend.services.ask_types import (
+from backend.services.ask.session_service import derive_title_snippet
+from backend.services.ask.types import (
     ASK_TITLE_MAX_WORDS,
     USER_MESSAGE_MAX_CHARS,
     InvalidUserMessageError,
     _validate_user_message,
 )
-from backend.services.ask_visibility import ask_session_visible, ask_turn_visible
+from backend.services.ask.visibility import ask_session_visible, ask_turn_visible
 
 
 def test_validate_user_message_rejects_empty():

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend.llm.binding import ModelBinding
 from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskTurnCreate, AskTurnDetail
-from backend.services.ask_service import AskService
+from backend.services.ask.service import AskService
 
 
 async def _ignore_delta(_text: str) -> None:

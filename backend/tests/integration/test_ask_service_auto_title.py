@@ -13,8 +13,8 @@ from backend.schemas.context_ingress import (
     ContextIngressAcceptRequest,
 )
 from backend.schemas.read import RankedResult, SearchPayload
-from backend.services.ask_service import AskService
-from backend.services.ask_types import AskEvidence
+from backend.services.ask.service import AskService
+from backend.services.ask.types import AskEvidence
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.read_errors import ReadNotFoundError
 from backend.tests.utils.ask import create_turn_in_session
