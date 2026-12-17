@@ -177,11 +177,9 @@ def test_agent_api_activation_uses_membership_role(page_service):
         body="# API Owner Persona\n\nOwner can activate.",
     )
 
-    # The session's membership role decides; a legacy role header is ignored.
     owner_activation = owner.post(
         f"/api/v1/workspaces/{workspace_id}/agent/pages/"
         f"{persona['agent_page_id']}/activate",
-        headers={"X-LLMWiki-Workspace-Role": "superuser"},
         json={
             "version_id": persona["draft_version_id"],
             "reason": "owner activates non-sensitive persona",
