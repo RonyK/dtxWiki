@@ -1768,9 +1768,9 @@ describe("MarkdownView", () => {
       svg: [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">',
         '<g class="em-box"><rect x="10" y="20" width="120" height="80" />',
-        '<foreignObject x="10" y="20" width="120" height="80">',
-        '<div xmlns="http://www.w3.org/1999/xhtml" style="color: #123456; font-size: 14px">',
-        "<span><b>Cart<br>UI</b><br><br><code>id:&nbsp;1</code></span></div></foreignObject></g>",
+        '<foreignObject x="10" y="20" width="120" height="80" style="--ink: #123456; --size: 14px">',
+        '<div xmlns="http://www.w3.org/1999/xhtml" style="--label-ink: var(--ink); color: var(--label-ink)">',
+        '<span style="--ink: white; font-size: var(--size)"><b>Cart<br>UI</b><br><br><code>id:&nbsp;1</code></span></div></foreignObject></g>',
         '<foreignObject x="200" y="20" width="40" height="20">',
         '<div xmlns="http://www.w3.org/1999/xhtml"><span class="katex">',
         '<math xmlns="http://www.w3.org/1998/Math/MathML"><msqrt><mn>2</mn></msqrt></math>',
@@ -1793,8 +1793,16 @@ describe("MarkdownView", () => {
     expect(label).toHaveAttribute("x", "70");
     expect(label).toHaveAttribute("y", "60");
     expect(label).toHaveAttribute("text-anchor", "middle");
-    expect(label.style.getPropertyValue("fill")).toBe("rgb(18, 52, 86)");
-    expect(label.style.getPropertyValue("font-size")).toBe("14px");
+    expect(label.style.getPropertyValue("fill").toLowerCase()).toBe("currentcolor");
+    expect(label.style.getPropertyValue("font-size")).toBe("var(--size)");
+    // The inner override must not change the colour computed by its parent.
+    expect(label.style.getPropertyValue("--ink")).toBe("white");
+    const colourScope = label.closest("g[style]") as SVGGElement;
+    expect(colourScope.style.getPropertyValue("color")).toBe("var(--label-ink)");
+    expect(colourScope.style.getPropertyValue("--label-ink")).toBe("var(--ink)");
+    const variableScope = colourScope.parentNode as SVGGElement;
+    expect(variableScope.style.getPropertyValue("--ink")).toBe("#123456");
+    expect(variableScope.style.getPropertyValue("--size")).toBe("14px");
     const lines = Array.from(label.querySelectorAll("tspan"), (line) => [
       line.textContent,
       line.getAttribute("dy"),
@@ -1807,7 +1815,7 @@ describe("MarkdownView", () => {
       ["id: 1", "2.4em", ""],
     ]);
     // A formula's MathML text alone would read as another value (√2 as 2).
-    expect(diagram.querySelectorAll("svg > text, svg > g > text")).toHaveLength(2);
+    expect(diagram.querySelectorAll("svg text")).toHaveLength(2);
   });
 
   it("opens Mermaid diagrams in a zoom dialog without re-rendering", async () => {

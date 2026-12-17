@@ -2856,18 +2856,42 @@ function carryMermaidLabelText(foreignObject: Element) {
   text.setAttribute("y", String(y + height / 2));
   text.setAttribute("text-anchor", "middle");
   text.setAttribute("dominant-baseline", "central");
-  // Each property from the nearest level that sets it; the label was never
-  // validated, as it was about to be removed.
-  for (const [property, target] of [["color", "fill"], ["font-size", "font-size"], ["font-weight", "font-weight"]]) {
-    for (let level: Element | null = label; level && level !== foreignObject; level = level.parentElement) {
-      const value = (level as HTMLElement).style?.getPropertyValue(property);
-      if (value) {
-        if (!hasUnsafeCss(value, document)) {
-          text.style.setProperty(target, value);
-        }
-        break;
-      }
+  // Recreate the label's CSS scopes so a value is resolved where it was
+  // declared. A variable overridden inside a label cannot change a colour
+  // already inherited from its parent.
+  const boundary = foreignObject.parentElement;
+  let projected: SVGElement = text;
+  let hasColour = false;
+  let hasFontWeight = false;
+  for (let level: Element | null = label; level && level !== boundary; level = level.parentElement) {
+    const source = (level as HTMLElement | SVGElement).style;
+    if (!source) {
+      continue;
     }
+    const properties = [
+      "color", "font-size", "font-weight",
+      ...Array.from(source).filter((property) => property.startsWith("--")),
+    ];
+    const declarations = properties.flatMap((property) => {
+      const value = source.getPropertyValue(property);
+      return value && !hasUnsafeCss(value, document) ? [[property, value] as const] : [];
+    });
+    if (declarations.length === 0) {
+      continue;
+    }
+    const target = level === label ? text : document.createElementNS(SVG_NAMESPACE, "g");
+    for (const [property, value] of declarations) {
+      target.style.setProperty(property, value, source.getPropertyPriority(property));
+    }
+    hasColour ||= Boolean(target.style.getPropertyValue("color"));
+    hasFontWeight ||= Boolean(target.style.getPropertyValue("font-weight"));
+    if (target !== text) {
+      target.append(projected);
+      projected = target;
+    }
+  }
+  if (hasColour) {
+    text.style.setProperty("fill", "currentColor");
   }
   // A blank line between two lines keeps its height: the next line moves
   // down past it.
@@ -2879,14 +2903,14 @@ function carryMermaidLabelText(foreignObject: Element) {
     const span = document.createElementNS(SVG_NAMESPACE, "tspan");
     span.setAttribute("x", String(x + width / 2));
     span.setAttribute("dy", `${((index - previous) * 12) / 10}em`);
-    if (line.bold && !text.style.getPropertyValue("font-weight")) {
+    if (line.bold && !hasFontWeight) {
       span.style.setProperty("font-weight", "bold");
     }
     span.textContent = line.text;
     text.append(span);
     previous = index;
   });
-  foreignObject.before(text);
+  foreignObject.before(projected);
 }
 
 // The label's text split at <br> and <hr>, without the blank lines at its ends.
