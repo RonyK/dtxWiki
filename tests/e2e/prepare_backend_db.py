@@ -16,11 +16,11 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import server_admin_service
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.admin import server_admin_service
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.password_recovery_service import password_reset_token_digest
+from backend.services.auth.session_service import SessionService, SessionTokenCodec
 from backend.services.ops.runtime_lock import RuntimeLock, acquire_exclusive
-from backend.services.password_recovery_service import password_reset_token_digest
-from backend.services.session_service import SessionService, SessionTokenCodec
 from backend.tests.utils.context_git_snapshots import seed_offline_context_snapshots
 from backend.tests.utils.workspace_graph_capacity import build_capacity_workspace
 from backend.tests.utils.workspace_graph_corpora import (

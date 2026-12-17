@@ -20,12 +20,8 @@ from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
 from backend.models.workspace import WorkspaceMembership
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.job_queue import (
-    DEFAULT_JOB_MAX_ATTEMPTS,
-    JobQueueService,
-)
-from backend.services.mail_delivery import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import (
     EmailDeliveryService,
     MailDeliveryConfigurationError,
     MailDeliveryError,
@@ -34,12 +30,16 @@ from backend.services.mail_delivery import (
     SMTPMailProvider,
     job_failure_outbox_id,
 )
-from backend.services.password_recovery_service import (
+from backend.services.auth.password_recovery_service import (
     InvalidPasswordResetTokenError,
     PasswordRecoveryRateLimiter,
     PasswordRecoveryRateLimitError,
     PasswordRecoveryService,
     UsedPasswordResetTokenError,
+)
+from backend.services.job_queue import (
+    DEFAULT_JOB_MAX_ATTEMPTS,
+    JobQueueService,
 )
 
 
@@ -160,7 +160,7 @@ def _emailed_link_token(text_body: str, *, path: str) -> str:
 def test_smtp_starttls_uses_hostname_verifying_context(monkeypatch):
     client = RecordingSMTPClient()
     monkeypatch.setattr(
-        "backend.services.mail_delivery.smtplib.SMTP",
+        "backend.services.auth.mail_delivery.smtplib.SMTP",
         lambda *_args, **_kwargs: client,
     )
 
@@ -216,7 +216,7 @@ def test_smtp_ssl_uses_hostname_verifying_context(monkeypatch):
         return client
 
     monkeypatch.setattr(
-        "backend.services.mail_delivery.smtplib.SMTP_SSL",
+        "backend.services.auth.mail_delivery.smtplib.SMTP_SSL",
         make_ssl_client,
     )
 

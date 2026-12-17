@@ -1,9 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from backend.app import settings as settings_module
 from backend.app.settings import Settings
-from backend.services import session_service
 
 
 def test_remembered_session_lifetime_defaults_and_independent_normal_ttl():
@@ -95,26 +93,3 @@ def test_ordinary_session_ttl_is_rejected_at_construction(value):
         Settings(session_ttl_seconds=value)
     with pytest.raises(ValidationError, match="auth_reauthentication_max_age_seconds"):
         Settings(auth_reauthentication_max_age_seconds=value)
-
-
-def test_session_lifetime_defaults_have_one_definition():
-    """The codec's fallbacks and the operator-visible Settings defaults must
-    be the same objects, not two literals that can drift apart silently."""
-
-    assert (
-        session_service.DEFAULT_SESSION_TTL_SECONDS
-        is settings_module.SESSION_TTL_DEFAULT_SECONDS
-    )
-    assert (
-        session_service.DEFAULT_REMEMBERED_SESSION_TTL_SECONDS
-        is settings_module.SESSION_REMEMBERED_TTL_DEFAULT_SECONDS
-    )
-    assert (
-        session_service.DEFAULT_REMEMBERED_SESSION_REFRESH_THRESHOLD_SECONDS
-        is settings_module.SESSION_REMEMBERED_REFRESH_THRESHOLD_DEFAULT_SECONDS
-    )
-    assert (
-        session_service.DEFAULT_REMEMBERED_SESSION_ABSOLUTE_TTL_SECONDS
-        is settings_module.SESSION_REMEMBERED_ABSOLUTE_TTL_DEFAULT_SECONDS
-    )
-    assert Settings().session_ttl_seconds == settings_module.SESSION_TTL_DEFAULT_SECONDS

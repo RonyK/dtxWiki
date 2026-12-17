@@ -85,14 +85,14 @@ from backend.schemas.workspace_membership import (
 from backend.services import deployment as deployment_service
 from backend.services import update_check_service
 from backend.services.actor_display import resolve_actor_display_names
-from backend.services.admin_audit import AdminAuditCursorError, AdminAuditService
-from backend.services.admin_context_media import (
+from backend.services.admin.audit import AdminAuditCursorError, AdminAuditService
+from backend.services.admin.context_media import (
     AdminAttachmentError,
     AdminAttachmentUnavailable,
     delete_admin_attachment,
     list_admin_attachments,
 )
-from backend.services.admin_user_recovery import AdminUserRecoveryService
+from backend.services.admin.user_recovery import AdminUserRecoveryService
 from backend.services.audit_service import AuditService
 from backend.services.auth.email_conflicts import (
     EmailConflictError,
@@ -102,30 +102,30 @@ from backend.services.auth.identity_recovery import (
     IdentityRecoveryError,
     IdentityRecoveryService,
 )
-from backend.services.context_media_orphan_sweep import (
-    list_orphans as list_context_media_orphans,
-)
-from backend.services.context_media_orphan_sweep import orphan_read_projection
-from backend.services.job_queue import JobQueueService, JobRetryUnsupportedTypeError
-from backend.services.job_read_service import JobReadService
-from backend.services.mail_delivery import EmailDeliveryService
-from backend.services.password_recovery_service import (
+from backend.services.auth.mail_delivery import EmailDeliveryService
+from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryConfigurationError,
     PasswordRecoveryError,
     PasswordRecoveryRecentReauthenticationRequiredError,
     PasswordRecoveryUserNotFoundError,
 )
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     AuthenticatedUser,
     EmailInputPolicyError,
     InvalidCredentialsError,
     VerifiedRecentReauthentication,
 )
-from backend.services.user_deletion_service import (
+from backend.services.auth.user_deletion_service import (
     UserDeletionError,
     UserDeletionService,
 )
+from backend.services.context_media_orphan_sweep import (
+    list_orphans as list_context_media_orphans,
+)
+from backend.services.context_media_orphan_sweep import orphan_read_projection
+from backend.services.job_queue import JobQueueService, JobRetryUnsupportedTypeError
+from backend.services.job_read_service import JobReadService
 from backend.services.workspace_membership_service import (
     WorkspaceMemberCursorInvalidError,
     WorkspaceMembershipConflictError,

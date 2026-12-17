@@ -8,7 +8,7 @@ from backend.models.bundle import AgentInputBundle
 from backend.models.mcp_chat import McpChatSession
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient
-from backend.services.oauth_service import challenge_s256
+from backend.services.auth.oauth_service import challenge_s256
 from backend.tests.integration._cross_transport_helpers import (
     issue_oauth_access_token,
     issue_personal_api_token,

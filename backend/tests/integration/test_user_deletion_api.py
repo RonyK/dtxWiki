@@ -37,12 +37,12 @@ from backend.models.library import LibraryItemTombstone
 from backend.repositories.actor_display import resolve_actor_display_name
 from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.admin.server_admin_service import grant_server_admin
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.user_deletion_service import UserDeletionService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.server_admin_service import grant_server_admin
-from backend.services.user_admin_service import UserAdminService
-from backend.services.user_deletion_service import UserDeletionService
 from backend.services.workspace_content_storage import WorkspaceContentStorage
 
 
@@ -787,7 +787,7 @@ def test_withdrawal_retains_until_deadline_and_retries_blob_reclamation(
     )
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(shadow_data))
     monkeypatch.setattr(
-        "backend.services.user_deletion_service.utc_now", lambda: deadline
+        "backend.services.auth.user_deletion_service.utc_now", lambda: deadline
     )
     from backend.worker.entry import _sweep_user_deletions
 

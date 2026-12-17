@@ -17,7 +17,7 @@ from backend.app.settings import Settings
 from backend.models.oauth import OAuthClient, OAuthConsent
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services import oauth_service
+from backend.services.auth import oauth_service
 from backend.services.auth.request_actor import authenticate_bearer_token
 from backend.tests.conftest import authenticate_test_client
 

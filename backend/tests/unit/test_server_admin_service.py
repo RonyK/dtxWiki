@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from backend.models.user import User
-from backend.services import server_admin_service as svc
+from backend.services.admin import server_admin_service as svc
 
 
 def _make_user(session, email: str = "admin@example.com") -> User:

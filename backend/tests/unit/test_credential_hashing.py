@@ -1,7 +1,7 @@
 import pytest
 from argon2 import PasswordHasher, Type
 
-from backend.services.credential_hashing import (
+from backend.services.auth.credential_hashing import (
     API_TOKEN_PREFIX,
     CredentialHasher,
     create_password_hasher,

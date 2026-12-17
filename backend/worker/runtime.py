@@ -24,6 +24,7 @@ from backend.models.lint import LintRun
 from backend.models.workspace import Workspace
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import get_in_workspace
+from backend.services.auth.mail_delivery import EmailDeliveryService
 from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context_media_orphan_sweep import ContextMediaOrphanSweepService
 from backend.services.context_media_policy import read_context_media_policy
@@ -38,7 +39,6 @@ from backend.services.job_hints import (
 )
 from backend.services.job_queue import DEFAULT_JOB_MAX_ATTEMPTS, JobQueueService
 from backend.services.library_service import LibraryCandidateInput, LibraryService
-from backend.services.mail_delivery import EmailDeliveryService
 from backend.spi.plugins import (
     JobFailure,
     JobInput,
@@ -1954,7 +1954,7 @@ class OneShotWorker:
         """
 
         del session, queue_job
-        from backend.services.credential_replica_service import (
+        from backend.services.auth.credential_replica_service import (
             reconcile_workspace_credential_replicas,
         )
 

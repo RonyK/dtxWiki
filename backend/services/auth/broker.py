@@ -22,7 +22,7 @@ from backend.services.auth.login_transactions import (
     flow_secrets,
 )
 from backend.services.auth.provider_registry import AuthProvider, ProviderRegistry
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     RecentReauthenticationResult,
     SessionResult,
     SessionService,

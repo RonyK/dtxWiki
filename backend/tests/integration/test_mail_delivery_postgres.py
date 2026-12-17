@@ -9,13 +9,13 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.settings import Settings
 from backend.models.user import User
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import (
     EmailDeliveryService,
     MailDeliveryError,
     OutboundMail,
 )
-from backend.services.password_recovery_service import PasswordRecoveryService
+from backend.services.auth.password_recovery_service import PasswordRecoveryService
 from backend.services.personal_workspace_service import create_personal_workspace
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,

@@ -14,7 +14,7 @@ from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.auth.events import AuthEvents
 from backend.services.auth.login_transactions import AuthFlowError
 from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     AuthenticatedUser,
     SessionResult,
     SessionService,

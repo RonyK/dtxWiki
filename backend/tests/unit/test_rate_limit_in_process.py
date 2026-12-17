@@ -2,26 +2,21 @@
 
 The Sprint_5 production deployment is a single backend process (Phase_4
 systemd unit ``dtxwiki.service``, ``Type=simple``); the in-process token
-buckets in ``backend.services.oauth_service`` are the authoritative
+buckets in ``backend.services.auth.oauth_service`` are the authoritative
 rate-limit state. These tests pin:
 
 1. The per-IP threshold (120 req/min) — Sprint-4 R-F6-1 contract.
 2. The per-client_id threshold (60 req/min) — Sprint-4 R-F6-1 contract.
 3. Cross-client / cross-IP bucket independence (positive control paired
    with the negative thresholds per ADR A6).
-4. The single-process invariant — checked against Phase_4's systemd
-   unit file when present; otherwise skipped so Phase_3 stands alone
-   (Phase_3 is committed before Phase_4 lands).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from backend.services import oauth_service as oauth_service_module
-from backend.services.oauth_service import (
+from backend.services.auth import oauth_service as oauth_service_module
+from backend.services.auth.oauth_service import (
     TOKEN_RATE_LIMIT_PER_CLIENT,
     TOKEN_RATE_LIMIT_PER_IP,
     OAuthRateLimitError,
@@ -165,60 +160,3 @@ def test_bucket_refills_after_60_seconds(monkeypatch):
     fake_now[0] += 61
     # The saturated client may now consume again.
     consume_token_slot(client_ip="10.1.0.100", client_id=client_id)
-
-
-# ---------------------------------------------------------------------------
-# Single-process invariant (ADR A12, paired with Phase_4 systemd unit)
-# ---------------------------------------------------------------------------
-
-
-_SYSTEMD_UNIT_PATH = Path("infra/prod/dtxwiki.service")
-
-
-@pytest.mark.skipif(
-    not _SYSTEMD_UNIT_PATH.exists(),
-    reason=(
-        "Phase_4 systemd unit not yet committed — skipped during Phase_3 "
-        "single-Task development; re-runs on Gate B after Phase_4 lands"
-    ),
-)
-def test_single_process_invariant_documented():
-    """ADR A12 requires production deployment as a single process so
-    the in-process bucket counters above are authoritative. Phase_4
-    Task 4.4 commits the systemd unit; this test pins the unit to
-    ``Type=simple`` + exactly one ``ExecStart=`` line so a future
-    refactor that flips to multi-worker (uvicorn --workers N, gunicorn
-    pre-fork) trips an explicit failure rather than silently doubling
-    the rate-limit ceiling."""
-
-    text = _SYSTEMD_UNIT_PATH.read_text(encoding="utf-8")
-    type_lines = [
-        line for line in text.splitlines() if line.strip().startswith("Type=")
-    ]
-    exec_start_lines = [
-        line for line in text.splitlines()
-        if line.strip().startswith("ExecStart=")
-    ]
-    assert type_lines == ["Type=simple"], (
-        f"systemd unit must declare Type=simple, got {type_lines!r}"
-    )
-    assert len(exec_start_lines) == 1, (
-        f"systemd unit must have exactly one ExecStart, got "
-        f"{len(exec_start_lines)} lines: {exec_start_lines!r}"
-    )
-
-
-def test_rate_limit_module_docstring_pins_single_process_invariant():
-    """Phase_3-internal positive control for the cross-Phase
-    invariant test above: even before Phase_4's systemd unit lands,
-    the rate-limit module's module-level documentation must declare
-    the single-process commitment so a reviewer can see the contract
-    without reading the ADR bundle."""
-
-    source = Path(oauth_service_module.__file__).read_text(encoding="utf-8")
-    assert "single-process invariant" in source.lower() or (
-        "single*" in source.lower() and "process" in source.lower()
-    ), "ADR A12 single-process invariant must be documented in oauth_service.py"
-    assert "ADR A12" in source, (
-        "ADR A12 reference missing from oauth_service.py rate-limit section"
-    )

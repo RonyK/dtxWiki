@@ -2,7 +2,7 @@
 
 Mirrors the /oauth/token sliding-window contract pinned in
 ``test_rate_limit_in_process.py`` (ADR A12 single-process invariant): the
-buckets in ``backend.services.session_service`` are module-global, keyed by
+buckets in ``backend.services.auth.session_service`` are module-global, keyed by
 client IP and normalized email, and prune a 60-second ``time.monotonic``
 tail on every call. These tests pin:
 
@@ -21,8 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from backend.services import session_service as session_service_module
-from backend.services.session_service import (
+from backend.services.auth import session_service as session_service_module
+from backend.services.auth.session_service import (
     AUTH_RATE_LIMIT_PER_EMAIL,
     AUTH_RATE_LIMIT_PER_IP,
     AuthRateLimitError,

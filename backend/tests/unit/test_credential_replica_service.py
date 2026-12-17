@@ -46,14 +46,17 @@ from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
     CredentialReplicaFanOutRequest,
     apply_credential_replica_fan_out,
     resolve_oauth_replica_credential_id,
 )
-from backend.services.oauth_service import OAuthService
+from backend.services.auth.oauth_service import OAuthService
 
 
 def _default_workspace_id(session) -> object:

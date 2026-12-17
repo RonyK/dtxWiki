@@ -156,7 +156,7 @@ def test_authentication_channel_sets_honest_actor_provenance():
     from uuid import uuid4
 
     from backend.services.auth.request_actor import _actor_from_user
-    from backend.services.session_service import AuthenticatedUser
+    from backend.services.auth.session_service import AuthenticatedUser
 
     user = AuthenticatedUser(
         user_id=uuid4(),
@@ -299,11 +299,11 @@ def test_workspace_pin_header_no_longer_has_any_effect(page_service):
     DIFFERENT workspace this same user owns must have NO effect at all -- a
     request is scoped by the presented PAT alone, with no header able to
     widen or redirect it."""
-    from backend.services.api_token_service import (
+    from backend.services.auth.api_token_service import (
         ApiTokenService,
         WorkspaceGrantRequest,
     )
-    from backend.services.credential_hashing import CredentialHasher
+    from backend.services.auth.credential_hashing import CredentialHasher
 
     user_id, (workspace_a, _slug_a), (workspace_b, slug_b) = (
         _seed_user_and_two_workspaces(page_service.session_factory)

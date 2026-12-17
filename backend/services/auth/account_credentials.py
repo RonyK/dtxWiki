@@ -13,8 +13,8 @@ from backend.models.llm_connection import UserLLMConnection
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
 from backend.services.audit_service import AuditService
-from backend.services.mail_delivery import terminalize_token_outboxes
-from backend.services.oauth_service import revoke_all_user_oauth_credentials
+from backend.services.auth.mail_delivery import terminalize_token_outboxes
+from backend.services.auth.oauth_service import revoke_all_user_oauth_credentials
 
 
 def _revoke_tokens(session: Session, user: User, now: datetime, purposes=None):

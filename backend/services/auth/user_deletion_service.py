@@ -51,9 +51,9 @@ from backend.repositories.workspace_scoped import (
 )
 from backend.services.audit_service import AuditService
 from backend.services.auth.account_credentials import retire_user_llm_connections
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.oauth_service import revoke_live_token_grant_families
 from backend.services.inbox.recipients import retire_workspace_recipient
-from backend.services.oauth_service import revoke_live_token_grant_families
 from backend.services.workspace_content_storage import WorkspaceContentStorage
 from backend.services.workspace_membership_service import WorkspaceMembershipService
 from backend.services.workspace_write import WorkspaceWriteService

@@ -21,7 +21,7 @@ from backend.llm.credential_vault import (
     CredentialVaultError,
 )
 from backend.llm.transport import HttpxLLMTransport
-from backend.services.llm_connection_service import (
+from backend.services.llm.connection_service import (
     LLMConnectionError,
     LLMConnectionService,
 )

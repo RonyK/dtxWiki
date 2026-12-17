@@ -27,7 +27,7 @@ SECRET_MASK = "[redacted]"
 # BEST-EFFORT SHAPE MASKING. These patterns recognise the credential shapes
 # they name and nothing else: the evidence redactor's list
 # (scripts/redact_evidence.sh), this codebase's own prefixes
-# (backend/services/credential_hashing.py), PEM bodies, common provider token
+# (backend/services/auth/credential_hashing.py), PEM bodies, common provider token
 # formats, URL userinfo, and values assigned to an identifier with a
 # secret-naming segment. A credential in any other shape passes through, so
 # this is never a substitute for keeping a field out of storage -- the field

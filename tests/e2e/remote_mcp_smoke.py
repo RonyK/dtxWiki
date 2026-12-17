@@ -19,9 +19,9 @@ from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.auth.oauth_service import _DCR_BUCKET, challenge_s256
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
-from backend.services.oauth_service import _DCR_BUCKET, challenge_s256
 from backend.services.page_service import PageService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 

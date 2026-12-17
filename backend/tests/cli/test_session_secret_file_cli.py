@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from backend.cli import main as cli_main
 from backend.cli.commands import admin as cli_admin
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.tests.utils.environment import clear_ambient_dtxwiki_env
 
 

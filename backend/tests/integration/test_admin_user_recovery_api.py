@@ -13,16 +13,16 @@ from backend.models.auth_verification import EmailConflictRequest
 from backend.models.mail import EmailOutbox
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
-from backend.services import server_admin_service
-from backend.services import session_service as session_service_module
-from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.password_recovery_service import (
+from backend.services.admin import server_admin_service
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth import session_service as session_service_module
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryService,
 )
-from backend.services.session_service import RecentReauthenticationCodec
-from backend.services.user_admin_service import UserAdminService
+from backend.services.auth.provider_registry import ProviderRegistry
+from backend.services.auth.session_service import RecentReauthenticationCodec
 from backend.testing.fake_auth_method import FAKE_ISSUER, FakeAuthMethod
 
 

@@ -15,9 +15,9 @@ from backend.scripts.seed_remote_mcp_smoke import (
     format_env,
     seed_remote_mcp_smoke,
 )
-from backend.services.api_token_service import ApiTokenService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import SessionService, SessionTokenCodec
+from backend.services.auth.api_token_service import ApiTokenService
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.session_service import SessionService, SessionTokenCodec
 
 
 def test_explicit_empty_seed_password_is_rejected_before_provisioning(tmp_path):

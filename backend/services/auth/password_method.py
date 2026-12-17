@@ -1,6 +1,6 @@
 """Password verification that treats external-only users as unknown accounts."""
 
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 
 DUMMY_PASSWORD_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$u2au8gUQ3qKl1XimMaOpFQ"

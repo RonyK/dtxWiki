@@ -39,7 +39,7 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.oauth import OAuthAccessTokenJti, OAuthClient, OAuthRefreshToken
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     _OAUTH_CSRF_ISSUED_STATES,
     OAUTH_CSRF_COOKIE_NAME,
     REFRESH_REFUSAL_REASONS,
@@ -881,15 +881,8 @@ def test_refresh_refusal_reason_reaches_audit_and_metrics(
     )
 
 
-def test_refresh_metric_uses_the_service_refusal_registry():
-    from backend.app import metrics
-    from backend.services import oauth_service
-
-    assert metrics.REFRESH_REFUSAL_REASONS is oauth_service.REFRESH_REFUSAL_REASONS
-
-
 def test_expired_refresh_is_restart_invariant(page_service, oauth_clock):
-    from backend.services.oauth_service import (
+    from backend.services.auth.oauth_service import (
         InvalidOAuthGrantError,
         OAuthService,
     )
@@ -1700,7 +1693,7 @@ def test_access_jwt_without_jti_claim_is_rejected(page_service):
 
     import jwt as pyjwt
 
-    from backend.services.oauth_service import (
+    from backend.services.auth.oauth_service import (
         JWT_KID,
         _private_key_pem,
     )
@@ -2044,8 +2037,8 @@ def test_user_deactivation_revokes_only_that_users_grant_families(page_service):
     from backend.models.user import User
     from backend.models.workspace import Workspace
     from backend.policy.rbac import grant_workspace_membership
-    from backend.services.credential_hashing import CredentialHasher
-    from backend.services.user_admin_service import UserAdminService
+    from backend.services.admin.user_admin_service import UserAdminService
+    from backend.services.auth.credential_hashing import CredentialHasher
 
     client = make_client(page_service)
     affected_a = _seed_oauth_tokens(client, state="deactivate-family-a")

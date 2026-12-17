@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 
-from backend.services import oauth_cimd
-from backend.services.oauth_cimd import CIMDFetchError
+from backend.services.auth import oauth_cimd
+from backend.services.auth.oauth_cimd import CIMDFetchError
 
 CLIENT_ID = "https://client.example/oauth/client.json"
 PUBLIC_IP = "93.184.216.34"
@@ -425,7 +425,7 @@ def test_published_client_document_registers_its_supported_subset():
     this server supports, with every offered scope requestable.
     """
 
-    from backend.services.oauth_service import _validated_cimd_registration
+    from backend.services.auth.oauth_service import _validated_cimd_registration
 
     document = {
         "client_id": CLIENT_ID,

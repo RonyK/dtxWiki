@@ -10,7 +10,7 @@ from backend.models.job import Job
 from backend.models.mail import EmailOutbox
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
-from backend.services.mail_delivery import (
+from backend.services.auth.mail_delivery import (
     EmailDeliveryService,
     MailDeliveryError,
     MailProviderError,

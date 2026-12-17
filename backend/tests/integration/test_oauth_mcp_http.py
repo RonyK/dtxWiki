@@ -19,8 +19,8 @@ from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.workspace import MCPClient, Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import credential_hashing
-from backend.services.oauth_service import OAUTH_CSRF_COOKIE_NAME, challenge_s256
+from backend.services.auth import credential_hashing
+from backend.services.auth.oauth_service import OAUTH_CSRF_COOKIE_NAME, challenge_s256
 from backend.services.page_service import PageService
 from backend.tests.conftest import _FAST_ARGON2, authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import create_isolated_postgres_metadata
@@ -891,7 +891,7 @@ def test_oauth_dcr_rate_limit_uses_forwarded_client_ip_when_behind_proxy(page_se
     untrusted or spoofed X-Forwarded-For, the rightmost untrusted hop behind
     a trusted proxy) is pinned by backend/tests/unit/test_remote_ip.py; this
     case proves DCR keys on that resolution rather than the raw peer."""
-    from backend.services import oauth_service as oauth_service_module
+    from backend.services.auth import oauth_service as oauth_service_module
 
     oauth_service_module._DCR_BUCKET.clear()
     client = TestClient(
@@ -967,7 +967,7 @@ def test_oauth_token_endpoint_rate_limit_returns_429(page_service, monkeypatch):
 
     The first slot to fill rejects with HTTP 429 + `rate_limited`.
     """
-    from backend.services import oauth_service as oauth_service_module
+    from backend.services.auth import oauth_service as oauth_service_module
 
     oauth_service_module._TOKEN_IP_BUCKET.clear()
     oauth_service_module._TOKEN_CLIENT_BUCKET.clear()
@@ -1042,7 +1042,7 @@ def test_oauth_token_does_not_mask_non_lock_operational_error(
     page_service,
     monkeypatch,
 ):
-    from backend.services.oauth_service import OAuthService
+    from backend.services.auth.oauth_service import OAuthService
 
     def fail_with_disk_error(*_args, **_kwargs):
         raise OperationalError(
@@ -1236,7 +1236,7 @@ def test_oauth_code_redeem_serializes_file_backed_sqlite(
 ):
     from backend.models.base import Base
     from backend.scripts.seed_dev import seed_default_workspace
-    from backend.services import oauth_service as oauth_service_module
+    from backend.services.auth import oauth_service as oauth_service_module
     from backend.services.page_service import PageService
 
     database_url = f"sqlite+pysqlite:///{tmp_path / 'oauth-code-race.sqlite'}"
@@ -1694,7 +1694,7 @@ def test_oauth_grant_replaces_previous_workspace_set_and_tokens_carry_no_claim(
     from backend.models.user import User
     from backend.models.workspace import Workspace
     from backend.policy.rbac import grant_workspace_membership, list_user_workspaces
-    from backend.services.oauth_service import OAuthService
+    from backend.services.auth.oauth_service import OAuthService
 
     client = make_client(page_service)
     registered = client.post(
@@ -2598,7 +2598,7 @@ def _craft_signed_jwt(page_service, *, workspace_id_claim, user_id):
         OAuthClient,
         OAuthRefreshToken,
     )
-    from backend.services.oauth_service import (
+    from backend.services.auth.oauth_service import (
         JWT_KID,
         OAuthService,
         _private_key_pem,
@@ -2677,7 +2677,7 @@ def test_oauth_jwt_ignores_the_workspace_claim_whatever_it_holds(page_service):
     actor's one bound workspace". That whole claim-validation gate is gone:
     ``_issue_tokens`` stopped minting a ``workspace_id`` claim at all, and
     ``verify_access_token`` never reads ``payload.get("workspace_id")`` --
-    ``OAuthAccessTokenActor`` (backend/services/oauth_service.py) has no
+    ``OAuthAccessTokenActor`` (backend/services/auth/oauth_service.py) has no
     ``workspace_id`` field to populate. The original security property
     ("a token with no valid workspace binding must not silently pass
     authentication") is preserved by a DIFFERENT mechanism now: a live

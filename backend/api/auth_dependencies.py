@@ -10,11 +10,14 @@ from backend.app.errors import build_rest_error_response
 from backend.services.audit_service import AuditService
 from backend.services.auth.account_management import AuthAccountService
 from backend.services.auth.broker import AuthBroker
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.events import AuthEvents
 from backend.services.auth.login_transactions import AuthFlowError
 from backend.services.auth.reauthentication_policy import ReauthenticationPolicy
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import SessionService, build_session_token_codec
+from backend.services.auth.session_service import (
+    SessionService,
+    build_session_token_codec,
+)
 
 
 def get_session_service(

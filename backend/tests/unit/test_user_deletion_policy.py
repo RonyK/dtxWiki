@@ -2,7 +2,7 @@ import pytest
 
 from backend.models.base import Base
 from backend.models.user_attribution import USER_ATTRIBUTIONS
-from backend.services.user_deletion_service import (
+from backend.services.auth.user_deletion_service import (
     UserDeletionError,
     validate_retention_days,
 )

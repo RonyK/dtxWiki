@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     _LOOPBACK_CANONICAL_HOSTS,
     InvalidClientRegistrationError,
     redirect_uri_matches,

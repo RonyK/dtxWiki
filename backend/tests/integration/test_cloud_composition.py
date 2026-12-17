@@ -76,8 +76,8 @@ from backend.repositories.db_write_intent import (
     acquire_workspace_write_intent,
 )
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.auth.oauth_service import OAuthService
 from backend.services.entity_ref import context_resource_uri
-from backend.services.oauth_service import OAuthService
 from backend.services.page_service import PageService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.read_errors import ReadNotFoundError

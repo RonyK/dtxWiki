@@ -24,22 +24,22 @@ from backend.cli.invocation import invocation_settings
 from backend.domain.api_token_policy import ALLOWED_API_TOKEN_SCOPES
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services import server_admin_service
-from backend.services.api_token_service import (
+from backend.services.admin import server_admin_service
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.api_token_service import (
     ApiTokenService,
     ApiTokenServiceError,
     InvalidApiTokenRequestError,
     WorkspaceGrantRequest,
     normalize_token_name,
 )
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.identity_recovery import (
     IdentityRecoveryError,
     IdentityRecoveryService,
 )
-from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService, MailDeliveryError
-from backend.services.password_recovery_service import (
+from backend.services.auth.mail_delivery import EmailDeliveryService, MailDeliveryError
+from backend.services.auth.password_recovery_service import (
     DEFAULT_PASSWORD_RESET_TTL_SECONDS,
     MAX_PASSWORD_RESET_TTL_SECONDS,
     MIN_PASSWORD_RESET_TTL_SECONDS,
@@ -47,14 +47,14 @@ from backend.services.password_recovery_service import (
     PasswordRecoveryError,
     PasswordRecoveryService,
 )
-from backend.services.session_service import (
+from backend.services.auth.provider_registry import ProviderRegistry
+from backend.services.auth.session_service import (
     InvalidCredentialsError,
     SessionServiceError,
     normalize_display_name,
     normalize_email,
     validate_password,
 )
-from backend.services.user_admin_service import UserAdminService
 from backend.services.workspace_membership_service import (
     WorkspaceMembershipNotFoundError,
     WorkspaceMembershipService,

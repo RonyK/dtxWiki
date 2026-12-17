@@ -863,7 +863,7 @@ class ServiceRegistry:
 
     @cached_property
     def llm_connections(self):
-        from backend.services.llm_connection_service import (
+        from backend.services.llm.connection_service import (
             build_llm_connection_service,
         )
 
@@ -875,7 +875,7 @@ class ServiceRegistry:
 
     @cached_property
     def llm_verifications(self):
-        from backend.services.llm_verification_service import LLMVerificationService
+        from backend.services.llm.verification_service import LLMVerificationService
 
         connections = self.llm_connections
         return LLMVerificationService(

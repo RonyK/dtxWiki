@@ -28,17 +28,20 @@ from backend.policy.rbac import (
     require_workspace_role,
 )
 from backend.policy.trust_boundaries import actor_with_target_workspace_scope
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
+    CredentialReplicaFanOutRequest,
+    apply_credential_replica_fan_out,
+)
+from backend.services.auth.oauth_service import OAuthService, challenge_s256
 from backend.services.auth.request_actor import (
     _authenticate_api_token,
     _authenticate_oauth_token,
 )
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
-    CredentialReplicaFanOutRequest,
-    apply_credential_replica_fan_out,
-)
-from backend.services.oauth_service import OAuthService, challenge_s256
 
 _PUBLIC_BASE_URL = "https://test.local"
 _VERIFIER = "v" * 64

@@ -18,15 +18,15 @@ from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.schemas.auth import ApiTokenCreateRequest
 from backend.schemas.read import WorkspaceCreateRequest
-from backend.services.api_token_service import resolve_catalog_app_association
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.api_token_service import resolve_catalog_app_association
+from backend.services.auth.session_service import SessionService, SessionTokenCodec
 from backend.services.ops.input_maintenance import repair_input
-from backend.services.session_service import SessionService, SessionTokenCodec
 from backend.services.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
     _normalize_workspace_slug,
 )
-from backend.services.user_admin_service import UserAdminService
 from backend.services.workspace_write import (
     WorkspaceCreateConflictError,
     WorkspaceWriteService,

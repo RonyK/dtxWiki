@@ -15,8 +15,8 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.scripts.close_ghost_pending_reviews import find_ghost_reviews
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.context_write_service import ContextWriteService
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.page_service import PageService
 from backend.services.read_errors import (
     ReviewDecisionIdConflictError,

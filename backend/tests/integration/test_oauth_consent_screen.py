@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from backend.services.oauth_service import challenge_s256
+from backend.services.auth.oauth_service import challenge_s256
 from backend.tests.integration.test_oauth_mcp_http import (
     current_workspace_id,
     make_client,

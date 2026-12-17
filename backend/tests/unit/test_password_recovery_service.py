@@ -22,26 +22,26 @@ from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.api_token_service import (
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.api_token_service import (
     ApiTokenService,
     InvalidApiTokenError,
     WorkspaceGrantRequest,
 )
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService, OutboundMail
-from backend.services.password_recovery_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import EmailDeliveryService, OutboundMail
+from backend.services.auth.password_recovery_service import (
     ExpiredPasswordResetTokenError,
     InvalidPasswordResetTokenError,
     PasswordRecoveryService,
     UsedPasswordResetTokenError,
     password_reset_token_digest,
 )
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     InvalidSessionError,
     SessionService,
     SessionTokenCodec,
 )
-from backend.services.user_admin_service import UserAdminService
 
 NOW = datetime(2026, 7, 31, 12, 0, tzinfo=UTC)
 PUBLIC_BASE_URL = "https://wiki.example.com"

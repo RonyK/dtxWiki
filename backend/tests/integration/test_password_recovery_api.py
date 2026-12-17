@@ -13,10 +13,13 @@ from backend.models.auth_identity import UserIdentity
 from backend.models.mail import EmailOutbox, PasswordRecoveryRateLimitSlot
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService, OutboundMail
-from backend.services.password_recovery_service import PasswordRecoveryService
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import EmailDeliveryService, OutboundMail
+from backend.services.auth.password_recovery_service import PasswordRecoveryService
 
 
 class RecordingProvider:
@@ -351,7 +354,7 @@ def test_email_verification_request_is_rate_limited_per_account(page_service):
     # per-account resend cap (3/hour) is the binding constraint here — it is
     # stricter than the shared ip/email throttle (4/15min) mirrored from the
     # reset lane, so it trips first.
-    from backend.services.password_recovery_service import (
+    from backend.services.auth.password_recovery_service import (
         EMAIL_VERIFICATION_RESEND_RATE_LIMIT_PER_EMAIL,
     )
 
@@ -380,7 +383,7 @@ def test_email_verification_rate_limit_lane_is_isolated_from_password_reset(
     # /password-reset/request, and that would also silently exhaust the
     # victim's own verification-resend quota. The two lanes must stay on
     # disjoint buckets.
-    from backend.services.password_recovery_service import (
+    from backend.services.auth.password_recovery_service import (
         PASSWORD_RECOVERY_RATE_LIMIT_PER_EMAIL,
     )
 
@@ -415,7 +418,7 @@ def test_unregistered_address_spray_never_touches_global_backstop(page_service):
     # caps (by spraying many distinct *unregistered* addresses) burn through
     # the single global key and silently starve every real user's recovery
     # for the rest of the window.
-    from backend.services.password_recovery_service import (
+    from backend.services.auth.password_recovery_service import (
         PASSWORD_RECOVERY_RATE_LIMIT_PER_IP,
     )
 

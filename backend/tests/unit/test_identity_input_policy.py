@@ -12,14 +12,14 @@ from backend.domain.identity_policy import (
     validate_password,
 )
 from backend.schemas.auth import LoginRequest, SignupRequest
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import (
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.session_service import (
     DisplayNameInputPolicyError,
     EmailInputPolicyError,
     PasswordPolicyError,
     SessionService,
 )
-from backend.services.user_admin_service import UserAdminService
 
 
 def test_display_name_code_point_boundary_and_explicit_trim():

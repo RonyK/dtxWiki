@@ -13,10 +13,10 @@ from backend.models.password_reset import PasswordResetToken
 from backend.models.server_admin import ServerAdmin
 from backend.models.user import User
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import server_admin_service
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService, OutboundMail
-from backend.services.password_recovery_service import (
+from backend.services.admin import server_admin_service
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import EmailDeliveryService, OutboundMail
+from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryService,
 )

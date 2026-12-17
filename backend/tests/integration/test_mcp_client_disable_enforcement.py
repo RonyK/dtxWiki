@@ -40,8 +40,11 @@ from backend.models.workspace import MCPClient
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import require_workspace_role
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.read_errors import RejectedByPolicyError
 from backend.tests.integration.test_oauth_remote_hardening import (
     _current_workspace_id,

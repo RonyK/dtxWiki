@@ -24,15 +24,16 @@ from backend.app.settings import Settings, default_signup_enabled
 from backend.cli import prod_setup
 from backend.cli.commands.admin import cli_operator_actor_id
 from backend.models.user import User
-from backend.services import deployment, server_admin_service
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.ops import service_control
-from backend.services.session_service import (
+from backend.services import deployment
+from backend.services.admin import server_admin_service
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.session_service import (
     DuplicateEmailError,
     EmailInputPolicyError,
     normalize_email,
 )
-from backend.services.user_admin_service import UserAdminService
+from backend.services.ops import service_control
 from backend.utils.redact import redact_url
 
 setup_app = typer.Typer(help="Provision dtxWiki for production.")

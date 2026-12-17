@@ -19,9 +19,9 @@ from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import credential_hashing
-from backend.services.oauth_cimd import clear_cimd_cache
-from backend.services.oauth_service import (
+from backend.services.auth import credential_hashing
+from backend.services.auth.oauth_cimd import clear_cimd_cache
+from backend.services.auth.oauth_service import (
     _DCR_BUCKET,
     _JTI_DENYLIST_CACHE,
     _OAUTH_CSRF_CONSUMED_STATES,
@@ -29,8 +29,8 @@ from backend.services.oauth_service import (
     _TOKEN_CLIENT_BUCKET,
     _TOKEN_IP_BUCKET,
 )
+from backend.services.auth.session_service import _AUTH_EMAIL_BUCKET, _AUTH_IP_BUCKET
 from backend.services.page_service import PageService, _clear_anchor_resolve_cache
-from backend.services.session_service import _AUTH_EMAIL_BUCKET, _AUTH_IP_BUCKET
 from backend.tests.utils.environment import (
     TEST_CLIENT_ALLOWED_HOSTS,
     TEST_CLIENT_ALLOWED_HOSTS_ENV,

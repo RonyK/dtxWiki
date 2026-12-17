@@ -2,7 +2,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from backend.services.oauth_service import OAuthService, OAuthTokenResult
+from backend.services.auth.oauth_service import OAuthService, OAuthTokenResult
 
 
 def test_refresh_requests_enter_rotation_one_at_a_time(monkeypatch):

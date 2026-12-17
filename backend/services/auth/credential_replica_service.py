@@ -154,7 +154,7 @@ def resolve_oauth_replica_credential_id(
     """The workspace-plane ``credential_id`` for an OAuth (user, client)
     family: its refresh-token family key, ``grant_id`` (falling back to a
     legacy row's own ``id``, the same ``COALESCE(grant_id, id)`` convention
-    ``_grant_family_predicate`` in ``backend.services.oauth_service`` uses).
+    ``_grant_family_predicate`` in ``backend.services.auth.oauth_service`` uses).
 
     Deliberately reads ANY row for the family, live or not (revoked/expired
     rows still carry the correct, stable ``grant_id`` -- there is no reason
@@ -935,7 +935,7 @@ def _control_index_snapshots(
 def _oauth_family_key_predicate(family_key: UUID):
     """Match every refresh row belonging to one (user, client) grant family.
 
-    A local copy of ``backend.services.oauth_service._grant_family_predicate``
+    A local copy of ``backend.services.auth.oauth_service._grant_family_predicate``
     -- same ``grant_id``-with-legacy-``id``-fallback semantics, same
     index-friendly OR form rather than an unindexable ``COALESCE`` -- rather
     than an import, because ``oauth_service`` imports THIS module for its own

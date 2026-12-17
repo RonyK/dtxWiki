@@ -37,8 +37,8 @@ from backend.models.oauth import OAuthAccessTokenJti
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services import oauth_service
-from backend.services.oauth_service import (
+from backend.services.auth import oauth_service
+from backend.services.auth.oauth_service import (
     InvalidOAuthGrantError,
     OAuthService,
     OAuthTokenResult,

@@ -27,9 +27,17 @@ from backend.models.base import utc_now
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership, remove_workspace_membership
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.session_service import (
+    normalize_display_name,
+    normalize_email,
+    validate_password,
+)
 from backend.services.context_draft_workflow import snapshot
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.document_references import document_references_hash
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
@@ -43,11 +51,6 @@ from backend.services.read_errors import (
     ReadNotFoundError,
     RejectedByPolicyError,
     StaleBaseVersionError,
-)
-from backend.services.session_service import (
-    normalize_display_name,
-    normalize_email,
-    validate_password,
 )
 from backend.services.workspace_provisioning import seed_default_workspace
 

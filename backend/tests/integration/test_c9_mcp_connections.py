@@ -20,12 +20,12 @@ from backend.models.oauth import OAuthClient, OAuthConsent, OAuthRefreshToken
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.policy.auth import ActorContext
-from backend.services.mcp_trace_capture import touch_mcp_client_last_used
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     OAuthService,
     derive_oauth_connection_state,
     encode_connection_cursor,
 )
+from backend.services.mcp_trace_capture import touch_mcp_client_last_used
 from backend.services.settings_service import SettingsService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import (

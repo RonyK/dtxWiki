@@ -61,7 +61,7 @@ from backend.services.ask.types import (
     _validate_user_message,
 )
 from backend.services.ask.visibility import ask_evidence_visible, ask_session_visible
-from backend.services.llm_connection_service import LLMConnectionError
+from backend.services.llm.connection_service import LLMConnectionError
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
 from backend.spi.llm import SteerInput, SteerUpdate
 

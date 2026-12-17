@@ -18,7 +18,7 @@ deterministic).
 
 import threading
 
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     _JTI_DENYLIST_CACHE,
     _jti_denylist_cache_clear,
     is_access_jti_revoked,
@@ -116,7 +116,7 @@ def test_jti_denylist_cache_clear_advances_epoch():
     only differs in whether ``_jti_denylist_cache_clear`` -- vs a bare
     ``dict.clear()`` -- was used)."""
 
-    from backend.services import oauth_service as oauth_service_module
+    from backend.services.auth import oauth_service as oauth_service_module
 
     before = oauth_service_module._JTI_DENYLIST_EPOCH
     _jti_denylist_cache_clear()

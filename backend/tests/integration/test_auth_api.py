@@ -17,9 +17,9 @@ from backend.models.base import utc_now
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
 from backend.services.audit_service import AuditService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.password_recovery_service import PasswordRecoveryService
-from backend.services.session_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.password_recovery_service import PasswordRecoveryService
+from backend.services.auth.session_service import (
     SessionService,
     SessionTokenCodec,
     build_session_token_codec,
@@ -96,7 +96,7 @@ def api_token_clock(monkeypatch) -> list[datetime]:
 
     clock = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
     monkeypatch.setattr(
-        "backend.services.api_token_service.utc_now",
+        "backend.services.auth.api_token_service.utc_now",
         lambda: clock[0],
     )
     return clock
@@ -529,7 +529,7 @@ def test_signup_rejects_duplicate_email(page_service):
 
 
 def test_signup_disabled_returns_403_with_error_code(page_service):
-    from backend.services import session_service as session_service_module
+    from backend.services.auth import session_service as session_service_module
 
     client = make_client(page_service, signup_enabled=False)
 
@@ -578,7 +578,7 @@ def test_team_mode_signup_grants_personal_owner_only(page_service):
 
 
 def test_login_rate_limited_per_email_returns_429(page_service):
-    from backend.services.session_service import AUTH_RATE_LIMIT_PER_EMAIL
+    from backend.services.auth.session_service import AUTH_RATE_LIMIT_PER_EMAIL
 
     client = make_client(page_service)
     client.post(
@@ -618,7 +618,7 @@ def test_login_rate_limited_per_email_returns_429(page_service):
 
 
 def test_signup_rate_limited_per_email_returns_429(page_service):
-    from backend.services.session_service import AUTH_RATE_LIMIT_PER_EMAIL
+    from backend.services.auth.session_service import AUTH_RATE_LIMIT_PER_EMAIL
 
     client = make_client(page_service)
 
@@ -1283,7 +1283,7 @@ def test_password_change_wrong_guess_is_rate_limited_and_audited(page_service):
     # Argon2 verification against current_password with zero throttle and
     # zero forensic trace. Mirror reauthenticate's contract: every wrong
     # guess is audited, and the throttle itself is audited when it fires.
-    from backend.services.session_service import AUTH_RATE_LIMIT_PER_EMAIL
+    from backend.services.auth.session_service import AUTH_RATE_LIMIT_PER_EMAIL
 
     client = make_client(page_service)
     client.post(

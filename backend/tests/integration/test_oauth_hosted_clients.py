@@ -15,7 +15,7 @@ from sqlalchemy import select
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
-from backend.services.oauth_service import challenge_s256, redirect_uri_matches
+from backend.services.auth.oauth_service import challenge_s256, redirect_uri_matches
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.integration.test_oauth_mcp_http import module_scoped_page_service
 

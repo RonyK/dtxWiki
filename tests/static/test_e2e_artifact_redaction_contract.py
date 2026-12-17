@@ -137,7 +137,7 @@ SECRET_SHAPED_PARAM = re.compile(
 ALLOWED_SECRET_SHAPED_PARAMS = {
     # backend/api/auth.py:639 -- `token_id: Annotated[UUID, Path()]`. The row id
     # of an API-token record, not the token: the secret is shown once at
-    # creation and stored only as a hash (backend/services/credential_hashing.py).
+    # creation and stored only as a hash (backend/services/auth/credential_hashing.py).
     "token_id": "opaque UUID row id of an API-token record, never the token",
 }
 # The redactor keeps `pathname`; that is what makes guard 4 load-bearing.

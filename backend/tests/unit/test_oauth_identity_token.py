@@ -42,7 +42,7 @@ from backend.models.workspace import Workspace
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.rbac import grant_workspace_membership
 from backend.policy.trust_boundaries import check_actor_can_access
-from backend.services.oauth_service import OAuthService, challenge_s256
+from backend.services.auth.oauth_service import OAuthService, challenge_s256
 
 pytestmark = pytest.mark.unit
 
@@ -386,11 +386,11 @@ def test_list_my_workspaces_pat_stays_credential_scoped(page_service):
     counted (``other_membership_count``); expanding the allowed set to
     reach it is an explicit MCP Access UI action, not something this tool
     discovers for free."""
-    from backend.services.api_token_service import (
+    from backend.services.auth.api_token_service import (
         ApiTokenService,
         WorkspaceGrantRequest,
     )
-    from backend.services.credential_hashing import CredentialHasher
+    from backend.services.auth.credential_hashing import CredentialHasher
 
     client = _make_client(page_service)
     user_id, (workspace_a, _workspace_b) = _seed_user_and_workspaces(
@@ -471,7 +471,7 @@ def test_revoke_consent_invalidates_the_access_token_immediately(page_service):
         client_id=oauth_client.client_id,
     )
 
-    from backend.services.oauth_service import InvalidOAuthGrantError
+    from backend.services.auth.oauth_service import InvalidOAuthGrantError
 
     with pytest.raises(InvalidOAuthGrantError):
         service.verify_access_token(result.access_token)

@@ -12,9 +12,9 @@ from sqlalchemy import select
 
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.password_method import DUMMY_PASSWORD_HASH
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     SESSION_TOKEN_KIND,
     SESSION_TOKEN_VERSION,
     DuplicateEmailError,
@@ -227,7 +227,7 @@ def test_signup_rolls_back_user_when_personal_provisioning_fails(
         raise RuntimeError("simulated Personal provisioning failure")
 
     monkeypatch.setattr(
-        "backend.services.session_service.create_personal_workspace",
+        "backend.services.auth.session_service.create_personal_workspace",
         fail_provisioning,
     )
 

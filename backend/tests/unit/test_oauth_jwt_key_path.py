@@ -5,7 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from backend.app.settings import Settings
-from backend.services import oauth_service
+from backend.services.auth import oauth_service
 
 
 @pytest.fixture(autouse=True)

@@ -2,7 +2,9 @@ import pytest
 
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services.credential_workspace_service import list_credential_workspaces
+from backend.services.auth.credential_workspace_service import (
+    list_credential_workspaces,
+)
 from backend.tests.unit import test_mcp_access_db_consistency as fixtures
 
 db = fixtures.db

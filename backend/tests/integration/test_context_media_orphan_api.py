@@ -33,7 +33,7 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.models.user import User
-from backend.services import server_admin_service
+from backend.services.admin import server_admin_service
 from backend.tests.conftest import (
     authenticate_test_client,
     authenticate_test_client_in_workspace,
