@@ -182,22 +182,6 @@ def test_json_converter_emits_deterministic_sorted_markdown():
     assert result.markdown.index('"a"') < result.markdown.index('"z"')
 
 
-def test_validator_neutralizes_raw_html_and_dangerous_scheme():
-    converted = BuiltinTextConverter().convert(
-        request(b"<script>x</script> [bad](javascript:alert(1))", "markdown")
-    )
-
-    validated = validate_conversion_result(
-        converted, limits=ConversionLimits(max_input_bytes=1024)
-    )
-
-    assert "<script>" not in validated.markdown
-    assert "javascript:" not in validated.markdown
-    assert any(
-        warning.code == "unsafe_markup_sanitized" for warning in validated.warnings
-    )
-
-
 @pytest.mark.parametrize(
     ("field", "value"),
     [

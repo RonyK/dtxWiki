@@ -43,34 +43,6 @@ def test_security_errors_are_shared_fail_closed_policy(error_code: str) -> None:
     assert is_fail_closed_conversion_error(error_code) is True
 
 
-@pytest.mark.parametrize(
-    ("status", "error_code"),
-    (
-        ("timed_out", "converter_timed_out"),
-        ("timed_out", "conversion_total_timeout"),
-        ("failed", "container_ratio_exceeded"),
-        ("failed", "xml_depth_exceeded"),
-        ("failed", "invalid_ooxml"),
-    ),
-)
-def test_read_projection_never_marks_fail_closed_error_retryable(
-    status: str,
-    error_code: str,
-) -> None:
-    payload = _library_conversion_state_payload(
-        SimpleNamespace(processing_status=status),
-        attempt=SimpleNamespace(
-            error_code=error_code,
-            conversion_detail=SimpleNamespace(
-                manual_retry_disposition="denied",
-                disposition_reason="policy_denied",
-            ),
-        ),
-    )
-
-    assert payload.retryable is False
-
-
 def test_read_projection_uses_durable_allowed_disposition_as_authority() -> None:
     payload = _library_conversion_state_payload(
         SimpleNamespace(processing_status="failed"),

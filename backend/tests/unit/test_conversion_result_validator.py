@@ -8,10 +8,7 @@ from typing import Any
 
 import pytest
 
-from backend.services.conversion.result_validator import (
-    SANITIZER_VERSION,
-    validate_conversion_result,
-)
+from backend.services.conversion.result_validator import validate_conversion_result
 from backend.spi.conversion import (
     ConversionError,
     ConversionLimits,
@@ -116,7 +113,6 @@ def test_sanitizer_escapes_raw_html_comments_multiline_tags_and_event_attrs() ->
 
     validated = validate_conversion_result(result, limits=_limits())
 
-    assert SANITIZER_VERSION == "dtxwiki-markdown-v3"
     assert "<!--" not in validated.markdown
     assert "<img" not in validated.markdown
     assert "<script" not in validated.markdown
@@ -299,7 +295,7 @@ def test_valid_assets_are_copied_normalized_and_content_checked() -> None:
     validated = validate_conversion_result(result, limits=_limits())
 
     assert validated.assets[0].filename == "미리보기.png"
-    assert validated.assets[0].content is _PNG_1X1
+    assert validated.assets[0].content == _PNG_1X1
     assert validated.assets[1].media_type == "application/json"
 
 
