@@ -278,7 +278,7 @@ describe("Mermaid projection and intrinsic geometry contract", () => {
     expect(values(sequence, 'line[marker-start$="-sequencenumber)"]', "stroke-width"))
       .toEqual(["2px", "2px", "2px", "2px"]);
     expect(values(sequence, "text.sequenceNumber", "fill"))
-      .toEqual(["white", "white", "white", "white"]);
+      .toEqual(["#ffffff", "#ffffff", "#ffffff", "#ffffff"]);
     expect(values(sequence, "text.sequenceNumber", "font-size"))
       .toEqual(["12px", "9px", "9px", "7px"]);
     // Native six-digit text exceeds the 24px badge in Firefox and WebKit.
@@ -292,7 +292,7 @@ describe("Mermaid projection and intrinsic geometry contract", () => {
       .toEqual([null, "spacingAndGlyphs", "spacingAndGlyphs", "spacingAndGlyphs"]);
     expect(values(sequence, ".messageLine0, .messageLine1", "stroke-dasharray"))
       .toEqual(["none", "3, 3", "3, 3", "none"]);
-    expect(values(sequence, "rect.activation0", "fill")).toEqual(["#f4f4f4"]);
+    expect(values(sequence, "rect.activation0", "fill")).toEqual(["#e2e8f0"]);
     // Frames are dashed; the alt divider keeps its own inline `3, 3`.
     expect(values(sequence, "line.loopLine", "stroke-dasharray")).toContain("2,2");
     expect(values(sequence, "line.loopLine", "stroke-dasharray").every(

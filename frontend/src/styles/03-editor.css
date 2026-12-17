@@ -6403,6 +6403,32 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   margin: 12px 0;
 }
 
+/* Diagram colours, read by mermaidTheme.ts (which keeps the same values as
+   defaults). They are literal on purpose: a diagram is drawn on its own light
+   paper surface whatever the page theme, because Mermaid and diagram authors
+   fix colours that assume one. Series hues go to charts in this order. */
+:root {
+  --chart-surface: #ffffff;
+  --chart-ink: #000000;
+  --chart-line: #475569;
+  --chart-border: #64748b;
+  --chart-node: #f1f5f9;
+  --chart-node-alt: #e2e8f0;
+  --chart-cluster: #f8fafc;
+  --chart-cluster-border: #94a3b8;
+  --chart-note: #edf2ae;
+  --chart-note-border: #666666;
+  --chart-note-ink: #333333;
+  --chart-series-1: #257de0;
+  --chart-series-2: #f47230;
+  --chart-series-3: #00b894;
+  --chart-series-4: #f2a600;
+  --chart-series-5: #ee7fac;
+  --chart-series-6: #008a17;
+  --chart-series-7: #6a4ce2;
+  --chart-series-8: #ec4647;
+}
+
 .mermaid-diagram {
   position: relative;
   overflow: auto;
@@ -6429,6 +6455,7 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
 
 .mermaid-diagram-viewport {
   overflow: auto;
+  background: var(--chart-surface, #ffffff);
   padding: 14px;
 }
 
@@ -6595,6 +6622,7 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   max-width: 100%;
   max-height: none;
   height: auto;
+  background: var(--chart-surface, #ffffff);
 }
 
 /* Fitted inside the viewport at 100%, never enlarged past its own pixels

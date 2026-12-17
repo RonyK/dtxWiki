@@ -210,6 +210,24 @@
 - Leaving the editor from Close, an in-app link or navigation sends no extra
   save. The confirmation says that changes still saving may not be saved.
 
+### Mermaid diagrams
+
+- Mermaid diagrams draw in one default palette, defined once as the
+  `--chart-*` CSS custom properties: eight series hues that stay distinct
+  under common colour-vision deficiencies, plus shared ink, line, node and
+  note colours. XY charts and pies no longer draw in near-invisible greys,
+  and packet, tree view, railroad, venn, Cynefin and event modeling no
+  longer keep Mermaid's own colours. Colours a renderer fixes (Sankey, C4
+  shapes, Journey actors) and colours an author sets stay as they are.
+  Diagrams keep their light paper surface whatever the page theme.
+- Gantt charts are laid out by default for the width they are shown in (at
+  least 600px) instead of the window width, so they no longer overflow the
+  reading column; a place narrower than 600px scrolls.
+- Event modeling boxes and venn `text` items keep their labels as plain
+  text, one line per line break. Event modeling boxes with data or a
+  wrapped name no longer fail to render. Formulas in sequence messages
+  (`$$…$$`) still do not show.
+
 ## 0.3.2 — 2026-11-21
 
 ### Important changes

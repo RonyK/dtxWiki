@@ -1616,15 +1616,16 @@ describe("MarkdownView", () => {
         htmlLabels: false,
         securityLevel: "strict",
         startOnLoad: false,
+        theme: "base",
         themeCSS: "",
-        themeVariables: {
+        themeVariables: expect.objectContaining({
           fontFamily:
             'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
           fontSize: "13px",
-          noteBkgColor: "#EDF2AE",
-          noteBorderColor: "#666",
-          noteTextColor: "#333",
-        },
+          noteBkgColor: "#edf2ae",
+          noteBorderColor: "#666666",
+          noteTextColor: "#333333",
+        }),
       }),
     );
     expect(mermaidMock.render).toHaveBeenCalledWith(
@@ -1759,6 +1760,62 @@ describe("MarkdownView", () => {
     expect(outerLevel.style.getPropertyValue("--leak")).toBe("");
     // Sizes stay as Mermaid measured them.
     expect(inline("svg > text", "font-size")).toBe("18px");
+  });
+
+  it("keeps the text of an HTML-only Mermaid label as SVG text", async () => {
+    // As Mermaid serialises it: HTML `<br>` and `&nbsp;`, which XML cannot read.
+    mermaidMock.render.mockResolvedValueOnce({
+      svg: [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">',
+        '<g class="em-box"><rect x="10" y="20" width="120" height="80" />',
+        '<foreignObject x="10" y="20" width="120" height="80" style="--ink: #123456; --size: 14px">',
+        '<div xmlns="http://www.w3.org/1999/xhtml" style="--label-ink: var(--ink); color: var(--label-ink)">',
+        '<span style="--ink: white; font-size: var(--size)"><b>Cart<br>UI</b><br><br><code>id:&nbsp;1</code></span></div></foreignObject></g>',
+        '<foreignObject x="200" y="20" width="40" height="20">',
+        '<div xmlns="http://www.w3.org/1999/xhtml"><span class="katex">',
+        '<math xmlns="http://www.w3.org/1998/Math/MathML"><msqrt><mn>2</mn></msqrt></math>',
+        "</span></div></foreignObject>",
+        "<text>Plain label</text>",
+        "</svg>",
+      ].join(""),
+    });
+
+    render(
+      <MemoryRouter>
+        <MarkdownView body={"```mermaid\neventmodeling\n  tf 01 ui CartUI\n```"} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Plain label")).toBeInTheDocument();
+    const diagram = document.querySelector(".mermaid-diagram") as Element;
+    expect(diagram.querySelector("foreignObject")).not.toBeInTheDocument();
+    const label = diagram.querySelector("g.em-box text") as SVGTextElement;
+    expect(label).toHaveAttribute("x", "70");
+    expect(label).toHaveAttribute("y", "60");
+    expect(label).toHaveAttribute("text-anchor", "middle");
+    expect(label.style.getPropertyValue("fill").toLowerCase()).toBe("currentcolor");
+    expect(label.style.getPropertyValue("font-size")).toBe("var(--size)");
+    // The inner override must not change the colour computed by its parent.
+    expect(label.style.getPropertyValue("--ink")).toBe("white");
+    const colourScope = label.closest("g[style]") as SVGGElement;
+    expect(colourScope.style.getPropertyValue("color")).toBe("var(--label-ink)");
+    expect(colourScope.style.getPropertyValue("--label-ink")).toBe("var(--ink)");
+    const variableScope = colourScope.parentNode as SVGGElement;
+    expect(variableScope.style.getPropertyValue("--ink")).toBe("#123456");
+    expect(variableScope.style.getPropertyValue("--size")).toBe("14px");
+    const lines = Array.from(label.querySelectorAll("tspan"), (line) => [
+      line.textContent,
+      line.getAttribute("dy"),
+      line.style.getPropertyValue("font-weight"),
+    ]);
+    // The blank line before the data keeps its height.
+    expect(lines).toEqual([
+      ["Cart", "-1.8em", "bold"],
+      ["UI", "1.2em", "bold"],
+      ["id: 1", "2.4em", ""],
+    ]);
+    // A formula's MathML text alone would read as another value (√2 as 2).
+    expect(diagram.querySelectorAll("svg text")).toHaveLength(2);
   });
 
   it("opens Mermaid diagrams in a zoom dialog without re-rendering", async () => {
