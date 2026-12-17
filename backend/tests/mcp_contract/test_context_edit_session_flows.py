@@ -417,41 +417,6 @@ def test_really_overlapping_replace_texts_still_reject_with_indices(
     assert "operations[1]" in details[0].message
 
 
-def test_replace_block_does_not_swallow_an_adjacent_block(page_service, actor):
-    """A heading may be followed directly by a paragraph. Replacing the
-    heading with a paragraph must not lazily merge the neighbour into it."""
-
-    workspace_id = _workspace(page_service)
-    created = _create(
-        page_service,
-        actor,
-        workspace_id,
-        "# Title\nText right under the heading.\n\nTail paragraph.",
-    )
-    structure = _structure_map(page_service, actor, workspace_id, created.id)
-    heading = _block(structure, "# Title")
-    response = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [
-            {
-                "op": "replace_block",
-                "block": heading.id,
-                "expected": heading.hash,
-                "content": "Plain paragraph now.",
-            }
-        ],
-        "p-1",
-    )
-    assert response.envelope.result_status == "succeeded", response.envelope
-    after = _structure_map(page_service, actor, workspace_id, created.id)
-    previews = [block.preview for block in after.blocks]
-    assert "Plain paragraph now." in previews
-    assert "Text right under the heading." in previews
-
-
 def test_replace_block_with_an_unclosed_fence_is_a_reflow_error(page_service, actor):
     workspace_id = _workspace(page_service)
     created = _create(

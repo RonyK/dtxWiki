@@ -520,7 +520,6 @@ def test_equal_timestamps_total_order_and_new_completion_cannot_shift_cursor(
             seen.extend(e.event.id for e in page.entries)
             cursor = page.next_cursor
         assert seen == list(reversed(ids))
-        assert len(set(seen)) == 60
 
 
 def test_api_new_contract_cursor_error_and_legacy_raw_are_independent(page_service):

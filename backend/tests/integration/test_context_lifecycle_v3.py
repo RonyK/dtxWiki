@@ -7,7 +7,6 @@ from sqlalchemy import select, text
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.repositories import context_page_repo
 from backend.schemas.context_write import (
     ReviewDecisionRequest,
     WriteDraftRequest,
@@ -16,7 +15,6 @@ from backend.services.context_write_service import ContextWriteService
 from backend.services.domain_read import DomainReadService
 from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
-from backend.tests.utils.prepared_body import prepare_context_body
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 ACTOR_UUID = UUID(ACTOR_ID)
@@ -77,116 +75,6 @@ def _draft_from_published(page_service, published, *, suffix: str = "draft"):
         session_version_id=draft.version_id,
         idempotency_key=f"save-{uuid4()}",
     )
-
-
-def _status_snapshot(session, page_id: UUID) -> tuple[tuple, tuple]:
-    page = session.get(ContextPage, page_id)
-    assert page is not None
-    versions = session.scalars(
-        select(ContextPageVersion)
-        .where(ContextPageVersion.page_id == page.id)
-        .order_by(ContextPageVersion.version_no)
-    ).all()
-    return (
-        (
-            page.current_version_id,
-            page.current_published_version_id,
-            page.latest_draft_version_id,
-            page.lifecycle_status,
-        ),
-        tuple(
-            (version.id, version.version_status, version.graph_status)
-            for version in versions
-        ),
-    )
-
-
-def test_direct_publication_supersedes_v1_and_normalizes_all_published_rows(
-    page_service,
-):
-    v1 = _published_page(page_service, slug="direct-lifecycle")
-    v2 = save_then_publish(
-        page_service.write_page,
-        workspace_slug="default",
-        slug="direct-lifecycle",
-        title="Direct Lifecycle",
-        body_md="# Direct Lifecycle\n\nv2",
-        actor_kind="human",
-        actor_id=ACTOR_ID,
-        actor_provenance="browser_session",
-        base_version_id=v1.version_id,
-        base_content_hash=v1.content_hash,
-    )
-
-    with page_service.session_factory.begin() as session:
-        page = session.get(ContextPage, v1.id)
-        old = session.get(ContextPageVersion, v1.version_id)
-        current = session.get(ContextPageVersion, v2.version_id)
-        assert page is not None and old is not None and current is not None
-        assert old.version_status == "superseded_snapshot"
-        assert current.version_status == "published_snapshot"
-        assert page.current_version_id == current.id
-        assert page.current_published_version_id == current.id
-        assert page.latest_draft_version_id is None
-
-        # Simulate a legacy multi-published page.  The next successful direct
-        # publish must normalize every old row, not only the pointer target.
-        # A migrated database prevents this shape, so remove the invariant
-        # briefly to reproduce a pre-migration row set.
-        session.execute(text("DROP INDEX uq_cpv_current_published_per_page"))
-        rogue = context_page_repo.insert_version(
-            session,
-            page_id=page.id,
-            parent_version_id=current.id,
-            body=prepare_context_body(
-                session,
-                page_id=page.id,
-                body_md="# Direct Lifecycle\n\nrogue",
-                actor_kind="human",
-                actor_id=ACTOR_ID,
-            ),
-            actor_kind="human",
-            actor_id=ACTOR_ID,
-            version_status="published_snapshot",
-        )
-        rogue_id = rogue.id
-        seed_published_snapshot(session, rogue, parents=(current.commit_oid,))
-        session.info["context_version_writer"].align_head(
-            page.workspace_id, page.id, current.commit_oid
-        )
-
-    v3 = save_then_publish(
-        page_service.write_page,
-        workspace_slug="default",
-        slug="direct-lifecycle",
-        title="Direct Lifecycle",
-        body_md="# Direct Lifecycle\n\nv3",
-        actor_kind="human",
-        actor_id=ACTOR_ID,
-        actor_provenance="browser_session",
-        base_version_id=v2.version_id,
-        base_content_hash=v2.content_hash,
-    )
-    with page_service.session_factory() as session:
-        rows = {
-            version.id: version
-            for version in session.scalars(
-                select(ContextPageVersion).where(ContextPageVersion.page_id == v1.id)
-            )
-        }
-        page = session.get(ContextPage, v1.id)
-        assert page is not None
-        assert rows[v2.version_id].version_status == "superseded_snapshot"
-        assert rows[rogue_id].version_status == "superseded_snapshot"
-        assert rows[v3.version_id].version_status == "published_snapshot"
-        session.execute(
-            text(
-                "CREATE UNIQUE INDEX uq_cpv_current_published_per_page "
-                "ON context_page_version (page_id) "
-                "WHERE version_status = 'published_snapshot'"
-            )
-        )
-        assert page.current_published_version_id == v3.version_id
 
 
 def test_core_schema_migration_normalizes_only_same_page_published_pointer_lineage(

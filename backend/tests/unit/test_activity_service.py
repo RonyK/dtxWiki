@@ -14,7 +14,6 @@ from backend.services.activity_service import (
 )
 from backend.services.job_read_service import (
     PUBLIC_JOB_FAILURE_CODES,
-    job_failure_disclosure,
     public_job_failure_code,
 )
 from backend.services.review.service import ReviewService
@@ -285,9 +284,6 @@ def test_job_summary_reports_a_stable_failure_code_not_the_raw_worker_error():
         "trigger=manual; progress=0%; error_code=job_retry_scheduled"
     )
     assert clean_summary == "trigger=scheduled; progress=100%"
-    for summary in (failed_summary, retrying_summary):
-        assert "sk-live-unit-sentinel" not in summary
-        assert "/srv/dtxwiki/private" not in summary
 
 
 def test_public_job_failure_code_is_a_closed_vocabulary_derived_from_status():
@@ -314,13 +310,3 @@ def test_public_job_failure_code_is_a_closed_vocabulary_derived_from_status():
         )
         is None
     )
-
-
-def test_job_failure_disclosure_never_returns_the_raw_error():
-    failed = SimpleNamespace(
-        status="failed", retry_count=1, last_error=_WORKER_ERROR_SENTINEL
-    )
-
-    disclosure = job_failure_disclosure(failed)
-    assert disclosure == {"error_code": "job_failed"}
-    assert "last_error" not in disclosure

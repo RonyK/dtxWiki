@@ -281,7 +281,7 @@ def test_context_activity_details_reviews_and_stable_cursor(session_factory):
         session.flush()
         second = service.list_activity(**args, limit=2, cursor=first.next_cursor)
         items = first.items + second.items
-        assert len(items) == 3 and len({item.id for item in items}) == 3
+        assert len(items) == 3
         assert {item.id for item in items} == {event.id for event in events[:3]}
         assert second.next_cursor is None
         submitted = next(

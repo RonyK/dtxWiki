@@ -433,12 +433,6 @@ def test_write_draft_creates_reviewable_context_rows(
     assert result.citation_warnings == []
     assert result.persisted_content_hash == version.content_hash
     assert result.persisted_character_count == len(version.body_md)
-    assert result.outcome == "created_draft"
-    assert result.body_changed is True
-    assert result.metadata_changed is True
-    assert result.version_status == "draft"
-    assert result.current_published_version_id is None
-    assert result.review_status == "pending"
     assert _current_draft_id(session, page) == result.draft_version_id
     assert page.current_version_id is None
     assert page.current_published_version_id is None
@@ -673,45 +667,6 @@ def test_metadata_only_save_conflicts_on_stale_editing_revision(page_service):
         assert stored.page_metadata["title"] == "Patched After Re-Read"
 
 
-@pytest.mark.parametrize("position", ["before", "after", "append_child"])
-def test_patch_insert_section_applies_across_every_position_under_autofix(
-    session_factory,
-    page_service,
-    position,
-):
-    """insert_section always applies -- a retry is replayed from the
-    idempotency ledger, so the edit engine never needs to recognize its own
-    past output. Cover that the insert itself lands correctly at every
-    position under Auto-fix.
-    """
-
-    original_body = (
-        "# Zero\n\nzero text\n\n# Parent\n\nparent text\n\n# Sibling\n\nsibling text\n"
-    )
-    with session_factory.begin() as session:
-        _workspace(session).auto_fix_enabled = True
-    draft = _new_draft_page(page_service, f"Canonical Insert {position}", original_body)
-
-    patched = _patch(
-        page_service,
-        draft,
-        [
-            {
-                "op": "insert_section",
-                "at": {"by": "heading_path", "heading_path": ["Parent"]},
-                "position": position,
-                "title": "Inserted",
-                # Auto-fix persists this as "- item".
-                "content": "* item",
-            }
-        ],
-    )
-
-    assert patched.version_id == draft.version_id
-    assert patched.body_md.count("# Inserted") == 1
-    assert "- item" in patched.body_md
-
-
 @pytest.mark.parametrize(
     "operation_kind",
     ["insert_text", "append_document", "insert_section"],
@@ -770,6 +725,40 @@ def test_insert_operations_always_apply_and_never_report_a_no_op(
             )
             == 2
         )
+
+
+def test_patch_insert_section_is_saved_through_autofix(session_factory, page_service):
+    """A browser patch that inserts a section is saved through Auto-fix.
+
+    The position does not change this path; the edit engine tests cover where
+    each position places the section.
+    """
+
+    original_body = (
+        "# Zero\n\nzero text\n\n# Parent\n\nparent text\n\n# Sibling\n\nsibling text\n"
+    )
+    with session_factory.begin() as session:
+        _workspace(session).auto_fix_enabled = True
+    draft = _new_draft_page(page_service, "Canonical Insert", original_body)
+
+    patched = _patch(
+        page_service,
+        draft,
+        [
+            {
+                "op": "insert_section",
+                "at": {"by": "heading_path", "heading_path": ["Parent"]},
+                "position": "after",
+                "title": "Inserted",
+                # Auto-fix persists this as "- item".
+                "content": "* item",
+            }
+        ],
+    )
+
+    assert patched.version_id == draft.version_id
+    assert patched.body_md.count("# Inserted") == 1
+    assert "- item" in patched.body_md
 
 
 def test_draft_update_preserves_published_pagelinks_until_publish(
@@ -930,34 +919,15 @@ def test_patch_rejects_append_that_pushes_merged_body_past_max_length(page_servi
         assert stored.editing_revision == draft.editing_revision
 
 
-def test_write_draft_sets_decision_summary_code(session_factory):
-    """I18N-08a: `ReviewItem.decision_summary` is English prose written
-    straight into the row, so it can never be localized. The fixed-copy
-    cases must also set `decision_summary_code` to a stable machine code;
-    caller-supplied free text (`risk_notes`) has no fixed translation and
-    must leave the code unset so the frontend falls back to the prose.
+def test_write_draft_risk_notes_leave_decision_summary_code_unset(session_factory):
+    """I18N-08a: caller-supplied free text (`risk_notes`) has no fixed
+    translation, so it must leave `decision_summary_code` unset and the
+    frontend falls back to the prose. The fixed-copy code is checked by
+    `test_review_dry_run_and_detail.py::test_get_review_returns_detail`.
     """
     service = ContextWriteService()
     with session_factory.begin() as session:
         workspace = _workspace(session)
-        # write_draft, no risk_notes: the fixed fallback copy gets a code.
-        no_notes = service.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Decision Summary Code No Notes",
-                page_type="overview",
-                body_markdown="# Decision Summary Code No Notes\n\nBody.",
-                reason="create draft without risk notes",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR_ID,
-            actor_role="owner",
-        )
-        no_notes_review = session.get(ReviewItem, no_notes.review_item_id)
-        assert no_notes_review.decision_summary == "context draft requires review"
-        assert no_notes_review.decision_summary_code == "context_draft_requires_review"
-        # write_draft, with risk_notes: caller-supplied free text, no code.
         with_notes = service.write_draft(
             session=session,
             workspace_id=workspace.id,

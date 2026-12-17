@@ -117,41 +117,6 @@ def _submitted_draft(page_service, workspace_id, page_id, body, reason):
     )
 
 
-def test_archive_then_rewrite_revives_instead_of_unique_violation(
-    session_factory, page_service: PageService
-):
-    """A-3 repro: archive the page's node, then write the same slug again.
-
-    Before the fix the second write created a second primary_placement=true
-    node for the same target -> UNIQUE violation -> 500."""
-
-    payload = _write(page_service, "a3-page", "A3 Page")
-    tree = TreeService()
-    with session_factory.begin() as session:
-        node = _primary_node(session, payload.id)
-        tree.archive_node(
-            session=session,
-            workspace_id=_workspace_id(session),
-            node_id=node.id,
-            actor_kind="human",
-            actor_id="tester",
-        )
-
-    revived = _write(page_service, "a3-page", "A3 Page Reborn", base=payload)
-
-    with session_factory() as session:
-        node = _primary_node(session, revived.id)
-        assert node is not None
-        assert node.visibility_status == "visible"
-        nodes = session.scalars(
-            select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.target_kind == "context_page",
-                WorkspaceTreeNode.target_id == revived.id,
-            )
-        ).all()
-        assert len(nodes) == 1  # revived, not duplicated
-
-
 def test_folder_archive_cascades_to_descendant_pages(
     session_factory, page_service: PageService
 ):

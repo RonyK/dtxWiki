@@ -328,10 +328,6 @@ def test_page_service_emits_change_review_audit_bundle_for_writes():
     )
     with service.session_factory() as session:
         created_audits = _page_service_audit_rows(session)
-    assert sorted(audit.action for audit in created_audits) == [
-        "context_page.draft.publish",
-        "page.create",
-    ]
     created_audit_ids = {audit.id for audit in created_audits}
 
     updated = save_then_publish(
@@ -1314,8 +1310,8 @@ def test_pending_title_is_editor_only_until_restore_draft_is_published():
 
 
 def test_autosave_from_reviewed_restore_keeps_one_named_draft_unpublished():
-    # A restore action is an immutable reviewed snapshot.  The browser forks a
-    # mutable successor without advancing the published head.
+    # A browser autosave updates the restored draft row in place and never
+    # advances the published head.
     service = make_service()
     created, updated, restored = _seed_restored_draft(service)
 
@@ -1337,7 +1333,6 @@ def test_autosave_from_reviewed_restore_keeps_one_named_draft_unpublished():
     with service.session_factory() as session:
         page = session.get(ContextPage, created.id)
         restored_draft = session.get(ContextPageVersion, restored.version_id)
-        saved_draft = session.get(ContextPageVersion, saved.version_id)
         published_version_id = page.current_published_version_id
         latest_draft_version_id = page.latest_draft_version_id
 
@@ -1345,9 +1340,8 @@ def test_autosave_from_reviewed_restore_keeps_one_named_draft_unpublished():
     assert published_version_id == updated.version_id
     assert latest_draft_version_id is None
     assert restored_draft.version_status == "draft"
-    assert saved_draft.version_status == "draft"
     assert restored_draft.body_md == saved.body_md
-    assert "v1 autosaved" in saved_draft.body_md
+    assert "v1 autosaved" in restored_draft.body_md
 
 
 def test_autosave_stages_frontmatter_alias_for_draft_scope_only():

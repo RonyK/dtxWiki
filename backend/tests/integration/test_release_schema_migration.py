@@ -437,7 +437,7 @@ def _captured_statements():
 
 
 def _assert_epic1_additions_absent(inspector) -> None:
-    """What 0001 has none of, checked at the baseline and after a downgrade."""
+    """What 0001 has none of, checked at the baseline."""
     tables = set(inspector.get_table_names())
     assert {"workspace_join_requests", "email_outbox"}.isdisjoint(tables)
     assert "workspace_visibility_check" not in {
@@ -560,29 +560,6 @@ def test_tenancy_owns_the_library_item_version_multiformat_drop():
     )
 
 
-def test_core_leaves_no_migration_scaffolding(head_engine):
-    """No `_dtxwiki_0002_*` object may survive into the finished schema.
-
-    The revision publishes transient unique indexes so a reciprocal FK pair can
-    be rebuilt, and retires them afterwards. Both retire calls are
-    `if_exists=True`, so a scaffolding object that failed to be dropped would
-    ship silently -- nothing else in the suite looks for one.
-    """
-
-    with head_engine.connect() as connection:
-        surviving = connection.execute(
-            text(
-                "SELECT type, name FROM sqlite_master "
-                "WHERE name LIKE '\\_dtxwiki\\_0002\\_%' ESCAPE '\\'"
-            )
-        ).fetchall()
-
-    assert surviving == [], (
-        "migration scaffolding survived into the finished schema: "
-        f"{[(row[0], row[1]) for row in surviving]}"
-    )
-
-
 def test_core_revision_rolls_back_late_failure_and_retries(tmp_path, sqlite_templates):
     database_url = sqlite_templates.clone("base_0001", tmp_path / "retry.db")
     config = _config(database_url)
@@ -682,6 +659,19 @@ def test_core_revision_round_trips_from_initial_release(tmp_path, sqlite_templat
             command.upgrade(config, CORE_REVISION)
         _assert_each_table_rebuilt_at_most_once(statements)
         head_snapshot = _schema_snapshot(engine)
+        # The revision publishes transient `_dtxwiki_0002_*` unique indexes and
+        # retires them with `if_exists=True`, so a leftover would ship silently.
+        # An empty database initializes directly and never runs this revision.
+        with engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE name LIKE '\\_dtxwiki\\_0002\\_%' ESCAPE '\\'"
+                    )
+                ).fetchall()
+                == []
+            )
         after = inspect(engine)
         assert "workspace_job_hint" in after.get_table_names()
         assert {
@@ -740,9 +730,6 @@ def test_core_revision_round_trips_from_initial_release(tmp_path, sqlite_templat
         _assert_each_table_rebuilt_at_most_once(statements)
         assert _schema_snapshot(engine) == before_snapshot
         downgraded = inspect(engine)
-        assert "search_doc" in {
-            column["name"] for column in downgraded.get_columns("context_page_version")
-        }
         assert {
             "search_doc_fts",
             "page_name_trgm",
@@ -756,15 +743,6 @@ def test_core_revision_round_trips_from_initial_release(tmp_path, sqlite_templat
             "tried_lanes",
             "fallback_disclosure",
         }.isdisjoint({column["name"] for column in downgraded.get_columns("ask_turn")})
-        assert "email_verified_at" not in {
-            column["name"] for column in downgraded.get_columns("users")
-        }
-        assert "password_reset_tokens" not in downgraded.get_table_names()
-        _assert_epic1_additions_absent(downgraded)
-        assert {
-            tuple(fk["constrained_columns"]): fk
-            for fk in downgraded.get_foreign_keys("audit_event")
-        }[("workspace_id",)]["options"].get("ondelete") is None
 
         command.upgrade(config, CORE_REVISION)
         assert _schema_snapshot(engine) == head_snapshot

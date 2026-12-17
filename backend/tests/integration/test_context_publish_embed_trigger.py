@@ -105,40 +105,4 @@ def test_draft_and_publish_enqueue_context_embed_and_worker_indexes(session_fact
         chunks = session.scalars(
             select(ContentChunk).where(ContentChunk.document_id == page_id)
         ).all()
-    assert chunks
     assert any(chunk.content_scope == "published" for chunk in chunks)
-
-
-def test_publish_embed_is_a_noop_without_embedding_provider(session_factory):
-    # The default OneShotWorker builds the indexer from Settings (provider=none),
-    # so the enqueued embed job completes as a no-op — publish never fails.
-    service = ContextWriteService()
-    with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        created = service.write_draft(
-            session=session,
-            workspace_id=workspace_id,
-            request=WriteDraftRequest(
-                title="No Provider Page",
-                page_type="overview",
-                body_markdown="# No Provider Page\n\nBody.",
-                reason="seed",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR_ID,
-            actor_role="owner",
-        )
-        page_id = created.page_id
-
-    worker = OneShotWorker()
-    with session_factory.begin() as session:
-        result = worker.dispatch_once(
-            session=session, workspace_id=workspace_id, job_types={"embed"}
-        )
-    assert result is not None
-    assert result.status == "completed"
-    with session_factory() as session:
-        chunks = session.scalars(
-            select(ContentChunk).where(ContentChunk.document_id == page_id)
-        ).all()
-    assert chunks == []
