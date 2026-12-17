@@ -34,7 +34,7 @@ from backend.models.library import (
 )
 from backend.models.media import StoredBlobInspectionRow
 from backend.models.workspace import Workspace
-from backend.services.conversion_orchestrator import LIBRARY_CONVERSION_JOB_TYPE
+from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
 from backend.services.preview_execution import (
     TrustedBuiltinPreviewExecutionBoundary,
 )

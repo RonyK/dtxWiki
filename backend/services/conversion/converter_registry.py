@@ -404,7 +404,7 @@ def _bundled_subprocess(plugin: ConverterPlugin) -> ConverterPlugin:
             "-I",
             "-s",
             str(
-                (Path(__file__).resolve().parents[1] / "worker" / "converter_host.py")
+                (Path(__file__).resolve().parents[2] / "worker" / "converter_host.py")
                 .resolve(strict=True)
             ),
         )
@@ -429,7 +429,7 @@ def _bundled_distribution_digest(plugin: ConverterPlugin) -> str:
     still require their release SBOM digest through an external manifest.
     """
 
-    backend_root = Path(__file__).resolve().parents[1]
+    backend_root = Path(__file__).resolve().parents[2]
     plugin_source = inspect.getsourcefile(type(plugin))
     if plugin_source is None:
         raise ConverterRegistryError("bundled converter source is unavailable")

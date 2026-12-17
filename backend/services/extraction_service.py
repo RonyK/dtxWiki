@@ -219,7 +219,7 @@ class ExtractionService:
 
         # run_seq is one counter shared across both stages for this version
         # (library_run_version_seq_uq is not stage-scoped) -- see
-        # conversion_orchestrator.schedule_initial's identical query.
+        # conversion.orchestrator.schedule_initial's identical query.
         run_seq = (
             session.scalar(
                 select(func.max(LibraryRun.run_seq)).where(
@@ -306,7 +306,7 @@ class ExtractionService:
                 "Shared Media installer changed immutable extraction facts"
             )
 
-        from backend.services.conversion_orchestrator import (
+        from backend.services.conversion.orchestrator import (
             _artifact_kind_for_media_type,
         )
 

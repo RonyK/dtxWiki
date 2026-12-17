@@ -114,7 +114,7 @@ from backend.services.context_visibility import (
     visible_context_version_expression,
     visible_context_version_id,
 )
-from backend.services.conversion_failure_policy import (
+from backend.services.conversion.failure_policy import (
     is_retryable_conversion_failure,
 )
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot

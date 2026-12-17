@@ -119,7 +119,13 @@ test("converts multi-uploaded JSON and CSV into durable Library previews", async
       fixture,
       `uploaded item ${body.data.id} must retain its filename`,
     ).toBeTruthy();
-    expect(body.data.current_version?.processing_status).toBe("queued");
+    // The upload reads its response after the conversion job has committed,
+    // and the live background worker may already have claimed or finished a
+    // small file by then. Accept the states on the way to the full "ready"
+    // these fixtures reach; waitForReady below requires that outcome.
+    expect(["queued", "converting", "ready"]).toContain(
+      body.data.current_version?.processing_status,
+    );
     expect(body.data.current_version?.format_id).toBe(
       fixture?.name.endsWith(".json") ? "json" : "csv",
     );

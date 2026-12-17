@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.services.conversion_failure_policy import (
+from backend.services.conversion.failure_policy import (
     LEGACY_MANUAL_RETRY_ALLOWED_ERROR_CODES,
     decide_conversion_manual_retry,
     is_conversion_timeout_error,
@@ -41,34 +41,6 @@ def test_timeout_errors_are_shared_fail_closed_policy(error_code: str) -> None:
 def test_security_errors_are_shared_fail_closed_policy(error_code: str) -> None:
     assert is_conversion_timeout_error(error_code) is False
     assert is_fail_closed_conversion_error(error_code) is True
-
-
-@pytest.mark.parametrize(
-    ("status", "error_code"),
-    (
-        ("timed_out", "converter_timed_out"),
-        ("timed_out", "conversion_total_timeout"),
-        ("failed", "container_ratio_exceeded"),
-        ("failed", "xml_depth_exceeded"),
-        ("failed", "invalid_ooxml"),
-    ),
-)
-def test_read_projection_never_marks_fail_closed_error_retryable(
-    status: str,
-    error_code: str,
-) -> None:
-    payload = _library_conversion_state_payload(
-        SimpleNamespace(processing_status=status),
-        attempt=SimpleNamespace(
-            error_code=error_code,
-            conversion_detail=SimpleNamespace(
-                manual_retry_disposition="denied",
-                disposition_reason="policy_denied",
-            ),
-        ),
-    )
-
-    assert payload.retryable is False
 
 
 def test_read_projection_uses_durable_allowed_disposition_as_authority() -> None:

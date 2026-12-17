@@ -25,7 +25,7 @@ from backend.repositories.media_blob_reference import (
     SqlAlchemyBlobReferenceLedger,
 )
 from backend.services.audit_service import AuditService
-from backend.services.conversion_orchestrator import (
+from backend.services.conversion.orchestrator import (
     LibraryConversionOrchestrator,
     ScheduledConversion,
     get_or_create_library_blob,

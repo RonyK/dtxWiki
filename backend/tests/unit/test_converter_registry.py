@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from backend.models.workspace import default_library_policy
-from backend.services.converter_registry import (
+from backend.services.conversion.converter_registry import (
     ConverterRegistry,
     ConverterRegistryError,
     build_converter_registry,

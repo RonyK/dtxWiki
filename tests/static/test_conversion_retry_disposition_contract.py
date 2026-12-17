@@ -6,7 +6,7 @@ import ast
 from collections import defaultdict
 from pathlib import Path
 
-from backend.services.conversion_failure_policy import (
+from backend.services.conversion.failure_policy import (
     LEGACY_MANUAL_RETRY_ALLOWED_ERROR_CODES,
 )
 
