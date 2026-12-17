@@ -18,8 +18,8 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.read import RankedResult
-from backend.services.ask_composer import _history_within_context
-from backend.services.ask_types import (
+from backend.services.ask.composer import _history_within_context
+from backend.services.ask.types import (
     ASK_HISTORY_MAX_CHARS,
     ASK_HISTORY_MAX_PAIRS,
     UNSUPPORTED_RETRIEVAL_MODE_FALLBACK_WARNING,
@@ -28,7 +28,7 @@ from backend.services.ask_types import (
     RetrievedEvidence,
     _workspace_answer_language,
 )
-from backend.services.ask_visibility import ask_evidence_visible
+from backend.services.ask.visibility import ask_evidence_visible
 from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,

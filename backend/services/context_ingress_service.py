@@ -42,7 +42,7 @@ from backend.schemas.context_ingress import (
     ProposalSourceRef,
 )
 from backend.schemas.input_policy import validate_request_inputs
-from backend.services.ask_visibility import (
+from backend.services.ask.visibility import (
     _turn_citations_by_turn,
     ask_session_visible,
     ask_turn_visible,

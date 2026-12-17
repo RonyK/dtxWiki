@@ -1350,7 +1350,7 @@ def test_ask_selects_published_candidates_before_the_document_budget(session_fac
     # across distinct pages; the existing same-page version traversal cannot
     # exercise that independent failure path. No extra actor/mode matrix.
     from backend.schemas.read import SearchFilters
-    from backend.services.ask_service import AskService
+    from backend.services.ask.service import AskService
 
     search = SearchService()
     filters = SearchFilters()

@@ -100,7 +100,7 @@ def get_search_service_from_app(request: Request):
 def get_ask_service_from_app(request: Request):
     """Return the app-wide AskService wrapping the app-wide SearchService."""
 
-    from backend.services.ask_service import AskService
+    from backend.services.ask.service import AskService
 
     state = request.app.state
     if hasattr(state, "ask_service"):

@@ -28,9 +28,9 @@ from backend.schemas.ask import (
     AskSessionListData,
 )
 from backend.schemas.input_policy import validate_request_inputs
-from backend.services.ask_reader import AskTurnReader
-from backend.services.ask_types import ASK_TITLE_MAX_WORDS
-from backend.services.ask_visibility import visible_ask_placement_ids
+from backend.services.ask.reader import AskTurnReader
+from backend.services.ask.types import ASK_TITLE_MAX_WORDS
+from backend.services.ask.visibility import visible_ask_placement_ids
 from backend.services.audit_service import AuditService
 from backend.services.list_pagination import (
     _decode_keyset_cursor,

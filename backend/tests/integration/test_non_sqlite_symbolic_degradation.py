@@ -23,7 +23,7 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskSessionCreate, AskTurnCreate
 from backend.schemas.read import RankedResult, SearchFilters
-from backend.services.ask_service import AskService
+from backend.services.ask.service import AskService
 from backend.services.retrieval.keyword import (
     KeywordRetriever,
     _warn_symbolic_lane_unavailable,

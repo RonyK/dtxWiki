@@ -30,8 +30,8 @@ from backend.schemas.graph import (
 )
 from backend.services import graph_service as graph_service_module
 from backend.services import graph_session_activity
-from backend.services.ask_service import AskService
-from backend.services.ask_types import AskEvidence
+from backend.services.ask.service import AskService
+from backend.services.ask.types import AskEvidence
 from backend.services.context_link_targets import markdown_link_targets
 from backend.services.graph_observation_service import GraphObservationService
 from backend.services.graph_query_service import (

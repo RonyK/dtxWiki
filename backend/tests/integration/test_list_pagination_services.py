@@ -10,7 +10,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskSessionCreate
-from backend.services.ask_service import AskService
+from backend.services.ask.service import AskService
 from backend.services.lint_service import LintService
 from backend.services.list_pagination import (
     _decode_keyset_cursor,

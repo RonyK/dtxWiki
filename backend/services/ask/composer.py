@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from backend.llm.binding import ModelBinding
-from backend.services.ask_types import (
+from backend.services.ask.types import (
     LLM_ANSWER_INCOMPLETE_WARNING,
     LLM_ANSWER_REFUSED_WARNING,
     LLM_COMPOSER_RETRYABLE_WARNING,

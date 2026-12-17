@@ -45,13 +45,13 @@ from backend.repositories.db_write_intent import acquire_workspace_write_intent
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.ask import AskQuestion, AskSteerRequest, AskTurnDetail
 from backend.schemas.input_policy import validate_request_inputs
-from backend.services.ask_connection_service import AskConnectionService
-from backend.services.ask_service import AskService
-from backend.services.ask_turn_store import (
+from backend.services.ask.connection_service import AskConnectionService
+from backend.services.ask.service import AskService
+from backend.services.ask.turn_store import (
     ask_session_for_turn_insert_statement,
     settle_steering,
 )
-from backend.services.ask_types import (
+from backend.services.ask.types import (
     ASK_TURN_INTERNAL_ERROR,
     LLM_PROVIDER_UNAVAILABLE_WARNING,
     AskEvidence,
@@ -60,7 +60,7 @@ from backend.services.ask_types import (
     PreparedTurn,
     _validate_user_message,
 )
-from backend.services.ask_visibility import ask_evidence_visible, ask_session_visible
+from backend.services.ask.visibility import ask_evidence_visible, ask_session_visible
 from backend.services.llm_connection_service import LLMConnectionError
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
 from backend.spi.llm import SteerInput, SteerUpdate

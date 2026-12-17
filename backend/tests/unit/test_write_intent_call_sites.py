@@ -41,8 +41,8 @@ from backend.schemas.context_write import (
 from backend.scripts.seed_dev import DEFAULT_WORKSPACE_SLUG, seed_default_workspace
 from backend.services import context_ingress_service, context_write_service
 from backend.services.agent_page_service import AgentPageService
-from backend.services.ask_service import AskService
-from backend.services.ask_turn_store import AskTurnStore
+from backend.services.ask.service import AskService
+from backend.services.ask.turn_store import AskTurnStore
 from backend.services.context_write_service import ContextWriteService
 from backend.services.library_service import LibraryService
 from backend.services.page_service import PageService

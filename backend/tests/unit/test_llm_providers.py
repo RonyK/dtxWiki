@@ -21,9 +21,9 @@ from backend.llm.binding import ModelBinding
 from backend.llm.legacy import build_default_binding
 from backend.llm.transport import HttpxLLMTransport
 from backend.schemas.read import RankedResult, SearchPayload
-from backend.services import ask_composer
-from backend.services.ask_service import AskService
-from backend.services.ask_types import AskGenerationError, PreparedTurn
+from backend.services.ask import composer
+from backend.services.ask.service import AskService
+from backend.services.ask.types import AskGenerationError, PreparedTurn
 from backend.spi.llm import (
     CanonicalTextRequest,
     CanonicalTextResult,
@@ -1136,7 +1136,7 @@ class StalledPort:
 )
 def test_ask_service_raises_for_model_failure(port, code, monkeypatch):
     if isinstance(port, StalledPort):
-        monkeypatch.setattr(ask_composer, "_MODEL_DEADLINE_SECONDS", 0)
+        monkeypatch.setattr(composer, "_MODEL_DEADLINE_SECONDS", 0)
     service = AskService(search_service=_needle_search(uuid4()))
     prepared = _prepared(
         service.retriever._retrieve(_NoPolicySession(), uuid4(), "Needle")

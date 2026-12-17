@@ -25,7 +25,7 @@ from backend.policy.rest_scopes import (
     defer_scope_for_authenticated_actor,
     scope_authenticated_actor,
 )
-from backend.services.ask_service import AskService
+from backend.services.ask.service import AskService
 from backend.services.auth.request_actor import get_rest_actor
 from backend.services.read_errors import (
     BundleExpiredError,

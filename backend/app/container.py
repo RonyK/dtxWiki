@@ -1278,7 +1278,7 @@ class AppContainer:
 
     def get_ask_service(self):
         if self.ask_service is None:
-            from backend.services.ask_service import AskService
+            from backend.services.ask.service import AskService
 
             self.ask_service = AskService(
                 search_service=self.get_search_service(),
@@ -1289,7 +1289,7 @@ class AppContainer:
     @cached_property
     def ask_connections(self):
         from backend.llm.legacy import resolve_default_binding
-        from backend.services.ask_connection_service import AskConnectionService
+        from backend.services.ask.connection_service import AskConnectionService
 
         # A bad DTXWIKI_LLM_PROVIDER setting must not take Ask down: questions
         # that name no model are answered with the evidence summary and a
@@ -1308,7 +1308,7 @@ class AppContainer:
 
     @cached_property
     def ask_runtime(self):
-        from backend.services.ask_runtime import AskRuntime
+        from backend.services.ask.runtime import AskRuntime
 
         return AskRuntime(
             self.get_ask_service(),
