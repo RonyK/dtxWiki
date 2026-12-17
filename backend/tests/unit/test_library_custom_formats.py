@@ -6,7 +6,7 @@ from sqlalchemy import select
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.read import LibraryCapabilitiesPayload
-from backend.services.converter_registry import build_converter_registry
+from backend.services.conversion.converter_registry import build_converter_registry
 from backend.services.library_capabilities import LibraryCapabilityService
 from backend.services.library_formats import FormatRegistry, LibraryFormatError
 from backend.services.library_policy import (

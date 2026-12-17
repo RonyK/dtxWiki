@@ -672,7 +672,7 @@ class ServiceRegistry:
         """
 
         from backend.media.adapters.sqlalchemy import SqlAlchemyMediaInstallJournal
-        from backend.services.conversion_orchestrator import (
+        from backend.services.conversion.orchestrator import (
             MAX_DURABLE_CONVERSION_OUTPUTS,
         )
         from backend.spi.conversion import ConversionLimits
@@ -779,7 +779,9 @@ class ServiceRegistry:
 
     @cached_property
     def library_converter_registry(self):
-        from backend.services.converter_registry import build_converter_registry
+        from backend.services.conversion.converter_registry import (
+            build_converter_registry,
+        )
 
         settings = self._require_settings_for_library()
         return build_converter_registry(
@@ -949,7 +951,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_conversion(self):
-        from backend.services.conversion_orchestrator import (
+        from backend.services.conversion.orchestrator import (
             LibraryConversionOrchestrator,
         )
 

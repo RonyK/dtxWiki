@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any
 
-from backend.services.converter_registry import ConverterRegistry
+from backend.services.conversion.converter_registry import ConverterRegistry
 from backend.services.library_formats import (
     SOURCE_PREVIEW_IMAGE_PROFILES,
     SOURCE_PREVIEW_MEDIA_PROFILES,

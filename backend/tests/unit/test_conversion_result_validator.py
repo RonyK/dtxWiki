@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from backend.services.conversion_result_validator import (
+from backend.services.conversion.result_validator import (
     SANITIZER_VERSION,
     validate_conversion_result,
 )

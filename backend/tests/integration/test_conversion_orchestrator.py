@@ -48,14 +48,14 @@ from backend.models.media import (
 )
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.conversion_orchestrator import (
+from backend.services.conversion.converter_registry import ConverterRegistry
+from backend.services.conversion.orchestrator import (
     LIBRARY_CONVERSION_JOB_TYPE,
     MAX_DURABLE_CONVERSION_OUTPUTS,
     LibraryConversionOrchestrator,
     LibraryConversionRetryNotAvailableError,
     get_or_create_library_blob,
 )
-from backend.services.converter_registry import ConverterRegistry
 from backend.services.library_blob_storage import FilesystemLibraryBlobStore
 from backend.spi.conversion import (
     CONVERTER_SPI_VERSION,
@@ -166,7 +166,7 @@ def limits() -> ConversionLimits:
 def conversion_clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     """The orchestrator's and the queue's "now", moved only when a test moves it.
 
-    A run's total time budget is measured by ``conversion_orchestrator.utc_now``
+    A run's total time budget is measured by ``conversion.orchestrator.utc_now``
     from the run's ``created_at``, and the queue's lease and claim decisions by
     ``job_queue.utc_now``. The host clock is not monotonic: an NTP or VM-resume
     step sets it back, and a host sleep jumps it forward. A test that backdates
@@ -182,7 +182,7 @@ def conversion_clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     # An anchor only: nothing reads the host clock through it again.
     clock = [utc_now()]
     monkeypatch.setattr(
-        "backend.services.conversion_orchestrator.utc_now", lambda: clock[0]
+        "backend.services.conversion.orchestrator.utc_now", lambda: clock[0]
     )
     monkeypatch.setattr("backend.services.job_queue.utc_now", lambda: clock[0])
     return clock

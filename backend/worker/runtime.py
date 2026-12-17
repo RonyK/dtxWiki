@@ -67,7 +67,7 @@ class _MediaInstallReconciler(Protocol):
 
 
 if TYPE_CHECKING:
-    from backend.services.conversion_orchestrator import (
+    from backend.services.conversion.orchestrator import (
         LibraryConversionOrchestrator,
     )
     from backend.services.preview_orchestrator import LibraryPreviewOrchestrator

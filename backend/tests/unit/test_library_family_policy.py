@@ -10,7 +10,7 @@ from backend.catalog.library_family_presets.repository import (
 from backend.models.workspace import Workspace, default_library_policy
 from backend.policy.auth import ActorContext
 from backend.schemas.read import LibraryCapabilitiesPayload
-from backend.services.converter_registry import build_converter_registry
+from backend.services.conversion.converter_registry import build_converter_registry
 from backend.services.library_capabilities import LibraryCapabilityService
 from backend.services.library_formats import FormatRegistry
 from backend.services.library_policy import (

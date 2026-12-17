@@ -59,17 +59,17 @@ from backend.repositories.media_blob_reference import (
 )
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.audit_service import AuditService
-from backend.services.conversion_failure_policy import (
+from backend.services.conversion.converter_registry import ConverterRegistry
+from backend.services.conversion.failure_policy import (
     decide_conversion_manual_retry,
     is_conversion_timeout_error,
     is_fail_closed_conversion_error,
     is_retryable_conversion_failure,
 )
-from backend.services.conversion_result_validator import (
+from backend.services.conversion.result_validator import (
     SANITIZER_VERSION,
     validate_conversion_result,
 )
-from backend.services.converter_registry import ConverterRegistry
 from backend.services.job_queue import JobQueueService
 from backend.services.library_blob_storage import (
     FilesystemLibraryBlobStore,

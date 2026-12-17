@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.services.conversion_failure_policy import (
+from backend.services.conversion.failure_policy import (
     LEGACY_MANUAL_RETRY_ALLOWED_ERROR_CODES,
     decide_conversion_manual_retry,
     is_conversion_timeout_error,

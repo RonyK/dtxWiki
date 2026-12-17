@@ -38,7 +38,7 @@ from backend.schemas.read import (
     LibraryItemVersionListResponse,
     LibraryItemVersionResponse,
 )
-from backend.services.conversion_orchestrator import (
+from backend.services.conversion.orchestrator import (
     LibraryConversionRetryNotAvailableError,
     LibraryConversionRetryNotFoundError,
 )

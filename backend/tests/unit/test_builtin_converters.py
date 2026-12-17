@@ -9,7 +9,7 @@ from backend.converters.builtin_structured import (
     BuiltinStructuredConverter,
 )
 from backend.converters.builtin_text import BuiltinTextConverter, decode_library_text
-from backend.services.conversion_result_validator import validate_conversion_result
+from backend.services.conversion.result_validator import validate_conversion_result
 from backend.spi.conversion import (
     ConversionError,
     ConversionLimits,

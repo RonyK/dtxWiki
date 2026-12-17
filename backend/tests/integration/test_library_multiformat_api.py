@@ -37,7 +37,7 @@ from backend.models.media import (
 )
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
-from backend.services.conversion_orchestrator import LIBRARY_CONVERSION_JOB_TYPE
+from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
 from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.fixtures.library_binary_samples import (
