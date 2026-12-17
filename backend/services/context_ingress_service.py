@@ -56,7 +56,7 @@ from backend.services.read_errors import (
     ReadValidationError,
     RejectedByPolicyError,
 )
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     review_risk_snapshot,
 )

@@ -362,25 +362,11 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "fallback to a global reverse lookup by bare id: a target owned by "
         "another workspace must fail to resolve here exactly as it will for "
         "the real handler, never surface via a cross-shard lookup. "
-        "PIN, CORRECTED -- this entry used to say the fix was 'Pinned by "
-        "backend/tests/integration/test_cloud_composition.py::test_split_"
-        "provider_restricted_library_gate_resolves_on_the_workspace_plane', "
-        "which claimed more than that test can deliver. That test never runs "
-        "this route: it calls resolve_restricted_library_target directly on a "
-        "session it picks itself, so what it pins is the HELPER's plane "
-        "behaviour (workspace plane finds the restricted item, control plane "
-        "finds nothing) -- genuinely useful, and unaffected by anything "
-        "_restricted_library_policy_error does. Measured, not inferred: with "
-        "backend.api.mcp_http._restricted_library_policy_error wrapped in a "
-        "call counter, that test records 0 calls while "
-        "test_mcp_http_streamable.py::test_json_read_restricted_library_denied"
-        "_in_viewer_target_workspace records 1, so a mutation of the routing "
-        "line cannot fail the named test. The routing itself is pinned "
-        "structurally instead, by "
+        "PIN: the routing is pinned structurally by "
         "test_recorded_route_functions_acquire_a_workspace_session_factory "
         "below, which fails if this function stops acquiring a workspace "
         "factory at all -- exactly the documented pre-fix shape. That "
-        "replacement is mutation-verified against the REAL file, not a "
+        "check is mutation-verified against the REAL file, not a "
         "fixture: with this module copied to a scratch tree and "
         "`workspace_session_factory = container.db.session_for(requested_"
         "workspace_id)` reverted to `get_session_factory_from_app(request)`, "
@@ -1138,10 +1124,10 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "UNFIXED. list_versions(:977) and the two autosave paths (:2693,:2776) "
         "resolve labels on PageService's own bound session factory."
     ),
-    "backend/services/review_service.py": (
-        "UNFIXED. _decision_payload(:2280) and "
-        "_revision_submitted_payloads(:2317); the same module also runs a "
-        "hand-written select(User.id, User.display_name) at :904 in "
+    "backend/services/review/service.py": (
+        "UNFIXED. _decision_payload(:4374) and "
+        "_revision_submitted_payloads(:4411); the same module also resolves "
+        "names with resolve_actor_display_names at :1365 in "
         "list_recent_decisions, reached from workspace_routes/reviews.py's "
         "list_recent_review_decisions on WorkspaceSessionFactoryDep."
     ),
@@ -1333,7 +1319,7 @@ def _two_plane_activity_fixture():
 
 def _activity_service():
     from backend.services.activity_service import ActivityService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     return ActivityService(ReviewService())
 

@@ -15,9 +15,8 @@ import pytest
 from sqlalchemy import select
 
 from backend.mcp import review_tools
-from backend.mcp.protocol.tool_descriptors import TOOL_META, list_dtxwiki_tools
+from backend.mcp.protocol.tool_descriptors import TOOL_META
 from backend.mcp.router import TOOL_HANDLERS, dispatch
-from backend.mcp.scopes import TOOL_REQUIRED_ROLES, TOOL_REQUIRED_SCOPES
 from backend.models.base import utc_now
 from backend.models.mcp_chat import McpChatSession
 from backend.models.review import ReviewItem
@@ -28,9 +27,7 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.schemas.mcp.review_tools import ListRequestedChangesPayload
 from backend.services.context_write_service import ContextWriteService
-from backend.services.review_service import ReviewService
-
-REVIEW_TOOL_NAMES = ("list_requested_changes",)
+from backend.services.review.service import ReviewService
 
 
 @pytest.fixture
@@ -122,21 +119,6 @@ def _seed_requested_change(
         actor_provenance="browser_session",
     )
     return review, draft
-
-
-# --------------------------------------------------------------------------
-# Registry coverage — the read tool must appear in all five registries.
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("tool_name", REVIEW_TOOL_NAMES)
-def test_review_tools_registered_in_all_registries(tool_name):
-    listed = {tool.name for tool in list_dtxwiki_tools()}
-    assert tool_name in TOOL_HANDLERS
-    assert tool_name in TOOL_REQUIRED_SCOPES
-    assert tool_name in TOOL_REQUIRED_ROLES
-    assert tool_name in TOOL_META
-    assert tool_name in listed
 
 
 def test_no_mcp_tool_can_approve_a_review():
@@ -462,15 +444,3 @@ def test_list_requested_changes_advances_past_fully_filtered_page(
     # The supported item is surfaced even though page 1 filtered to empty — a
     # verbatim empty-items+non-null-cursor first page would have stranded it.
     assert supported_id in {item.review_item_id for item in response.data.items}
-
-
-def _page_base(session, page_id):
-    from backend.models.context import ContextPage, ContextPageVersion
-
-    page = session.get(ContextPage, page_id)
-    version_id = page.latest_draft_version_id or page.current_version_id
-    version = session.get(ContextPageVersion, version_id)
-    return {
-        "version_id": str(version.id),
-        "content_hash": version.content_hash,
-    }

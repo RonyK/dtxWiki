@@ -41,8 +41,8 @@ from backend.schemas.context_write import (
     ReviewSelectionRequest,
 )
 from backend.services.read_errors import ReadServiceError, ReadValidationError
-from backend.services.review_approval import ReviewApprovalPreflight
-from backend.services.review_service import (
+from backend.services.review.approval import ReviewApprovalPreflight
+from backend.services.review.service import (
     ReviewService,
     _expand_review_statuses,
     _parse_csv_filter,

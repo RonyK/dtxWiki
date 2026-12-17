@@ -1111,7 +1111,7 @@ class LintService:
                 finding.rule_id == "kb.dependent_maybe_stale"
                 and finding.target_id is not None
             ):
-                from backend.services.change_propagation import (
+                from backend.services.review.change_propagation import (
                     clear_stale_candidate_if_resolved,
                 )
 
@@ -1121,7 +1121,7 @@ class LintService:
                     page_id=finding.target_id,
                     excluding_finding_id=finding.id,
                 )
-                from backend.services.change_propagation import (
+                from backend.services.review.change_propagation import (
                     expire_stale_contradiction_tasks,
                 )
 

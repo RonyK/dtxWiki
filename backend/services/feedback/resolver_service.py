@@ -9,7 +9,7 @@ from backend.models.audit import AuditEvent
 from backend.models.feedback import FeedbackItem
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.audit_service import AuditService
-from backend.services.feedback_errors import FeedbackItemNotFoundError
+from backend.services.feedback.errors import FeedbackItemNotFoundError
 
 INTAKE_ACKNOWLEDGED: Final[str] = "intake_acknowledged"
 """Resolver decision for PoC feedback intake without a verdict."""

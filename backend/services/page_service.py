@@ -100,7 +100,6 @@ from backend.services.body_preparer import (
     PageMetadataInput,
     WriteContext,
 )
-from backend.services.change_review_audit import ChangeReviewAuditRecorder
 from backend.services.context_editing import (
     ContextEditError,
     apply_operations_with_block_map,
@@ -155,7 +154,8 @@ from backend.services.read_errors import (
     ReadValidationError,
     StaleBaseVersionError,
 )
-from backend.services.review_risk_policy import ai_writes_require_human_review
+from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
+from backend.services.review.risk_policy import ai_writes_require_human_review
 from backend.services.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES
 from backend.utils.block_identity import (
@@ -2252,11 +2252,11 @@ class PageService:
                     from backend.services.document_references import (
                         lock_live_merge_reference_targets,
                     )
-                    from backend.services.review_risk_policy import (
+                    from backend.services.review.risk_policy import (
                         ai_writes_require_human_review,
                         review_risk_snapshot,
                     )
-                    from backend.services.review_service import ReviewService
+                    from backend.services.review.service import ReviewService
 
                     approval_request = ReviewDecisionRequest(
                         decision_type="approve",
@@ -4474,7 +4474,7 @@ class PageService:
         must relay this domain trigger through the S0 outbox instead of moving
         the job write to a separate control transaction.
         """
-        from backend.services.change_propagation import (
+        from backend.services.review.change_propagation import (
             process_page_publish_maintenance,
         )
 

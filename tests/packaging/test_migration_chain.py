@@ -293,7 +293,7 @@ def _literal_table_ddl_owners(sources) -> dict[str, set[str]]:
     Names in the transient `_dtxwiki_0002_` namespace are excluded. Those are
     migration scaffolding, not feature tables -- see the module docstring of
     revision_modules/v0_1/efcbcf724889_core_schema/unique_key_prepass.py -- and
-    `test_core_leaves_no_migration_scaffolding` checks their removal.
+    `test_core_revision_round_trips_from_initial_release` checks their removal.
     """
 
     owners: dict[str, set[str]] = defaultdict(set)

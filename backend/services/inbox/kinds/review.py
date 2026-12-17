@@ -37,7 +37,7 @@ from backend.services.inbox.scopes import WorkspaceInbox
 from backend.services.inbox.sources import STORED, ComputedSource
 from backend.services.inbox.status_pagination import chronological_after, uuid_key
 from backend.services.read_errors import ReadValidationError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.utils.uuid import parse_uuid_or_none
 
 REVIEW_ATTENTION = "review_attention"

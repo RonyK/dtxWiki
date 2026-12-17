@@ -107,8 +107,10 @@ class LintFixWriter:
         """
         if not session.in_transaction():
             raise RuntimeError("LintFixWriter requires an active caller transaction")
-        from backend.services.change_review_audit import ChangeReviewAuditRecorder
         from backend.services.page_service import PageService, PageServiceError
+        from backend.services.review.change_review_audit import (
+            ChangeReviewAuditRecorder,
+        )
 
         acquire_write_intent(session)
         preparer = BodyPreparer(self.registry, self_origins=self.self_origins)

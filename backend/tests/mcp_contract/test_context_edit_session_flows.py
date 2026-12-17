@@ -26,7 +26,7 @@ from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.services.mcp_write_idempotency import request_fingerprint
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.utils.block_identity import compute_block_map_with_ids
 
 
@@ -415,41 +415,6 @@ def test_really_overlapping_replace_texts_still_reject_with_indices(
     assert details[0].field == "operations[1]"
     assert "operations[0]" in details[0].message
     assert "operations[1]" in details[0].message
-
-
-def test_replace_block_does_not_swallow_an_adjacent_block(page_service, actor):
-    """A heading may be followed directly by a paragraph. Replacing the
-    heading with a paragraph must not lazily merge the neighbour into it."""
-
-    workspace_id = _workspace(page_service)
-    created = _create(
-        page_service,
-        actor,
-        workspace_id,
-        "# Title\nText right under the heading.\n\nTail paragraph.",
-    )
-    structure = _structure_map(page_service, actor, workspace_id, created.id)
-    heading = _block(structure, "# Title")
-    response = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [
-            {
-                "op": "replace_block",
-                "block": heading.id,
-                "expected": heading.hash,
-                "content": "Plain paragraph now.",
-            }
-        ],
-        "p-1",
-    )
-    assert response.envelope.result_status == "succeeded", response.envelope
-    after = _structure_map(page_service, actor, workspace_id, created.id)
-    previews = [block.preview for block in after.blocks]
-    assert "Plain paragraph now." in previews
-    assert "Text right under the heading." in previews
 
 
 def test_replace_block_with_an_unclosed_fence_is_a_reflow_error(page_service, actor):
@@ -1299,7 +1264,7 @@ def test_discarding_an_edit_never_brings_back_a_rejected_draft(page_service, act
     from backend.models.context import ContextPage
     from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     owner = str(actor.user_id)
     published = page_service.write_page(

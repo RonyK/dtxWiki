@@ -22,7 +22,7 @@ from backend.services.read_errors import (
     ReviewDecisionIdConflictError,
     StaleBaseVersionError,
 )
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import configure_test_context_storage
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,

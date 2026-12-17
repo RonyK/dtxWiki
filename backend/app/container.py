@@ -1057,14 +1057,14 @@ class ServiceRegistry:
 
     @cached_property
     def feedback(self):
-        from backend.services.feedback_service import FeedbackService
+        from backend.services.feedback.service import FeedbackService
 
         return FeedbackService()
 
     @cached_property
     def review(self):
         from backend.services.inbox.kinds.review import ReviewResultNotifier
-        from backend.services.review_service import ReviewService
+        from backend.services.review.service import ReviewService
 
         return ReviewService(
             context_version_writer=self.context_version_writer,

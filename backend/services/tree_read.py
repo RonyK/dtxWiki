@@ -518,7 +518,7 @@ class TreeReadService:
         share a target's state. Draft timestamps never stand in for publication.
         """
         from backend.policy.trust_boundaries import actor_can_read_drafts
-        from backend.services.review_service import ReviewService
+        from backend.services.review.service import ReviewService
 
         targets = {
             kind: {

@@ -49,7 +49,7 @@ from backend.repositories.context_review_disposition import (
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.domain_read import DomainReadService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.integration.test_context_review_publish import _seed_review
 from backend.tests.utils.postgres import drop_reflected_postgres_metadata
 from backend.utils.block_identity import (

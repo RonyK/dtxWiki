@@ -95,7 +95,7 @@ class ContextActivityProjection:
         )
         change_ids.update(r.change_set_id for r in self.reviews.values())
         change_ids.discard(None)
-        from backend.services.review_service import (
+        from backend.services.review.service import (
             ReviewService,
             review_decision_audience_clause,
         )

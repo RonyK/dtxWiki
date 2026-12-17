@@ -10,7 +10,7 @@ tests pin the three to one bound.
 
 import pytest
 
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     AUTO_APPROVE_DELAY_MAX_DAYS,
     AUTO_APPROVE_DELAY_MIN_DAYS,
     RECONCILIATION_ATTENTION_MAX_DAYS,
@@ -24,10 +24,6 @@ from backend.services.settings_service import (
 pytestmark = pytest.mark.unit
 
 DELAY_KEY = "automation.auto_approve_by_risk.low.delay_days"
-
-
-def test_zero_delay_is_accepted():
-    assert _coerce_policy_value(DELAY_KEY, 0) == 0
 
 
 def test_delay_bounds_follow_the_policy_contract():

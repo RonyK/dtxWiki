@@ -93,11 +93,11 @@ from backend.services.read_errors import (
     ScopeDeniedError,
     StaleBaseVersionError,
 )
-from backend.services.review_approval import (
+from backend.services.review.approval import (
     APPROVAL_UNAVAILABLE_REASONS,
     ReviewApprovalPreflight,
 )
-from backend.services.review_decision_effect import (
+from backend.services.review.decision_effect import (
     EFFECT_FORMAT,
     DecisionEffectRecorder,
     decision_audit_query,
@@ -107,13 +107,13 @@ from backend.services.review_decision_effect import (
     restore_effect,
     review_status_before,
 )
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     RISK_ORDER,
     auto_approve_by_risk_entries,
     normalized_review_policy,
 )
-from backend.services.review_supersession import supersede_review_with_lineage
-from backend.services.review_targets import operation_version_id, project_review_target
+from backend.services.review.supersession import supersede_review_with_lineage
+from backend.services.review.targets import operation_version_id, project_review_target
 from backend.utils.context_version_refs import (
     CONTEXT_VERSION_REF_PREFIX,
     context_version_ref,
@@ -2820,7 +2820,7 @@ class ReviewService:
                     payload={"published_version_no": version.version_no},
                 )
             superseded_review_count = len(pending_reviews)
-            # Deferred import keeps review_service <-> page write imports
+            # Deferred import keeps review.service <-> page write imports
             # acyclic while reusing the sole published-pointer writer.
             from backend.services.context_write_service import ContextWriteService
 
@@ -3142,10 +3142,10 @@ class ReviewService:
     ) -> None:
         """Re-derive what follows the page's restored heads and metadata."""
 
-        from backend.services.change_propagation import (
+        from backend.services.page_service import sync_page_projections
+        from backend.services.review.change_propagation import (
             process_page_publish_maintenance,
         )
-        from backend.services.page_service import sync_page_projections
         from backend.services.tree_service import ensure_primary_tree_placement
 
         if columns & {"title", "placement_parent_node_id"}:

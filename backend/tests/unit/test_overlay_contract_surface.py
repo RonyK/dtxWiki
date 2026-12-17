@@ -17,7 +17,7 @@ import backend.schemas.read as compat_read
 from backend.app.container import assemble
 from backend.app.main import create_app
 from backend.services.graph_service import GraphService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.spi import DEFAULT_REST_ROLE, ActorContext, RankedResult, SearchFilters
 from backend.spi.context_drafts import (
     ContextDraftAuthor,

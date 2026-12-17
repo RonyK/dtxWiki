@@ -39,7 +39,7 @@ from backend.services.read_errors import (
     ScopeDeniedError,
     StaleBaseVersionError,
 )
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     review_risk_snapshot,
 )

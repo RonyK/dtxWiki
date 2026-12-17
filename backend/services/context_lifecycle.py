@@ -1446,7 +1446,7 @@ def record_context_decision(
             operation, trigger = "close", "context_draft_close"
             audit_action = "context_page.draft.close"
         elif action == "undo":
-            from backend.services.review_decision_effect import restore_effect
+            from backend.services.review.decision_effect import restore_effect
 
             if effect is None:
                 raise ValueError("undo requires a recorded decision effect")

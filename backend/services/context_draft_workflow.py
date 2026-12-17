@@ -1239,8 +1239,8 @@ def direct_publication_risk(
     lint_registry=None,
 ):
     """Apply the existing direct-write policy to the selected result itself."""
-    from backend.services.auto_approval import evaluate_context_write
-    from backend.services.review_risk_policy import REVIEW_RISK_SIGNALS
+    from backend.services.review.auto_approval import evaluate_context_write
+    from backend.services.review.risk_policy import REVIEW_RISK_SIGNALS
 
     signals = {
         key: any((review.risk_signals or {}).get(key) for review in reviews)
@@ -1332,14 +1332,14 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
     bytes, metadata and references using the existing policy resolver.
     """
     from backend.models.workspace import Workspace
-    from backend.services.auto_approval import evaluate_context_write
     from backend.services.context_lifecycle import combined_draft_requires_human_review
     from backend.services.context_write_service import (
         ContextWriteService,
         _measure_update_event,
     )
     from backend.services.document_references import document_references_hash
-    from backend.services.review_risk_policy import (
+    from backend.services.review.auto_approval import evaluate_context_write
+    from backend.services.review.risk_policy import (
         ReviewRiskResolver,
         review_risk_snapshot,
     )

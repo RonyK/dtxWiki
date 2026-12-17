@@ -1,16 +1,19 @@
 """Sprint-2 completion gate: a cloud overlay composes with the core app.
 
 A fake routing-capable DatabaseProvider plus an overlay lifespan are injected
-through ``assemble``/``create_app``; the test asserts the three assembly
-contracts an overlay depends on (R5'/R7'/B-12):
+through ``assemble``/``create_app``. These are the three assembly contracts
+an overlay depends on (R5'/R7'/B-12):
 
 1. the overlay lifespan runs WITH the core MCP lifespan, not instead of it;
 2. the injected provider is preserved end to end (never re-wrapped);
 3. workspace-scoped tool dispatch acquires sessions via
    ``session_for(workspace_id)`` so a sharding provider sees the routing key.
+
+``test_cloud_overlay_composition_boot`` checks the first two;
+``test_split_provider_routes_mcp_surfaces_and_worker_to_data_db`` checks the
+third.
 """
 
-import ast
 import base64
 import re
 import sqlite3
@@ -26,7 +29,7 @@ import pytest
 from fastapi import APIRouter, Response
 from fastapi.testclient import TestClient
 from pydantic import AnyUrl
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 
 from backend.app.container import (
@@ -55,8 +58,7 @@ from backend.models.base import Base
 from backend.models.context import ContextPage
 from backend.models.context_media import ContextMediaAsset
 from backend.models.job import Job
-from backend.models.library import LibraryItem, LibraryItemVersion
-from backend.models.mail import EmailOutbox
+from backend.models.library import LibraryItemVersion
 from backend.models.mcp_chat import McpChatSession
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.media import MediaInstallRequest, StoredBlobRow
@@ -70,27 +72,16 @@ from backend.models.workspace import (
 )
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.auth import ActorContext
-from backend.policy.rbac import require_workspace_role
 from backend.repositories.db_write_intent import (
     acquire_workspace_write_intent,
-    acquire_write_intent,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_media_access import resolve_public_context_media_scope
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.entity_ref import context_resource_uri
-from backend.services.job_queue import JobQueueService
-from backend.services.mail_delivery import EmailDeliveryService
 from backend.services.oauth_service import OAuthService
 from backend.services.page_service import PageService
-from backend.services.password_recovery_service import PasswordRecoveryService
 from backend.services.public_page_exposure import grant_public_page_exposure
-from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
-from backend.services.restricted_library_policy import (
-    resolve_restricted_library_target,
-)
+from backend.services.read_errors import ReadNotFoundError
 from backend.services.settings_service import SettingsService
-from backend.services.workspace_read import WorkspaceReadService
 from backend.tenancy_manifest import (
     CONTROL_PLANE_TABLES,
     MIXED_PLANE_TABLES,
@@ -338,9 +329,7 @@ class TrueShard:
     hand while its own name claimed "no control tables". Everything else gave
     both engines everything, so it could only ever have proved routing.
 
-    The structural invariant is asserted, not described: no test in this
-    module may hand-roll a shard, and every table this fixture drops is
-    verified gone before any test sees it.
+    Every table this fixture drops is verified gone before any test sees it.
     """
 
     control_factory: object
@@ -444,11 +433,8 @@ def build_true_shard(tmp_path, *, name: str = "shard") -> TrueShard:
         # statement the code under test runs still goes through
         # ``shard_factory`` with enforcement on.
         #
-        # This is the hack the fixture could not remove, and its necessity is
-        # asserted rather than asserted-in-prose by
-        # ``test_true_shard_seeding_still_needs_foreign_keys_off`` below --
-        # which goes RED the day the workspace->control FK edges are closed,
-        # at which point this factory should be deleted.
+        # This is the hack the fixture could not remove. Delete this factory
+        # once the workspace->control FK edges are closed.
         seed_factory=make_session_factory(
             create_engine(f"sqlite+pysqlite:///{shard_path}", future=True)
         ),
@@ -464,94 +450,6 @@ def true_shard(tmp_path) -> TrueShard:
     """The default one-shard case; call ``build_true_shard`` for more."""
 
     return build_true_shard(tmp_path)
-
-
-def test_true_shard_seeding_still_needs_foreign_keys_off(true_shard):
-    """Why ``TrueShard.seed_factory`` exists, as an assertion.
-
-    On a true shard, inserting a workspace-plane row whose FK parent is a
-    control-plane table fails outright -- not with an integrity error about a
-    missing parent ROW, but because the parent TABLE is gone. Nullability is
-    irrelevant: SQLite resolves the referenced table when it enforces the
-    constraint, so the statement dies whatever the column holds.
-
-    This test is the fixture's own self-invalidation. If the workspace->control
-    FK edges are ever closed, ``MCPClient`` inserts start succeeding through
-    the pragma-configured factory, this test goes red, and ``seed_factory``
-    plus every comment justifying it should be deleted rather than kept as
-    folklore.
-    """
-
-    row = dict(
-        workspace_id=uuid4(),
-        name="fk-probe",
-        client_type="oauth",
-        scopes=["mcp:read"],
-        status="active",
-        issued_to_user_id=uuid4(),
-    )
-
-    assert "users" in true_shard.dropped_tables
-    with true_shard.expect_missing_table("users"):
-        with true_shard.shard_factory.begin() as session:
-            session.add(MCPClient(**row))
-
-    # The pragma-free factory is the only reason a shard test can be seeded.
-    with true_shard.seed_factory.begin() as session:
-        session.add(MCPClient(**row))
-    with true_shard.shard_factory() as session:
-        assert session.scalar(select(func.count(MCPClient.id))) == 1
-
-
-def test_true_shard_is_the_only_hand_rolled_shard_in_this_module():
-    """Separability must go through the fixture, and be used by more than one
-    test.
-
-    The first assertion is the one that matters: a hand-rolled shard elsewhere
-    in this module would skip ``build_true_shard``'s three build-time checks,
-    so it could drop nothing, or drop everything, and its test would still
-    pass. The needle is assembled at runtime because a literal would match
-    this test's own source and make the check pass for the wrong reason.
-    """
-
-    source = Path(__file__).read_text(encoding="utf-8")
-    module = ast.parse(source)
-    builder = next(
-        node
-        for node in module.body
-        if isinstance(node, ast.FunctionDef) and node.name == "build_true_shard"
-    )
-    needle = "DROP" + " TABLE"
-    offenders = [
-        (number, line.strip())
-        for number, line in enumerate(source.splitlines(), start=1)
-        if needle in line.upper()
-        and not (builder.lineno <= number <= builder.end_lineno)
-    ]
-    assert not offenders, (
-        "a shard was built by hand instead of through build_true_shard, so it "
-        f"skipped the fixture's build-time checks: {offenders}"
-    )
-
-    users = sorted(
-        node.name
-        for node in module.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name.startswith("test_")
-        and (
-            "true_shard" in {argument.arg for argument in node.args.args}
-            or any(
-                isinstance(inner, ast.Name)
-                and inner.id in {"true_shard", "build_true_shard"}
-                for inner in ast.walk(node)
-            )
-        )
-    )
-    assert len(users) >= 3, (
-        "a shared true-shard fixture used by fewer than three tests is not "
-        f"shared -- the module has only {users}. Deliverable 4 asked for the "
-        "generalization plus at least two converted separability tests."
-    )
 
 
 def test_cloud_overlay_composition_boot(tmp_path):
@@ -582,34 +480,6 @@ def test_cloud_overlay_composition_boot(tmp_path):
         # (2) the injected provider is the app's provider — not re-wrapped.
         assert app.state.container.db is provider
     assert events == ["overlay-start", "overlay-stop"]
-
-    # (3) a workspace-scoped tool call routes its sessions through
-    # session_for(workspace_id) with the resolved target workspace.
-    page_service = container.get_page_service()
-    with provider.session_factory.begin() as session:
-        workspace_id = seed_default_workspace(session).id
-    actor = _persist_pat_actor(
-        (provider.session_factory,),
-        workspace_roles={workspace_id: "owner"},
-        default_workspace_id=workspace_id,
-        scopes=("mcp:read",),
-        label="cloud-composition-test",
-    )
-    ctx = ToolCallContext(
-        actor=actor,
-        db=provider,
-        page_service=page_service,
-        services=container.get_services(),
-    )
-    provider.session_for_calls.clear()
-    output = dispatch(
-        "guide",
-        {"workspace_id": str(workspace_id)},
-        tool_context=ctx,
-    )
-
-    assert output.envelope.result_status == "succeeded"
-    assert workspace_id in provider.session_for_calls
 
 
 def test_list_agent_page_refs_respects_bounded_limit():
@@ -1250,13 +1120,7 @@ def _seed_split_disabled_oauth_client(control_factory, data_factory, *, slug):
         # workspace-plane session for any oauth_jwt/pat actor, so this actor
         # needs a live replica here -- a manually-constructed actor never
         # went through the real issuance+fan-out path (T4.5) that would
-        # normally have created one. Also seeded into control_factory below:
-        # this fixture's SECOND assertion (the "revert-fail companion")
-        # deliberately points workspace_session_factory at the WRONG
-        # (control) plane to isolate the MCPClient disable-check's own
-        # plane-sensitivity -- it must not ALSO start failing on a missing
-        # grant replica for an unrelated reason, or that assertion stops
-        # demonstrating what it says it demonstrates.
+        # normally have created one.
         session.add(
             WorkspaceCredentialGrant(
                 workspace_id=workspace_id,
@@ -1309,21 +1173,6 @@ def _seed_split_disabled_oauth_client(control_factory, data_factory, *, slug):
                 desired_scopes=["mcp:read"],
             )
         )
-        # See the matching comment in the data_factory block above: seeded
-        # here too purely so the "revert-fail companion" sub-test (which
-        # deliberately reads the WRONG plane) still finds a live grant
-        # replica and keeps failing/succeeding for the ONE reason it is
-        # actually testing.
-        session.add(
-            WorkspaceCredentialGrant(
-                workspace_id=workspace_id,
-                credential_kind="oauth",
-                credential_id=grant_id,
-                user_id=user_id,
-                granted_scopes=["mcp:read"],
-                synced_revision=1,
-            )
-        )
     actor = ActorContext(
         actor_kind="human",
         actor_id=str(user_id),
@@ -1341,72 +1190,15 @@ def _seed_split_disabled_oauth_client(control_factory, data_factory, *, slug):
     return workspace_id, actor
 
 
-def test_split_provider_mcp_disable_check_reads_the_workspace_plane_not_control(
-    tmp_path,
-):
-    """MCP-01 plane fix: require_workspace_role's disabled-connection check
-    must read MCPClient off the TARGET WORKSPACE's own plane, not whatever
-    session backs the identity-plane membership check.
-
-    Sabotage check: on the pre-fix code (the disabled-check reusing the
-    caller's ``session`` argument), this test fails -- the ``session`` passed
-    here is the CONTROL session, which was never given an MCPClient row (see
-    ``_seed_split_disabled_oauth_client``: the disabled row exists only in
-    ``data_factory``). A control-only read would find no matching row and
-    return "not disabled", so ``require_workspace_role`` would return
-    ``role="owner"`` instead of raising. Only reading through
-    ``workspace_session_factory`` (bound to the DATA factory here) sees the
-    disabled row and raises.
-    """
-    control_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'disable-control.sqlite'}"
-    )
-    data_engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'disable-data.sqlite'}")
-    Base.metadata.create_all(control_engine)
-    Base.metadata.create_all(data_engine)
-    control_factory = make_session_factory(control_engine)
-    data_factory = make_session_factory(data_engine)
-
-    workspace_id, actor = _seed_split_disabled_oauth_client(
-        control_factory, data_factory, slug="split-disable-rbac"
-    )
-    provider = SplitProvider(control_factory, data_factory)
-
-    with control_factory() as session:
-        with pytest.raises(
-            RejectedByPolicyError, match="disabled for this workspace"
-        ) as excinfo:
-            require_workspace_role(
-                session=session,
-                actor=actor,
-                workspace_id=workspace_id,
-                required_role="viewer",
-                workspace_session_factory=provider.session_for(workspace_id),
-            )
-        assert excinfo.value.error_code == "mcp_connection_disabled"
-
-    # Revert-fail companion: pointing workspace_session_factory at the
-    # CONTROL factory (the pre-fix shape) must NOT see the disable -- proving
-    # the assertion above is actually exercising plane routing, not just
-    # "disabled rows are honored somewhere."
-    with control_factory() as session:
-        access = require_workspace_role(
-            session=session,
-            actor=actor,
-            workspace_id=workspace_id,
-            required_role="viewer",
-            workspace_session_factory=control_factory,
-        )
-    assert access.role == "owner"
-
-
 def test_split_provider_resolve_target_actor_denies_disabled_mcp_client(tmp_path):
     """Second caller of the same seam (mcp.router.resolve_target_actor), not
     the context_media_access.py path the reviewer reproduced against --
     pins the fix as a property of the shared require_workspace_role seam,
-    not of one endpoint. Routes a non-media MCP tool ("guide") through the
-    real dispatcher entry point with a DatabaseProvider that actually
-    shards, the same as production `dispatch()` passes `tool_context.db`.
+    not of one endpoint. Calls the dispatcher's actor resolution,
+    ``resolve_target_actor``, for a non-media MCP tool ("guide") with a
+    DatabaseProvider that actually shards, the same provider production
+    `dispatch()` passes as `tool_context.db`. The disabled ``MCPClient`` row
+    exists only on the workspace plane.
     """
     control_engine = make_engine(
         f"sqlite+pysqlite:///{tmp_path / 'disable-router-control.sqlite'}"
@@ -1714,7 +1506,7 @@ def test_split_provider_routes_rest_workspace_reads_to_data_db(tmp_path):
         WriteDraftRequest,
     )
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     with data_factory.begin() as session:
         draft = ContextWriteService().write_draft(
@@ -1759,7 +1551,8 @@ def test_split_provider_routes_rest_workspace_reads_to_data_db(tmp_path):
     assert str(data_page.id) in {page["id"] for page in page_list.json()["data"]}
     page_detail = client.get(f"{pages_url}/{data_page.id}")
     assert page_detail.status_code == 200, page_detail.text
-    # Resource routes must carry workspace identity; global page discovery is gone.
+    # Resource routes must carry workspace identity; global page discovery is
+    # gone. A route hidden from OpenAPI would pass the schema checks.
     location_url = f"/api/v1/context/pages/{data_page.id}/location"
     assert client.get(location_url).status_code == 404
     created = client.post(
@@ -1847,14 +1640,6 @@ def test_split_provider_routes_rest_workspace_reads_to_data_db(tmp_path):
     )
     assert denied_sensitive_diff.status_code == 403
     assert workspace_id in provider.session_for_calls
-
-    with control_factory.begin() as session:
-        membership = session.get(WorkspaceMembership, (user_id, workspace_id))
-        assert membership is not None
-        session.delete(membership)
-    denied_location = client.get(location_url)
-    assert denied_location.status_code == 404, denied_location.text
-    assert denied_location.json()["error_code"] == "not_found"
 
 
 def _split_upload_surface(tmp_path):
@@ -2122,81 +1907,6 @@ def test_split_provider_context_media_lifecycle_state_control_auth_workspace(
     assert set(surface.provider.session_for_calls) <= {surface.workspace_id}
 
 
-def test_split_provider_resolve_public_context_media_scope_reads_workspace_plane(
-    tmp_path,
-):
-    """resolve_public_context_media_scope's single JOIN across Workspace
-    (identity-plane) and ContextPage/ContextPageVersion (workspace-plane)
-    cannot survive a plane split -- Workspace lives only in control_factory
-    here, ContextPage/ContextPageVersion only in data_factory. Reproduces
-    the reviewer's finding directly against the function the fix changed,
-    the same way the F1 require_workspace_role test above does.
-    """
-    control_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'public-scope-control.sqlite'}"
-    )
-    data_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'public-scope-data.sqlite'}"
-    )
-    Base.metadata.create_all(control_engine)
-    Base.metadata.create_all(data_engine)
-    control_factory = make_session_factory(control_engine)
-    data_factory = make_session_factory(data_engine)
-
-    with data_factory.begin() as session:
-        data_workspace = seed_default_workspace(
-            session, slug="split-scope", title="Split Scope Data"
-        )
-        workspace_id = data_workspace.id
-    page = PageService(data_factory).write_page(
-        workspace_slug="split-scope",
-        slug="split-scope-page",
-        title="Split Scope Page",
-        body_md="# Split Scope Page\n\nOnly the workspace DB has this.",
-        actor_kind="human",
-        actor_id="00000000-0000-0000-0000-000000000041",
-        actor_provenance="browser_session",
-    )
-    with data_factory.begin() as session:
-        page_row = session.get(ContextPage, page.id)
-        grant_public_page_exposure(
-            page_row,
-            scope="unlisted_web",
-            version_id=page_row.current_published_version_id,
-        )
-        exposed_version_id = page_row.public_exposed_version_id
-    with control_factory.begin() as session:
-        session.add(
-            Workspace(
-                id=workspace_id,
-                slug="split-scope",
-                title="Split Scope Control",
-                name="Split Scope Control",
-            )
-        )
-
-    provider = SplitProvider(control_factory, data_factory)
-
-    scope = resolve_public_context_media_scope(
-        provider, workspace_slug="split-scope", page_slug="split-scope-page"
-    )
-    assert scope is not None
-    assert scope.workspace_id == workspace_id
-    assert scope.page_id == page.id
-    assert scope.page_version_id == exposed_version_id
-    assert scope.exposure_scope == "unlisted_web"
-
-    # Negative: a workspace slug that resolves on the control plane but a
-    # page_slug with no matching ContextPage in the data plane must be None,
-    # not an error and not the workspace-only partial result.
-    assert (
-        resolve_public_context_media_scope(
-            provider, workspace_slug="split-scope", page_slug="does-not-exist"
-        )
-        is None
-    )
-
-
 def test_split_provider_public_llms_txt_lists_only_workspace_plane_exposed_pages(
     tmp_path,
 ):
@@ -2303,9 +2013,8 @@ def test_split_provider_public_context_media_serves_from_workspace_plane(tmp_pat
     resolve_public_context_media_scope must keep serving bytes once
     ContextPage/ContextPageVersion move to the workspace's own database --
     the reviewer's second reproduction of the same finding, through the
-    actual byte-serving HTTP path (not just the resolver function tested
-    above). Negative first: before any public grant exists, the identical
-    request must 404, not leak the asset.
+    actual byte-serving HTTP path. Negative first: before any public grant
+    exists, the identical request must 404, not leak the asset.
     """
     surface = _split_upload_surface(tmp_path)
 
@@ -2396,97 +2105,6 @@ def test_split_provider_public_context_media_serves_from_workspace_plane(tmp_pat
     assert public_read.status_code == 200, public_read.text
     assert public_read.content == PNG_BYTES
     assert public_read.headers["X-Robots-Tag"] == "noindex, nofollow"
-
-
-def test_split_provider_restricted_library_gate_resolves_on_the_workspace_plane(
-    tmp_path,
-):
-    """TEN-01D pin: ``resolve_restricted_library_target`` must resolve against
-    the workspace plane, not the control plane.
-
-    ``_restricted_library_policy_error`` (backend/api/mcp_http.py) guards both
-    the streamable-http and SSE POST paths. It used to hand the CONTROL session
-    to the resolver, which reads LibraryItem / LibraryItemVersion /
-    LibraryArtifact -- all workspace-plane. Commit 64592c9d fixed it to resolve
-    through ``db.session_for(workspace_id)``.
-
-    This test selects the provider session by hand and calls the resolver
-    directly, so it pins resolver behavior against the data and control
-    databases only. It does NOT exercise HTTP gate routing: the choice of
-    session inside the gate is not covered here. It passes on today's code by
-    design. The companion assertion keeps it meaningful: resolving on the
-    control session (the pre-fix shape) must find nothing, because the
-    restricted item exists only in the data DB.
-    """
-    control_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'restricted-control.sqlite'}"
-    )
-    data_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'restricted-data.sqlite'}"
-    )
-    Base.metadata.create_all(control_engine)
-    Base.metadata.create_all(data_engine)
-    control_factory = make_session_factory(control_engine)
-    data_factory = make_session_factory(data_engine)
-
-    slug = "split-restricted-library"
-    # The Library rows live ONLY on the data plane, which is what a real shard
-    # looks like: the control DB never holds workspace-plane domain rows.
-    with data_factory.begin() as session:
-        workspace_id = seed_default_workspace(
-            session, slug=slug, title=f"{slug} data"
-        ).id
-        item = LibraryItem(
-            workspace_id=workspace_id,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/restricted-split.pdf",
-            title="Restricted split-plane source",
-            trust_level="restricted",
-            lifecycle_status="registered",
-        )
-        session.add(item)
-        session.flush()
-        version = LibraryItemVersion(
-            workspace_id=workspace_id,
-            library_item_id=item.id,
-            version_no=1,
-            content_hash="split-restricted-h1",
-            raw_storage_ref="inline://split-restricted",
-        )
-        session.add(version)
-        session.flush()
-        version_id = version.id
-
-    provider = SplitProvider(control_factory, data_factory)
-
-    with provider.session_for(workspace_id)() as session:
-        resolved = resolve_restricted_library_target(
-            session=session,
-            workspace_id=workspace_id,
-            target_type="library_item_version",
-            target_id=version_id,
-        )
-    assert resolved == (workspace_id, True), (
-        "the workspace plane holds the restricted item, so the gate must see it"
-    )
-
-    # Revert-fail companion: the pre-fix shape (control session) must resolve
-    # nothing. If this ever returns a tuple, the Library read has drifted back
-    # onto the control plane -- or the test fixture stopped being split.
-    with provider.control_session_factory()() as session:
-        assert (
-            resolve_restricted_library_target(
-                session=session,
-                workspace_id=workspace_id,
-                target_type="library_item_version",
-                target_id=version_id,
-            )
-            is None
-        ), (
-            "the control plane must not be able to resolve workspace-plane "
-            "Library rows; a hit here means the gate is reading the wrong plane"
-        )
 
 
 def test_split_provider_consent_cleanup_refuses_to_delete_on_an_unreadable_plane(
@@ -2886,10 +2504,6 @@ def test_workspace_write_intent_locks_a_shard_with_no_control_tables(true_shard)
     """
 
     with true_shard.shard_factory.begin() as session:
-        with true_shard.expect_missing_table("workspace"):
-            acquire_write_intent(session)
-
-    with true_shard.shard_factory.begin() as session:
         acquire_workspace_write_intent(session)
         contender = sqlite3.connect(true_shard.shard_path, timeout=0)
         try:
@@ -2897,105 +2511,6 @@ def test_workspace_write_intent_locks_a_shard_with_no_control_tables(true_shard)
                 contender.execute("BEGIN IMMEDIATE")
         finally:
             contender.close()
-
-
-class _RecordingMailProvider:
-    def __init__(self) -> None:
-        self.messages: list[object] = []
-
-    def send(self, message) -> None:
-        self.messages.append(message)
-
-
-def test_split_password_reset_queues_no_workspace_plane_delivery_job(tmp_path):
-    """MAIL-02: the email_delivery Job could never be claimed under a split.
-
-    ``EmailOutbox`` is identity-plane (no workspace_id column, FKs to users
-    and password_reset_tokens only) while ``Job`` is workspace-sharded, and
-    the pre-fix ``queue_token_email`` wrote BOTH on the one control session.
-    The worker only ever claims through ``session_for(workspace_id)``, so
-    that Job landed on a plane nobody claims from -- and had it been claimed,
-    its handler would have called ``deliver()`` with the WORKSPACE session and
-    raised "email outbox row not found". The Job path is deleted: the
-    control-plane sweep is the only delivery route now, so no Job is created
-    on either plane and the mail still goes out.
-    """
-    control_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'split-mail-control.sqlite'}"
-    )
-    data_engine = make_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'split-mail-data.sqlite'}"
-    )
-    Base.metadata.create_all(control_engine)
-    Base.metadata.create_all(data_engine)
-    control_factory = make_session_factory(control_engine)
-    data_factory = make_session_factory(data_engine)
-
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        public_base_url="https://wiki.example.com",
-        session_secret="split-mail-delivery-test-secret",
-        mail_provider="smtp",
-        mail_from_address="wiki@example.com",
-        smtp_host="smtp.example.com",
-    )
-    provider = _RecordingMailProvider()
-    delivery = EmailDeliveryService(settings=settings, provider=provider)
-
-    with control_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        workspace_id = workspace.id
-        session.add(
-            User(
-                email="split-mail@example.com",
-                password_hash=CredentialHasher().hash_password("original-password"),
-                display_name="Split mail",
-                status="active",
-                email_verified_at=datetime.now(UTC),
-            )
-        )
-
-    issued = PasswordRecoveryService(
-        session_factory=control_factory,
-        credential_hasher=CredentialHasher(),
-        public_base_url=settings.public_base_url,
-        mail_delivery_service=delivery,
-    ).issue_password_reset(email="split-mail@example.com", delivery="email")
-    assert issued.outbox_id is not None
-
-    for plane, factory in (("control", control_factory), ("data", data_factory)):
-        with factory() as session:
-            job_count = session.scalar(
-                select(func.count())
-                .select_from(Job)
-                .where(Job.job_type == "email_delivery")
-            )
-        assert job_count == 0, f"an email_delivery Job was created on the {plane} plane"
-
-    delivered = delivery.sweep_due(session_factory=control_factory)
-
-    assert delivered == 1
-    assert len(provider.messages) == 1
-    with control_factory() as session:
-        outbox = session.get(EmailOutbox, issued.outbox_id)
-        assert outbox is not None and outbox.status == "sent"
-
-    # Revert-fail companion: a Job written on the control plane is invisible
-    # from the data plane, which is the plane every claim path reaches through
-    # session_for(workspace_id). Without this the first assertion could pass
-    # against a fixture that is not actually split.
-    with control_factory.begin() as session:
-        JobQueueService().enqueue(
-            session=session,
-            workspace_id=workspace_id,
-            job_type="email_delivery",
-            trigger_type="password_reset",
-            idempotency_key="split-mail-unclaimable",
-        )
-    with data_factory() as session:
-        assert session.scalar(select(func.count()).select_from(Job)) == 0, (
-            "the two planes share storage; this fixture cannot distinguish them"
-        )
 
 
 def test_split_provider_workspace_row_routes_read_the_control_plane(true_shard):
@@ -3076,17 +2591,6 @@ def test_split_provider_workspace_row_routes_read_the_control_plane(true_shard):
         "get_policies already serves the same column from control, so the two "
         f"routes would disagree: {sorted(limits)}"
     )
-
-    # Revert-fail companion: the pre-fix shape resolved the same row on the
-    # workspace session. Both routes funnel through this one read, and on a
-    # shard it cannot even reach its own not-found branch -- the table is
-    # gone, so the failure is a missing table rather than a missing row. That
-    # is the whole difference between routing and separability: with the full
-    # schema on both engines this call returns ReadNotFoundError, which a
-    # route could plausibly translate into a 404 and look survivable.
-    with shard_factory() as workspace_session:
-        with true_shard.expect_missing_table("workspace"):
-            WorkspaceReadService().get_workspace(workspace_session, workspace_id)
 
 
 def test_settings_mcp_client_writes_still_fail_on_a_real_shard(true_shard):

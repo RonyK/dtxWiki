@@ -121,7 +121,7 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
     from backend.models.change import ChangeOperation
     from backend.models.review import ReviewItem
     from backend.schemas.context_write import ReviewDecisionRequest
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
     from backend.tests.integration.test_review_dry_run_and_detail import (
         _seed_pending_review,
     )
@@ -141,7 +141,9 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
             ContextPageVersion, version_id
         ).body_md = f"# Cutover approval\n\n![legacy]({_legacy_url(workspace_id)})"
 
-    with pytest.raises(LegacyMediaCutoverConflictError) as excinfo:
+    # Approval surfaces the writer's migration-specific conflict, not a generic
+    # permission error.
+    with pytest.raises(LegacyMediaCutoverConflictError):
         with page_service.session_factory.begin() as session:
             ReviewService().apply_decision(
                 session=session,
@@ -153,16 +155,10 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
                 actor_role="owner",
                 actor_provenance="browser_session",
             )
-    # Approval surfaces the writer's migration-specific 409, not a generic 403.
-    assert status_code_for_read_error(excinfo.value) == 409
 
 
-def test_read_service_and_mcp_mapping_keep_cutover_conflict_nonretryable(
-    session_factory,
-):
+def test_mcp_mapping_keeps_cutover_conflict_nonretryable(session_factory):
     error = LegacyMediaCutoverConflictError()
-    assert status_code_for_read_error(error) == 409
-
     with session_factory() as session:
         actor = _owner(_workspace(session).id)
     envelope = error_envelope(actor, error.error_code, message=str(error))

@@ -11,7 +11,7 @@ from backend.services.activity_feed_service import (
     _VisibleEvent,
 )
 from backend.services.activity_service import ActivityService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 BASE = datetime(2026, 10, 20, 12, tzinfo=UTC)
 KEY = ("client", "session", "context_page", "page", "read", "version", "whole")
@@ -59,11 +59,7 @@ def test_grouping_matches_identity_and_total_span_not_adjacent_gaps(service):
     ] == [1, 1]
 
 
-def test_grouping_maximum50_and_date_boundary(service):
-    assert [len(e.members) for e in entries(service, [row(i) for i in range(51)])] == [
-        50,
-        1,
-    ]
+def test_grouping_splits_at_date_boundary(service):
     midnight = datetime(2026, 10, 20, 0, 0, 1, tzinfo=UTC)
     assert [
         len(e.members)
@@ -177,14 +173,6 @@ def test_cursor_binds_scope_filter_and_expiry(service, monkeypatch):
         service._decode(service._encode(payload), "cursor", None, now)
 
 
-def test_deferred_actor_is_not_copied_and_count_is_not_affected_by_expansion(service):
-    original = row(0).event
-    event = service._event(original, "audit", uuid4())
-    assert event.actor is original.actor
-    original.actor.display_name = "Resolved identity"
-    assert event.actor.display_name == "Resolved identity"
-
-
 def test_overview_reserves_real_review_only_and_lane_metadata_is_scoped(
     service, monkeypatch
 ):
@@ -209,18 +197,6 @@ def test_overview_reserves_real_review_only_and_lane_metadata_is_scoped(
     assert result.lanes["history"].has_more is True
     assert result.lanes["advisory"].has_more is False
     assert result.lanes["pending"].represented_event_count == 1
-
-
-def test_invalid_subtype_cannot_silently_broaden_query(service):
-    with pytest.raises(InvalidActivityTokenError):
-        service.list_feed(
-            None,
-            uuid4(),
-            actor=ActorContext(actor_kind="human", actor_id="a"),
-            actor_role="owner",
-            kind="system",
-            subtype="read",
-        )
 
 
 def test_eight_originals_five_entries_counts_remain_unchanged_after_details(

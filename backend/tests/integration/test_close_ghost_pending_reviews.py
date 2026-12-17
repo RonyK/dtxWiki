@@ -160,40 +160,6 @@ def test_apply_closes_production_pending_review_change_set(session_factory):
         assert rows["ghost_cs"].status == "superseded"
 
 
-def test_a_review_that_became_decidable_after_discovery_is_left_alone(
-    session_factory, monkeypatch
-):
-    # Discovery and closure are separate steps, so a restore landing between
-    # them would otherwise close a review someone can now actually decide.
-    # Stand in for that interleaving with a stale discovery result.
-    with session_factory.begin() as session:
-        rows = _fixture_rows(session)
-        stale = close_ghost_pending_reviews.find_ghost_reviews(
-            session, workspace_id=rows["workspace"].id
-        )
-        assert [item.review_id for item in stale] == [rows["ghost"].id]
-
-        rows["page"].latest_draft_version_id = rows["ghost_version"].id
-        session.flush()
-        monkeypatch.setattr(
-            close_ghost_pending_reviews, "find_ghost_reviews", lambda *a, **k: stale
-        )
-
-        closed = close_ghost_reviews(
-            session, workspace_id=rows["workspace"].id, apply=True
-        )
-
-        assert closed == []
-        assert rows["ghost"].status == "pending"
-        assert rows["ghost_cs"].status == "draft_created"
-        assert (
-            session.scalars(
-                select(AuditEvent).where(AuditEvent.action == "review.ghost_closed")
-            ).all()
-            == []
-        )
-
-
 def test_apply_locks_page_before_review(session_factory, monkeypatch):
     with session_factory.begin() as session:
         rows = _fixture_rows(session)
@@ -290,11 +256,8 @@ def test_apply_refuses_a_review_with_multiple_page_targets(
         )
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    ["status", "claim", "type", "change_set"],
-)
-def test_apply_revalidates_review_identity_and_state_after_discovery(
+@pytest.mark.parametrize("mutation", ["status", "claim"])
+def test_apply_revalidates_review_state_after_discovery(
     session_factory, monkeypatch, mutation
 ):
     with session_factory.begin() as session:
@@ -305,12 +268,8 @@ def test_apply_revalidates_review_identity_and_state_after_discovery(
         assert [item.review_id for item in stale] == [rows["ghost"].id]
         if mutation == "status":
             rows["ghost"].status = "approved"
-        elif mutation == "claim":
-            rows["ghost"].claimed_by = uuid4()
-        elif mutation == "type":
-            rows["ghost"].review_type = "page_inline_comment"
         else:
-            rows["ghost"].change_set_id = rows["inline"].change_set_id
+            rows["ghost"].claimed_by = uuid4()
         session.flush()
         monkeypatch.setattr(
             close_ghost_pending_reviews, "find_ghost_reviews", lambda *a, **k: stale

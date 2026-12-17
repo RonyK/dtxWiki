@@ -810,7 +810,7 @@ def _review_target_visible(
     review_id: UUID,
     actor: ActorContext | None,
 ) -> bool:
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     return review_id in ReviewService().visible_review_ids(
         session,
@@ -1028,7 +1028,7 @@ def _navigation_batch(
                 )
             )
         if review_ids:
-            from backend.services.review_service import ReviewService
+            from backend.services.review.service import ReviewService
 
             visible_review_ids = ReviewService().visible_review_ids(
                 session,

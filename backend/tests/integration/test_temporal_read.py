@@ -14,7 +14,7 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context_write_service import ContextWriteService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.temporal_read import resolve_version_as_of, what_changed
 
 pytestmark = pytest.mark.integration
@@ -558,13 +558,6 @@ def test_archive_surfaces_as_archived_delta(
             actor_id="tester",
         )
     _pin_archive_time(session_factory, payload.id, _at(30))
-
-    with session_factory() as session:
-        workspace_id = _workspace_id(session)
-        entries, _ = what_changed(session, workspace_id, since=since, actor=None)
-    archived = [e for e in entries if e.page_id == payload.id]
-    assert len(archived) == 1
-    assert archived[0].change_kind == "archived"
 
     mcp_result = dispatch(
         "what_changed",

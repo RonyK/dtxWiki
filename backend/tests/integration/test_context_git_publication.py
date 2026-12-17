@@ -29,7 +29,7 @@ from backend.services.context_version_storage import (
     align_publication,
     verify_context_storage,
 )
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.integration.test_context_review_publish import (
     ACTOR_UUID,
     _approve,

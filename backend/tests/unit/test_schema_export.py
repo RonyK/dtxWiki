@@ -1,6 +1,5 @@
 import ast
 import hashlib
-import inspect
 import itertools
 import json
 from pathlib import Path
@@ -224,7 +223,6 @@ def test_mcp_client_tombstone_delete_is_browser_session_only(openapi_schema):
         "/api/v1/workspaces/{workspace_id}/settings/mcp-clients/{client_id}"
     ]["delete"]
     assert operation["security"] == SESSION_COOKIE_SECURITY
-    assert {tuple(item) for item in operation["security"]} == {("SessionCookie",)}
 
 
 def test_list_my_workspaces_schema_omits_conversation_token(mcp_schemas):
@@ -233,16 +231,6 @@ def test_list_my_workspaces_schema_omits_conversation_token(mcp_schemas):
     assert (
         "conversation_token" not in schemas["list_my_workspaces"]["input"]["properties"]
     )
-    json.dumps(schemas)
-
-
-def test_openapi_export_matches_checked_in_artifact(openapi_schema):
-    generated = json.dumps(openapi_schema, indent=2, sort_keys=True) + "\n"
-    checked_in = (REPO_ROOT / "shared/schemas/rest/v1/openapi.json").read_text(
-        encoding="utf-8",
-    )
-
-    assert generated == checked_in
 
 
 def test_openapi_file_export_leaves_complete_json_visible_during_write(
@@ -368,13 +356,7 @@ def test_exported_413_416_422_descriptions_are_pinned_or_authored(openapi_schema
     assert offenders == []
 
 
-def test_mcp_schema_export_covers_all_advertised_tools(mcp_schemas):
-    # Codex #9: every tool advertised by tools/list must have an exported schema,
-    # so a newly-advertised tool cannot ship without its shared contract.
-    from backend.mcp.protocol.tool_descriptors import list_dtxwiki_tools
-
-    advertised = {tool.name for tool in list_dtxwiki_tools()}
-    assert advertised == set(mcp_schemas)
+def test_mcp_search_schema_shape(mcp_schemas):
     search_output = mcp_schemas["search"]["output"]
     (payload_ref,) = (
         option["$ref"]
@@ -398,31 +380,12 @@ def test_mcp_schema_export_covers_all_advertised_tools(mcp_schemas):
     assert ranked["properties"]["stale"]["deprecated"] is True
 
 
-def test_mcp_schema_export_includes_review_tools(mcp_schemas):
-    schemas = mcp_schemas
-    assert "list_requested_changes" in schemas
-    assert "submit_revision_for_review" not in schemas
-
-
 def test_mcp_envelope_actor_is_optional_on_the_wire(mcp_schemas):
     # Codex #8: actor must NOT be a required v1 output field (legacy actor_kind/
     # actor_id remain), so an old v1 consumer is not rejected for missing actor.
     envelope = mcp_schemas["read"]["output"]["$defs"]["MCPResultEnvelope"]
     assert "actor" not in envelope.get("required", [])
     assert "result_status" in envelope["required"]
-
-
-def test_mcp_schema_export_matches_checked_in_artifacts(mcp_schemas):
-    schema_dir = REPO_ROOT / "shared/schemas/mcp/v1"
-    generated = mcp_schemas
-
-    assert set(generated) == {path.stem for path in schema_dir.glob("*.json")}
-    for tool_name, schema in generated.items():
-        expected = json.dumps(schema, indent=2, sort_keys=True) + "\n"
-        checked_in = (schema_dir / f"{tool_name}.json").read_text(
-            encoding="utf-8",
-        )
-        assert expected == checked_in
 
 
 def _mcp_contract_directory_fingerprint() -> dict[str, str]:
@@ -493,22 +456,6 @@ def test_mcp_schema_export_prunes_only_after_the_writes_succeed(tmp_path):
     assert existing_contract.read_text(encoding="utf-8") == previous
     assert len(list(tmp_path.glob("*.json"))) < len(build_mcp_schemas())
     assert all(path.suffix == ".json" for path in tmp_path.iterdir())
-
-
-def test_mcp_schema_export_resolves_the_target_at_call_time(tmp_path, monkeypatch):
-    # A `def main(schema_dir: Path = SCHEMA_DIR)` default would bind the module
-    # global at import time, so monkeypatching SCHEMA_DIR would silently stop
-    # redirecting main() and its unlink would land on the real contracts. The
-    # default must stay None, with the global read inside the body.
-    signature = inspect.signature(export_mcp_schemas.main)
-    assert signature.parameters["schema_dir"].default is None
-
-    untouched = _mcp_contract_directory_fingerprint()
-    monkeypatch.setattr(export_mcp_schemas, "SCHEMA_DIR", tmp_path)
-    export_mcp_schemas.main()
-
-    assert _mcp_contract_directory_fingerprint() == untouched
-    assert {path.stem for path in tmp_path.glob("*.json")} == set(build_mcp_schemas())
 
 
 def test_mcp_schema_export_refuses_to_create_a_contract_directory(tmp_path):

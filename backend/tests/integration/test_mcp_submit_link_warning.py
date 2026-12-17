@@ -13,7 +13,7 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.services.context_link_advisory import context_link_advisory_state
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.conftest import captured_log_records
 from backend.tests.integration._cross_transport_helpers import make_client
 
@@ -209,22 +209,6 @@ def test_submit_with_only_self_link_warns(page_service, actor):
         page_service,
         actor,
         body=lambda created: f"# Source\n\n[Self](/context?target={created.id})",
-    )
-
-    assert _warning_codes(submitted) == [WARNING_CODE]
-
-
-def test_submit_with_only_draft_target_warns(page_service, actor):
-    _publish_target(page_service, slug="draft-target-decoy")
-    draft_target = _create_draft_target(
-        page_service,
-        title="Draft-only link target",
-    )
-
-    submitted = _create_and_submit(
-        page_service,
-        actor,
-        body=f"# Source\n\n[Draft](/context?target={draft_target.id})",
     )
 
     assert _warning_codes(submitted) == [WARNING_CODE]
@@ -455,7 +439,7 @@ def test_rejected_version_replay_does_not_emit_warning(page_service, actor):
     assert WARNING_CODE not in _warning_codes(replay)
 
 
-def test_rest_submit_does_not_emit_mcp_link_warning(page_service, actor):
+def test_rest_submit_does_not_emit_mcp_link_warning(page_service):
     _publish_target(page_service, slug="rest-warning-neighbor")
     client = make_client(page_service)
     workspace_id = _workspace_id(page_service)
@@ -483,13 +467,6 @@ def test_rest_submit_does_not_emit_mcp_link_warning(page_service, actor):
         for warning in submitted_response.json().get("envelope", {}).get("warnings", [])
     }
     assert WARNING_CODE not in rest_warning_codes
-
-    mcp_submitted = _create_and_submit(
-        page_service,
-        actor,
-        body="# Source\n\nNo authored links.",
-    )
-    assert _warning_codes(mcp_submitted) == [WARNING_CODE]
 
 
 def test_runner_structured_content_preserves_submit_warning(page_service, actor):

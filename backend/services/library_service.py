@@ -47,11 +47,11 @@ from backend.repositories.media_blob_reference import (
 from backend.repositories.workspace_scoped import join_in_workspace, select_in_workspace
 from backend.services.actor_visible_read import actor_can_read_library_trust_level
 from backend.services.audit_service import AuditService
-from backend.services.change_review_audit import ChangeReviewAuditRecorder
 from backend.services.job_queue import JobQueueService
 from backend.services.library_storage import inline_text_ref
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import ReadNotFoundError
+from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
 from backend.services.settings_service import normalized_library_policy
 from backend.services.tree_service import ensure_primary_tree_placement
 from backend.utils.content_hash import content_hash as calculate_content_hash

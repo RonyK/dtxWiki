@@ -498,7 +498,7 @@ def test_migration_upgrade_head_preserves_a_rejected_restartable_draft(
     `version_no` heuristic above cannot tell a true pre-fix orphan from a
     REJECTED-and-not-yet-restarted review draft -- rejecting a review
     deliberately clears `latest_draft_version_id` while leaving the
-    rejected version `draft`/`linear` (``review_service.py``'s
+    rejected version `draft`/`linear` (``services/review/service.py``'s
     ``decide_review``, so ``update_draft``'s ``restart_after_reject`` path
     can fork a fresh draft from it later), which is exactly the pointer-
     unset-plus-linear-draft shape this migration sweeps up. Without the

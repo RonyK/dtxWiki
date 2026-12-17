@@ -24,7 +24,7 @@ from backend.services.inbox import (
 )
 from backend.services.inbox.kinds.review import ReviewResultNotifier
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.integration.test_context_review_publish import (
     ACTOR_UUID,
     _approve,

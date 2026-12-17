@@ -20,10 +20,10 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services import review_selection_service
 from backend.services.context_write_service import ContextWriteService
 from backend.services.read_errors import ReadValidationError
-from backend.services.review_service import ReviewService
+from backend.services.review import selection_service
+from backend.services.review.service import ReviewService
 from backend.services.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client
 
@@ -767,7 +767,7 @@ def test_selection_is_signed_actor_bound_and_expires_without_mutation(
     assert tampered.status_code == 409
     expires = datetime.fromisoformat(selection["expires_at"].replace("Z", "+00:00"))
     monkeypatch.setattr(
-        review_selection_service,
+        selection_service,
         "time",
         SimpleNamespace(time=lambda: expires.astimezone(UTC).timestamp()),
     )
@@ -794,7 +794,7 @@ def test_selection_limit_reports_total_instead_of_truncating(page_service, monke
     # Use more than LIMIT + 1 matches so counting only the fetched rows fails.
     # A small execution limit avoids creating 5,001 database rows; the explicit
     # ID request above still pins the production limit.
-    monkeypatch.setattr(review_selection_service, "SELECTION_LIMIT", 3)
+    monkeypatch.setattr(selection_service, "SELECTION_LIMIT", 3)
     review_id = _seed_pending_review(page_service, workspace_id)
     with page_service.session_factory.begin() as session:
         source = session.get(ReviewItem, UUID(review_id))

@@ -9388,9 +9388,10 @@ function policyWithoutKeys(
  * not be saved. Measured on the running app before this change.
  *
  * The rules are real, they just live elsewhere: `evaluate_context_write`
- * (`auto_approval.py:61-105`) vetoes on the caller's `needs_review` flag and
- * on a lint *error* finding, and the review policy decides the rest. Name the
- * two tabs that hold them instead of faking a third.
+ * (`services/review/auto_approval.py:61-105`) vetoes on the caller's
+ * `needs_review` flag and on a lint *error* finding, and the review policy
+ * decides the rest. Name the two tabs that hold them instead of faking a
+ * third.
  */
 function ContextWriteGateCard({
   onOpenTab,

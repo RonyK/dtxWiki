@@ -18,7 +18,7 @@ from backend.services.activity_service import (
     target_title_for_audit_event,
 )
 from backend.services.read_errors import ReadValidationError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 
 def _owner(workspace_id):
@@ -281,7 +281,7 @@ def test_context_activity_details_reviews_and_stable_cursor(session_factory):
         session.flush()
         second = service.list_activity(**args, limit=2, cursor=first.next_cursor)
         items = first.items + second.items
-        assert len(items) == 3 and len({item.id for item in items}) == 3
+        assert len(items) == 3
         assert {item.id for item in items} == {event.id for event in events[:3]}
         assert second.next_cursor is None
         submitted = next(
