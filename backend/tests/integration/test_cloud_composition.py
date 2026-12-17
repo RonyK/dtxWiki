@@ -1714,7 +1714,7 @@ def test_split_provider_routes_rest_workspace_reads_to_data_db(tmp_path):
         WriteDraftRequest,
     )
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     with data_factory.begin() as session:
         draft = ContextWriteService().write_draft(

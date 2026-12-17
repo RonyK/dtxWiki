@@ -9,10 +9,10 @@ from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.services.audit_service import AuditService
-from backend.services.auto_approval import evaluate_context_write
 from backend.services.lint import LintRegistry
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.review_risk_policy import (
+from backend.services.review.auto_approval import evaluate_context_write
+from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     review_risk_snapshot,
 )

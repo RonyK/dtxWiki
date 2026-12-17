@@ -109,7 +109,7 @@ def test_publish_hook_produces_page_meta_refresh(page_service, session_factory):
         WriteDraftRequest,
     )
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     write = ContextWriteService()
     with session_factory.begin() as session:

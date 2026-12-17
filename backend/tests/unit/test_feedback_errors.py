@@ -1,4 +1,4 @@
-from backend.services.feedback_errors import FeedbackItemNotFoundError
+from backend.services.feedback.errors import FeedbackItemNotFoundError
 
 
 def test_feedback_item_not_found_error_carries_ids():

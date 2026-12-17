@@ -1575,7 +1575,7 @@ class DomainReadService:
             )
             if feedback is None:
                 return None
-            from backend.services.feedback_service import FeedbackService
+            from backend.services.feedback.service import FeedbackService
 
             if not FeedbackService._feedback_target_visible(session, feedback, actor):
                 return None
@@ -1890,7 +1890,7 @@ class DomainReadService:
         feedback_id: UUID,
         actor: ActorContext | None = None,
     ) -> dict[str, Any]:
-        from backend.services.feedback_service import FeedbackService
+        from backend.services.feedback.service import FeedbackService
 
         feedback = get_in_workspace(
             session,

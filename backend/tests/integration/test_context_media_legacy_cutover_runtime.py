@@ -121,7 +121,7 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
     from backend.models.change import ChangeOperation
     from backend.models.review import ReviewItem
     from backend.schemas.context_write import ReviewDecisionRequest
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
     from backend.tests.integration.test_review_dry_run_and_detail import (
         _seed_pending_review,
     )

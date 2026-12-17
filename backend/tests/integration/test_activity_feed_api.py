@@ -21,7 +21,7 @@ from backend.services.activity_feed_service import (
 )
 from backend.services.activity_service import ActivityService
 from backend.services.mcp_chat_service import mcp_session_trace_uuid
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 BASE = datetime(2026, 10, 20, 12, tzinfo=UTC)
@@ -1052,7 +1052,7 @@ def test_pending_review_names_its_visible_page_and_narrow_scans_keep_read_runs(
 ):
     from sqlalchemy import event
 
-    from backend.services.change_review_audit import ChangeReviewAuditRecorder
+    from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
 
     reason = "agent-authored page write requires human review"
     with session_factory.begin() as session:

@@ -1609,7 +1609,7 @@ def test_publish_draft_revives_archived_page_tree_node(session_factory, page_ser
         WriteDraftRequest,
     )
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     write = ContextWriteService()
     tree = TreeService()

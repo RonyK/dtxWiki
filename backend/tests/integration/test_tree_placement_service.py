@@ -22,7 +22,7 @@ from backend.services.context_write_service import ContextWriteService
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.tree_read import TreeReadService
 from backend.services.tree_service import (
     TreeService,

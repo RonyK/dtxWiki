@@ -12,7 +12,7 @@ from backend.schemas.context_write import (
 )
 from backend.services.context_write_service import ContextWriteService
 from backend.services.indexing import DbNativeIndexer
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.vector_store import BruteForceVectorStore
 from backend.worker.runtime import OneShotWorker
 

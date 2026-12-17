@@ -10,7 +10,7 @@ tests pin the three to one bound.
 
 import pytest
 
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     AUTO_APPROVE_DELAY_MAX_DAYS,
     AUTO_APPROVE_DELAY_MIN_DAYS,
     RECONCILIATION_ATTENTION_MAX_DAYS,

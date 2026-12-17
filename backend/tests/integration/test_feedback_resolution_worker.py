@@ -8,14 +8,14 @@ from backend.models.feedback import FeedbackItem
 from backend.models.job import Job
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import SubmitFeedbackRequest, WriteDraftRequest
-from backend.services.actor_identities import SYSTEM_FEEDBACK_RESOLVER_ACTOR_ID
 from backend.services.context_write_service import ContextWriteService
-from backend.services.feedback_errors import FeedbackItemNotFoundError
-from backend.services.feedback_resolver_service import (
+from backend.services.feedback.actor_identities import SYSTEM_FEEDBACK_RESOLVER_ACTOR_ID
+from backend.services.feedback.errors import FeedbackItemNotFoundError
+from backend.services.feedback.resolver_service import (
     INTAKE_ACKNOWLEDGED,
     FeedbackResolverService,
 )
-from backend.services.feedback_service import FeedbackService
+from backend.services.feedback.service import FeedbackService
 from backend.worker.runtime import OneShotWorker
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"

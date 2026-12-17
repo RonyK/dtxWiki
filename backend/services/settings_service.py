@@ -78,7 +78,7 @@ from backend.services.oauth_service import (
     refine_workspace_oauth_health,
 )
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     AUTO_APPROVE_DELAY_MAX_DAYS,
     AUTO_APPROVE_DELAY_MIN_DAYS,
     RECONCILIATION_ATTENTION_MAX_DAYS,

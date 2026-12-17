@@ -15,12 +15,12 @@ from backend.models.workspace import Workspace
 from backend.repositories import context_page_repo
 from backend.schemas.context_write import PublishContextPageRequest
 from backend.schemas.lint import LintFindingDecisionRequest
-from backend.services.change_propagation import (
+from backend.services.context_write_service import ContextWriteService
+from backend.services.lint_service import LintService
+from backend.services.review.change_propagation import (
     expire_stale_contradiction_tasks,
     mark_dependent_pages_stale,
 )
-from backend.services.context_write_service import ContextWriteService
-from backend.services.lint_service import LintService
 from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
 from backend.tests.utils.prepared_body import prepare_context_body
 

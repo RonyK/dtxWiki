@@ -10,7 +10,7 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.review import ReviewItem
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.page_service import PageService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import (
     configure_test_context_storage,
     seed_published_snapshot,

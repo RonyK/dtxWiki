@@ -35,7 +35,7 @@ from backend.schemas.context_write import (
     ReviewSelectionResponse,
 )
 from backend.services.read_errors import ReadServiceError, ReadValidationError
-from backend.services.review_selection_service import (
+from backend.services.review.selection_service import (
     ReviewSelectionError,
     ReviewSelectionLimitError,
     ReviewSelectionService,

@@ -19,9 +19,9 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context_write_service import ContextWriteService
-from backend.services.feedback_service import FeedbackService
+from backend.services.feedback.service import FeedbackService
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 
@@ -497,7 +497,7 @@ def test_review_context_target_metadata_fails_closed_without_actor(session_facto
     # all) that motivated the "scoped headless preview" branch, since that
     # branch ALSO depends on the actor -- so the None case below is a real
     # fail-closed default, not just "nobody could see this anyway".
-    from backend.services.review_service import _review_context_target_metadata
+    from backend.services.review.service import _review_context_target_metadata
 
     with session_factory.begin() as session:
         workspace = _workspace(session)

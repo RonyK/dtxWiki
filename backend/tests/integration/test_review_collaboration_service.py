@@ -28,7 +28,7 @@ from backend.services.read_errors import (
     ReviewAlreadyClaimedError,
     ReviewDecisionIdConflictError,
 )
-from backend.services.review_service import CLAIM_TTL_MINUTES, ReviewService
+from backend.services.review.service import CLAIM_TTL_MINUTES, ReviewService
 
 
 def _workspace(session):

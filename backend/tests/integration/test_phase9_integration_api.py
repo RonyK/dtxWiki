@@ -12,7 +12,7 @@ from backend.models.lint import LintFinding
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.services import context_ingress_service as context_ingress_module
-from backend.services.review_risk_policy import default_review_policy
+from backend.services.review.risk_policy import default_review_policy
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 

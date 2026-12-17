@@ -27,7 +27,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from backend.services.lint import LintRegistry
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     GATE_FORCE_SIGNALS,
     GATE_RAISE_SIGNALS,
 )

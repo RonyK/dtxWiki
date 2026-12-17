@@ -26,7 +26,7 @@ from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.services.mcp_write_idempotency import request_fingerprint
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.utils.block_identity import compute_block_map_with_ids
 
 
@@ -1299,7 +1299,7 @@ def test_discarding_an_edit_never_brings_back_a_rejected_draft(page_service, act
     from backend.models.context import ContextPage
     from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     owner = str(actor.user_id)
     published = page_service.write_page(

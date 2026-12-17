@@ -14,7 +14,7 @@ from backend.schemas.context_write import (
 )
 from backend.services.context_write_service import ContextWriteService
 from backend.services.domain_read import DomainReadService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
 from backend.tests.utils.prepared_body import prepare_context_body
 

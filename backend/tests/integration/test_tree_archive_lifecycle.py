@@ -28,7 +28,7 @@ from backend.services.indexing import DbNativeIndexer
 from backend.services.okf import build_workspace_index
 from backend.services.page_service import PageService
 from backend.services.read_errors import ReadValidationError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.tree_service import TreeService
 from backend.services.vector_store import BruteForceVectorStore
 from backend.tests.integration._cross_transport_helpers import make_client

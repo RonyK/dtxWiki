@@ -14,7 +14,7 @@ from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.context_draft_workflow import ContextTransactionFactory
 from backend.services.context_write_service import ContextWriteService
 from backend.services.page_service import PageService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import configure_test_context_storage
 
 ACTOR = "00000000-0000-0000-0000-000000000010"

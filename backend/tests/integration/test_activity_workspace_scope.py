@@ -18,7 +18,7 @@ from backend.services.activity_service import (
     target_title_for_audit_event,
 )
 from backend.services.read_errors import ReadValidationError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 
 def _owner(workspace_id):

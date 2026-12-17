@@ -15,7 +15,7 @@ from backend.models.workspace import Workspace
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.audit_service import AuditService
 from backend.services.job_queue import JobQueueService
-from backend.services.review_risk_policy import normalized_review_policy
+from backend.services.review.risk_policy import normalized_review_policy
 
 RECONCILIATION_REMINDER_JOB_TYPE = "context_reconciliation_reminder"
 RECONCILIATION_REMINDER_AUDIT_ACTION = "context_page.reconciliation.reminder"

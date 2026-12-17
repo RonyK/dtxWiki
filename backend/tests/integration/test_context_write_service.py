@@ -41,7 +41,7 @@ from backend.services.page_service import PageConflictError, PageService
 from backend.services.read_errors import (
     RejectedByPolicyError,
 )
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.tests.integration import test_context_media_repository as media_fixtures
 from backend.tests.utils.prepared_body import prepare_context_body
 from backend.utils.content_hash import content_hash as calculate_content_hash

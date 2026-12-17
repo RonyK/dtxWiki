@@ -80,13 +80,11 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.auto_approval import AutoApprovalDecision, evaluate_context_write
 from backend.services.body_preparer import (
     BodyInput,
     BodyPreparer,
     WriteContext,
 )
-from backend.services.change_propagation import process_page_publish_maintenance
 from backend.services.context_editing import (
     ContextEditError,
     PreparedBlockMap,
@@ -168,14 +166,19 @@ from backend.services.read_errors import (
     StaleBaseVersionError,
     StaleContextDraftError,
 )
-from backend.services.review_risk_policy import (
+from backend.services.review.auto_approval import (
+    AutoApprovalDecision,
+    evaluate_context_write,
+)
+from backend.services.review.change_propagation import process_page_publish_maintenance
+from backend.services.review.risk_policy import (
     ReviewRiskResolution,
     ReviewRiskResolver,
     normalized_review_policy,
     review_risk_snapshot,
     risk_at_or_above,
 )
-from backend.services.review_supersession import supersede_review_with_lineage
+from backend.services.review.supersession import supersede_review_with_lineage
 from backend.services.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES, ActorContext
 from backend.utils.block_identity import (
@@ -3009,7 +3012,7 @@ class ContextWriteService:
         # failure during change_set/audit emission rolls back the
         # version_status flip + page pointer updates atomically.
         # SQLite: see write_draft. page_service.publish_draft already holds write
-        # intent, and review_service also reaches this entry point directly.
+        # intent, and review.service also reaches this entry point directly.
         # Repeating the statement in one transaction is safe.
         validate_request_inputs(request)
         acquire_write_intent(session)
@@ -3058,7 +3061,7 @@ class ContextWriteService:
                 self.actor_context, "provenance", "internal"
             )
             if provenance in AI_PROVENANCES and not current_reviews:
-                from backend.services.review_risk_policy import (
+                from backend.services.review.risk_policy import (
                     ai_writes_require_human_review,
                 )
 
@@ -4042,7 +4045,7 @@ class ContextWriteService:
         # audit entry, and change_set status transition — never a bare flip.
         from backend.models.workspace import default_actor_id
         from backend.schemas.context_write import ReviewDecisionRequest
-        from backend.services.review_service import ReviewService
+        from backend.services.review.service import ReviewService
 
         review = get_in_workspace(
             session, ReviewItem, workspace_id=workspace_id, resource_id=review_item_id
@@ -5006,7 +5009,7 @@ def _measure_update_event(
     for the exact whitelist thresholds).
 
     The caller (`update_draft`) still applies the declared mode's own risk
-    as a FLOOR on top of this (`review_risk_policy.resolve`'s `floor_level`)
+    as a FLOOR on top of this (`ReviewRiskResolver.resolve`'s `floor_level`)
     so a small edit submitted under `full_rewrite` can't use this measurement
     to buy a lower severity than `full_rewrite` already implied.
     """

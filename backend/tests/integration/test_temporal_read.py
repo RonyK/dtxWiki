@@ -14,7 +14,7 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context_write_service import ContextWriteService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.temporal_read import resolve_version_as_of, what_changed
 
 pytestmark = pytest.mark.integration

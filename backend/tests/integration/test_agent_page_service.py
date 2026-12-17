@@ -24,7 +24,7 @@ from backend.services.agent_page_service import (
 from backend.services.bundle_service import AgentInputBundleService
 from backend.services.index_refs import format_index_ref
 from backend.services.read_errors import ScopeDeniedError, StaleBaseVersionError
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 

@@ -28,7 +28,7 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.schemas.mcp.review_tools import ListRequestedChangesPayload
 from backend.services.context_write_service import ContextWriteService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 REVIEW_TOOL_NAMES = ("list_requested_changes",)
 

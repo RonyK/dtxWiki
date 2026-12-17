@@ -464,7 +464,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
         str(uuid4()),
     )
     from backend.schemas.context_write import ReviewDecisionRequest
-    from backend.services.review_service import ReviewService
+    from backend.services.review.service import ReviewService
 
     with page_service.session_factory.begin() as session:
         ReviewService().apply_decision(

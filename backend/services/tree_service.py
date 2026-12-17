@@ -37,7 +37,7 @@ from backend.services.read_errors import (
     ReadNotFoundError,
     RejectedByPolicyError,
 )
-from backend.services.review_risk_policy import ReviewRiskResolver
+from backend.services.review.risk_policy import ReviewRiskResolver
 from backend.services.tree_read import TreeReadService
 from backend.spi.types import AI_PROVENANCES
 from backend.utils.context_version_refs import context_version_ref

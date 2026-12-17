@@ -11,7 +11,7 @@ from backend.services.activity_feed_service import (
     _VisibleEvent,
 )
 from backend.services.activity_service import ActivityService
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 BASE = datetime(2026, 10, 20, 12, tzinfo=UTC)
 KEY = ("client", "session", "context_page", "page", "read", "version", "whole")

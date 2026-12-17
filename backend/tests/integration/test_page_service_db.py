@@ -32,7 +32,7 @@ from backend.services.page_service import (
     PageNotFoundError,
     PageService,
 )
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.search_service import SearchService
 from backend.services.tree_service import TreeService
 from backend.tests.utils.context_git import (

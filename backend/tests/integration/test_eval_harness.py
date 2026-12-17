@@ -40,7 +40,7 @@ from backend.services.eval.metrics import (
     reciprocal_rank,
 )
 from backend.services.page_service import PageService, sync_page_projections
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 from backend.services.search_service import build_search_service
 
 pytestmark = pytest.mark.integration

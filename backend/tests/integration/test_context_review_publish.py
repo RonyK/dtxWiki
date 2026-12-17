@@ -29,8 +29,8 @@ from backend.services.page_service import (
 from backend.services.read_errors import (
     ReadValidationError,
 )
-from backend.services.review_risk_policy import default_review_policy
-from backend.services.review_service import ReviewService
+from backend.services.review.risk_policy import default_review_policy
+from backend.services.review.service import ReviewService
 
 ACTOR = "00000000-0000-0000-0000-000000000010"
 ACTOR_UUID = UUID(ACTOR)

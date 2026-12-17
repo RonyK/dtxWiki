@@ -17,7 +17,7 @@ from backend.services.job_read_service import (
     job_failure_disclosure,
     public_job_failure_code,
 )
-from backend.services.review_service import ReviewService
+from backend.services.review.service import ReviewService
 
 
 def test_context_activity_owner_recovery_requires_declared_colocation():

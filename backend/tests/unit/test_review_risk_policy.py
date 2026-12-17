@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from backend.services.review_risk_policy import (
+from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     apply_review_preset,
     auto_approve_by_risk_entries,
