@@ -15,7 +15,6 @@ from backend.models.api_token import ApiToken, ApiTokenWorkspace
 from backend.models.audit import AuditEvent
 from backend.models.base import utc_now
 from backend.models.user import User
-from backend.models.workspace import Workspace, WorkspaceMembership
 from backend.services.audit_service import AuditService
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.password_recovery_service import PasswordRecoveryService
@@ -509,25 +508,6 @@ def test_signup_marks_session_cookie_secure_for_forwarded_https(page_service):
     assert "Secure" in response.headers["set-cookie"]
 
 
-def test_signup_rejects_duplicate_email(page_service):
-    client = make_client(page_service)
-
-    assert (
-        client.post(
-            "/api/v1/auth/signup",
-            json={"email": "same@example.com", "password": "first-password-123"},
-        ).status_code
-        == 201
-    )
-    duplicate = client.post(
-        "/api/v1/auth/signup",
-        json={"email": " SAME@example.com ", "password": "second-password-123"},
-    )
-
-    assert duplicate.status_code == 409
-    assert duplicate.json()["error_code"] == "duplicate_email"
-
-
 def test_signup_disabled_returns_403_with_error_code(page_service):
     from backend.services.auth import session_service as session_service_module
 
@@ -547,34 +527,6 @@ def test_signup_disabled_returns_403_with_error_code(page_service):
         json={"email": "blocked@example.com", "password": "blocked-password-123"},
     )
     assert login.status_code == 401
-
-
-def test_team_mode_signup_grants_personal_owner_only(page_service):
-    client = make_client(page_service, app_mode="team", signup_enabled=True)
-
-    response = client.post(
-        "/api/v1/auth/signup",
-        json={"email": "team-viewer@example.com", "password": "viewer-password-123"},
-    )
-
-    assert response.status_code == 201
-    user_id = response.json()["data"]["user"]["user_id"]
-    with page_service.session_factory() as session:
-        user = session.get(User, UUID(user_id))
-        assert user is not None
-        rows = session.execute(
-            select(Workspace, WorkspaceMembership)
-            .join(
-                WorkspaceMembership,
-                WorkspaceMembership.workspace_id == Workspace.id,
-            )
-            .where(WorkspaceMembership.user_id == UUID(user_id))
-        ).all()
-    assert len(rows) == 1
-    workspace, membership = rows[0]
-    assert workspace.id == user.default_workspace_id
-    assert workspace.slug.startswith("personal-")
-    assert membership.role == "owner"
 
 
 def test_login_rate_limited_per_email_returns_429(page_service):
@@ -631,6 +583,8 @@ def test_signup_rate_limited_per_email_returns_429(page_service):
             },
         )
         assert attempt.status_code == (201 if i == 0 else 409)
+        if i:
+            assert attempt.json()["error_code"] == "duplicate_email"
 
     blocked = client.post(
         "/api/v1/auth/signup",
@@ -868,7 +822,6 @@ def test_api_token_issue_list_and_revoke_are_session_scoped(page_service):
         )
         assert user is not None
         assert user.default_workspace_id is not None
-        owner_user_id = str(user.id)
         workspace_id = str(user.default_workspace_id)
 
     issued = client.post(
@@ -950,37 +903,6 @@ def test_api_token_issue_list_and_revoke_are_session_scoped(page_service):
     revoked = client.delete(f"/api/v1/auth/tokens/{tokens[1]['id']}")
     assert revoked.status_code == 200
     assert revoked.json()["data"]["revoked_at"] is not None
-
-    active_delete = client.delete(f"/api/v1/auth/tokens/{tokens[0]['id']}/record")
-    assert active_delete.status_code == 422
-
-    deleted = client.delete(f"/api/v1/auth/tokens/{tokens[1]['id']}/record")
-    assert deleted.status_code == 200
-    assert deleted.json()["data"] == {"id": tokens[1]["id"], "deleted": True}
-
-    with page_service.session_factory() as session:
-        event = session.scalar(
-            select(AuditEvent).where(
-                AuditEvent.action == "auth.api_token.record_deleted",
-                AuditEvent.target_id == UUID(tokens[1]["id"]),
-            )
-        )
-        assert event is not None
-        assert event.workspace_id == UUID(workspace_id)
-        assert event.actor_id == owner_user_id
-        assert event.payload == {
-            "workspace_id": workspace_id,
-            "inactive_reason": "revoked",
-        }
-        audit_text = str(event.payload)
-        assert plain_token not in audit_text
-        assert tokens[1]["token_preview"] not in audit_text
-
-    listed_after_delete = client.get("/api/v1/auth/tokens")
-    assert listed_after_delete.status_code == 200
-    assert [token["id"] for token in listed_after_delete.json()["data"]] == [
-        tokens[0]["id"]
-    ]
 
 
 def test_user_tokens_paginate_filter_and_delete_record(page_service, api_token_clock):

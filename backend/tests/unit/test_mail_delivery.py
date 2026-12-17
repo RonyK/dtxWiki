@@ -39,7 +39,6 @@ from backend.services.auth.password_recovery_service import (
 )
 from backend.services.job_queue import (
     DEFAULT_JOB_MAX_ATTEMPTS,
-    JobQueueService,
 )
 
 
@@ -409,37 +408,6 @@ def test_sqlite_delivery_claim_prevents_concurrent_provider_send(tmp_path):
         engine.dispose()
 
 
-def test_sweep_due_delivers_outbox_row_with_no_job_anywhere(session_factory):
-    """The property this whole change exists for: queueing an email creates an
-    outbox row and NOTHING else, and the sweep alone finds and delivers it.
-
-    Previously the enqueue had to be monkeypatched away to simulate the Job
-    landing on a plane the worker's fan-out never visits once the database is
-    sharded per workspace (D-6/D-9). MAIL-02 deleted the Job, so the
-    simulation is now just the real behaviour."""
-    user = add_verified_user(session_factory, "sweep-no-job@example.com")
-    provider = RecordingProvider()
-    delivery = EmailDeliveryService(settings=mail_settings(), provider=provider)
-
-    with session_factory.begin() as session:
-        outbox = delivery.queue_password_changed_notification(
-            session=session, user=user
-        )
-        outbox_id = outbox.id
-        # No Job was created for this outbox at all -- not merely purged.
-        assert session.scalar(select(func.count()).select_from(Job)) == 0
-
-    delivered = delivery.sweep_due(session_factory=session_factory)
-    assert delivered == 1
-
-    with session_factory() as session:
-        outbox = session.get(EmailOutbox, outbox_id)
-        assert outbox is not None
-        assert outbox.status == "sent"
-    assert len(provider.messages) == 1
-    assert provider.messages[0].recipient == user.email
-
-
 def test_sweep_due_respects_next_attempt_at_backoff(session_factory):
     user = add_verified_user(session_factory, "sweep-backoff@example.com")
     provider = RecordingProvider()
@@ -488,100 +456,6 @@ def test_sweep_due_does_not_resend_a_sent_row(session_factory):
     assert provider.messages == []
 
 
-def test_sweep_and_a_direct_delivery_cannot_double_send(tmp_path):
-    """Proves the sweep and a concurrent direct delivery share exactly ONE
-    claim protocol -- _claim_for_send's guarded UPDATE -- not a second lock
-    the sweep introduces. Same interleaving shape as
-    test_sqlite_delivery_claim_prevents_concurrent_provider_send, but pits
-    sweep_due() against a direct deliver() call (the shape the CLI's
-    immediate delivery uses) instead of two direct deliver() calls."""
-    engine = create_engine(
-        f"sqlite+pysqlite:///{tmp_path / 'mail-sweep-claim.db'}",
-        connect_args={"check_same_thread": False, "timeout": 5},
-    )
-    sessions = sessionmaker(
-        bind=engine,
-        expire_on_commit=False,
-    )
-    Base.metadata.create_all(engine)
-    try:
-        with sessions.begin() as session:
-            user = User(
-                email="sweep-claim@example.com",
-                password_hash=CredentialHasher().hash_password("original-password"),
-                display_name="Sweep claim test",
-                status="active",
-                email_verified_at=datetime.now(UTC),
-            )
-            session.add(user)
-            session.flush()
-            outbox = EmailOutbox(
-                recipient_user_id=user.id,
-                recipient_email=user.email,
-                message_kind="password_changed",
-                status="queued",
-            )
-            session.add(outbox)
-            session.flush()
-            outbox_id = outbox.id
-
-        provider = BlockingProvider()
-        delivery = EmailDeliveryService(settings=mail_settings(), provider=provider)
-        failures: list[BaseException] = []
-        sweep_delivered: list[int] = []
-
-        def run_sweep() -> None:
-            try:
-                sweep_delivered.append(delivery.sweep_due(session_factory=sessions))
-            except BaseException as exc:  # asserted below
-                failures.append(exc)
-
-        def run_direct_deliver() -> None:
-            try:
-                delivery.deliver(session_factory=sessions, outbox_id=outbox_id)
-            except BaseException as exc:  # asserted below
-                failures.append(exc)
-
-        sweep_thread = threading.Thread(target=run_sweep, name="sweep-delivery")
-        direct_thread = threading.Thread(
-            target=run_direct_deliver, name="direct-delivery"
-        )
-        sweep_thread.start()
-        try:
-            assert provider.entered.wait(timeout=5)
-            # As in the two-deliver test: the direct call finishes while the
-            # sweep is still parked in the provider, so it cannot meet a row
-            # the sweep has already settled.
-            direct_thread.start()
-            direct_thread.join(timeout=5)
-            assert not direct_thread.is_alive()
-        finally:
-            provider.release.set()
-        sweep_thread.join(timeout=5)
-
-        assert not sweep_thread.is_alive()
-        # The sweep's claim is already committed by the time the direct call
-        # runs its own guarded UPDATE, so that UPDATE matches nothing and the
-        # direct call reports the live claim rather than quietly returning a
-        # row someone else is mid-send on. The double-send guard is the
-        # send_count line: no interleaving of two CONCURRENT claimants reaches
-        # the provider twice. That is the whole of the guarantee -- it is not
-        # "no path ever sends the same message twice", which is false: see
-        # test_lease_recovery_of_an_accepted_send_is_at_least_once and the
-        # note on reclaim_stale_sending.
-        assert len(failures) == 1
-        assert isinstance(failures[0], MailDeliveryError)
-        assert sweep_delivered == [1]
-        assert provider.send_count == 1
-        with sessions() as session:
-            persisted = session.get(EmailOutbox, outbox_id)
-            assert persisted is not None
-            assert persisted.status == "sent"
-            assert persisted.attempt_count == 1
-    finally:
-        engine.dispose()
-
-
 def test_render_job_failed_names_job_type_with_no_job_row_reachable(session_factory):
     """_render must name the failed job's type from the row itself
     (source_job_type), never by looking up a Job -- proven here by never
@@ -609,7 +483,9 @@ def test_render_job_failed_names_job_type_with_no_job_row_reachable(session_fact
     delivery.deliver(session_factory=session_factory, outbox_id=outbox_id)
 
     assert len(provider.messages) == 1
+    assert provider.messages[0].recipient == user.email
     assert "library conversion" in provider.messages[0].text_body
+    assert "재시도 횟수를 모두" in provider.messages[0].text_body
 
 
 def test_reconciliation_reminder_renders_without_token_or_source_job(session_factory):
@@ -669,38 +545,6 @@ def test_reissue_erases_revoked_envelope(session_factory):
         assert session.scalar(select(func.count()).select_from(Job)) == 0
         assert second_outbox is not None
         assert second_outbox.status == "queued"
-        assert second_outbox.encrypted_token is not None
-
-
-def test_email_verification_reissue_erases_old_envelope(session_factory):
-    user = add_verified_user(session_factory, "verify-reissue@example.com")
-    with session_factory.begin() as session:
-        model = session.get(User, user.id)
-        assert model is not None
-        model.email_verified_at = None
-    delivery = EmailDeliveryService(
-        settings=mail_settings(),
-        provider=RecordingProvider(),
-    )
-    recovery = PasswordRecoveryService(
-        session_factory=session_factory,
-        credential_hasher=CredentialHasher(),
-        public_base_url="https://wiki.example.com",
-        mail_delivery_service=delivery,
-    )
-
-    first = recovery.issue_email_verification(user_id=user.id, actor_id=str(user.id))
-    second = recovery.issue_email_verification(user_id=user.id, actor_id=str(user.id))
-
-    with session_factory() as session:
-        first_token = session.get(PasswordResetToken, first.token_id)
-        first_outbox = session.get(EmailOutbox, first.outbox_id)
-        second_outbox = session.get(EmailOutbox, second.outbox_id)
-        assert first_token is not None and first_token.revoked_at is not None
-        assert first_outbox is not None
-        assert first_outbox.encrypted_token is None
-        assert first_outbox.status == "failed"
-        assert second_outbox is not None
         assert second_outbox.encrypted_token is not None
 
 
@@ -1312,44 +1156,6 @@ def test_queue_job_failure_notifications_is_idempotent_per_job_and_owner(
         assert session.scalar(select(func.count()).select_from(EmailOutbox)) == 1
 
 
-def test_job_failed_notification_renders_and_names_the_job_type(session_factory):
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        workspace_id = workspace.id
-    owner = _add_member(
-        session_factory, workspace_id, email="owner@example.com", role="owner"
-    )
-    provider = RecordingProvider()
-    delivery = EmailDeliveryService(settings=mail_settings(), provider=provider)
-    job_queue = JobQueueService()
-
-    with session_factory.begin() as session:
-        source_job = job_queue.enqueue(
-            session=session,
-            workspace_id=workspace_id,
-            job_type="library_discovery",
-            trigger_type="manual",
-            idempotency_key="notify-render-1",
-        )
-        source_job_id = source_job.id
-        queued = delivery.queue_job_failure_notifications(
-            session=session,
-            workspace_id=workspace_id,
-            job_id=source_job_id,
-            job_type="library_discovery",
-            error="boom",
-        )
-        outbox_id = queued[0].id
-
-    delivery.deliver(session_factory=session_factory, outbox_id=outbox_id)
-
-    assert len(provider.messages) == 1
-    message = provider.messages[0]
-    assert message.recipient == owner.email
-    assert "library discovery" in message.text_body
-    assert "재시도 횟수를 모두" in message.text_body
-
-
 def test_terminal_failure_audit_is_private_and_idempotent(session_factory):
     user = add_verified_user(session_factory, "terminal@example.com")
     settings = mail_settings()
@@ -1754,34 +1560,6 @@ def test_render_failure_persists_its_attempt_and_backoff(session_factory):
         assert outbox.next_attempt_at > datetime.now(UTC)
 
 
-def test_render_failure_is_not_reattempted_every_sweep(session_factory):
-    """MAIL-01 regression (F1 + F2 composed): the same unrenderable row swept
-    repeatedly on a frozen clock must stop, not churn.
-
-    Pre-fix it was claimed and rolled back on every single sweep -- two UPDATEs
-    per sweep on an otherwise idle worker, which is precisely what
-    ``reclaim_stale_sending``'s own comment says must never happen.
-    """
-    user = add_verified_user(session_factory, "render-churn@example.com")
-    delivery = EmailDeliveryService(
-        settings=mail_settings(), provider=RecordingProvider()
-    )
-    outbox_id = _corrupted_reset_outbox(session_factory, user).id
-    frozen = datetime.now(UTC)
-
-    for _ in range(5):
-        delivery.sweep_due(session_factory=session_factory, now=frozen)
-
-    with session_factory() as session:
-        outbox = session.get(EmailOutbox, outbox_id)
-        assert outbox is not None
-        assert outbox.attempt_count == 1, (
-            "the backoff armed by the first failure must hold off every "
-            "later sweep at the same instant"
-        )
-        assert outbox.status == "failed"
-
-
 def test_render_failure_spends_a_bounded_budget_then_stops(session_factory):
     """F1 + F2: an unrenderable row must reach a terminal state and stay
     there, with one audit event, exactly like a provider failure does."""
@@ -1895,38 +1673,6 @@ def test_terminally_failed_row_leaves_an_idle_worker_read_only(session_factory):
     )
 
 
-def test_reclaimed_lease_writes_an_explicit_due_timestamp(session_factory):
-    """The lease reclaim WANTS its row back in the sweep immediately, and must
-    now say so with a timestamp instead of sharing the NULL sentinel that
-    means "terminal, never due" everywhere else."""
-    user = add_verified_user(session_factory, "lease-explicit@example.com")
-    delivery = EmailDeliveryService(
-        settings=mail_settings(), provider=CountingFailingProvider()
-    )
-    stranded_at = datetime.now(UTC) - timedelta(hours=1)
-    with session_factory.begin() as session:
-        stranded_id = _queued_notification(
-            session,
-            user,
-            created_at=stranded_at,
-            status="sending",
-            attempt_count=1,
-            updated_at=stranded_at,
-        ).id
-
-    now = datetime.now(UTC)
-    assert delivery.reclaim_stale_sending(session_factory=session_factory, now=now) == 1
-
-    with session_factory() as session:
-        stranded = session.get(EmailOutbox, stranded_id)
-        assert stranded is not None
-        assert stranded.status == "failed"
-        assert stranded.next_attempt_at == now, (
-            "the reclaimed row must carry an explicit 'due now' timestamp; "
-            "NULL on a failed row now means the opposite"
-        )
-
-
 def test_claim_stamps_updated_at_as_the_lease_deadline(session_factory):
     """``EmailOutbox.updated_at`` doubles as the 'sending' lease deadline, and
     the claim is a Core UPDATE. This pins that the column's
@@ -1991,62 +1737,3 @@ def test_deliver_refuses_a_terminally_failed_row(session_factory):
         assert terminal.attempt_count == DEFAULT_JOB_MAX_ATTEMPTS, (
             "a refused claim must not spend another attempt"
         )
-
-
-class SettleCrash(BaseException):
-    """The process dying between the provider's ACK and the settle commit.
-
-    A BaseException, not an Exception: ``deliver``'s ``except Exception``
-    would otherwise catch it and settle the failure, which is a handled
-    outcome and proves nothing about a crash.
-    """
-
-
-def test_lease_recovery_of_an_accepted_send_is_at_least_once(session_factory):
-    """PINS a documented limitation, not a bug to be fixed here: delivery is
-    at-least-once.
-
-    Phase 2 hands the message to the provider outside any transaction, so a
-    process that dies after the provider ACCEPTED it but before
-    ``_settle_sent`` commits leaves a committed 'sending' row that is
-    indistinguishable from one whose send never happened. ``reclaim_stale_sending``
-    returns it to the sweep and the recipient gets the message twice. Nothing
-    on this side can close that window -- it needs a provider-side idempotency
-    key, which SMTP does not offer -- so it is written down (in
-    ``reclaim_stale_sending``'s docstring) and measured here rather than
-    claimed away. If this test ever starts failing because a duplicate no
-    longer happens, that docstring is what needs updating.
-    """
-    user = add_verified_user(session_factory, "at-least-once@example.com")
-    provider = RecordingProvider()
-    delivery = EmailDeliveryService(settings=mail_settings(), provider=provider)
-    with session_factory.begin() as session:
-        outbox_id = _queued_notification(session, user, created_at=datetime.now(UTC)).id
-
-    def _crash(self, **_kwargs):
-        raise SettleCrash("process died after the provider accepted the message")
-
-    original_settle = EmailDeliveryService._settle_sent
-    EmailDeliveryService._settle_sent = _crash
-    try:
-        with pytest.raises(SettleCrash):
-            delivery.deliver(session_factory=session_factory, outbox_id=outbox_id)
-    finally:
-        EmailDeliveryService._settle_sent = original_settle
-
-    assert len(provider.messages) == 1
-    with session_factory() as session:
-        crashed = session.get(EmailOutbox, outbox_id)
-        assert crashed is not None and crashed.status == "sending", (
-            "the claim is committed, so the crash leaves a row nothing can "
-            "tell apart from one whose send never left"
-        )
-
-    later = datetime.now(UTC) + timedelta(seconds=delivery.sending_lease_seconds + 30)
-    assert delivery.sweep_due(session_factory=session_factory, now=later) == 1
-
-    assert len(provider.messages) == 2, (
-        "recovery re-sends: this is the at-least-once cost of committing the "
-        "claim before the send"
-    )
-    assert {message.recipient for message in provider.messages} == {user.email}

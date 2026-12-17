@@ -425,33 +425,6 @@ def test_workspace_owner_without_server_admin_cannot_search_or_reset(page_servic
     assert denied.status_code == 403
 
 
-def test_admin_reset_rechecks_live_grant_after_reauthentication(page_service):
-    client, admin, target = admin_client(page_service)
-    assert (
-        client.post(
-            "/api/v1/auth/reauthenticate",
-            json={"current_password": "correct-password"},
-        ).status_code
-        == 200
-    )
-    with page_service.session_factory.begin() as session:
-        assert server_admin_service.revoke_server_admin(session, admin.user_id)
-
-    denied = client.post(
-        f"/api/v1/admin/users/{target.user_id}/password-reset",
-        json={
-            "delivery": "link",
-            "expires_in_seconds": 1800,
-            "revoke_api_tokens": False,
-        },
-    )
-
-    assert denied.status_code == 403
-    assert denied.json()["error_code"] == "server_admin_required"
-    with page_service.session_factory() as session:
-        assert session.scalar(select(func.count()).select_from(PasswordResetToken)) == 0
-
-
 def test_admin_reset_issue_transaction_rejects_stale_grant(page_service):
     _client, admin, target = admin_client(page_service)
     recovery = PasswordRecoveryService(

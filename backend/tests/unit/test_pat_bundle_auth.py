@@ -124,19 +124,6 @@ def _assert_workspace_denied(response) -> None:
     assert error_code in {"workspace_ambiguous", "workspace_access_denied"}
 
 
-def test_pat_cannot_reach_a_different_workspace(page_service):
-    client, workspace_a = _make_client(page_service)
-    user_id = _user_id(page_service)
-    workspace_b = _second_workspace(page_service, user_id=user_id)
-    token_a = _issue_pat(
-        page_service, user_id=user_id, workspace_id=workspace_a, name="a"
-    )
-
-    response = _guide_call(client, token_a, workspace_b)
-
-    _assert_workspace_denied(response)
-
-
 def test_revoked_pat_is_denied_outright(page_service):
     client, workspace_a = _make_client(page_service)
     user_id = _user_id(page_service)

@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 
 from backend.services.auth.oauth_service import (
-    _LOOPBACK_CANONICAL_HOSTS,
     InvalidClientRegistrationError,
     redirect_uri_matches,
     validate_redirect_uri,
@@ -37,15 +36,6 @@ def test_loopback_127_accepted() -> None:
 def test_loopback_ipv6_accepted() -> None:
     assert validate_redirect_uri("http://[::1]:60000/cb") == (
         "http://[::1]:60000/cb"
-    )
-
-
-def test_canonical_set_shared_with_is_loopback_host() -> None:
-    """Both DCR-time validation and runtime matching must agree on the
-    canonical loopback host whitelist (Sprint_4 H4 finding)."""
-
-    assert _LOOPBACK_CANONICAL_HOSTS == frozenset(
-        {"localhost", "127.0.0.1", "::1"}
     )
 
 

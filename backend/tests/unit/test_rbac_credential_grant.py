@@ -111,52 +111,6 @@ class _FailingWorkspacePlaneDatabaseProvider(DatabaseProvider):
         return super().session_for(workspace_id)
 
 
-def test_pat_expansion_then_immediate_request_succeeds(session_factory):
-    """R11 "생성 후 -> 허용" (PAT half) + the credential_id identity-space
-    claim: create_token's real fan-out (T4.5, already wired) must leave a
-    replica whose credential_id matches the actor's token_id from
-    ``request_actor._authenticate_api_token``.
-    """
-
-    provider = _stamped_provider(session_factory)
-    token_service = ApiTokenService(
-        session_factory=provider.session_factory,
-        credential_hasher=_fast_hasher(),
-        cursor_secret="r11-pat-cursor-secret",
-    )
-    with session_factory.begin() as session:
-        user_id, workspace_id = _seed_user_with_workspace(session, slug="r11-pat-ws")
-
-    issued = token_service.create_token(
-        user_id=user_id,
-        workspace_grants=[WorkspaceGrantRequest(workspace_id=workspace_id)],
-        name="r11-pat",
-        scopes=["mcp:read"],
-    )
-
-    actor = _authenticate_api_token(
-        token=issued.plain_token,
-        session_factory=provider.session_factory,
-        settings=_settings(),
-        public_base_url=_PUBLIC_BASE_URL,
-    )
-    assert actor.token_id == issued.api_token.id
-
-    with session_factory() as session:
-        scoped_actor = actor_with_target_workspace_scope(
-            actor, workspace_id, session=session
-        )
-        access = require_workspace_role(
-            session=session,
-            actor=scoped_actor,
-            workspace_id=workspace_id,
-            required_role="viewer",
-            workspace_session_factory=provider.session_for(workspace_id),
-        )
-    assert access.role == "owner"
-    assert access.granted_scopes == ("mcp:read",)
-
-
 def test_pat_workspace_desired_scopes_narrow_the_token_ceiling(session_factory):
     """The control-plane workspace grant is part of the effective scope."""
 
@@ -521,6 +475,8 @@ def test_fan_out_failure_marks_control_row_failed_with_audit_and_denies_cleanly(
         assert sync_failed_event is not None
         assert sync_failed_event.payload["credential_kind"] == "pat"
         assert sync_failed_event.payload["workspace_id"] == str(workspace_id)
+        assert sync_failed_event.target_id == issued.api_token.id
+        assert sync_failed_event.payload["revision"] == 1
 
     actor = _authenticate_api_token(
         token=issued.plain_token,

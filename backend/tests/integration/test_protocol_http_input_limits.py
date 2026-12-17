@@ -211,6 +211,7 @@ def test_legacy_oversized_cimd_id_is_manageable_via_consent_endpoints(page_servi
         json={"refresh_ttl_seconds": 3600},
     )
     assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["refresh_ttl_seconds"] == 3600
     revoked = client.delete("/oauth/consents", params={"client_id": client_id})
     assert revoked.status_code == 200, revoked.text
     with page_service.session_factory() as session:

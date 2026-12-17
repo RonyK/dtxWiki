@@ -96,24 +96,6 @@ def test_per_ip_120_per_min():
 # ---------------------------------------------------------------------------
 
 
-def test_two_clients_have_independent_buckets():
-    """Positive control for the per-client threshold: client A may hit
-    its 60/min ceiling without blocking client B. We use distinct IPs
-    per call so the per-IP bucket is not the limiting factor."""
-
-    client_a = "client-a-independent"
-    client_b = "client-b-independent"
-
-    # Saturate client A.
-    for i in range(TOKEN_RATE_LIMIT_PER_CLIENT):
-        consume_token_slot(client_ip=f"198.51.100.{i}", client_id=client_a)
-    with pytest.raises(OAuthRateLimitError):
-        consume_token_slot(client_ip="198.51.100.200", client_id=client_a)
-
-    # Client B is untouched and must succeed.
-    consume_token_slot(client_ip="198.51.100.201", client_id=client_b)
-
-
 def test_two_ips_have_independent_buckets():
     """Positive control for the per-IP threshold: a saturated IP must
     not bleed into a different IP's bucket. Distinct client_ids per

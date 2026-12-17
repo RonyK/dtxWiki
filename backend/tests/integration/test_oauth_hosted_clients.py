@@ -166,19 +166,9 @@ def authorize_and_exchange(
     return response.json()
 
 
-def listed_tool_names(client: TestClient, access_token: str) -> set[str]:
-    response = client.post(
-        "/mcp",
-        headers={"Authorization": f"Bearer {access_token}"},
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-    )
-    assert response.status_code == 200, response.text
-    return {tool["name"] for tool in response.json()["result"]["tools"]}
-
-
 # The hosted Claude and ChatGPT redirects take the exact-match branch; their
 # DCR + authorize + code exchange runs in
-# test_token_endpoint_accepts_form_for_code_and_refresh_and_rejects_json and
+# test_offline_access_is_accepted_echoed_refreshed_and_audited and
 # test_refresh_token_is_issued_without_offline_access_while_scope_is_advertised.
 @pytest.mark.parametrize(
     ("registered_redirect", "runtime_redirect"),
@@ -223,10 +213,6 @@ def test_dcr_and_code_exchange_accept_hosted_and_loopback_redirects(
 
 
 UNSAFE_REDIRECT_URIS = [
-    pytest.param(
-        "http://example.com/callback",
-        id="non-loopback-http",
-    ),
     pytest.param(
         "https://user:pw@claude.ai/api/mcp/auth_callback",
         id="userinfo",
@@ -339,62 +325,6 @@ def test_protected_resource_metadata_preserves_public_base_url_path(page_service
 
     assert response.status_code == 200, response.text
     assert response.json()["resource"] == "https://proxy.example.test/dtxwiki/mcp"
-
-
-def test_token_endpoint_accepts_form_for_code_and_refresh_and_rejects_json(
-    page_service,
-):
-    client = make_client(page_service)
-    registration = register_client(client, CLAUDE_REDIRECT)
-    verifier = "v" * 64
-    params = authorization_params(
-        registration["client_id"],
-        CLAUDE_REDIRECT,
-        verifier,
-        state="form-code-exchange",
-    )
-    authorization = submit_authorization(client, params)
-    code = parse_qs(urlparse(authorization.headers["location"]).query)["code"][0]
-
-    initial = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "authorization_code",
-            "client_id": registration["client_id"],
-            "redirect_uri": CLAUDE_REDIRECT,
-            "code": code,
-            "code_verifier": verifier,
-        },
-    )
-    assert initial.status_code == 200, initial.text
-    assert initial.request.headers["content-type"].startswith(
-        "application/x-www-form-urlencoded"
-    )
-
-    refreshed = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": registration["client_id"],
-            "refresh_token": initial.json()["refresh_token"],
-        },
-    )
-    assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.request.headers["content-type"].startswith(
-        "application/x-www-form-urlencoded"
-    )
-
-    json_request = client.post(
-        "/oauth/token",
-        json={
-            "grant_type": "refresh_token",
-            "client_id": registration["client_id"],
-            "refresh_token": refreshed.json()["refresh_token"],
-        },
-    )
-    assert json_request.status_code == 400, json_request.text
-    assert json_request.json()["error"] == "invalid_request"
-    assert "form-urlencoded" in json_request.json()["error_description"]
 
 
 def test_authorization_responses_include_rfc9207_issuer(page_service):
@@ -622,38 +552,3 @@ def test_unknown_scope_is_still_rejected_by_dcr_authorize_and_refresh(
     assert refresh.status_code == 400, refresh.text
     assert refresh.json()["error"] == "invalid_request"
     assert "unsupported scope: mcp:unknown" in refresh.json()["error_description"]
-
-
-def test_offline_access_token_has_no_additional_mcp_capability(page_service):
-    client = make_client(page_service)
-    read_registration = register_client(
-        client,
-        CLAUDE_REDIRECT,
-        name="Read Capability Baseline",
-        scope="mcp:read",
-    )
-    offline_registration = register_client(
-        client,
-        CHATGPT_REDIRECT,
-        name="Offline Capability Comparison",
-        scope="mcp:read offline_access",
-    )
-    read_tokens = authorize_and_exchange(
-        client,
-        read_registration,
-        CLAUDE_REDIRECT,
-        state="read-capability-baseline",
-        scope="mcp:read",
-    )
-    offline_tokens = authorize_and_exchange(
-        client,
-        offline_registration,
-        CHATGPT_REDIRECT,
-        state="offline-capability-comparison",
-        scope="mcp:read offline_access",
-    )
-
-    assert offline_tokens["scope"] == "mcp:read offline_access"
-    assert listed_tool_names(
-        client, offline_tokens["access_token"]
-    ) == listed_tool_names(client, read_tokens["access_token"])

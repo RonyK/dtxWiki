@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import create_engine, func, select, update
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.dml import Update
 
@@ -48,11 +48,6 @@ def _updates_password_reset_tokens(statement: object) -> bool:
     return isinstance(statement, Update) and statement.table.is_derived_from(
         PasswordResetToken.__table__
     )
-
-
-def test_password_reset_update_hook_matches_orm_annotated_table_only():
-    assert _updates_password_reset_tokens(update(PasswordResetToken))
-    assert not _updates_password_reset_tokens(update(User))
 
 
 @pytest.mark.xdist_group("postgres")

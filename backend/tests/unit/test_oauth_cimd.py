@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import json
 import socket
 import threading
@@ -409,10 +408,6 @@ def test_single_flight_lock_wait_is_bounded_by_total_deadline(monkeypatch):
         assert time.monotonic() - started_at < 0.15
         release.set()
         assert first.result(timeout=1).client_id == CLIENT_ID
-
-
-def test_address_predicate_allows_public_control():
-    assert not oauth_cimd.address_is_forbidden(ipaddress.ip_address(PUBLIC_IP))
 
 
 def test_published_client_document_registers_its_supported_subset():

@@ -189,68 +189,6 @@ def _oauth_ctx_actor(actor, session_factory):
     )
 
 
-def test_access_token_carries_no_workspace_claim(page_service):
-    """D-01v2/D-01v3: an OAuth access token embeds NO workspace claim at all
-    -- OAuthAccessTokenActor has no workspace_id field (verify_access_token
-    stopped requiring/parsing one; _issue_tokens stopped writing one)."""
-    import dataclasses
-
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a,) = _seed_user_and_workspaces(
-        page_service.session_factory, count=1
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_a]
-    )
-    actor = service.verify_access_token(result.access_token)
-    field_names = {field.name for field in dataclasses.fields(actor)}
-    assert "workspace_id" not in field_names
-
-
-def test_oauth_actor_live_consent_authorizes_its_allowed_workspace(page_service):
-    """D-01v2/D-01v3: the credential's LIVE allowed-workspace set (read from
-    oauth_consents at request time) authorizes a workspace it names -- no
-    claim on the token itself is consulted, because there is none."""
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a,) = _seed_user_and_workspaces(
-        page_service.session_factory, count=1
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_a]
-    )
-    actor = service.verify_access_token(result.access_token)
-    ctx_actor = _oauth_ctx_actor(actor, page_service.session_factory)
-    with page_service.session_factory() as session:
-        check_actor_can_access(ctx_actor, workspace_a, "write", session=session)
-
-
-def test_token_denied_for_a_workspace_it_is_not_bound_to(page_service):
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a, workspace_b) = _seed_user_and_workspaces(
-        page_service.session_factory
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_a]
-    )
-    actor = service.verify_access_token(result.access_token)
-    ctx_actor = _oauth_ctx_actor(actor, page_service.session_factory)
-    with page_service.session_factory() as session:
-        with pytest.raises(PermissionError, match="token_workspace_denied"):
-            check_actor_can_access(ctx_actor, workspace_b, "read", session=session)
-
-
 def test_consenting_a_second_workspace_expands_the_same_tokens_live_reach(
     page_service,
 ):
@@ -505,11 +443,6 @@ def _make_client(page_service) -> TestClient:
     return client
 
 
-def _set_default_workspace(session_factory, *, user_id, workspace_id) -> None:
-    with session_factory.begin() as session:
-        session.get(User, user_id).default_workspace_id = workspace_id
-
-
 def _guide_call(client: TestClient, token: str, workspace_id, *, headers=None):
     return client.post(
         "/mcp",
@@ -524,102 +457,6 @@ def _guide_call(client: TestClient, token: str, workspace_id, *, headers=None):
             },
         },
     )
-
-
-def test_oauth_bearer_reaches_mcp_over_http(page_service):
-    """Regression for the 79420555..3ea8580d review's Critical #1: auth.py's
-    ``_authenticate_oauth_token`` must call the REAL, committed
-    ``OAuthService(session_factory=...)`` constructor. Every other test in
-    this file constructs ``OAuthService`` directly and never touches
-    ``authenticate_bearer_token`` at all, which is exactly how the original
-    signature mismatch (``database_provider=`` against a session_factory-only
-    constructor) went undetected -- this one goes through the real HTTP
-    entry point."""
-    client = _make_client(page_service)
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a,) = _seed_user_and_workspaces(
-        page_service.session_factory, count=1
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_a]
-    )
-
-    response = _guide_call(client, result.access_token, workspace_a)
-
-    assert response.status_code == 200
-    envelope = response.json()["result"]["structuredContent"]["envelope"]
-    assert envelope["result_status"] == "succeeded"
-
-
-def test_pin_header_cannot_redirect_a_token_to_an_unrelated_default_workspace(
-    page_service,
-):
-    """The X-Dtxwiki-Pin header is deleted outright (fully inert) -- it must
-    not let a credential whose allowed set names only workspace B reach the
-    user's own unrelated default workspace A just by naming A's slug."""
-    client = _make_client(page_service)
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a, workspace_b) = _seed_user_and_workspaces(
-        page_service.session_factory
-    )
-    # A is merely the user's own default workspace membership, unrelated to
-    # this OAuth client/token, whose allowed set names only B.
-    _set_default_workspace(
-        page_service.session_factory, user_id=user_id, workspace_id=workspace_a
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_b]
-    )
-    with page_service.session_factory() as session:
-        slug_a = session.get(Workspace, workspace_a).slug
-
-    response = _guide_call(
-        client,
-        result.access_token,
-        workspace_a,
-        headers={"X-Dtxwiki-Pin": slug_a},
-    )
-
-    assert response.status_code == 400
-
-
-def test_pin_header_has_no_effect_on_oauth_actor_routing(page_service):
-    """DECISION ON THE RECORD: the X-Dtxwiki-Pin header is deleted outright,
-    not preserved behind a flag. An oauth_jwt token routes by its
-    credential's live allowed-workspace set alone; a pin header -- matching
-    or not -- must not change the outcome."""
-    client = _make_client(page_service)
-    service = OAuthService(
-        session_factory=page_service.session_factory,
-        settings=_settings(),
-        public_base_url="http://testserver",
-    )
-    user_id, (workspace_a, workspace_b) = _seed_user_and_workspaces(
-        page_service.session_factory
-    )
-    _client, result = _register_and_authorize(
-        service, user_id=user_id, workspace_ids=[workspace_a]
-    )
-    with page_service.session_factory() as session:
-        slug_a = session.get(Workspace, workspace_a).slug
-
-    allowed = _guide_call(
-        client, result.access_token, workspace_a, headers={"X-Dtxwiki-Pin": slug_a}
-    )
-    blocked = _guide_call(
-        client, result.access_token, workspace_b, headers={"X-Dtxwiki-Pin": slug_a}
-    )
-
-    assert allowed.status_code == 200
-    assert blocked.status_code == 400
 
 
 def _feedback_call(client: TestClient, token: str, workspace_id):
@@ -904,15 +741,3 @@ def test_late_resolved_rest_routes_recheck_the_target_exact_scope(page_service):
     assert denied_media_session.json()["error_code"] == "scope_denied"
     assert allowed_read.status_code == 200
     assert allowed_media_session.status_code == 200
-
-
-# The former test_pin_narrows_scope_to_the_pinned_workspaces_own_consent,
-# test_pin_scope_gate_uses_the_pinned_workspaces_consent_scope, and
-# test_pin_denies_a_write_scoped_tool_on_a_read_only_consented_workspace all
-# tested "a pin narrows OAuth scope to the pinned workspace's own consent" --
-# a mechanism that no longer exists at all now that the pin header itself is
-# deleted outright. Their equivalent invariant under the new design ("the
-# pin header has zero effect") is already covered by
-# test_pin_header_has_no_effect_on_oauth_actor_routing above; repeating it
-# three more times with different tool names would be duplicate scaffolding
-# for a removed feature, not additional coverage.

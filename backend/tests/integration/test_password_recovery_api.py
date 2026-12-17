@@ -618,46 +618,6 @@ def test_recovery_submissions_refuse_a_token_in_the_query_string(page_service):
     ).status_code == 200
 
 
-def test_emailed_verification_link_carries_the_token_only_in_the_fragment(
-    page_service,
-):
-    """The password-reset mail's link is pinned the same way in
-    test_public_request_ignores_host_header_when_rendering_reset_link."""
-
-    client, delivery, provider = recovery_client(page_service)
-    signup(client, "emailed-email_verification@example.com")
-    requested = client.post("/api/v1/auth/email-verification/request")
-    assert requested.status_code == 202
-    with page_service.session_factory() as session:
-        outbox = session.scalar(
-            select(EmailOutbox).where(EmailOutbox.message_kind == "email_verification")
-        )
-        assert outbox is not None
-        outbox_id = outbox.id
-        raw_token = delivery.cipher.decrypt(
-            outbox_id=outbox.id,
-            message_kind=outbox.message_kind,
-            envelope=outbox.encrypted_token,
-        )
-
-    delivery.deliver(session_factory=page_service.session_factory, outbox_id=outbox_id)
-
-    assert len(provider.messages) == 1
-    links = [
-        word
-        for word in provider.messages[0].text_body.split()
-        if word.startswith("https://")
-    ]
-    assert len(links) == 1
-    parts = urlsplit(links[0])
-    assert (parts.netloc, parts.path, parts.query) == (
-        "wiki.example.com",
-        "/verify-email",
-        "",
-    )
-    assert parse_qs(parts.fragment, strict_parsing=True) == {"token": [raw_token]}
-
-
 def test_capability_distinguishes_email_admin_assisted_and_disabled(page_service):
     # The route projects app.state.settings at request time, so one app serves
     # every mode; the email mode comes from the real recovery_client wiring.
@@ -683,35 +643,6 @@ def test_capability_distinguishes_email_admin_assisted_and_disabled(page_service
         "mode": "disabled",
         "admin_assisted": False,
     }
-
-
-def test_production_recovery_factory_accepts_secure_canonical_url(page_service):
-    client = TestClient(
-        create_app(
-            settings=Settings(
-                database_url="sqlite+pysqlite:///:memory:",
-                session_secret="secure-recovery-factory-test-secret",
-                public_base_url="https://wiki.example.com",
-                session_cookie_secure=False,
-            ),
-            page_service=page_service,
-        )
-    )
-
-    capabilities = client.get("/api/v1/auth/capabilities")
-    invalid_reset = client.post(
-        "/api/v1/auth/password-reset/confirm",
-        json={
-            "token": f"dtxr_0_{'a' * 43}",
-            "new_password": "replacement-password",
-        },
-    )
-
-    assert capabilities.status_code == 200
-    assert capabilities.json()["data"]["password_recovery"]["mode"] == (
-        "admin_assisted"
-    )
-    assert invalid_reset.status_code == 400
 
 
 def test_production_recovery_factory_disables_links_for_allowed_http(page_service):

@@ -108,17 +108,3 @@ def test_jti_denylist_epoch_guard_rejects_read_that_raced_a_commit():
         is True
     )
     assert _JTI_DENYLIST_CACHE[cache_key] is True
-
-
-def test_jti_denylist_cache_clear_advances_epoch():
-    """Smoke test for the epoch primitive itself: every clear opens a new
-    generation, including back-to-back calls (eviction-vs-invalidation
-    only differs in whether ``_jti_denylist_cache_clear`` -- vs a bare
-    ``dict.clear()`` -- was used)."""
-
-    from backend.services.auth import oauth_service as oauth_service_module
-
-    before = oauth_service_module._JTI_DENYLIST_EPOCH
-    _jti_denylist_cache_clear()
-    after = oauth_service_module._JTI_DENYLIST_EPOCH
-    assert after != before
