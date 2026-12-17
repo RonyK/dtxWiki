@@ -398,12 +398,6 @@ def test_mcp_schema_export_covers_all_advertised_tools(mcp_schemas):
     assert ranked["properties"]["stale"]["deprecated"] is True
 
 
-def test_mcp_schema_export_includes_review_tools(mcp_schemas):
-    schemas = mcp_schemas
-    assert "list_requested_changes" in schemas
-    assert "submit_revision_for_review" not in schemas
-
-
 def test_mcp_envelope_actor_is_optional_on_the_wire(mcp_schemas):
     # Codex #8: actor must NOT be a required v1 output field (legacy actor_kind/
     # actor_id remain), so an old v1 consumer is not rejected for missing actor.

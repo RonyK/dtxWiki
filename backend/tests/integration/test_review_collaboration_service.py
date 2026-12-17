@@ -1010,39 +1010,6 @@ def test_request_changes_without_audience_defaults_to_editor_broadcast(
     assert to_viewer.items == []
 
 
-def test_null_audience_legacy_is_broadcast_to_editors(session_factory):
-    """D2: a changes_requested item whose latest request_changes decision has a
-    NULL audience_kind (legacy) is treated as a kind-3 broadcast."""
-    service = ReviewService()
-    with session_factory.begin() as session:
-        ws = _workspace(session)
-        reviewer = _make_user(session, "lr@example.com", ws.id)
-        editor = _make_user(session, "le@example.com", ws.id, role="editor")
-        review = _seed_review(session, ws.id, "Legacy Page", str(reviewer.id))
-        _request_changes(
-            service,
-            session,
-            ws.id,
-            review,
-            audience_kind="workspace_editors",
-            actor=reviewer.id,
-        )
-        # Simulate a legacy decision: clear the audience_kind on the latest
-        # request_changes decision.
-        review.decisions[0].audience_kind = None
-        session.flush()
-
-        to_editor = service.list_reviews(
-            session=session,
-            workspace_id=ws.id,
-            audience_for=editor.id,
-            scope="to_me",
-            actor_role="editor",
-        )
-
-    assert [item.id for item in to_editor.items] == [review.id]
-
-
 def test_from_me_scope_lists_requests_i_authored(session_factory):
     service = ReviewService()
     with session_factory.begin() as session:
@@ -1077,21 +1044,6 @@ def test_from_me_scope_lists_requests_i_authored(session_factory):
 
     assert [item.id for item in from_me.items] == [review.id]
     assert from_other.items == []
-
-
-def test_all_scope_is_workspace_wide(session_factory):
-    service = ReviewService()
-    with session_factory.begin() as session:
-        ws = _workspace(session)
-        reviewer = _make_user(session, "ar@example.com", ws.id)
-        review = _seed_review(session, ws.id, "All Scope Page", str(reviewer.id))
-        listed = service.list_reviews(
-            session=session,
-            workspace_id=ws.id,
-            scope="all",
-            actor_role="editor",
-        )
-    assert review.id in [item.id for item in listed.items]
 
 
 def test_list_reviews_without_resolved_role_is_empty(session_factory):

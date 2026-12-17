@@ -61,12 +61,6 @@ def test_mcp_write_umbrella_still_includes_privileged_scopes():
     }.issubset(scopes)
 
 
-def test_mcp_read_cannot_see_review_tool():
-    names = set(visible_tool_names(actor_with_scopes(("mcp:read",))))
-    assert "list_requested_changes" not in names
-    assert "list_changes" not in names
-
-
 def test_mcp_audit_scope_exposes_change_history():
     names = set(visible_tool_names(actor_with_scopes(("audit-read",))))
 

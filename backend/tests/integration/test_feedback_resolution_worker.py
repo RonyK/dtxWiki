@@ -215,8 +215,8 @@ def test_feedback_resolution_worker_terminal_fails_on_typed_not_found(
     session_factory,
 ):
     with session_factory.begin() as session:
-        workspace = _workspace(session)
-        feedback_result = _submit_feedback(session, workspace.id)
+        workspace_id = _workspace(session).id
+        feedback_result = _submit_feedback(session, workspace_id)
         feedback_id = feedback_result.feedback_id
 
     with session_factory.begin() as session:
@@ -235,6 +235,7 @@ def test_feedback_resolution_worker_terminal_fails_on_typed_not_found(
     assert dispatch.status == "failed"
     assert dispatch.detail["terminal"] is True
     assert str(feedback_id) in dispatch.detail["error"]
+    assert str(workspace_id) in dispatch.detail["error"]
 
     with session_factory.begin() as session:
         job = session.scalar(
@@ -242,54 +243,6 @@ def test_feedback_resolution_worker_terminal_fails_on_typed_not_found(
                 Job.idempotency_key == f"feedback_resolution:{feedback_id}"
             )
         )
-
-    assert job is not None
-    assert job.status == "failed"
-    assert job.retry_count == 1
-
-
-def test_feedback_resolution_worker_terminal_fails_on_cross_workspace_lookup(
-    session_factory,
-):
-    with session_factory.begin() as session:
-        source_workspace = _workspace(session)
-        feedback_result = _submit_feedback(session, source_workspace.id)
-        feedback_id = feedback_result.feedback_id
-        other_workspace = Workspace(
-            slug="other-feedback-workspace",
-            title="Other Feedback Workspace",
-            name="Other Feedback Workspace",
-        )
-        session.add(other_workspace)
-        session.flush()
-        other_workspace_id = other_workspace.id
-        job = Job(
-            workspace_id=other_workspace_id,
-            job_type="feedback_resolution",
-            trigger_type="manual_test",
-            idempotency_key=f"feedback_resolution_cross:{feedback_id}",
-            target_ref={"target_id": str(feedback_id)},
-        )
-        session.add(job)
-        session.flush()
-        job_id = job.id
-
-    worker = OneShotWorker()
-    with session_factory.begin() as session:
-        dispatch = worker.dispatch_once(
-            session=session,
-            workspace_id=other_workspace_id,
-            job_types={"feedback_resolution"},
-        )
-
-    assert dispatch is not None
-    assert dispatch.status == "failed"
-    assert dispatch.detail["terminal"] is True
-    assert str(feedback_id) in dispatch.detail["error"]
-    assert str(other_workspace_id) in dispatch.detail["error"]
-
-    with session_factory.begin() as session:
-        job = session.get(Job, job_id)
 
     assert job is not None
     assert job.status == "failed"

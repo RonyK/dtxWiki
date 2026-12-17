@@ -264,16 +264,22 @@ def test_objective_lint_error_is_high_risk_but_not_a_human_review_request():
 
 
 def test_floor_level_raises_severity_while_reason_codes_stay_keyed_to_event():
+    # An operator may invert the defaults (a full rewrite cheaper than a partial
+    # update). The reason code still names the event that actually happened.
+    inverted_policy = default_review_policy()
+    inverted_policy["defaults"]["context_full_rewrite"] = "low"
+    inverted_policy["defaults"]["context_partial_update"] = "medium"
+
     resolution = ReviewRiskResolver().resolve(
-        workspace=_workspace(),
-        event="context_partial_update",  # balanced default: low
+        workspace=_workspace(inverted_policy),
+        event="context_full_rewrite",
         floor_level="medium",
         signals={"review_required": True},
     )
 
     assert resolution.risk_level == "medium"
     assert resolution.reason_codes == [
-        "default:context_partial_update:low",
+        "default:context_full_rewrite:low",
         "floor:medium",
     ]
 
@@ -323,31 +329,3 @@ def test_floor_applied_before_signals_so_a_raise_still_composes_on_top():
         "floor:medium",
         "raise:manual_citation",
     ]
-
-
-def test_floor_ratchet_keeps_recorded_event_honest_under_an_inverted_policy():
-    """An operator can invert the workspace's own defaults
-    (`context_full_rewrite` cheaper than `context_partial_update`). A naive
-    `max(measured, declared)` composition taken OVER those defaults would
-    silently pick the declared side's row, so the audit trail would call a
-    whole-document replace a "partial update". Composing via an explicit
-    floor keeps `default:<event>:<level>` keyed to the event that ACTUALLY
-    happened (context_full_rewrite) while still landing on the safer,
-    higher severity -- with a `floor:` reason code proving the ratchet fired.
-    """
-    inverted_policy = default_review_policy()
-    inverted_policy["defaults"]["context_full_rewrite"] = "low"
-    inverted_policy["defaults"]["context_partial_update"] = "medium"
-
-    resolution = ReviewRiskResolver().resolve(
-        workspace=_workspace(inverted_policy),
-        event="context_full_rewrite",  # measured: what actually happened
-        # what the declared mode (e.g. replace_section -> partial_update's
-        # own default under this same inverted policy) would have cost
-        floor_level="medium",
-        signals={"review_required": True},
-    )
-
-    assert resolution.reason_codes[0] == "default:context_full_rewrite:low"
-    assert "floor:medium" in resolution.reason_codes
-    assert resolution.risk_level == "medium"

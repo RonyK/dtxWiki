@@ -26,10 +26,6 @@ pytestmark = pytest.mark.unit
 DELAY_KEY = "automation.auto_approve_by_risk.low.delay_days"
 
 
-def test_zero_delay_is_accepted():
-    assert _coerce_policy_value(DELAY_KEY, 0) == 0
-
-
 def test_delay_bounds_follow_the_policy_contract():
     assert AUTO_APPROVE_DELAY_MIN_DAYS == 0
     assert _coerce_policy_value(DELAY_KEY, AUTO_APPROVE_DELAY_MIN_DAYS) == (

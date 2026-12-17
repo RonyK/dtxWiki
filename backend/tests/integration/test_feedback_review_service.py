@@ -472,7 +472,7 @@ def test_review_service_records_decision_and_updates_change_set(session_factory)
     assert result.current_audience_kind == "workspace_editors"
 
 
-def test_review_decision_reason_is_required_only_for_request_changes():
+def test_review_decision_request_fields_follow_the_decision_type():
     approve = ReviewDecisionRequest(decision_type="approve")
     reject = ReviewDecisionRequest(decision_type="reject")
     request_changes = ReviewDecisionRequest(
@@ -486,6 +486,10 @@ def test_review_decision_reason_is_required_only_for_request_changes():
     assert request_changes.decision_reason == "Please revise."
     with pytest.raises(ValidationError):
         ReviewDecisionRequest(decision_type="request_changes")
+    with pytest.raises(ValidationError):
+        ReviewDecisionRequest(
+            decision_type="approve", audience_kind="workspace_editors"
+        )
 
 
 def test_review_context_target_metadata_fails_closed_without_actor(session_factory):
@@ -820,29 +824,6 @@ def test_review_library_artifact_and_version_resolve_to_visible_owning_document(
                 assert operation.document.document_id is None
                 assert operation.document.reader_href is None
                 assert operation.content.candidate_version_id is None
-
-
-def test_review_decision_audience_kind_optional_for_request_changes():
-    # audience_kind is OPTIONAL for request_changes; omitting it defaults to the
-    # editor broadcast (NULL audience). This keeps the current single
-    # "Request changes" button working before the routing picker ships.
-    omitted = ReviewDecisionRequest(
-        decision_type="request_changes",
-        decision_reason="Please revise.",
-    )
-    assert omitted.audience_kind is None
-    explicit = ReviewDecisionRequest(
-        decision_type="request_changes",
-        audience_kind="chat_owner",
-        decision_reason="Please revise.",
-    )
-    assert explicit.audience_kind == "chat_owner"
-    # ...but approve/reject still reject a stray audience_kind.
-    with pytest.raises(ValidationError):
-        ReviewDecisionRequest(
-            decision_type="approve",
-            audience_kind="workspace_editors",
-        )
 
 
 def test_review_service_includes_change_evidence(session_factory):

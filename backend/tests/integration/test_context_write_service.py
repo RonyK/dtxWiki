@@ -101,42 +101,6 @@ def _publish_link_target(session, page):
     session.flush()
 
 
-def _open_editing_version(session, page, *, actor_id=ACTOR_ID):
-    """Open a second, page-first-style "editing" version for ``page``.
-
-    RegisterMediaAsset's repository (SqlAlchemyContextMediaRepository.add_asset)
-    always requires the asset's created_for_version_id to name a currently
-    "editing" version owned by the same actor (P3.2) -- write_draft's own
-    returned version is already "draft" by the time these tests reach it, so
-    fixtures that register media directly need their own open editing row,
-    mirroring PageService.begin_editing's insert.
-    """
-    version_no = (
-        session.scalar(
-            select(func.max(ContextPageVersion.version_no)).where(
-                ContextPageVersion.page_id == page.id
-            )
-        )
-        or 0
-    ) + 1
-    version = ContextPageVersion(
-        id=uuid4(),
-        workspace_id=page.workspace_id,
-        page_id=page.id,
-        version_no=version_no,
-        body_md="",
-        content_hash=calculate_content_hash(""),
-        actor_type="human",
-        actor_id=None,
-        version_status="draft",
-        created_by_actor_kind="human",
-        created_by_actor_id=actor_id,
-    )
-    session.add(version)
-    session.flush()
-    return version
-
-
 def _approve(session, workspace_id, review_item_id):
     ReviewService().apply_decision(
         session=session,
@@ -473,7 +437,6 @@ def test_write_draft_creates_reviewable_context_rows(
     assert result.body_changed is True
     assert result.metadata_changed is True
     assert result.version_status == "draft"
-    assert result.draft_version_id == result.draft_version_id
     assert result.current_published_version_id is None
     assert result.review_status == "pending"
     assert _current_draft_id(session, page) == result.draft_version_id

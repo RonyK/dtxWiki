@@ -17,9 +17,6 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context_draft_workflow import ContextTransactionFactory
-from backend.services.context_lifecycle import (
-    audit_context_history,
-)
 from backend.services.context_write_service import ContextWriteService
 from backend.services.lint.autofix import safe_normalize_markdown
 from backend.services.page_service import (
@@ -222,14 +219,6 @@ def _start_draft(
         draft_version_id=draft.version_id,
         review_item_id=draft.review_item_id,
     )
-
-
-def _no_history_violations(session, page_id):
-    return not [
-        violation
-        for violation in audit_context_history(session).violations
-        if violation.page_id == page_id
-    ]
 
 
 def _decision_audit(session, review_id):
@@ -928,15 +917,13 @@ def test_deadline_system_auto_approval_does_not_publish(session_factory):
 
 # The reconciliation gate (_can_decide_review) precedes decision-type dispatch,
 # so every generic decision takes one branch; approve is the one that publishes.
-@pytest.mark.parametrize("decision_type", ["approve"])
 def test_reconciliation_review_requires_reconcile_or_explicit_discard(
     session_factory,
     page_service,
-    decision_type,
 ):
     page = page_service.write_page(
         workspace_slug="default",
-        slug=f"reconciliation-review-{decision_type}",
+        slug="reconciliation-review",
         title="Reconciliation Review",
         body_md="# Draft\n",
         actor_kind="human",
@@ -984,14 +971,7 @@ def test_reconciliation_review_requires_reconcile_or_explicit_discard(
                 session=session,
                 workspace_id=workspace.id,
                 review_item_id=review.id,
-                request=ReviewDecisionRequest(
-                    decision_type=decision_type,
-                    decision_reason=(
-                        "generic routing must stay disabled"
-                        if decision_type == "request_changes"
-                        else None
-                    ),
-                ),
+                request=ReviewDecisionRequest(decision_type="approve"),
                 actor_kind="human",
                 actor_id=ACTOR,
                 actor_user_id=ACTOR_UUID,
