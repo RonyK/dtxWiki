@@ -83,6 +83,7 @@ import { MermaidZoomViewer } from "./MermaidZoomViewer";
 import { UnavailableReference } from "./UnavailableReference";
 import { WorkspaceLinkBadge } from "./WorkspaceLinkBadge";
 import { hasUnsafeCss, resolveMermaidStylesheet } from "./mermaidStylesheet";
+import { mermaidThemeVariables, readChartTokens } from "./mermaidTheme";
 import { parsePageDocument } from "./pageFrontmatter";
 import type { ReferenceView } from "../../shared/api/references";
 import { ReferencesSection } from "./ReferencesSection";
@@ -192,6 +193,9 @@ const MERMAID_LANGUAGE = "mermaid";
 const MERMAID_FONT_FAMILY =
   'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const MERMAID_FONT_SIZE = "13px";
+// Gantt fills the width it is given but always draws about ten date labels;
+// below this width they collide, so a narrower place scrolls instead.
+const MERMAID_MIN_LAYOUT_WIDTH = 600;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const SVG_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const TRUSTED_REFERENCE_NODE = "dtxTrustedReference";
@@ -2335,7 +2339,7 @@ export function MermaidDiagram({
     mermaidDiagramSequence += 1;
     const diagramId = `dtxwiki-mermaid-${mermaidDiagramSequence}`;
     setState({ status: "rendering" });
-    void renderMermaidDiagram(source, diagramId)
+    void renderMermaidDiagram(source, diagramId, mermaidContentWidth(figureRef.current))
       .then((svg) => {
         if (!canceled) {
           const decorate = decorateSvgRef.current;
@@ -2500,7 +2504,20 @@ function notifyMarkdownGeometryChange(element: HTMLElement | null) {
   );
 }
 
-async function renderMermaidDiagram(source: string, diagramId: string) {
+// The width a diagram is shown in: inside the figure's padding, or inside the
+// rendered figure's scroll viewport. 0 when the figure is not laid out.
+function mermaidContentWidth(figure: HTMLElement | null) {
+  const box = figure?.querySelector<HTMLElement>(".mermaid-diagram-viewport") ?? figure;
+  if (!box) {
+    return 0;
+  }
+  const style = getComputedStyle(box);
+  const padding = (Number.parseFloat(style.paddingLeft) || 0)
+    + (Number.parseFloat(style.paddingRight) || 0);
+  return Math.max(0, box.clientWidth - padding);
+}
+
+async function renderMermaidDiagram(source: string, diagramId: string, width: number) {
   const mermaid = (await import("mermaid")).default;
   mermaid.initialize({
     flowchart: {
@@ -2517,17 +2534,12 @@ async function renderMermaidDiagram(source: string, diagramId: string) {
     htmlLabels: false,
     securityLevel: "strict",
     startOnLoad: false,
-    theme: "neutral",
+    theme: "base",
     themeCSS: "",
-    themeVariables: {
+    themeVariables: mermaidThemeVariables(readChartTokens(document.documentElement), {
       fontFamily: MERMAID_FONT_FAMILY,
       fontSize: MERMAID_FONT_SIZE,
-      // Notes stay the yellow they have always been here, in every diagram
-      // type; the neutral theme would draw them dark grey with white text.
-      noteBkgColor: "#EDF2AE",
-      noteBorderColor: "#666",
-      noteTextColor: "#333",
-    },
+    }),
   });
   // Validate syntax WITHOUT touching the DOM before rendering. mermaid.render()
   // is the only thing that appends a temporary measuring node to <body>; on a
@@ -2543,12 +2555,15 @@ async function renderMermaidDiagram(source: string, diagramId: string) {
   // Render into a container we own. Mermaid declares the xlink namespace only
   // on that path, and C4 writes `xlink:href`: without the declaration the
   // strict XML parse in sanitizeMermaidSvg rejects the whole diagram. The
-  // container spans the page because renderers such as gantt size themselves
-  // against their parent's width; it stays hidden while Mermaid measures.
+  // container is as wide as the place the diagram is shown in (the page when
+  // that place is not laid out), because renderers such as gantt size
+  // themselves against their parent's width; it stays hidden while Mermaid
+  // measures.
+  const layoutWidth = width > 0 ? `${Math.max(width, MERMAID_MIN_LAYOUT_WIDTH)}px` : "100%";
   const container = document.createElement("div");
   container.setAttribute("aria-hidden", "true");
   container.style.cssText =
-    "position:absolute;top:0;left:0;width:100%;visibility:hidden;pointer-events:none";
+    `position:absolute;top:0;left:0;width:${layoutWidth};visibility:hidden;pointer-events:none`;
   document.body.append(container);
   try {
     const result = await mermaid.render(diagramId, source, container);
@@ -2568,8 +2583,12 @@ function sanitizeMermaidSvg(svg: string) {
   if (typeof window === "undefined") {
     throw new Error("Mermaid rendering requires a browser DOM");
   }
-  const document = new window.DOMParser().parseFromString(svg, "image/svg+xml");
-  if (document.querySelector("parsererror")) {
+  const parse = (markup: string) => {
+    const parsed = new window.DOMParser().parseFromString(markup, "image/svg+xml");
+    return parsed.querySelector("parsererror") ? null : parsed;
+  };
+  const document = parse(svg) ?? parse(xmlFromMermaidHtmlLabels(svg));
+  if (!document) {
     throw new Error("Mermaid returned invalid SVG");
   }
   const root = document.documentElement;
@@ -2584,6 +2603,21 @@ function sanitizeMermaidSvg(svg: string) {
     DOMPurify.sanitize(new window.XMLSerializer().serializeToString(root), {
       USE_PROFILES: { svg: true, svgFilters: true },
     }),
+  );
+}
+
+// Mermaid hands its SVG back serialised as HTML, so an HTML label's empty
+// elements (`<br>`, `<hr>`) lose their closing slash and its spaces come back
+// as `&nbsp;`; XML reads neither (event modeling writes both). Only those, and
+// only inside HTML labels.
+const HTML_VOID_ELEMENT =
+  /<(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)((?:\s+[^\s"'<>/=]+(?:="[^"]*")?)*)\s*\/?>/gi;
+
+function xmlFromMermaidHtmlLabels(svg: string) {
+  return svg.replace(
+    /(<foreignObject\b[^>]*>)([\s\S]*?)(<\/foreignObject>)/gi,
+    (_match, open: string, label: string, close: string) =>
+      open + label.replace(HTML_VOID_ELEMENT, "<$1$2/>").replaceAll("&nbsp;", "&#160;") + close,
   );
 }
 
@@ -2709,7 +2743,11 @@ function sanitizeMermaidElement(root: Element) {
     const tagName = element.localName.toLowerCase();
     if (isForbiddenMermaidSvgElement(tagName)) {
       if (tagName === "foreignobject") {
-        carryMermaidLabelColour(element);
+        if (element.parentElement?.localName.toLowerCase() === "switch") {
+          carryMermaidLabelColour(element);
+        } else {
+          carryMermaidLabelText(element);
+        }
       }
       element.remove();
       continue;
@@ -2787,6 +2825,101 @@ function carryMermaidLabelColour(foreignObject: Element) {
     (line as SVGElement).style.setProperty("fill", colour);
     inner.append(line);
   }
+}
+
+// An HTML label with no SVG fallback (event modeling boxes, venn text) would
+// vanish with its foreignObject. Its text takes its place as SVG text centred
+// in the same box, one line per `<br>`, in the label's colour, size and weight.
+// A line inside <b> or <strong> is bold. Lines are not wrapped. A formula stays
+// out: MathML text without its layout reads as another value (√2 as 2).
+function carryMermaidLabelText(foreignObject: Element) {
+  const [x, y, width, height] = ["x", "y", "width", "height"].map((name) =>
+    Number(foreignObject.getAttribute(name) ?? "0"));
+  if (foreignObject.querySelector("math") || ![x, y, width, height].every(Number.isFinite)) {
+    return;
+  }
+  const lines = mermaidLabelLines(foreignObject);
+  if (lines.length === 0) {
+    return;
+  }
+  // The element that holds all of the text, for the label's own style.
+  let label: Element = foreignObject;
+  while (
+    label.children.length === 1
+    && label.children[0].textContent?.trim() === label.textContent?.trim()
+  ) {
+    label = label.children[0];
+  }
+  const document = foreignObject.ownerDocument;
+  const text = document.createElementNS(SVG_NAMESPACE, "text");
+  text.setAttribute("x", String(x + width / 2));
+  text.setAttribute("y", String(y + height / 2));
+  text.setAttribute("text-anchor", "middle");
+  text.setAttribute("dominant-baseline", "central");
+  // Each property from the nearest level that sets it; the label was never
+  // validated, as it was about to be removed.
+  for (const [property, target] of [["color", "fill"], ["font-size", "font-size"], ["font-weight", "font-weight"]]) {
+    for (let level: Element | null = label; level && level !== foreignObject; level = level.parentElement) {
+      const value = (level as HTMLElement).style?.getPropertyValue(property);
+      if (value) {
+        if (!hasUnsafeCss(value, document)) {
+          text.style.setProperty(target, value);
+        }
+        break;
+      }
+    }
+  }
+  // A blank line between two lines keeps its height: the next line moves
+  // down past it.
+  let previous = (lines.length - 1) / 2;
+  lines.forEach((line, index) => {
+    if (!line.text) {
+      return;
+    }
+    const span = document.createElementNS(SVG_NAMESPACE, "tspan");
+    span.setAttribute("x", String(x + width / 2));
+    span.setAttribute("dy", `${((index - previous) * 12) / 10}em`);
+    if (line.bold && !text.style.getPropertyValue("font-weight")) {
+      span.style.setProperty("font-weight", "bold");
+    }
+    span.textContent = line.text;
+    text.append(span);
+    previous = index;
+  });
+  foreignObject.before(text);
+}
+
+// The label's text split at <br> and <hr>, without the blank lines at its ends.
+function mermaidLabelLines(foreignObject: Element) {
+  const lines: { text: string; bold: boolean }[] = [];
+  let parts: Node[] = [];
+  const endLine = () => {
+    const words = parts.filter((part) => part.textContent?.trim());
+    lines.push({
+      text: parts.map((part) => part.textContent).join("").replace(/\s+/g, " ").trim(),
+      bold: words.length > 0 && words.every((part) => part.parentElement?.closest("b, strong")),
+    });
+    parts = [];
+  };
+  const walker = foreignObject.ownerDocument.createTreeWalker(
+    foreignObject,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+  );
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node);
+    } else if (["br", "hr"].includes((node as Element).localName.toLowerCase())) {
+      endLine();
+    }
+  }
+  endLine();
+  while (lines.length > 0 && !lines[0].text) {
+    lines.shift();
+  }
+  while (lines.length > 0 && !lines[lines.length - 1].text) {
+    lines.pop();
+  }
+  return lines;
 }
 
 function isForbiddenMermaidSvgElement(tagName: string) {
