@@ -6,8 +6,8 @@ from io import BytesIO
 
 import pytest
 
-from backend.services.preview_orchestrator import _BufferedPreviewSink
-from backend.services.preview_provider_registry import (
+from backend.services.preview.orchestrator import _BufferedPreviewSink
+from backend.services.preview.provider_registry import (
     PreviewProviderRegistry,
     PreviewProviderRegistryError,
 )

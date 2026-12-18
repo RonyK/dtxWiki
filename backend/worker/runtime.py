@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     from backend.services.conversion.orchestrator import (
         LibraryConversionOrchestrator,
     )
-    from backend.services.preview_orchestrator import LibraryPreviewOrchestrator
+    from backend.services.preview.orchestrator import LibraryPreviewOrchestrator
 
 # Errors that signal a missing target or a malformed job: retrying cannot
 # succeed, so the job fails terminally on its first attempt (max_retries=0).

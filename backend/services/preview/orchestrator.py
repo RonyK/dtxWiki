@@ -57,11 +57,11 @@ from backend.services.library_blob_storage import (
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
 )
-from backend.services.preview_contracts import renderer_accepts_variant
-from backend.services.preview_execution import (
+from backend.services.preview.contracts import renderer_accepts_variant
+from backend.services.preview.execution import (
     PreviewExecutionBoundary,
 )
-from backend.services.preview_provider_registry import (
+from backend.services.preview.provider_registry import (
     PreviewProviderRegistry,
     PreviewProviderRegistryError,
     snapshot_hash,

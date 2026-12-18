@@ -56,7 +56,7 @@ from backend.services.library_formats import (
     SOURCE_PREVIEW_MEDIA_PROFILES,
 )
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
-from backend.services.preview_contracts import renderer_accepts_media_type
+from backend.services.preview.contracts import renderer_accepts_media_type
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadServiceError,

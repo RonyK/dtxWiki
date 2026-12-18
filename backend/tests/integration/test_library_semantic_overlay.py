@@ -47,7 +47,7 @@ from backend.services.library_semantic_overlay_service import (
     invalidate_selected_library_semantic_overlay,
 )
 from backend.services.library_service import LibraryService
-from backend.services.preview_manifest_service import LibraryPreviewManifestService
+from backend.services.preview.manifest_service import LibraryPreviewManifestService
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
 from backend.tests.conftest import authenticate_test_client_in_workspace
 

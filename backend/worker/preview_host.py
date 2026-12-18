@@ -18,7 +18,7 @@ if __package__ in {None, ""}:
     # scratch directory. Add only the checked-in repository/package root.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from backend.services.preview_contracts import renderer_accepts_variant
+from backend.services.preview.contracts import renderer_accepts_variant
 from backend.spi.preview import (
     PREVIEW_OUTPUT_SCHEMA_VERSION,
     PREVIEW_PROVIDER_SPI_VERSION,

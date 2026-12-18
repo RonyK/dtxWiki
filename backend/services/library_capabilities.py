@@ -16,7 +16,7 @@ from backend.services.library_formats import (
 from backend.services.library_policy import (
     LibraryFamilyPolicyService,
 )
-from backend.services.preview_provider_registry import (
+from backend.services.preview.provider_registry import (
     PreviewProviderHealth,
     PreviewProviderRegistry,
 )
