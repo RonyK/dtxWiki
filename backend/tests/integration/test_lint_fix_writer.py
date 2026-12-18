@@ -22,8 +22,8 @@ from backend.services.context_link_targets import markdown_link_targets
 from backend.services.context_links import editor_link_actor
 from backend.services.index_refs import format_index_ref
 from backend.services.lint import LintRegistry
-from backend.services.lint_fix_writer import LintFixWriter
-from backend.services.lint_service import LintService
+from backend.services.lint.fix_writer import LintFixWriter
+from backend.services.lint.service import LintService
 from backend.services.page_service import refresh_page_links
 from backend.utils.content_hash import content_hash
 

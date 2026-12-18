@@ -46,7 +46,7 @@ from backend.services.job_queue import (
     JobQueueService,
 )
 from backend.services.library_service import LibraryService
-from backend.services.lint_service import LintService
+from backend.services.lint.service import LintService
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite
 from backend.worker import entry as worker_entry
 from backend.worker import periodic

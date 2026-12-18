@@ -761,7 +761,7 @@ class LintService:
             actor=self._system_run_actor(workspace_id),
         )
         if fixable_rules and observed_heads:
-            from backend.services.lint_fix_writer import LintFixWriter
+            from backend.services.lint.fix_writer import LintFixWriter
 
             targets = session.scalars(
                 select_in_workspace(

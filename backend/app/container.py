@@ -1117,7 +1117,7 @@ class ServiceRegistry:
     @cached_property
     def lint(self):
         from backend.services.context_links import configured_self_origins
-        from backend.services.lint_service import LintService
+        from backend.services.lint.service import LintService
 
         return LintService(
             job_queue=self.job_queue,

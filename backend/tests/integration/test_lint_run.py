@@ -21,7 +21,7 @@ from backend.schemas.lint import (
 from backend.services.lint import LintContext, LintModule, LintRegistry, LintStage
 from backend.services.lint.base import LintFindingDraft
 from backend.services.lint.scopes import findings_for_target
-from backend.services.lint_service import LintService
+from backend.services.lint.service import LintService
 from backend.services.read_errors import ReadValidationError
 from backend.tests.conftest import authenticate_test_client
 
@@ -973,7 +973,7 @@ def test_run_lint_invokes_folder_summary_task_producer(session_factory, monkeypa
         return 0
 
     monkeypatch.setattr(
-        "backend.services.lint_service.produce_folder_summary_tasks", produce
+        "backend.services.lint.service.produce_folder_summary_tasks", produce
     )
     with session_factory.begin() as session:
         workspace_id = _ws(session)

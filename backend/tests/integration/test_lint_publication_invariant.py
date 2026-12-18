@@ -14,7 +14,7 @@ from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.schemas.lint import LintRunCreateRequest
-from backend.services.lint_service import LintService
+from backend.services.lint.service import LintService
 from backend.services.read_errors import RejectedByPolicyError
 from backend.services.review.service import ReviewService
 from backend.tests.integration._cross_transport_helpers import (
