@@ -85,6 +85,13 @@ from backend.services.body_preparer import (
     BodyPreparer,
     WriteContext,
 )
+from backend.services.citation.document_reference_merge import (
+    AuthoredReferenceMerge,
+    merge_authored_document_references,
+)
+from backend.services.citation.document_references import (
+    replace_authored_document_references,
+)
 from backend.services.context_editing import (
     ContextEditError,
     PreparedBlockMap,
@@ -128,11 +135,6 @@ from backend.services.context_visibility import (
     editable_head_context_version_expression,
     editable_head_context_version_id,
 )
-from backend.services.document_reference_merge import (
-    AuthoredReferenceMerge,
-    merge_authored_document_references,
-)
-from backend.services.document_references import replace_authored_document_references
 from backend.services.job_queue import (
     JobQueueService,
     context_page_embed_idempotency_key,
@@ -3109,15 +3111,15 @@ class ContextWriteService:
                 raise RejectedByPolicyError(
                     str(exc), error_code=exc.error_code
                 ) from exc
+            from backend.services.citation.document_references import (
+                lock_live_merge_reference_targets,
+            )
             from backend.services.context_draft_workflow import (
                 direct_publication_risk,
                 matches_reference_result,
                 materialize_publication,
                 merge_write_candidate,
                 metadata_for,
-            )
-            from backend.services.document_references import (
-                lock_live_merge_reference_targets,
             )
             from backend.services.page_service import PageService
 
@@ -4063,10 +4065,10 @@ class ContextWriteService:
                 session, review, change_set
             )
             if context is not None:
-                from backend.services.context_draft_workflow import preview_merge
-                from backend.services.document_references import (
+                from backend.services.citation.document_references import (
                     lock_live_merge_reference_targets,
                 )
+                from backend.services.context_draft_workflow import preview_merge
 
                 page, version, _ = context
                 try:

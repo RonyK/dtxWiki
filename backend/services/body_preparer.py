@@ -256,7 +256,7 @@ class BodyPreparer:
             else:
                 validate_body(body)
             validate_markdown_media_policy(body)
-            from backend.services.document_references import (
+            from backend.services.citation.document_references import (
                 validate_document_reference_input,
             )
 

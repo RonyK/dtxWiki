@@ -345,7 +345,7 @@ class McpChatService:
         owner_user_id: UUID | None = None,
         count_write: bool | None = None,
     ) -> McpChatSession:
-        from backend.services.citation_trace import citation_write_count
+        from backend.services.citation.trace import citation_write_count
 
         chat = session.scalar(
             select(McpChatSession).where(

@@ -852,7 +852,9 @@ class PageService:
             # consumer, which all parse before use).
             public_body = parse_page_frontmatter(version.body_md).body
             exposure_scope = exposure_scope_for_workspace(workspace)
-            from backend.services.document_references import read_document_references
+            from backend.services.citation.document_references import (
+                read_document_references,
+            )
 
             return PublicPagePayload(
                 references=read_document_references(
@@ -1428,15 +1430,15 @@ class PageService:
         """
         from dataclasses import replace
 
+        from backend.services.citation.document_references import (
+            ReferenceLimitError,
+            document_references_hash,
+        )
         from backend.services.context_draft_workflow import (
             edit_merge_candidate,
             matches_commit_content,
             plan_bring_in,
             preview_merge,
-        )
-        from backend.services.document_references import (
-            ReferenceLimitError,
-            document_references_hash,
         )
 
         if combine_diff is not None and not for_bring_in:
@@ -1580,13 +1582,13 @@ class PageService:
             )
 
     def _project_combine_diff(self, session, page, plan, preview, request):
+        from backend.services.citation.document_references import ReferenceLimitError
         from backend.services.context_combine_diff import build_combine_diff
         from backend.services.context_draft_workflow import (
             matches_reference_result,
             metadata_dict,
             metadata_for,
         )
-        from backend.services.document_references import ReferenceLimitError
 
         destination = plan.destination
         pinned = (
@@ -1680,6 +1682,10 @@ class PageService:
         the draft revision, the named commit and the chosen (optionally
         edited) result must all still match, as for publication.
         """
+        from backend.services.citation.document_references import (
+            lock_live_merge_reference_targets,
+            replace_authored_document_references,
+        )
         from backend.services.context_draft_workflow import (
             edit_merge_candidate,
             metadata_dict,
@@ -1691,10 +1697,6 @@ class PageService:
         from backend.services.context_lifecycle import (
             CONTEXT_DRAFT_COMBINED_EVENT,
             combined_draft_requires_human_review,
-        )
-        from backend.services.document_references import (
-            lock_live_merge_reference_targets,
-            replace_authored_document_references,
         )
 
         with self.session_factory.begin() as session:
@@ -2190,7 +2192,7 @@ class PageService:
                 staged = self._require_page_version(session, page, version_id)
                 if conflict := _context_combined_draft_conflict(session, staged):
                     raise conflict
-                from backend.services.document_references import (
+                from backend.services.citation.document_references import (
                     document_references_hash,
                 )
 
@@ -2245,12 +2247,12 @@ class PageService:
                     )
                 if open_reviews:
                     from backend.schemas.context_write import ReviewDecisionRequest
+                    from backend.services.citation.document_references import (
+                        lock_live_merge_reference_targets,
+                    )
                     from backend.services.context_draft_workflow import (
                         direct_publication_risk,
                         merge_write_candidate,
-                    )
-                    from backend.services.document_references import (
-                        lock_live_merge_reference_targets,
                     )
                     from backend.services.review.risk_policy import (
                         ai_writes_require_human_review,
@@ -2500,7 +2502,9 @@ class PageService:
         body_after: str | None = None,
         references_after: list[ReferenceView] | None = None,
     ) -> PageVersionDiff:
-        from backend.services.document_references import read_document_references
+        from backend.services.citation.document_references import (
+            read_document_references,
+        )
 
         from_version_no = 0 if from_version is None else from_version.version_no
         return PageVersionDiff(
@@ -2560,14 +2564,14 @@ class PageService:
         merge keeps them. Fast-forward keeps the draft body but may omit
         inline-only references at publication. A conflict has no single result.
         """
+        from backend.services.citation.document_references import (
+            ReferenceLimitError,
+            read_document_references,
+        )
         from backend.services.context_draft_workflow import (
             matches_reference_result,
             metadata_for,
             preview_merge,
-        )
-        from backend.services.document_references import (
-            ReferenceLimitError,
-            read_document_references,
         )
 
         if from_version_id is not None:
@@ -3317,7 +3321,9 @@ class PageService:
                     error_code="editing_revision_conflict",
                 )
             validate_page_markdown_input(version.body_md)
-            from backend.services.document_references import document_references_hash
+            from backend.services.citation.document_references import (
+                document_references_hash,
+            )
 
             parent = (
                 get_in_workspace(
@@ -3340,7 +3346,7 @@ class PageService:
             if inherited_human_review:
                 effective_risk_signals["caller_needs_review"] = True
 
-            from backend.services.document_references import (
+            from backend.services.citation.document_references import (
                 authored_document_references,
             )
 
@@ -4526,12 +4532,14 @@ class PageService:
         on_conflict: str | None = None,
         start_from_version_id: UUID | None = None,
     ) -> PagePayload:
+        from backend.services.citation.document_references import (
+            document_references_hash,
+        )
         from backend.services.context_draft_workflow import (
             DraftMergePreview,
             merge_side,
             parents_for,
         )
-        from backend.services.document_references import document_references_hash
 
         if start_from_version_id is not None and start_from_version_id != version_id:
             raise PageValidationError("start_from_version_id must match version_id")
@@ -5545,16 +5553,16 @@ class PageService:
         waits too.
         """
         from backend.schemas.context_write import PublishContextPageRequest
+        from backend.services.citation.document_references import (
+            ReferenceLimitError,
+            lock_live_merge_reference_targets,
+        )
         from backend.services.context_draft_workflow import (
             direct_publication_risk,
             merge_write_candidate,
         )
         from backend.services.context_lifecycle import (
             combined_draft_requires_human_review,
-        )
-        from backend.services.document_references import (
-            ReferenceLimitError,
-            lock_live_merge_reference_targets,
         )
 
         if combined_draft_requires_human_review(session, version):
@@ -5939,7 +5947,7 @@ class PageService:
         prepared: PreparedBody | None = None,
         block_map_stale: bool | None = None,
     ) -> PagePayload:
-        from backend.services.document_references import (
+        from backend.services.citation.document_references import (
             deleted_document_references,
             document_references_hash,
             read_document_references,
@@ -6427,7 +6435,7 @@ def _page_version_metadata_changes(
             "references": document_references_hash(session, version),
         }
 
-    from backend.services.document_references import document_references_hash
+    from backend.services.citation.document_references import document_references_hash
 
     before = (
         snapshot(from_version)

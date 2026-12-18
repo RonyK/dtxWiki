@@ -20,7 +20,7 @@ from backend.schemas.read import (
     WorkspaceRouting,
     WorkspaceSummary,
 )
-from backend.services.citation_policy import normalized_citation_policy
+from backend.services.citation.policy import normalized_citation_policy
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.risk_policy import ai_writes_require_human_review
 from backend.services.settings_service import normalized_library_policy

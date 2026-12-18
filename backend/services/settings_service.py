@@ -48,7 +48,7 @@ from backend.services.auth.oauth_service import (
     oauth_client_id_for_mcp_client,
     refine_workspace_oauth_health,
 )
-from backend.services.citation_policy import (
+from backend.services.citation.policy import (
     CitationPolicyError,
     coerce_document_kinds,
     normalized_citation_policy,

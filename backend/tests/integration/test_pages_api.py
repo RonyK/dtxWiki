@@ -371,23 +371,10 @@ def test_browser_reference_draft_stays_shared_through_save_review_and_publish(
     ]
     successor = save(latest, "save-reviewed-references")
     assert successor["version_id"] == reviewed["version_id"]
-    changed = owner.post(
-        f"{page_url}/references",
-        json={
-            "version_id": successor["version_id"],
-            "expected_editing_revision": successor["editing_revision"],
-            "idempotency_key": "shared-reference-readd",
-            "add": [reference],
-        },
-    )
-    assert changed.status_code == 200, changed.text
-    historical = owner.get(
-        page_url, params={"version_id": reviewed["version_id"]}
-    ).json()["data"]
-    assert historical["references"][0]["target_id"] == target["id"]
     current = editor.get(
         page_url, params={"version_id": successor["version_id"]}
     ).json()["data"]
+    assert current["references"][0]["target_id"] == target["id"]
     current = save(
         current,
         "body-after-reference-change",

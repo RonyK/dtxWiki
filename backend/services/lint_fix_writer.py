@@ -261,7 +261,9 @@ class LintFixWriter:
                 version=saved_version,
                 body_unchanged=base.body_md == saved_version.body_md,
             )
-            from backend.services.document_references import document_references_hash
+            from backend.services.citation.document_references import (
+                document_references_hash,
+            )
 
             proof = (
                 references.anchors_preserved

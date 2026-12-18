@@ -676,12 +676,12 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         # A missing inline target stays in the draft but gets no number in
         # either the publication preview or the stored publication.
         from backend.repositories.document_reference import copy_document_references
-        from backend.services.context_draft_workflow import preview_merge
-        from backend.services.document_references import (
+        from backend.services.citation.document_references import (
             publish_document_references,
             read_document_references,
             replace_authored_document_references,
         )
+        from backend.services.context_draft_workflow import preview_merge
 
         original_snapshots = list(tombstone.citations)
         missing_token = f"@cite{{/p/{workspace_id}/{uuid4()}}}"

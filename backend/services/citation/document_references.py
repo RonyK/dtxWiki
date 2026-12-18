@@ -56,7 +56,11 @@ from backend.services.actor_visible_read import (
     context_page_visible,
     library_item_visible,
 )
-from backend.services.citation_parser import (
+from backend.services.citation.document_reference_locations import (
+    reference_location_warnings,
+)
+from backend.services.citation.document_reference_titles import context_reference_titles
+from backend.services.citation.parser import (
     CitationSyntaxError,
     extract_inline_citations,
     is_legacy_citation_key,
@@ -67,8 +71,6 @@ from backend.services.context_links import (
     format_stable_url,
 )
 from backend.services.context_visibility import visible_context_version_id
-from backend.services.document_reference_locations import reference_location_warnings
-from backend.services.document_reference_titles import context_reference_titles
 from backend.services.public_page_exposure import valid_public_exposed_version_id
 from backend.services.read_errors import (
     ReadNotFoundError,
@@ -894,7 +896,7 @@ def _input_union(
 
 
 def _require_reference_policy(session, version, references):
-    from backend.services.citation_policy import normalized_citation_policy
+    from backend.services.citation.policy import normalized_citation_policy
 
     workspace = session.get(Workspace, version.workspace_id)
     if workspace is None:

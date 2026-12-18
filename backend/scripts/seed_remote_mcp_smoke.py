@@ -37,8 +37,8 @@ from backend.services.auth.session_service import (
     normalize_email,
     validate_password,
 )
+from backend.services.citation.document_references import document_references_hash
 from backend.services.context_draft_workflow import snapshot
-from backend.services.document_references import document_references_hash
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 from backend.services.page_service import (

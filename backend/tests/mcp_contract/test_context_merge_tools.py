@@ -265,7 +265,9 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
         assert missing_citation in stored.body_md
         assert stored.page_metadata["tags"] == ["merge-result"]
         assert stored.parent_version_id == initial.version_id
-        from backend.services.document_references import read_document_references
+        from backend.services.citation.document_references import (
+            read_document_references,
+        )
 
         references = read_document_references(session, version=stored)
         assert [item.target_id for item in references] == [reference.id]

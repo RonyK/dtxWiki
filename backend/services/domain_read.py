@@ -1041,7 +1041,7 @@ class DomainReadService:
                 pending_draft_version_id = version.id
         reference_fields = {}
         if include_references:
-            from backend.services.document_references import (
+            from backend.services.citation.document_references import (
                 document_references_hash,
                 read_document_references,
             )
@@ -1259,7 +1259,9 @@ class DomainReadService:
         raise ReadNotFoundError("target not found")
 
     def _references_for_version(self, session, version, actor):
-        from backend.services.document_references import read_document_references
+        from backend.services.citation.document_references import (
+            read_document_references,
+        )
 
         return read_document_references(
             session,
@@ -1961,7 +1963,7 @@ class DomainReadService:
         }
 
     def citation_visibility_map(self, session, workspace_id, citations, actor):
-        from backend.services.citation_visibility import legacy_citation_visibility
+        from backend.services.citation.visibility import legacy_citation_visibility
 
         return legacy_citation_visibility(
             session, workspace_id=workspace_id, citations=citations, actor=actor

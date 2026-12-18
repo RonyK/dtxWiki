@@ -790,7 +790,7 @@ def test_public_read_title_from_published_body_not_draft_page_row(page_service):
     from backend.domain.document_reference import DocumentRef
     from backend.models.context import ContextPageVersion
     from backend.policy.auth import ActorContext
-    from backend.services.document_references import resolve_document_targets
+    from backend.services.citation.document_references import resolve_document_targets
 
     viewer = ActorContext(
         actor_kind="human",
