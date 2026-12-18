@@ -2562,8 +2562,9 @@ async function renderMermaidDiagram(source: string, diagramId: string, width: nu
   const layoutWidth = width > 0 ? `${Math.max(width, MERMAID_MIN_LAYOUT_WIDTH)}px` : "100%";
   const container = document.createElement("div");
   container.setAttribute("aria-hidden", "true");
+  // Keep the measuring box outside the document's scrollable layout.
   container.style.cssText =
-    `position:absolute;top:0;left:0;width:${layoutWidth};visibility:hidden;pointer-events:none`;
+    `position:fixed;top:0;left:0;width:${layoutWidth};visibility:hidden;pointer-events:none`;
   document.body.append(container);
   try {
     const result = await mermaid.render(diagramId, source, container);
