@@ -86,7 +86,7 @@ from backend.spi.conversion import (
 )
 
 if TYPE_CHECKING:
-    from backend.services.preview_orchestrator import LibraryPreviewOrchestrator
+    from backend.services.preview.orchestrator import LibraryPreviewOrchestrator
 
 LIBRARY_CONVERSION_JOB_TYPE = "library_conversion"
 MAX_TRANSPORT_RETRIES = 1

@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from backend.preview_providers.pillow_image import PillowImagePreviewProvider
-from backend.services.preview_execution import (
+from backend.services.preview.execution import (
     BundledSubprocessPreviewExecutionBoundary,
 )
 from backend.spi.preview import (

@@ -228,7 +228,7 @@ class BundledSubprocessPreviewExecutionBoundary:
 
 
 def _bundled_provider_commands() -> dict[str, tuple[str, ...]]:
-    host = Path(__file__).resolve().parents[1] / "worker" / "preview_host.py"
+    host = Path(__file__).resolve().parents[2] / "worker" / "preview_host.py"
     executable = Path(sys.executable)
     if not executable.is_absolute():
         executable = executable.absolute()

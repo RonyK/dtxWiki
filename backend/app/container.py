@@ -886,7 +886,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_preview_provider_registry(self):
-        from backend.services.preview_provider_registry import (
+        from backend.services.preview.provider_registry import (
             PreviewProviderRegistry,
         )
 
@@ -898,7 +898,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_preview_execution_boundary(self):
-        from backend.services.preview_execution import (
+        from backend.services.preview.execution import (
             BundledSubprocessPreviewExecutionBoundary,
         )
 
@@ -909,7 +909,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_preview_orchestrator(self):
-        from backend.services.preview_orchestrator import (
+        from backend.services.preview.orchestrator import (
             LibraryPreviewOrchestrator,
         )
         from backend.spi.preview import PreviewLimits
@@ -940,7 +940,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_preview_manifest(self):
-        from backend.services.preview_manifest_service import (
+        from backend.services.preview.manifest_service import (
             LibraryPreviewManifestService,
         )
 

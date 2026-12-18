@@ -17,7 +17,7 @@ from backend.preview_providers import (
     PillowImagePreviewProvider,
     build_builtin_preview_providers,
 )
-from backend.services.preview_provider_registry import PreviewProviderRegistry
+from backend.services.preview.provider_registry import PreviewProviderRegistry
 from backend.spi.preview import (
     JsonValue,
     PreviewDelivery,

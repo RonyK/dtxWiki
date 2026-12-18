@@ -35,11 +35,11 @@ from backend.models.library import (
 from backend.models.media import StoredBlobInspectionRow
 from backend.models.workspace import Workspace
 from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
-from backend.services.preview_execution import (
+from backend.services.preview.execution import (
     TrustedBuiltinPreviewExecutionBoundary,
 )
-from backend.services.preview_orchestrator import LIBRARY_PREVIEW_JOB_TYPE
-from backend.services.preview_provider_registry import PreviewProviderRegistry
+from backend.services.preview.orchestrator import LIBRARY_PREVIEW_JOB_TYPE
+from backend.services.preview.provider_registry import PreviewProviderRegistry
 from backend.spi.preview import (
     PREVIEW_PROVIDER_SPI_VERSION,
     PreviewLimits,

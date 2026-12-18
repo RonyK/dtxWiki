@@ -486,9 +486,9 @@ def _bundled_distribution_digest() -> str:
         (backend_root / "app" / "process_tree.py").resolve(),
         (backend_root / "preview_providers" / "__init__.py").resolve(),
         (backend_root / "services" / "bounded_subprocess.py").resolve(),
-        (backend_root / "services" / "preview_contracts.py").resolve(),
-        (backend_root / "services" / "preview_execution.py").resolve(),
-        (backend_root / "services" / "preview_provider_registry.py").resolve(),
+        (backend_root / "services" / "preview" / "contracts.py").resolve(),
+        (backend_root / "services" / "preview" / "execution.py").resolve(),
+        (backend_root / "services" / "preview" / "provider_registry.py").resolve(),
         (backend_root / "spi" / "preview.py").resolve(),
         (backend_root / "worker" / "preview_host.py").resolve(),
     }
