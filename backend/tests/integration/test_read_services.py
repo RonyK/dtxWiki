@@ -341,7 +341,7 @@ def test_audit_tree_node_target_gated_for_editor():
     # AgentPage node must be gated for an editor, so the row's summary/title/id
     # are redacted (not just the resolved model title).
     from backend.models.audit import AuditEvent
-    from backend.services.activity_service import _audit_target_visible
+    from backend.services.activity.service import _audit_target_visible
     from backend.services.tree_service import ensure_primary_tree_placement
 
     session_factory = make_session_factory()
@@ -407,7 +407,7 @@ def test_audit_dangling_sensitive_target_fails_closed():
     # M-01 (Codex round-2): a deleted sensitivity-bearing target must fail CLOSED
     # — the stored event_summary/payload title still holds its snapshot name.
     from backend.models.audit import AuditEvent
-    from backend.services.activity_service import _audit_target_visible
+    from backend.services.activity.service import _audit_target_visible
 
     session_factory = make_session_factory()
     with session_factory.begin() as session:

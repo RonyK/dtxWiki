@@ -6,10 +6,10 @@ import gzip
 
 import pytest
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.services.read_errors import ReadValidationError
-from backend.services.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.workspace_graph_corpora import (
     build_synthetic_workspace,
     corpus_actor,

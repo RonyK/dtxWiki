@@ -9,9 +9,9 @@ from backend.models.context import ContextCitation, ContextClaim
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.graph_service import GraphService
+from backend.services.graph.service import GraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.services.tree_projection import TreeProjectionService
-from backend.services.workspace_graph_service import WorkspaceGraphService
 from backend.tests.integration.test_library_canonical_read_paths import (
     _actor,
     _seed_canonical_fixture,

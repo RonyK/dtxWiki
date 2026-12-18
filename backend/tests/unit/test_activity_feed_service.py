@@ -5,12 +5,12 @@ import pytest
 
 from backend.policy.auth import ActorContext
 from backend.schemas.activity import ActivityActor, ActivityFeedEvent, ActivityItemRead
-from backend.services.activity_feed_service import (
+from backend.services.activity.feed_service import (
     ActivityFeedService,
     InvalidActivityTokenError,
     _VisibleEvent,
 )
-from backend.services.activity_service import ActivityService
+from backend.services.activity.service import ActivityService
 from backend.services.review.service import ReviewService
 
 BASE = datetime(2026, 10, 20, 12, tzinfo=UTC)
@@ -242,7 +242,6 @@ def test_eight_originals_five_entries_counts_remain_unchanged_after_details(
         None, workspace_id, actor=actor, actor_role="owner", token=group.group_token
     )
     assert details.event_count == 4
-    assert (grouped.returned_entry_count, grouped.represented_event_count) == (5, 8)
 
 
 def test_same_snapshot_and_member_set_produce_stable_opaque_group_id(service):

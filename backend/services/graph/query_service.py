@@ -60,8 +60,8 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
 )
 from backend.services.context_lifecycle import project_context_version
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_rank import (
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.rank import (
     DENOMINATOR_KINDS,
     ROLE_ORDER,
     Outcome,
@@ -72,18 +72,18 @@ from backend.services.graph_rank import (
     rank_score,
     round_robin_take,
 )
-from backend.services.graph_reference_projection import (
+from backend.services.graph.reference_projection import (
     DOCUMENT_TREE_TARGET_KINDS,
     document_citation_identities,
 )
-from backend.services.graph_semantics import (
+from backend.services.graph.semantics import (
     ACTION_SEMANTICS,
     EDGE_SEMANTICS,
     NODE_FAMILY_BY_KIND,
     action_semantic,
     edge_semantic,
 )
-from backend.services.graph_service import (
+from backend.services.graph.service import (
     GraphHydrationContext,
     GraphService,
     VisibleProjectionEdge,
@@ -91,7 +91,7 @@ from backend.services.graph_service import (
     graph_neighbor_visibility_predicate,
     select_document_edges_in_workspace,
 )
-from backend.services.graph_session_activity import (
+from backend.services.graph.session_activity import (
     CO_USED_PER_SESSION,
     SESSION_ACTIVITY_SOURCES,
     SESSION_ENTITY_KINDS,

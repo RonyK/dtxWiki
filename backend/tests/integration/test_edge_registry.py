@@ -27,8 +27,8 @@ from backend.models.mcp_chat import McpChatArtifactKind
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.services.entity_ref import EntityKind
-from backend.services.graph_cache import lock_edge_projection_workspace
-from backend.services.graph_service import HYDRATORS
+from backend.services.graph.cache import lock_edge_projection_workspace
+from backend.services.graph.service import HYDRATORS
 from backend.services.indexing.edge_projection import (
     EdgeProjectionScope,
     reconcile_edge_projection_rows,

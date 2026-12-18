@@ -38,7 +38,7 @@ from backend.schemas.activity import (
     ActivityNavigation,
     ActivityReadGroupData,
 )
-from backend.services.activity_service import (
+from backend.services.activity.service import (
     ActivityService,
     _activity_audit_visibility_clause,
     _is_review_decision_activity_item,

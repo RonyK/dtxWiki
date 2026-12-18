@@ -6,7 +6,7 @@ from time import perf_counter
 
 import pytest
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
 from backend.tests.utils.workspace_graph_corpora import (
     build_synthetic_workspace,

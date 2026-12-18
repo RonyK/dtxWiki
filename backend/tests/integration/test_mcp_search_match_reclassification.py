@@ -26,9 +26,9 @@ from backend.models.mcp_chat import (
 )
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient, Workspace
+from backend.services.graph.trail_analysis import recompute_authority
 from backend.services.indexing.edge_registry import refresh_co_access_edge_projection
 from backend.services.mcp_chat_service import McpChatService
-from backend.services.trail_analysis import recompute_authority
 from backend.tests.utils.migrated_sqlite_templates import shared_templates
 from backend.tests.utils.migration_paths import configure_test_repositories
 

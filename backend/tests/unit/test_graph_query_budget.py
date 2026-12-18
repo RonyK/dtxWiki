@@ -21,7 +21,7 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
-from backend.services.graph_query_service import (
+from backend.services.graph.query_service import (
     GraphQueryService,
     _anchor_and_role,
     _EdgeCandidate,
@@ -30,9 +30,9 @@ from backend.services.graph_query_service import (
     _TimelineDraft,
     graph_node_id,
 )
-from backend.services.graph_semantics import NODE_FAMILY_BY_KIND
-from backend.services.graph_service import _Hydrated
-from backend.services.graph_session_activity import (
+from backend.services.graph.semantics import NODE_FAMILY_BY_KIND
+from backend.services.graph.service import _Hydrated
+from backend.services.graph.session_activity import (
     SessionActivity,
     SessionActivityBatch,
     SessionResourceActivity,
@@ -476,7 +476,7 @@ def test_co_used_document_cap_counts_only_actor_visible_documents(monkeypatch):
         co_used=co_used,
     )
     monkeypatch.setattr(
-        "backend.services.graph_query_service.SESSION_ACTIVITY_SOURCES",
+        "backend.services.graph.query_service.SESSION_ACTIVITY_SOURCES",
         (
             SimpleNamespace(
                 collect=lambda *args, **kwargs: SessionActivityBatch(

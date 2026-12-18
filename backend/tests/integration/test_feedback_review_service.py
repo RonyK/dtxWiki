@@ -79,7 +79,7 @@ def test_audit_title_redacted_for_actor_without_target_visibility(session_factor
     # actor cannot read directly. A draft-only Context page 404s for a viewer,
     # so its audit-event title must be redacted for the viewer and shown to the
     # owner.
-    from backend.services.activity_service import (
+    from backend.services.activity.service import (
         _audit_target_visible,
         target_title_for_audit_event,
     )
@@ -112,7 +112,7 @@ def test_audit_target_hidden_when_archived(session_factory):
     # surfacing its stored summary/title/id (visible_context_version_id alone
     # does not reject archived lifecycle).
     from backend.models.library import LibraryItem
-    from backend.services.activity_service import _audit_target_visible
+    from backend.services.activity.service import _audit_target_visible
 
     with session_factory.begin() as session:
         workspace = _workspace(session)

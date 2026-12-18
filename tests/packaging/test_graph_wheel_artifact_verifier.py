@@ -157,7 +157,7 @@ def _dist_with_one_artifact_mutated(tmp_path, artifact_kind, mutate):
     "relative",
     [
         "backend/migrations/versions/v0_2/5b7e5c149279_release_0_2.py",
-        "backend/services/workspace_graph_service.py",
+        "backend/services/graph/workspace_graph_service.py",
         "backend/utils/markdown_links.py",
     ],
 )

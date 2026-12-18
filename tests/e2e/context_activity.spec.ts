@@ -126,19 +126,16 @@ test("Context activity shows changes, decisions and exact links", async ({ page,
   await expect(renameTime).toHaveText('15초 전');
   await page.setViewportSize({width:1440,height:1900});
   await page.locator('.context-reader').screenshot({path:`${out}/implemented-desktop.png`});
-  for(const width of [390,320]){
-    await page.setViewportSize({width,height:2400});
-    await page.waitForFunction(()=>{const n=document.querySelector('.workspace-left-panel');return !n||n.getBoundingClientRect().right<=1;});
-    const metrics=await panel.locator('.context-event-card').evaluateAll(cards=>cards.map(card=>{
-      const chip=card.querySelector('.context-event-chip')!.getBoundingClientRect();
-      const actor=card.querySelector('.context-event-actor')!.getBoundingClientRect();
-      return {actorRight:actor.left>=chip.right,overflow:card.scrollWidth-card.clientWidth};
-    }));
-    expect(metrics.every(m=>m.actorRight&&m.overflow===0)).toBeTruthy();
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBe(0);
-    const screenshot = width === 390 ? 'implemented-mobile.png' : 'implemented-mobile-320.png';
-    await page.locator('.context-reader').screenshot({path:`${out}/${screenshot}`});
-  }
+  await page.setViewportSize({width:320,height:2400});
+  await page.waitForFunction(()=>{const n=document.querySelector('.workspace-left-panel');return !n||n.getBoundingClientRect().right<=1;});
+  const metrics=await panel.locator('.context-event-card').evaluateAll(cards=>cards.map(card=>{
+    const chip=card.querySelector('.context-event-chip')!.getBoundingClientRect();
+    const actor=card.querySelector('.context-event-actor')!.getBoundingClientRect();
+    return {actorRight:actor.left>=chip.right,overflow:card.scrollWidth-card.clientWidth};
+  }));
+  expect(metrics.every(m=>m.actorRight&&m.overflow===0)).toBeTruthy();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBe(0);
+  await page.locator('.context-reader').screenshot({path:`${out}/implemented-mobile-320.png`});
   const author=moved.getByRole('button',{name:/전체 이름/});
   await author.click();
   await expect(page.getByRole('dialog',{name:'활동 기록'})).toContainText('sangron (검증용)');

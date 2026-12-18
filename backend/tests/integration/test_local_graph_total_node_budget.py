@@ -22,7 +22,7 @@ from backend.schemas.graph import (
     GraphQueryRequest,
     GraphSeed,
 )
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.query_service import GraphQueryService
 from backend.services.read_errors import ReadNotFoundError
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
@@ -207,7 +207,7 @@ def _refill_fixture(session, node_budget, depth, *, initial_folder=False, seed_c
 def test_refill_documents_cannot_add_folders_beyond_the_total_cap(
     session_factory, depth, node_budget, monkeypatch
 ):
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: _NOW)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: _NOW)
     with session_factory.begin() as session:
         workspace_id, seeds, _home = _refill_fixture(session, node_budget, depth)
     with session_factory() as session:
@@ -357,7 +357,7 @@ def test_structural_only_selection_keeps_the_seed_and_its_folder(
 def test_all_seeds_survive_total_capacity_and_seed_input_order(
     session_factory, monkeypatch, depth, node_budget
 ):
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: _NOW)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: _NOW)
     with session_factory.begin() as session:
         if node_budget == 10:
             workspace_id, seeds, _home = _refill_fixture(
@@ -424,7 +424,7 @@ def test_unknown_or_invisible_seeds_fail_before_folder_selection(
 def test_hidden_folder_and_neighbor_rows_do_not_change_budget_or_omissions(
     session_factory, monkeypatch, depth
 ):
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: _NOW)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: _NOW)
     with session_factory.begin() as session:
         workspace_id = session.scalar(
             select(Workspace.id).where(Workspace.slug == "default")

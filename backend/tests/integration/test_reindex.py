@@ -30,7 +30,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_reindex_workspace_indexes_published_pages(session_factory, monkeypatch):
-    from backend.services import co_access
+    from backend.services.graph import co_access
     from backend.tests.integration.test_co_access_display_contract import _read_pair
 
     provider = DatabaseProvider(None, session_factory=session_factory)

@@ -16,7 +16,7 @@ from backend.schemas.graph import (
     GraphQueryRequest,
     GraphSeed,
 )
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.query_service import GraphQueryService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.integration.test_local_graph_total_node_budget import (
     _NOW,
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(autouse=True)
 def _fixed_query_clock(monkeypatch):
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: _NOW)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: _NOW)
 
 
 def _viewer_query(session, workspace_id, seed_id, *, depth=1, nodes=250, edges=750):

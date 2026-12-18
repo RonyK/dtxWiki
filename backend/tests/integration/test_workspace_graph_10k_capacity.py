@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.bootstrap import resolve_alembic_ini, resolve_migrations_dir
 from backend.models.context import ContextCitation, ContextPage, PageLink
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.workspace_graph_service import WorkspaceGraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.migration_paths import configure_test_repositories
 from backend.tests.utils.postgres import drop_reflected_postgres_metadata
 from backend.tests.utils.workspace_graph_capacity import build_capacity_workspace

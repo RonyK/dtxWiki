@@ -37,7 +37,7 @@ from backend.schemas.lint import (
 )
 from backend.services.audit_service import AuditService
 from backend.services.delegated_tasks import produce_folder_summary_tasks
-from backend.services.graph_cache import try_lock_edge_projection_workspace
+from backend.services.graph.cache import try_lock_edge_projection_workspace
 from backend.services.job_queue import JobQueueService
 from backend.services.lint import (
     LintContext,

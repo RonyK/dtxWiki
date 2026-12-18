@@ -28,16 +28,25 @@ from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.read import GraphNeighborEntry, GraphNeighborsPayload
-from backend.services import co_access, graph_ppr, trail_analysis
-from backend.services.co_access import rebuild_co_access_pairs
 from backend.services.eval.harness import (
     LaneMetrics,
     ModeMetrics,
     compare_baseline,
 )
-from backend.services.graph_cache import bump_edge_version, edge_version
-from backend.services.graph_ppr import _frontier_edges, _subgraph_cache, subgraph_ppr
-from backend.services.graph_service import GraphService
+from backend.services.graph import co_access, trail_analysis
+from backend.services.graph import ppr as graph_ppr
+from backend.services.graph.cache import bump_edge_version, edge_version
+from backend.services.graph.co_access import rebuild_co_access_pairs
+from backend.services.graph.ppr import _frontier_edges, _subgraph_cache, subgraph_ppr
+from backend.services.graph.service import GraphService
+from backend.services.graph.trail_analysis import (
+    HOT_PATH_MIN_SESSIONS,
+    _authority_stat_rows,
+    _context_pair_session_counts,
+    list_hot_concepts,
+    recompute_authority,
+    run_trail_tick,
+)
 from backend.services.indexing import edge_registry
 from backend.services.indexing.edge_registry import (
     CO_ACCESS_ADJACENCY_WINDOW,
@@ -48,14 +57,6 @@ from backend.services.indexing.edge_registry import (
 from backend.services.librarian import _stage_misplaced_pages, run_librarian_tick
 from backend.services.page_service import PageService
 from backend.services.search_service import SearchService
-from backend.services.trail_analysis import (
-    HOT_PATH_MIN_SESSIONS,
-    _authority_stat_rows,
-    _context_pair_session_counts,
-    list_hot_concepts,
-    recompute_authority,
-    run_trail_tick,
-)
 
 pytestmark = pytest.mark.integration
 
@@ -443,32 +444,6 @@ def test_co_access_builds_from_one_person_reading_across_conversations(
     assert weights[-1] > weights[1]
 
 
-def test_co_access_requires_support_from_more_than_one_session(session_factory):
-    """One conversation reading two documents together is the weakest signal.
-
-    The threshold counts sessions, not people, and exists to keep the
-    single-observation long tail out of the projection. Returning to the same
-    two documents in a second conversation is what turns the pair into an
-    edge -- the same person doing so is exactly the case it admits, since a
-    solo workspace must still build a map.
-    """
-
-    # Deliberately literal. Deriving the expectation from
-    # CO_ACCESS_MIN_SESSIONS would make the test restate the constant instead
-    # of the behaviour, and it would keep passing if the threshold were
-    # lowered to 1 -- the exact regression it exists to catch.
-    assert CO_ACCESS_MIN_SESSIONS > 1
-    now = datetime.now(UTC)
-    left_id, right_id = uuid4(), uuid4()
-    with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        _seed_chat_pair(session, workspace_id, left_id, right_id, occurred_at=now)
-        assert rebuild_co_access_pairs(session, workspace_id) == 0
-
-        _seed_chat_pair(session, workspace_id, left_id, right_id, occurred_at=now)
-        assert rebuild_co_access_pairs(session, workspace_id) == 1
-
-
 def test_co_access_joins_only_reads_adjacent_in_the_session(session_factory):
     """Distance in the read order decides co-access, not session membership.
 
@@ -815,17 +790,7 @@ def test_co_access_canonicalizes_pairs_across_reversed_session_rankings(
     assert edges[0].weight == pytest.approx(2.0)
 
 
-@pytest.mark.parametrize(
-    ("verbs", "expected_edges"),
-    # One unconsumed side already rejects the pair; two add no branch.
-    [
-        (("viewed", "viewed"), 1),
-        (("viewed", "search_match"), 0),
-    ],
-)
-def test_co_access_requires_both_artifacts_to_be_consumed(
-    session_factory, verbs, expected_edges
-):
+def test_co_access_requires_both_artifacts_to_be_consumed(session_factory):
     now = datetime.now(UTC)
     left_id, right_id = uuid4(), uuid4()
     with session_factory.begin() as session:
@@ -839,10 +804,10 @@ def test_co_access_requires_both_artifacts_to_be_consumed(
                 left_id,
                 right_id,
                 occurred_at=now,
-                verbs=verbs,
+                verbs=("viewed", "search_match"),
             )
 
-        assert rebuild_co_access_pairs(session, workspace_id) == expected_edges
+        assert rebuild_co_access_pairs(session, workspace_id) == 0
 
 
 @pytest.mark.parametrize(

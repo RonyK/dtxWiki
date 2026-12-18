@@ -37,7 +37,7 @@ from backend.services.ask.visibility import (
     ask_turn_visible,
 )
 from backend.services.context_link_targets import ask_context_link_targets
-from backend.services.graph_service import GraphService
+from backend.services.graph.service import GraphService
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
 from backend.services.tree_read import TreeReadService
 

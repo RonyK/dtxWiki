@@ -473,7 +473,7 @@ class WorkspaceReadService:
         }
 
     def _normal_view(self, inputs: _GuideInputs) -> dict[str, Any]:
-        from backend.services.trail_analysis import list_hot_concepts
+        from backend.services.graph.trail_analysis import list_hot_concepts
 
         return {
             "library_policy_summary": self._library_policy_summary(inputs.workspace),

@@ -17,7 +17,7 @@ from backend.api import graph as graph_api
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.context import ContextPage, ContextPageVersion
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.query_service import GraphQueryService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 pytestmark = pytest.mark.integration

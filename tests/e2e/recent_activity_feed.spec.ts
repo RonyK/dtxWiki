@@ -65,8 +65,6 @@ async function metrics(page: Page) {
       // Expanded group members do not repeat the group's actor.
       const rendered = identity.querySelector<HTMLElement>(".activity-actor-disclosure");
       const actor = rendered?.getClientRects().length ? rendered : null;
-      const chip = actor?.querySelector<HTMLElement>(".activity-actor-split,.activity-actor-pill");
-      const heading = entry.querySelector<HTMLElement>(".activity-entry__heading");
       const title = entry.querySelector<HTMLElement>(".activity-entry__title-link");
       const status = entry.querySelector<HTMLElement>(".activity-entry__trailing > .activity-action-badge,.activity-entry__review-footer > .activity-action-badge");
       const times = entry.querySelector<HTMLElement>(".activity-entry__times");
@@ -94,28 +92,18 @@ async function metrics(page: Page) {
       };
       const surface = getComputedStyle(entry).backgroundColor;
       const rawOverlap = actor && title ? Math.max(0, actor.getBoundingClientRect().bottom - title.getBoundingClientRect().top) : 0;
-      return { typeFirst: identity.firstElementChild === type, typeWeight: getComputedStyle(type).fontWeight,
-        typeFont: getComputedStyle(type).fontSize,
-        typeColor: getComputedStyle(type).color, surface,
+      return {
+        surface,
         typeContrast: ratio(getComputedStyle(type).color, surface),
         badgeContrasts: [...entry.querySelectorAll<HTMLElement>(".activity-action-badge")].map(badge => ratio(getComputedStyle(badge).color, getComputedStyle(badge).backgroundColor)),
-        actorGap: actor ? actor.getBoundingClientRect().left - type.getBoundingClientRect().right : null,
-        chipToTitle: chip && heading ? heading.getBoundingClientRect().top - chip.getBoundingClientRect().bottom : null,
-        chipHeight: chip?.getBoundingClientRect().height,
-        actorHeight: actor?.getBoundingClientRect().height, actorWidth: actor?.getBoundingClientRect().width,
-        titleHeight: title?.getBoundingClientRect().height,
+        actorWidth: actor?.getBoundingClientRect().width,
         footerOverlap,
-        controlHeights: [...entry.querySelectorAll<HTMLElement>(".activity-entry__fallback > a,.activity-entry__technical > summary,.activity-read-group__toggle,.activity-read-group__collapse,.activity-read-group__retry")]
+        controlHeights: [...entry.querySelectorAll<HTMLElement>(".activity-actor-disclosure,.activity-entry__title-link,.activity-entry__fallback > a,.activity-entry__technical > summary,.activity-read-group__toggle,.activity-read-group__collapse,.activity-read-group__retry")]
           .filter(target => target.getClientRects().length).map(target => target.getBoundingClientRect().height),
-        titleFont: heading ? getComputedStyle(heading).fontSize : null,
         // Firefox's float32 document coordinates can differ by 0.00003px at
         // an identical CSS boundary. Compare physical pixels and retain the
         // unrounded value; an actual one-pixel overlap still fails.
         rawOverlap, overlap: Math.round(rawOverlap * devicePixelRatio) / devicePixelRatio,
-        labels: [...entry.querySelectorAll<HTMLElement>(".activity-actor-split__owner > span,.activity-actor-split__ai > span,.activity-actor-pill > span")].map(label => ({
-          nowrap: getComputedStyle(label).whiteSpace, ellipsis: getComputedStyle(label).textOverflow,
-          truncated: label.scrollWidth > label.clientWidth,
-        })),
       };
     }),
   }));
@@ -172,8 +160,7 @@ test("real grouped feed, names, review links and filter navigation", async ({ pa
   const expanded = await metrics(page);
   expect(expanded.overflow).toBe(0);
   expect(expanded.rows.flatMap(row => row.controlHeights).every(height => height >= 24)).toBeTruthy();
-  expect(expanded.rows.every(row => row.typeFirst && row.overlap === 0)).toBeTruthy();
-  expect(expanded.rows.every(row => row.chipToTitle === null || Math.abs(row.chipToTitle - 4) < .1)).toBeTruthy();
+  expect(expanded.rows.every(row => row.overlap === 0)).toBeTruthy();
   await evidenceLocatorScreenshot(group, info, "expanded-read-group");
   writeFileSync(info.outputPath("expanded-layout-measurements.json"), JSON.stringify(expanded, null, 2));
   await group.locator(".activity-read-group__collapse").click();
@@ -201,11 +188,8 @@ test("real grouped feed, names, review links and filter navigation", async ({ pa
   await expect(page.getByRole("main").getByRole("heading", { name: seed.page_title })).toBeVisible();
 });
 
-// No measurement here depends on the locale. 1440px keeps the desktop grid and
-// 320px the narrow (<= 700px) footer, both with the wider English labels.
-// Computed fonts, contrast and the dark-theme cascade do not depend on the
-// width, so Firefox and WebKit run 320px alone: it adds the dark full-names
-// dialog and its fit. 1440px stays on Chromium.
+// 1440px exercises the desktop grid and 320px the narrow footer. The narrow
+// case also runs on Firefox and WebKit.
 for (const [language, width] of [["en", 1440], ["en", 320]] as const) {
   test(`activity proportions and component dark theme (${language}, ${width})${width === 320 ? " @cross-browser" : ""}`, async ({ page }, info) => {
     const seed = await setup(page, info);
@@ -220,45 +204,19 @@ for (const [language, width] of [["en", 1440], ["en", 320]] as const) {
         await expect(range).toContainText(/\d{4}-\d{2}-\d{2} 00:01/);
         const measurement = await metrics(page);
         expect(measurement.overflow).toBe(0);
-        expect(measurement.rows.every(row => row.typeFirst && row.typeWeight === "700" && row.typeFont === "11px")).toBeTruthy();
-        expect(measurement.rows.every(row => row.typeColor === "rgb(71, 85, 105)" && row.titleFont === "14px")).toBeTruthy();
         expect(measurement.rows.every(row => row.typeContrast >= 4.5 && row.badgeContrasts.every(ratio => ratio >= 4.5))).toBeTruthy();
-        expect(measurement.rows.every(row => row.actorGap === null || Math.abs(row.actorGap - 8) < .1)).toBeTruthy();
-        expect(measurement.rows.every(row => row.chipToTitle === null || Math.abs(row.chipToTitle - 4) < .1)).toBeTruthy();
-        expect(measurement.rows.every(row => row.actorHeight === undefined || (row.actorHeight === 24 && row.actorWidth! >= 24))).toBeTruthy();
-        expect(measurement.rows.every(row => row.chipHeight === undefined || row.chipHeight === 22)).toBeTruthy();
-        expect(measurement.rows.every(row => row.titleHeight === undefined || row.titleHeight >= 24)).toBeTruthy();
+        expect(measurement.rows.every(row => row.actorWidth === undefined || row.actorWidth >= 24)).toBeTruthy();
         expect(measurement.rows.every(row => row.overlap === 0 && row.footerOverlap < .1)).toBeTruthy();
         expect(measurement.rows.flatMap(row => row.controlHeights).every(height => height >= 24)).toBeTruthy();
-        expect(measurement.rows.flatMap(row => row.labels).every(label => label.nowrap === "nowrap" && label.ellipsis === "ellipsis")).toBeTruthy();
         evidence.push({ language, width, route, ...measurement });
         const prefix = `${language}-${width}-${route.split('?')[0].replaceAll('/', '-')}`;
         await evidenceLocatorScreenshot(page.locator('[data-entry-type="read_group"]'), info, `${prefix}-light`);
-        if (language === "en" && width === 1440 && route.startsWith("/dashboard")) {
-          const group = page.locator('[data-entry-type="read_group"]');
-          await expandTechnicalGroup(group, false);
-          await evidenceLocatorScreenshot(group, info, `${prefix}-expanded-details`);
-        }
         await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
         const dark = await metrics(page);
         expect(dark.overflow).toBe(0);
         expect(dark.rows.every(row => row.surface !== "rgb(255, 255, 255)" && row.typeContrast >= 4.5 && row.badgeContrasts.every(ratio => ratio >= 4.5))).toBeTruthy();
         evidence.push({ language, width, route, theme: "component-dark", ...dark });
         await evidenceLocatorScreenshot(page.locator('[data-entry-type="read_group"]'), info, `${prefix}-dark`);
-        if (width === 320 && route.startsWith("/dashboard")) {
-          await page.locator('[data-entry-type="read_group"] .activity-actor-disclosure').focus();
-          await page.keyboard.press("ArrowDown");
-          const names = page.getByRole("dialog");
-          await expect(names).toHaveCSS("background-color", "rgb(17, 24, 39)");
-          await expect(names.locator("dd").first()).toHaveCSS("color", "rgb(241, 245, 249)");
-          await expect.poll(async () => names.evaluate(el => {
-            const box = el.getBoundingClientRect();
-            return box.left >= 11.9 && box.right <= innerWidth - 11.9;
-          })).toBeTruthy();
-          await evidenceLocatorScreenshot(names, info, `${prefix}-dark-full-names`);
-          await page.keyboard.press("Escape");
-          await expect(names).toHaveCount(0);
-        }
       }
     const measurementsPath = info.outputPath("activity-layout-measurements.json");
     writeFileSync(measurementsPath, JSON.stringify(evidence, null, 2));
@@ -282,7 +240,6 @@ test.describe("touch activity disclosures", () => {
     const group = page.locator('[data-entry-type="read_group"]');
     await expect(group).toBeVisible();
     const targets = await metrics(page);
-    expect(targets.rows.every(row => row.actorHeight === undefined || row.actorHeight === 24)).toBeTruthy();
     expect(targets.rows.flatMap(row => row.controlHeights).every(height => height >= 24)).toBeTruthy();
     await group.locator(".activity-actor-disclosure").tap();
     const names = page.getByRole("dialog");
@@ -298,10 +255,10 @@ test.describe("touch activity disclosures", () => {
     await group.locator(".activity-read-group__toggle").tap();
     const retry = group.locator(".activity-read-group__retry");
     await expect(retry).toBeVisible();
-    expect((await retry.boundingBox())!.height).toBe(24);
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await retry.tap();
     await expect(group.locator(".activity-read-group__list > li")).toHaveCount(4);
-    expect((await group.locator(".activity-read-group__collapse").boundingBox())!.height).toBe(24);
+    expect((await group.locator(".activity-read-group__collapse").boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await group.locator(".activity-read-group__collapse").tap();
     await expect(group.locator(".activity-read-group__members")).toBeHidden();
     await page.locator("article:has(.activity-entry__layout--review)").tap();

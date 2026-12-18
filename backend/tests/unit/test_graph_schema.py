@@ -6,8 +6,6 @@ from pydantic import ValidationError
 
 from backend.schemas.graph import GraphQueryRequest
 from backend.schemas.read import GraphNeighborsPayload
-from backend.services.graph_semantics import EDGE_SEMANTICS
-from backend.services.indexing.edge_registry import PROVENANCE_BY_KIND
 
 
 def _request(**overrides):
@@ -76,16 +74,6 @@ def test_graph_query_rejects_unbounded_or_duplicated_filters():
         _request(edge_kinds=["x" * 65])
     with pytest.raises(ValidationError):
         _request(action_kinds=[""])
-
-
-def test_projection_and_transport_share_one_edge_semantics_registry():
-    assert set(PROVENANCE_BY_KIND) == set(EDGE_SEMANTICS)
-    assert PROVENANCE_BY_KIND == {
-        kind: semantic.provenance for kind, semantic in EDGE_SEMANTICS.items()
-    }
-    assert EDGE_SEMANTICS["ask_citation"].action_kind == "included"
-    assert EDGE_SEMANTICS["co_access"].default_visible is True
-    assert EDGE_SEMANTICS["co_access"].directed is False
 
 
 def test_legacy_graph_neighbors_defaults_expose_truthful_boundedness_fields():

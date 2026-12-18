@@ -454,7 +454,7 @@ def test_graph_rank_dictionary_reads_are_not_tree_orm_lookups():
     # unrelated method; do not permanently baseline those dictionary reads.
     hits = workspace_lookup_call_sites()
     false_lookup_prefix = (
-        "backend/services/graph_service.py|GraphService.ppr|get|WorkspaceTreeNode|"
+        "backend/services/graph/service.py|GraphService.ppr|get|WorkspaceTreeNode|"
     )
     assert not any(key.startswith(false_lookup_prefix) for key in hits)
 

@@ -13,7 +13,7 @@ import random
 
 import pytest
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.tests.utils.workspace_graph_reference import (
     NOW,
     new_document,

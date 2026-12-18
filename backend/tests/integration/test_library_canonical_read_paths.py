@@ -51,9 +51,9 @@ from backend.services.citation_evidence import CitationEvidenceService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.coverage_service import coverage_candidate_visible
 from backend.services.domain_read import DomainReadService
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_query_service import GraphQueryService, graph_node_id
-from backend.services.graph_service import GraphService
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.query_service import GraphQueryService, graph_node_id
+from backend.services.graph.service import GraphService
 from backend.services.library_service import LibraryService
 from backend.services.maintenance_rounds import TASK_BUILDERS
 from backend.services.mcp_chat_service import McpChatService

@@ -15,8 +15,8 @@ from backend.models.context import ContextPage, ContextPageVersion, EdgeProjecti
 from backend.models.graph import KnowledgeNodeStat
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.repositories.workspace_scoped import select_projection_in_workspace
-from backend.services.graph_cache import edge_version
-from backend.services.graph_rank import CO_ACCESS_PAGERANK_PARAM, pagerank_weight
+from backend.services.graph.cache import edge_version
+from backend.services.graph.rank import CO_ACCESS_PAGERANK_PARAM, pagerank_weight
 
 NodeRef = tuple[str, UUID]
 PROVENANCE_PRIORITY = {"curated": 3, "derived": 2, "usage": 1}

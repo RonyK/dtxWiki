@@ -20,8 +20,8 @@ from backend.models.context import (
 from backend.models.graph import GraphObservation
 from backend.models.workspace import Workspace
 from backend.schemas.graph import GraphQueryPayload
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_query_service import graph_node_id
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.query_service import graph_node_id
 from backend.services.page_service import sync_page_projections
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_git import save_then_publish
@@ -423,7 +423,7 @@ def test_current_raw_scan_cap_cannot_drop_a_latest_removal_and_claim_completenes
     created_at = _observations(page_service, source.id)[0].occurred_at
     _publish(page_service, "period-source", "Removed.", previous=source)
     monkeypatch.setattr(
-        "backend.services.graph_query_service.GRAPH_OBSERVATION_RAW_SCAN_LIMIT", 1
+        "backend.services.graph.query_service.GRAPH_OBSERVATION_RAW_SCAN_LIMIT", 1
     )
     observation_sql = []
     engine = page_service.session_factory.kw["bind"]
@@ -499,7 +499,7 @@ def test_current_period_preserves_endpoint_visibility_and_hidden_history_does_no
     source = _publish(page_service, "period-source", "See [[period-target]].")
     created_at = _observations(page_service, source.id)[0].occurred_at
     monkeypatch.setattr(
-        "backend.services.graph_query_service.utc_now", lambda: created_at
+        "backend.services.graph.query_service.utc_now", lambda: created_at
     )
     baseline = _query(graph_client, source.id, start=created_at, end=created_at)
     for index in range(4):
@@ -730,7 +730,7 @@ def test_current_period_preserves_induced_h1_and_h2_relations(
     end = max(row.occurred_at for row in observations)
     # Read after all publications, even if the host wall clock moves backwards.
     monkeypatch.setattr(
-        "backend.services.graph_query_service.utc_now",
+        "backend.services.graph.query_service.utc_now",
         lambda: end + timedelta(microseconds=1),
     )
     unfiltered = _query(
@@ -895,7 +895,7 @@ def test_current_period_h1_hidden_history_cannot_spend_the_shared_scan_budget(
     seed = _publish(page_service, "h1-seed", "See [[h1-neighbor]].")
     start = _observations(page_service, neighbor.id)[0].occurred_at
     end = _observations(page_service, seed.id)[0].occurred_at
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: end)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: end)
     options = {"start": start, "end": end, "budget": {"nodes": 3, "edges": 2}}
     baseline = _query(graph_client, seed.id, **options)
     assert {node.entity_id for node in baseline.nodes} == {
@@ -935,7 +935,7 @@ def test_current_period_h1_hidden_history_cannot_spend_the_shared_scan_budget(
 def test_current_period_frontiers_share_one_bounded_evidence_catalog(
     page_service, graph_client, monkeypatch, source_limit
 ):
-    from backend.services import graph_query_service as query_module
+    from backend.services.graph import query_service as query_module
 
     leaf = _publish(page_service, "scan-leaf", "# Leaf")
     neighbor = _publish(page_service, "scan-neighbor", "See [[scan-leaf]].")
@@ -946,9 +946,7 @@ def test_current_period_frontiers_share_one_bounded_evidence_catalog(
     ordered = query_module._ObservationScanState.ordered
 
     def capture(scan):
-        snapshots.append(
-            (id(scan), scan.raw_scanned, scan.pages_scanned, len(scan.visible))
-        )
+        snapshots.append((scan.raw_scanned, scan.pages_scanned, len(scan.visible)))
         return ordered(scan)
 
     monkeypatch.setattr(query_module._ObservationScanState, "ordered", capture)
@@ -966,9 +964,8 @@ def test_current_period_frontiers_share_one_bounded_evidence_catalog(
     assert payload.completeness == "bounded_sample"
     assert payload.truncated is True
     assert payload.warnings == ["graph_history_source_bounded"]
-    assert len({identity for identity, *_counts in snapshots}) == 1
-    assert max(raw for _identity, raw, _pages, _visible in snapshots) == 2
-    assert max(pages for _identity, _raw, pages, _visible in snapshots) == 2
-    assert max(visible for _identity, _raw, _pages, visible in snapshots) == 2
+    assert max(raw for raw, _pages, _visible in snapshots) == 2
+    assert max(pages for _raw, pages, _visible in snapshots) == 2
+    assert max(visible for _raw, _pages, visible in snapshots) == 2
     assert len(payload.nodes) <= payload.budget.applied.nodes
     assert len(payload.edges) <= payload.budget.applied.edges

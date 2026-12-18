@@ -20,7 +20,7 @@ from backend.repositories.workspace_scoped import (
     select_in_workspace,
     update_in_workspace,
 )
-from backend.services.graph_cache import (
+from backend.services.graph.cache import (
     bump_edge_version,
     lock_edge_projection_workspace,
     try_edge_projection_reader,
@@ -67,7 +67,7 @@ def _scope(model, keys: Iterable[PairKey]):
 
 def _usage_enabled(session: Session, workspace_id: UUID) -> bool:
     from backend.app.container import SINGLE_DATABASE_TOPOLOGY
-    from backend.services.workspace_graph_capability import (
+    from backend.services.graph.workspace_graph_capability import (
         usage_relation_signals_enabled,
     )
 

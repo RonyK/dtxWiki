@@ -37,7 +37,7 @@ from backend.schemas.activity import (
     ActivityListData,
     ActivityTarget,
 )
-from backend.services.activity_projection import ContextActivityProjection
+from backend.services.activity.projection import ContextActivityProjection
 from backend.services.actor_visible_read import (
     agent_page_visible,
     context_page_visible,

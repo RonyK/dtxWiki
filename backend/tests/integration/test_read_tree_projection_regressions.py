@@ -43,7 +43,7 @@ from backend.policy.auth import ActorContext
 from backend.schemas.tree import TreeFolderCreateRequest, TreeMoveRequest
 from backend.services.delegated_tasks import produce_folder_summary_tasks
 from backend.services.entity_ref import EntityKind
-from backend.services.graph_service import GraphService
+from backend.services.graph.service import GraphService
 from backend.services.indexing.edge_registry import (
     rebuild_edge_projection,
     refresh_page_edge_projection,

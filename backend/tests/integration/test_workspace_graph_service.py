@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-import backend.services.workspace_graph_service as workspace_graph_module
+import backend.services.graph.workspace_graph_service as workspace_graph_module
 from backend.models.context import (
     ContextCitation,
     ContextPage,
@@ -19,8 +19,8 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.services.read_errors import ReadValidationError
-from backend.services.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.workspace_graph_corpora import (
     relation_edges,
     represented_nodes,

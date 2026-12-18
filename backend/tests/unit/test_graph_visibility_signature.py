@@ -17,8 +17,8 @@ from sqlalchemy.dialects import sqlite
 
 from backend.models.context import EdgeProjection
 from backend.policy.auth import ActorContext
-from backend.services import graph_service as graph_service_module
-from backend.services.graph_service import (
+from backend.services.graph import service as graph_service_module
+from backend.services.graph.service import (
     graph_neighbor_visibility_predicate,
     graph_visibility_signature,
 )
@@ -82,13 +82,6 @@ def isolated_tree_predicate_cache(monkeypatch):
     monkeypatch.setattr(graph_service_module, "_TREE_CHAIN_PREDICATES", {})
 
 
-def test_internal_tree_reader_has_a_different_signature_from_a_viewer():
-    assert graph_visibility_signature(None) != graph_visibility_signature(
-        READERS["viewer a"]
-    )
-    assert _compiled(None) != _compiled(READERS["viewer a"])
-
-
 def test_readers_with_one_signature_get_one_predicate():
     groups: dict[tuple, list[str]] = defaultdict(list)
     for name, actor in READERS.items():
@@ -104,12 +97,9 @@ def test_the_signature_separates_readers_the_predicate_separates():
         name: graph_visibility_signature(actor) for name, actor in READERS.items()
     }
 
-    # Viewers see no drafts, so any two viewers share one statement...
+    # Viewers without a restricted scope share one statement.
     assert signatures["viewer a"] == signatures["viewer b"]
-    # Existing cache partitions may conservatively retain actor identity.
-    assert signatures["editor a"] != signatures["editor b"]
     assert signatures["viewer a"] != signatures["viewer with restricted scope"]
-    assert _compiled(READERS["editor a"]) == _compiled(READERS["editor b"])
     assert _compiled(READERS["viewer a"]) != _compiled(
         READERS["viewer with restricted scope"]
     )

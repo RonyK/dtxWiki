@@ -24,7 +24,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.services.entity_ref import EntityKind
-from backend.services.graph_service import (
+from backend.services.graph.service import (
     GRAPH_TREE_HYDRATION_ANCESTOR_DEPTH_LIMIT,
     HYDRATORS,
     VISIBLE_PROJECTION_PAGE_LIMIT,
