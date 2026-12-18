@@ -28,7 +28,7 @@ from backend.models.base import Base
 from backend.models.job import Job
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services import server_admin_service
+from backend.services.admin import server_admin_service
 from backend.services.page_service import PageService
 from backend.tests.conftest import authenticate_test_client
 

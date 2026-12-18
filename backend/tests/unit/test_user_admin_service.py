@@ -4,9 +4,9 @@ from sqlalchemy import select
 from backend.models.audit import AuditEvent
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
+from backend.services.admin.user_admin_service import UserAdminService
 from backend.services.audit_service import AuditService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.user_admin_service import UserAdminService
+from backend.services.auth.credential_hashing import CredentialHasher
 
 
 class _FailingAuditService(AuditService):
@@ -57,7 +57,7 @@ def test_cli_user_creation_rolls_back_when_personal_provisioning_fails(
         raise RuntimeError("simulated Personal provisioning failure")
 
     monkeypatch.setattr(
-        "backend.services.user_admin_service.create_personal_workspace",
+        "backend.services.admin.user_admin_service.create_personal_workspace",
         fail_provisioning,
     )
 

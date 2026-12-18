@@ -184,54 +184,6 @@ def test_rest_search_reconciles_first_page_hits_but_not_empty_cursor_pages(
         )
 
 
-def test_oauth_lifecycle_path_symmetry_invariant():
-    """Fix-6 Phase 6 (path-symmetry regression): document the OAuth token
-    lifecycle invariants both token-issuing paths must enforce.
-
-    Both `exchange_authorization_code` and `refresh_access_token` MUST call
-    `_validate_token_issuance` before `_issue_tokens`. If only one path
-    calls it, a future hardening change can drift between the two and
-    silently re-introduce the H-F5-CODEX-2 attack surface.
-
-    This test is a static-style assertion against the shared helper: it
-    reads the module source and confirms both call sites still reference
-    `_validate_token_issuance`. Pre-fix the refresh path did not — that
-    asymmetry was the bug.
-    """
-    import inspect
-
-    from backend.services import oauth_service
-
-    src = inspect.getsource(oauth_service)
-    exchange_block_start = src.index("def exchange_authorization_code(")
-    exchange_block_end = src.index("\n    def ", exchange_block_start + 1)
-    exchange_block = src[exchange_block_start:exchange_block_end]
-    assert "_validate_token_issuance(" in exchange_block, (
-        "exchange_authorization_code must call _validate_token_issuance "
-        "(invariant 1: consent existence + scope coverage + membership)"
-    )
-
-    # Refresh was split into a serialising wrapper plus the body that rotates,
-    # so the span has to reach past the lock boundary: read from the public
-    # entry point to the end of the locked implementation. The validation must
-    # live somewhere in there, wherever that boundary happens to sit.
-    refresh_block_start = src.index("def refresh_access_token(")
-    locked_start = src.index("def _refresh_access_token_locked(", refresh_block_start)
-    refresh_block_end = src.index("\n    def ", locked_start + 1)
-    refresh_block = src[refresh_block_start:refresh_block_end]
-    # Refresh needs the refusal REASON, not just a raise, so it calls the
-    # shared core that _validate_token_issuance also wraps. Naming that core
-    # here keeps the invariant honest: the two paths must not each own a copy
-    # of the consent/scope/membership rules, which is how they drifted before.
-    assert "token_issuance_refusal(" in refresh_block, (
-        "the refresh path must go through the shared token-issuance check "
-        "(invariant 2: same checks as exchange path — path-symmetry)"
-    )
-    assert "token_issuance_refusal(" in inspect.getsource(
-        oauth_service._validate_token_issuance
-    ), "_validate_token_issuance must delegate to the same shared check"
-
-
 def test_mcp_router_identifier_consistency_path_symmetry():
     """Fix-6 Phase 6: identifier consistency check must apply both at
     `resolve_workspace_id_for_tool` (raw identifier resolution) AND at

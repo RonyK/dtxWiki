@@ -69,8 +69,9 @@ from backend.schemas.auth import (
 )
 from backend.schemas.common import RESTErrorBody
 from backend.services import deployment as deployment_service
-from backend.services import server_admin_service
-from backend.services.api_token_service import (
+from backend.services.admin import server_admin_service
+from backend.services.audit_service import AuditService
+from backend.services.auth.api_token_service import (
     ApiTokenNotFoundError,
     ApiTokenRecord,
     ApiTokenService,
@@ -79,11 +80,10 @@ from backend.services.api_token_service import (
     InvalidApiTokenRequestError,
     WorkspaceGrantRequest,
 )
-from backend.services.audit_service import AuditService
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.login_transactions import AuthFlowError
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService
-from backend.services.password_recovery_service import (
+from backend.services.auth.mail_delivery import EmailDeliveryService
+from backend.services.auth.password_recovery_service import (
     EMAIL_VERIFICATION_RESEND_RATE_LIMIT_PER_EMAIL,
     EMAIL_VERIFICATION_RESEND_RATE_LIMIT_WINDOW_SECONDS,
     EmailVerificationSessionRequiredError,
@@ -94,7 +94,7 @@ from backend.services.password_recovery_service import (
     PasswordRecoveryRateLimiter,
     PasswordRecoveryService,
 )
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     AuthenticatedUser,
     AuthRateLimitError,
     DisplayNameInputPolicyError,
@@ -740,7 +740,9 @@ def list_credential_workspace_candidates(
     limit: Annotated[int, Query(ge=1, le=50)] = 8,
     cursor: Annotated[str | None, Query(max_length=4096)] = None,
 ):
-    from backend.services.credential_workspace_service import list_credential_workspaces
+    from backend.services.auth.credential_workspace_service import (
+        list_credential_workspaces,
+    )
 
     try:
         user = current_session_user(request, session_service)

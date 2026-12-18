@@ -69,11 +69,11 @@ const TRUNCATION_MARK = "...";
 /**
  * Credential prefixes this application mints:
  *
- * - `dtxw_` -- API tokens / MCP PATs (`backend/services/credential_hashing.py`,
+ * - `dtxw_` -- API tokens / MCP PATs (`backend/services/auth/credential_hashing.py`,
  *   `API_TOKEN_PREFIX`)
  * - `dtxr_` -- one-time password-reset tokens, and `dtxe_` -- e-mail
- *   verification tokens (`backend/services/password_recovery_service.py`)
- * - `rt_` -- OAuth refresh tokens (`backend/services/oauth_service.py`)
+ *   verification tokens (`backend/services/auth/password_recovery_service.py`)
+ * - `rt_` -- OAuth refresh tokens (`backend/services/auth/oauth_service.py`)
  *
  * Matched at the START of a path segment only. `rt_` is short enough that
  * matching it anywhere inside a segment would redact ordinary words -- the

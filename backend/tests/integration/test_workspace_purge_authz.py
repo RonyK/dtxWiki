@@ -26,7 +26,7 @@ from backend.models.user import User
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.models.workspace_purge_grant import WorkspacePurgeGrant
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.read_errors import RejectedByPolicyError
 from backend.services.workspace_purge_grant import issue_purge_grant
 from backend.services.workspace_write import WorkspaceWriteService

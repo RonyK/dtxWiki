@@ -19,13 +19,13 @@ from backend.models.oauth import OAuthConsent
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
 from backend.policy.rbac import get_workspace_access
-from backend.services.api_token_service import (
+from backend.services.auth.api_token_service import (
     ApiTokenService,
     InvalidApiTokenError,
 )
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.oauth_service import InvalidOAuthGrantError, OAuthService
-from backend.services.session_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.oauth_service import InvalidOAuthGrantError, OAuthService
+from backend.services.auth.session_service import (
     AuthenticatedUser,
     InvalidSessionError,
     SessionService,

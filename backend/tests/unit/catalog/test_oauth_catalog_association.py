@@ -12,8 +12,8 @@ from backend.models.oauth import OAuthClient, OAuthConsent
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services import oauth_service as oauth_module
-from backend.services.oauth_service import (
+from backend.services.auth import oauth_service as oauth_module
+from backend.services.auth.oauth_service import (
     DEFAULT_GRANT_TYPES,
     DEFAULT_RESPONSE_TYPES,
     OAuthService,

@@ -5,7 +5,7 @@ from backend.app.db import database_ping
 from backend.app.settings import Settings
 from backend.app.state import get_session_factory_from_app
 from backend.schemas.health import HealthLiveResponse, HealthReadyResponse
-from backend.services.oauth_service import _load_private_key
+from backend.services.auth.oauth_service import _load_private_key
 
 health_root_router = APIRouter(tags=["health"])
 root_router = health_root_router

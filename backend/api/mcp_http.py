@@ -80,11 +80,11 @@ from backend.policy.workspace_resolution import (
     resolve_and_check,
     resolve_workspace_for_actor,
 )
+from backend.services.auth.oauth_service import ALLOWED_OAUTH_SCOPES, MCP_RESOURCE_PATH
 from backend.services.auth.request_actor import (
     authenticate_bearer_token,
     public_base_url_from_request,
 )
-from backend.services.oauth_service import ALLOWED_OAUTH_SCOPES, MCP_RESOURCE_PATH
 from backend.services.page_service import PageService
 from backend.services.read_errors import RejectedByPolicyError
 from backend.services.restricted_library_policy import (

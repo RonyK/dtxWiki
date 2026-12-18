@@ -32,6 +32,7 @@ from backend.domain.credential_input import (
 )
 from backend.models.user import User
 from backend.services.audit_service import AuditService
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.password_method import (
     DUMMY_PASSWORD_HASH as DUMMY_PASSWORD_HASH,
 )
@@ -46,7 +47,6 @@ from backend.services.auth.session_issuer import (
     authenticated_user as authenticated_user,
 )
 from backend.services.auth.session_issuer import issue_native_session
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.personal_workspace_service import create_personal_workspace
 from backend.utils.database_errors import is_single_column_unique_violation
 

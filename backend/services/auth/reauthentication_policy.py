@@ -8,10 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.models.auth_identity import UserIdentity
-from backend.services import server_admin_service
+from backend.services.admin import server_admin_service
 from backend.services.auth.login_transactions import AuthFlowError
 from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     RECENT_REAUTHENTICATION_TTL_SECONDS,
     RecentReauthenticationRequiredError,
     SessionService,

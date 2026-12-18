@@ -37,9 +37,12 @@ from backend.policy.rbac import (
     WorkspacePlaneUnavailableError,
     grant_workspace_membership,
 )
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
     CredentialReplicaFanOutRequest,
     apply_credential_replica_fan_out,
     has_due_credential_replica_work,

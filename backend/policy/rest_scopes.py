@@ -733,7 +733,7 @@ def _require_live_consent_for_bound_workspace(
 
     A PAT actor needs no equivalent check: ``ApiTokenService.authenticate_
     token`` already fails authentication outright when its allowed set is
-    empty (backend/services/api_token_service.py).
+    empty (backend/services/auth/api_token_service.py).
     """
 
     if actor.token_kind != "oauth_jwt":

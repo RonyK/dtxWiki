@@ -28,9 +28,16 @@ from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.schemas.lint import LintRunCreateRequest
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services import job_hints
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import (
+    EmailDeliveryService,
+    MailProviderError,
+    OutboundMail,
+    SMTPMailProvider,
+)
+from backend.services.auth.password_recovery_service import PasswordRecoveryService
 from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context_media_policy import ContextMediaPolicy
-from backend.services.credential_hashing import CredentialHasher
 from backend.services.extraction_service import ExtractionService
 from backend.services.job_hints import record_workspace_job_hint
 from backend.services.job_queue import (
@@ -40,13 +47,6 @@ from backend.services.job_queue import (
 )
 from backend.services.library_service import LibraryService
 from backend.services.lint_service import LintService
-from backend.services.mail_delivery import (
-    EmailDeliveryService,
-    MailProviderError,
-    OutboundMail,
-    SMTPMailProvider,
-)
-from backend.services.password_recovery_service import PasswordRecoveryService
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite
 from backend.worker import entry as worker_entry
 from backend.worker import periodic
@@ -2115,7 +2115,7 @@ def test_repeated_email_sweeps_commit_the_private_audit_once(monkeypatch):
     # sweep, is right only while no step lands inside it. Both services read
     # this one clock instead, and time passes by assignment.
     clock = [datetime.now(UTC)]
-    monkeypatch.setattr("backend.services.mail_delivery.utc_now", lambda: clock[0])
+    monkeypatch.setattr("backend.services.auth.mail_delivery.utc_now", lambda: clock[0])
 
     session_factory = make_session_factory()
     settings = Settings(

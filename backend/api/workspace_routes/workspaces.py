@@ -193,7 +193,7 @@ def delete_workspace(
         PURGE_GRANT_MAX_BYTES,
         ascii_token_is_valid,
     )
-    from backend.services.credential_hashing import PURGE_GRANT_PREFIX
+    from backend.services.auth.credential_hashing import PURGE_GRANT_PREFIX
 
     if (
         purge_contents

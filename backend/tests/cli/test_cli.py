@@ -19,8 +19,8 @@ from backend.scripts.migrate_data import (
     TableMigrationResult,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.session_service import (
     InvalidCredentialsError,
     InvalidSessionError,
     SessionService,

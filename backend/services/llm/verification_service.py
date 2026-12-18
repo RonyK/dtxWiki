@@ -34,7 +34,7 @@ from backend.llm.credential_vault import (
     CredentialVaultError,
 )
 from backend.schemas.llm_connection import LLMCredentialReplace
-from backend.services.llm_connection_service import (
+from backend.services.llm.connection_service import (
     LLMConnectionError,
     LLMConnectionService,
 )

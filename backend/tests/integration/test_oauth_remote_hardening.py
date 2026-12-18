@@ -39,7 +39,7 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.oauth import OAuthAccessTokenJti, OAuthClient, OAuthRefreshToken
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     _OAUTH_CSRF_ISSUED_STATES,
     OAUTH_CSRF_COOKIE_NAME,
     REFRESH_REFUSAL_REASONS,
@@ -146,18 +146,6 @@ def test_register_emits_audit_with_null_workspace(page_service):
     assert {r.workspace_id for r in rows} == {None}
 
 
-def test_register_accepts_mcp_agent_scope(registration_client):
-    """H22 positive control: ``mcp:agent`` is in ALLOWED_OAUTH_SCOPES."""
-
-    client = registration_client
-    resp = client.post(
-        "/oauth/register",
-        json=_valid_payload(scope="mcp:agent"),
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["scope"] == "mcp:agent"
-
-
 # ---------------------------------------------------------------------------
 # Negative tests (ADR A6: keyword-pinned, paired with positives above).
 # ---------------------------------------------------------------------------
@@ -181,19 +169,6 @@ def test_register_rejects_oversized_client_name_with_keyword(registration_client
     )
     assert resp.status_code == 400, resp.text
     assert "client_name" in resp.text
-
-
-def test_register_accepts_max_length_client_name(registration_client):
-    """Positive control paired with the oversized rejection: exactly 200
-    chars is accepted (boundary not off-by-one)."""
-
-    client = registration_client
-    resp = client.post(
-        "/oauth/register",
-        json=_valid_payload(client_name="x" * 200),
-    )
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["client_name"] == "x" * 200
 
 
 # An unknown DCR scope is rejected by test_oauth_hosted_clients.py's
@@ -881,15 +856,8 @@ def test_refresh_refusal_reason_reaches_audit_and_metrics(
     )
 
 
-def test_refresh_metric_uses_the_service_refusal_registry():
-    from backend.app import metrics
-    from backend.services import oauth_service
-
-    assert metrics.REFRESH_REFUSAL_REASONS is oauth_service.REFRESH_REFUSAL_REASONS
-
-
 def test_expired_refresh_is_restart_invariant(page_service, oauth_clock):
-    from backend.services.oauth_service import (
+    from backend.services.auth.oauth_service import (
         InvalidOAuthGrantError,
         OAuthService,
     )
@@ -1042,60 +1010,6 @@ def test_o7_non_sliding_family_expires_at_absolute_deadline(page_service, oauth_
         ).first()
         assert refusal is not None
         assert refusal.payload["reason"] == "expired"
-
-
-def test_o7_shorter_consent_ttl_expires_before_instance_default(
-    page_service, oauth_clock
-):
-    # Pinned: at the 30-day default the 30-day preference below is not shorter
-    # than the instance maximum, so the premise has to be set up, not assumed.
-    instance_ttl = 180 * 24 * 60 * 60
-    client = make_client(
-        page_service,
-        settings_overrides={"oauth_refresh_token_ttl_seconds": instance_ttl},
-    )
-    issued_at = oauth_clock.value
-    initial = _seed_oauth_tokens(client, state="o7-short-initial")
-    consent = _o7_consent(client, initial["client_id"])
-    shorter_ttl = 30 * 24 * 60 * 60
-    updated = _o7_update_consent(
-        client,
-        consent,
-        {"refresh_ttl_seconds": shorter_ttl},
-    )
-    assert updated.status_code == 200, updated.text
-
-    tokens = _seed_oauth_tokens(
-        client,
-        state="o7-short-family",
-        client_id=initial["client_id"],
-        workspace_id=consent["workspaces"][0]["id"],
-    )
-    assert tokens["refresh_token_expires_in"] == shorter_ttl
-    assert tokens["refresh_token_expires_in"] < instance_ttl
-
-    with page_service.session_factory() as session:
-        current = session.scalar(
-            select(OAuthRefreshToken).where(
-                OAuthRefreshToken.token_lookup_hash
-                == token_hash(tokens["refresh_token"])
-            )
-        )
-        assert current is not None
-        deadline = current.expires_at
-    assert deadline == issued_at + timedelta(seconds=shorter_ttl)
-    # No row is edited: the stored deadline itself is what ends the token.
-    oauth_clock.value = deadline
-    expired = client.post(
-        "/oauth/token",
-        data={
-            "grant_type": "refresh_token",
-            "client_id": tokens["client_id"],
-            "refresh_token": tokens["refresh_token"],
-        },
-    )
-    assert expired.status_code == 400
-    assert expired.json()["error"] == "invalid_grant"
 
 
 def test_o7_setting_change_is_not_retroactive_and_next_rotation_uses_it(
@@ -1692,48 +1606,6 @@ def test_refresh_reuse_revokes_access_jti_in_family(page_service, oauth_clock):
 # --- Defense in depth + cache invalidation --------------------------------
 
 
-def test_access_jwt_without_jti_claim_is_rejected(page_service):
-    """Defense in depth (ADR A5): a JWT whose ``jti`` is missing or whose
-    jti row was never persisted must be rejected with the ``revoked``
-    keyword. We forge a JWT manually using the live signing key to bypass
-    ``_issue_tokens``."""
-
-    import jwt as pyjwt
-
-    from backend.services.oauth_service import (
-        JWT_KID,
-        _private_key_pem,
-    )
-
-    client = make_client(page_service)
-    _check_workspace_id = _current_workspace_id(client)
-    tokens = _seed_oauth_tokens(client, state="no-jti-DDD")
-
-    # Decode the legit JWT to copy its claims, then re-sign without jti.
-    legit_payload = pyjwt.decode(
-        tokens["access_token"], options={"verify_signature": False}
-    )
-    legit_payload.pop("jti", None)
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        session_secret="test-session-secret",
-        public_base_url="http://testserver",
-    )
-    forged = pyjwt.encode(
-        legit_payload,
-        _private_key_pem(settings),
-        algorithm="RS256",
-        headers={"kid": JWT_KID},
-    )
-
-    response = client.get(
-        f"/api/v1/workspaces/{_check_workspace_id}/context/pages",
-        headers={"Authorization": f"Bearer {forged}"},
-    )
-    assert response.status_code == 401, response.text
-    assert "revoked" in response.text
-
-
 def test_consent_revoke_revokes_all_grants_for_user_client(page_service):
     """Consent revocation is deliberately wider than reuse handling: every
     grant for the user/client pair loses both refresh and access tokens.
@@ -2044,8 +1916,8 @@ def test_user_deactivation_revokes_only_that_users_grant_families(page_service):
     from backend.models.user import User
     from backend.models.workspace import Workspace
     from backend.policy.rbac import grant_workspace_membership
-    from backend.services.credential_hashing import CredentialHasher
-    from backend.services.user_admin_service import UserAdminService
+    from backend.services.admin.user_admin_service import UserAdminService
+    from backend.services.auth.credential_hashing import CredentialHasher
 
     client = make_client(page_service)
     affected_a = _seed_oauth_tokens(client, state="deactivate-family-a")

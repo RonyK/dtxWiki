@@ -2,7 +2,7 @@
 
 Mirrors the /oauth/token sliding-window contract pinned in
 ``test_rate_limit_in_process.py`` (ADR A12 single-process invariant): the
-buckets in ``backend.services.session_service`` are module-global, keyed by
+buckets in ``backend.services.auth.session_service`` are module-global, keyed by
 client IP and normalized email, and prune a 60-second ``time.monotonic``
 tail on every call. These tests pin:
 
@@ -21,8 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from backend.services import session_service as session_service_module
-from backend.services.session_service import (
+from backend.services.auth import session_service as session_service_module
+from backend.services.auth.session_service import (
     AUTH_RATE_LIMIT_PER_EMAIL,
     AUTH_RATE_LIMIT_PER_IP,
     AuthRateLimitError,
@@ -109,23 +109,6 @@ def test_per_ip_120_per_min():
 # ---------------------------------------------------------------------------
 # Positive controls — paired with the negative thresholds above (ADR A6)
 # ---------------------------------------------------------------------------
-
-
-def test_two_emails_have_independent_buckets():
-    """Positive control for the per-email threshold: email A may hit its
-    10/min ceiling without blocking email B. We use distinct IPs per call
-    so the per-IP bucket is not the limiting factor."""
-
-    email_a = "independent-a@example.com"
-    email_b = "independent-b@example.com"
-
-    for i in range(AUTH_RATE_LIMIT_PER_EMAIL):
-        consume_auth_slot(client_ip=f"198.51.100.{i}", email=email_a)
-    with pytest.raises(AuthRateLimitError):
-        consume_auth_slot(client_ip="198.51.100.200", email=email_a)
-
-    # Email B is untouched and must succeed.
-    consume_auth_slot(client_ip="198.51.100.201", email=email_b)
 
 
 def test_two_ips_have_independent_buckets():

@@ -25,8 +25,11 @@ from backend.models.workspace import Workspace, WorkspaceMembership
 from backend.models.workspace_join import WorkspaceJoinRequest
 from backend.policy.rbac import normalize_role
 from backend.services.audit_service import AuditService
-from backend.services.oauth_service import revoke_workspace_oauth_consent
-from backend.services.session_service import InvalidCredentialsError, normalize_email
+from backend.services.auth.oauth_service import revoke_workspace_oauth_consent
+from backend.services.auth.session_service import (
+    InvalidCredentialsError,
+    normalize_email,
+)
 
 if TYPE_CHECKING:
     from backend.services.auth.provider_registry import ProviderRegistry

@@ -34,7 +34,7 @@ from backend.schemas.llm_connection import (
     PersonalLLMConnectionCreate,
     PersonalLLMConnectionUpdate,
 )
-from backend.services.llm_connection_service import LLMConnectionError
+from backend.services.llm.connection_service import LLMConnectionError
 from backend.services.settings_service import llm_custom_endpoints_enabled
 from backend.spi.types import ActorContext
 

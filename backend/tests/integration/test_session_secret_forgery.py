@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.user import User
-from backend.services.session_service import SessionTokenCodec
+from backend.services.auth.session_service import SessionTokenCodec
 from backend.tests.utils.environment import clear_ambient_dtxwiki_env
 
 RETIRED_PUBLIC_SECRET = "dtxwiki-development-session-secret"

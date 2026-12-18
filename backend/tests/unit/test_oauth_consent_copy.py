@@ -11,7 +11,7 @@ import pytest
 
 from backend.api.oauth_copy import SCOPE_COPY, scope_copy_for, surviving_denials
 from backend.mcp.scopes import expanded_actor_scopes
-from backend.services.oauth_service import ALLOWED_OAUTH_SCOPES
+from backend.services.auth.oauth_service import ALLOWED_OAUTH_SCOPES
 from backend.spi.types import ActorContext
 
 

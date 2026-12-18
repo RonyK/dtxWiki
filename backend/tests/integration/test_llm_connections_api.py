@@ -23,7 +23,7 @@ from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.ask import AskModelSelection
-from backend.services.llm_connection_service import (
+from backend.services.llm.connection_service import (
     LLMConnectionError,
     LLMConnectionService,
     build_llm_connection_service,

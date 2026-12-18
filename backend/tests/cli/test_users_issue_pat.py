@@ -12,7 +12,7 @@ from backend.cli.commands import admin as cli_admin
 from backend.models.api_token import ApiToken
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite
 
 

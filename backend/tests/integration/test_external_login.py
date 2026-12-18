@@ -30,19 +30,19 @@ from backend.models.mail import EmailOutbox
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
 from backend.models.workspace import WorkspaceMembership
-from backend.services import server_admin_service
+from backend.services.admin import server_admin_service
 from backend.services.audit_service import AuditService
 from backend.services.auth.broker import AuthBroker
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.email_conflicts import EmailConflictService
 from backend.services.auth.login_transactions import (
     AuthFlowError,
     LoginTransactionStore,
     digest,
 )
+from backend.services.auth.mail_delivery import EmailDeliveryService
 from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     AuthRateLimitError,
     SessionService,
     build_session_token_codec,
@@ -265,7 +265,7 @@ def test_sso_signup_email_evidence_enrollment_and_initial_password(
     assert already.json()["error_code"] == "password_already_set"
     with monkeypatch.context() as exhausted:
         exhausted.setattr(
-            "backend.services.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 0
+            "backend.services.auth.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 0
         )
         throttled = client.post(
             "/api/v1/auth/password/set", json=repeat, headers={"Origin": ORIGIN}
@@ -319,7 +319,7 @@ def test_sso_only_confirmation_policy_and_purpose_bound_email_proofs(
     # quota. Dedicated auth API tests own throttling; keep this failure boundary
     # focused on identity, purpose, expiry and revocation checks.
     monkeypatch.setattr(
-        "backend.services.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 100
+        "backend.services.auth.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 100
     )
 
     client, method, registry = setup_client(
@@ -792,7 +792,7 @@ def test_account_link_reauthentication_last_method_and_revocation(
     # quota. Dedicated auth API tests own throttling; keep this failure boundary
     # focused on identity, purpose, expiry and revocation checks.
     monkeypatch.setattr(
-        "backend.services.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 100
+        "backend.services.auth.session_service.AUTH_RATE_LIMIT_PER_EMAIL", 100
     )
 
     client, method, registry = setup_client(

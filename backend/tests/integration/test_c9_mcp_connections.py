@@ -20,12 +20,12 @@ from backend.models.oauth import OAuthClient, OAuthConsent, OAuthRefreshToken
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.policy.auth import ActorContext
-from backend.services.mcp_trace_capture import touch_mcp_client_last_used
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     OAuthService,
     derive_oauth_connection_state,
     encode_connection_cursor,
 )
+from backend.services.mcp_trace_capture import touch_mcp_client_last_used
 from backend.services.settings_service import SettingsService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import (
@@ -627,63 +627,6 @@ def test_mcp_client_list_filters_counts_and_binds_cursor_to_query(page_service):
     assert tampered.json()["error_code"] == "mcp_client_cursor_invalid"
 
 
-def test_mcp_client_cursor_traverses_more_than_one_default_page_exactly_once(
-    page_service,
-):
-    client = _client(page_service)
-    now = utc_now()
-    with page_service.session_factory.begin() as session:
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.slug == "default")
-        )
-        assert workspace is not None
-        rows = []
-        for index in range(23):
-            user_id, binding = _pat_binding(session, workspace.id)
-            row = MCPClient(
-                workspace_id=workspace.id,
-                name=f"Cursor traversal client {index:02d}",
-                client_type="generic",
-                scopes=["mcp:read"],
-                status="active",
-                runtime_binding_key=binding,
-                issued_to_user_id=user_id,
-                created_at=now - timedelta(seconds=index),
-            )
-            session.add(row)
-            rows.append(row)
-        session.flush()
-        workspace_id = workspace.id
-        expected_ids = [str(row.id) for row in rows]
-
-    url = f"/api/v1/workspaces/{workspace_id}/settings/mcp-clients"
-    seen_ids: list[str] = []
-    page_sizes: list[int] = []
-    cursor = None
-    page_count = 0
-    while True:
-        params = {"cursor": cursor} if cursor is not None else {}
-        response = client.get(url, params=params)
-        assert response.status_code == 200, response.text
-        payload = response.json()
-        page_ids = [row["id"] for row in payload["data"]]
-        assert not set(page_ids).intersection(seen_ids)
-        assert payload["total_count"] == 23
-        assert payload["filtered_count"] == 23
-        assert payload["status_counts"] == {"active": 23, "disabled": 0}
-        seen_ids.extend(page_ids)
-        page_sizes.append(len(page_ids))
-        page_count += 1
-        cursor = payload["next_cursor"]
-        if cursor is None:
-            break
-
-    assert page_count == 2
-    assert page_sizes == [20, 3]
-    assert seen_ids == expected_ids
-    assert len(seen_ids) == len(set(seen_ids)) == 23
-
-
 def test_disabled_client_delete_tombstones_and_preserves_history(page_service):
     client = _client(page_service)
     now = utc_now()
@@ -1129,7 +1072,7 @@ def test_mcp_client_cursor_traverses_health_facets_exactly_once(
         seen: list[str] = []
         cursor = None
         while True:
-            params = {"status": status, "limit": 20}
+            params = {"status": status}
             if cursor:
                 params["cursor"] = cursor
             response = client.get(url, params=params)

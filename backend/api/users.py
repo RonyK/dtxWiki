@@ -24,8 +24,8 @@ from backend.schemas.user_deletion import (
     UserDeletionPreviewResponse,
     UserDeletionResponse,
 )
-from backend.services.session_service import SessionServiceError, consume_auth_slot
-from backend.services.user_deletion_service import (
+from backend.services.auth.session_service import SessionServiceError, consume_auth_slot
+from backend.services.auth.user_deletion_service import (
     UserDeletionError,
     UserDeletionService,
 )

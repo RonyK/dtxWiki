@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.base import utc_now
 from backend.models.workspace_purge_grant import WorkspacePurgeGrant
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 
 # S-4: long enough for a human to read the blocker counts and confirm, short
 # enough that a forgotten browser tab does not leave a live destructive grant

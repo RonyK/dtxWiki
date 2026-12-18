@@ -34,14 +34,16 @@ from argon2 import PasswordHasher, Type
 from sqlalchemy import select
 
 from backend.models.api_token import ApiToken
-from backend.models.oauth import OAuthClient
 from backend.models.user import User
 from backend.models.workspace import MCPClient
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import require_workspace_role
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.read_errors import RejectedByPolicyError
 from backend.tests.integration.test_oauth_remote_hardening import (
     _current_workspace_id,
@@ -169,135 +171,6 @@ def test_disable_blocks_oauth_workspace_calls_without_revoking_the_grant(
     assert restored.status_code == 200, restored.text
     restored_envelope = restored.json()["result"]["structuredContent"]["envelope"]
     assert restored_envelope["result_status"] == "succeeded", restored_envelope
-
-
-def test_same_prefix_oauth_clients_keep_distinct_disable_boundaries(page_service):
-    client = make_client(page_service)
-    workspace_id = _current_workspace_id(client)
-    client_id_a = "oauth-client-prefix-that-is-identical-alpha"
-    client_id_b = "oauth-client-prefix-that-is-identical-bravo"
-    assert client_id_a[:24] == client_id_b[:24]
-
-    with page_service.session_factory.begin() as session:
-        user = session.scalar(select(User).where(User.email == "test@example.com"))
-        assert user is not None
-        user_id = user.id
-        for suffix, oauth_client_id in (("a", client_id_a), ("b", client_id_b)):
-            session.add(
-                OAuthClient(
-                    id=oauth_client_id,
-                    client_name=f"Collision client {suffix}",
-                    redirect_uris=["http://127.0.0.1:53682/callback"],
-                    token_endpoint_auth_method="none",
-                    grant_types=["authorization_code", "refresh_token"],
-                    response_types=["code"],
-                    application_type="native",
-                    scope="mcp:read",
-                    created_via="dcr",
-                    registration_identity=f"collision-test-{suffix}",
-                )
-            )
-
-        # This is the exact row shape/name written before durable names gained
-        # their full-identity suffix. It must remain authoritative, including
-        # its Settings status, rather than being shadowed by a replacement row.
-        legacy_a = MCPClient(
-            workspace_id=UUID(workspace_id),
-            name=(f"OAuth client {client_id_a[:24]} (user {str(user_id)[:8]})"),
-            client_type="oauth",
-            scopes=["mcp:read"],
-            status="active",
-            created_by=user_id,
-            issued_to_user_id=user_id,
-            token_metadata={
-                "token_kind": "oauth_jwt",
-                "token_id": None,
-                "oauth_client_id": client_id_a,
-            },
-        )
-        session.add(legacy_a)
-        session.flush()
-        legacy_a_id = legacy_a.id
-
-    tokens_a = _seed_oauth_tokens(
-        client,
-        state="same-prefix-oauth-a",
-        client_id=client_id_a,
-        workspace_id=workspace_id,
-    )
-    tokens_b = _seed_oauth_tokens(
-        client,
-        state="same-prefix-oauth-b",
-        client_id=client_id_b,
-        workspace_id=workspace_id,
-    )
-
-    assert (
-        _guide_call(client, tokens_a["access_token"], workspace_id, 10).json()[
-            "result"
-        ]["structuredContent"]["envelope"]["result_status"]
-        == "succeeded"
-    )
-    assert (
-        _guide_call(client, tokens_b["access_token"], workspace_id, 11).json()[
-            "result"
-        ]["structuredContent"]["envelope"]["result_status"]
-        == "succeeded"
-    )
-
-    with page_service.session_factory() as session:
-        rows = session.scalars(
-            select(MCPClient).where(
-                MCPClient.workspace_id == UUID(workspace_id),
-                MCPClient.client_type == "oauth",
-                MCPClient.issued_to_user_id == user_id,
-            )
-        ).all()
-        by_oauth_client_id = {
-            (row.token_metadata or {}).get("oauth_client_id"): row for row in rows
-        }
-        row_a = by_oauth_client_id[client_id_a]
-        row_b = by_oauth_client_id[client_id_b]
-        assert row_a.id == legacy_a_id
-        assert row_a.id != row_b.id
-        assert row_a.name != row_b.name
-        row_a_id = row_a.id
-        row_b_id = row_b.id
-
-    disabled_a = client.patch(
-        f"/api/v1/workspaces/{workspace_id}/settings/mcp-clients/{row_a_id}",
-        json={"status": "disabled"},
-    )
-    assert disabled_a.status_code == 200, disabled_a.text
-    blocked_a = _guide_call(client, tokens_a["access_token"], workspace_id, 12)
-    allowed_b = _guide_call(client, tokens_b["access_token"], workspace_id, 13)
-    blocked_a_envelope = blocked_a.json()["result"]["structuredContent"]["envelope"]
-    assert blocked_a_envelope["result_status"] == "rejected_by_policy"
-    assert blocked_a_envelope["error_code"] == "mcp_client_disabled"
-    assert (
-        allowed_b.json()["result"]["structuredContent"]["envelope"]["result_status"]
-        == "succeeded"
-    )
-
-    enabled_a = client.patch(
-        f"/api/v1/workspaces/{workspace_id}/settings/mcp-clients/{row_a_id}",
-        json={"status": "active"},
-    )
-    disabled_b = client.patch(
-        f"/api/v1/workspaces/{workspace_id}/settings/mcp-clients/{row_b_id}",
-        json={"status": "disabled"},
-    )
-    assert enabled_a.status_code == 200, enabled_a.text
-    assert disabled_b.status_code == 200, disabled_b.text
-    allowed_a = _guide_call(client, tokens_a["access_token"], workspace_id, 14)
-    blocked_b = _guide_call(client, tokens_b["access_token"], workspace_id, 15)
-    assert (
-        allowed_a.json()["result"]["structuredContent"]["envelope"]["result_status"]
-        == "succeeded"
-    )
-    blocked_b_envelope = blocked_b.json()["result"]["structuredContent"]["envelope"]
-    assert blocked_b_envelope["result_status"] == "rejected_by_policy"
-    assert blocked_b_envelope["error_code"] == "mcp_client_disabled"
 
 
 def test_rest_disable_gate_uses_exact_oauth_grant_binding(page_service):

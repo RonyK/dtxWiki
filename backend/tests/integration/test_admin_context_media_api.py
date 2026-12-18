@@ -10,7 +10,7 @@ from backend.context_media.adapters.sqlalchemy import SqlAlchemyContextMediaRepo
 from backend.models.audit import AuditEvent
 from backend.models.context_media import ContextMediaAsset, ContextMediaUsage
 from backend.models.workspace import Workspace
-from backend.services.admin_context_media import list_admin_attachments
+from backend.services.admin.context_media import list_admin_attachments
 from backend.tests.integration.test_admin_jobs_fanout import (
     MultiShardProvider,
     _build_admin_client,

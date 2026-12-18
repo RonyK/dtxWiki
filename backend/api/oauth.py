@@ -53,11 +53,7 @@ from backend.schemas.auth import (
     OAuthConsentSettingsUpdateResponse,
 )
 from backend.schemas.common import RESTErrorBody
-from backend.services.auth.request_actor import (
-    authenticate_bearer_token,
-    public_base_url_from_request,
-)
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     MCP_RESOURCE_PATH,
     OAUTH_CSRF_COOKIE_MAX_AGE,
     OAUTH_CSRF_COOKIE_NAME,
@@ -78,7 +74,11 @@ from backend.services.oauth_service import (
     record_oauth_csrf_state_issued,
     validate_code_verifier,
 )
-from backend.services.session_service import AuthenticatedUser, SessionServiceError
+from backend.services.auth.request_actor import (
+    authenticate_bearer_token,
+    public_base_url_from_request,
+)
+from backend.services.auth.session_service import AuthenticatedUser, SessionServiceError
 
 
 class OAuthRoute(APIRoute):
@@ -966,11 +966,11 @@ def _try_bearer_revoker(
     Returns ``None`` when no usable bearer/session is present.
     """
 
-    from backend.services.api_token_service import (
+    from backend.services.auth.api_token_service import (
         ApiTokenService,
         InvalidApiTokenError,
     )
-    from backend.services.credential_hashing import CredentialHasher
+    from backend.services.auth.credential_hashing import CredentialHasher
 
     authorization = request.headers.get("authorization", "")
     if not authorization_header_is_valid(authorization):

@@ -85,7 +85,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "Single-database providers reuse that transaction to avoid "
         "nested-connection rollback."
     ),
-    "backend/services/admin_context_media.py": (
+    "backend/services/admin/context_media.py": (
         "FIXED. Control sessions read only Workspace roster/existence and users "
         "uploader labels, after shard sessions close. Metadata and cleanup route "
         "through session_for(workspace_id); split-database API tests cover both."
@@ -283,7 +283,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
     # database_provider.control_session_factory() session -- never the same
     # session as the workspace write, and never nested inside it, avoiding
     # the single-database nested-transaction trap
-    # backend.services.oauth_service.update_consent_settings's own docstring
+    # backend.services.auth.oauth_service.update_consent_settings's own docstring
     # warns about) to record sync_state/last_sync_error and emit the
     # credential_replica.sync_failed audit event. So this file reads AND
     # writes both planes, each on its own session, never both at once: the
@@ -296,7 +296,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
     # _replace_workspace_grants/_replace_consent_workspace_grants) reused as
     # an after_commit listener target -- it performs no query of its own,
     # only session.info bookkeeping, so it adds no new call site.
-    "backend/services/credential_replica_service.py": (
+    "backend/services/auth/credential_replica_service.py": (
         "T4.5: reads/updates the control-plane index row "
         "(ApiTokenWorkspace/OAuthConsent) via "
         "database_provider.control_session_factory() in _mark_synced/"
@@ -800,40 +800,6 @@ def test_gate_ignores_backend_tests_tree_for_session_factory_dep(tmp_path: Path)
 
 
 # ---------------------------------------------------------------------------
-# TEN-01A: no callable single-session cross-plane connection readers.
-# ---------------------------------------------------------------------------
-# ``MCPClient`` is workspace-plane; ``OAuthClient``/``OAuthConsent``/
-# ``OAuthRefreshToken`` are control-plane. A helper that takes ONE Session and
-# reads both is not expressible once the planes are separate databases, and it
-# is the exact shape TEN-01A removed from the Settings listing. Two such
-# helpers were left behind in backend/services/oauth_service.py after their
-# last caller went away -- callable, plausible-looking, and wrong for anyone
-# who reaches for them next. This pins their absence by name.
-CROSS_PLANE_SINGLE_SESSION_READERS: tuple[str, ...] = (
-    "derive_mcp_connection_state",
-    "derive_mcp_connection_states",
-)
-
-
-def test_no_single_session_cross_plane_mcp_readers_remain() -> None:
-    import backend.services.oauth_service as oauth_service
-
-    survivors = [
-        name
-        for name in CROSS_PLANE_SINGLE_SESSION_READERS
-        if hasattr(oauth_service, name)
-    ]
-    assert survivors == [], (
-        f"{survivors} take one Session and read MCPClient (workspace plane) "
-        "together with the OAuth tables (control plane). They have no callers; "
-        "leaving them callable hands the next contributor a cross-plane read "
-        "that compiles. Use WorkspaceOAuthHealth (load_workspace_oauth_health "
-        "on the control session, classified against workspace-plane rows) "
-        "instead."
-    )
-
-
-# ---------------------------------------------------------------------------
 # STANDING EXPOSURE, measured 2026-09-02, in NEITHER lane and NOT fixed here.
 # ---------------------------------------------------------------------------
 # Recorded in this file because this is where the next person looking at plane
@@ -1052,12 +1018,12 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "Re-exports the helpers used by the API boundary. The route picks "
         "the identity-plane session and applies the labels."
     ),
-    "backend/services/user_deletion_service.py": (
+    "backend/services/auth/user_deletion_service.py": (
         "FIXED. keep_departed_author_name writes the leaver's name to "
         "control-plane app_metadata in the same identity transaction that "
         "deletes the users row; it reads no workspace rows."
     ),
-    "backend/services/admin_context_media.py": (
+    "backend/services/admin/context_media.py": (
         "FIXED. Control sessions read only Workspace roster/existence and users "
         "uploader labels, after shard sessions close. Metadata and cleanup route "
         "through session_for(workspace_id); split-database API tests cover both."

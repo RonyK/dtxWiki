@@ -24,7 +24,7 @@ from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.read import SearchPayload
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.oauth_service import _DCR_BUCKET, challenge_s256
+from backend.services.auth.oauth_service import _DCR_BUCKET, challenge_s256
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 

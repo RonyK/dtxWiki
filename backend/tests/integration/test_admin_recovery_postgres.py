@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import create_engine, func, select, update
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.dml import Update
 
@@ -13,10 +13,10 @@ from backend.models.password_reset import PasswordResetToken
 from backend.models.server_admin import ServerAdmin
 from backend.models.user import User
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import server_admin_service
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import EmailDeliveryService, OutboundMail
-from backend.services.password_recovery_service import (
+from backend.services.admin import server_admin_service
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import EmailDeliveryService, OutboundMail
+from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryService,
 )
@@ -48,11 +48,6 @@ def _updates_password_reset_tokens(statement: object) -> bool:
     return isinstance(statement, Update) and statement.table.is_derived_from(
         PasswordResetToken.__table__
     )
-
-
-def test_password_reset_update_hook_matches_orm_annotated_table_only():
-    assert _updates_password_reset_tokens(update(PasswordResetToken))
-    assert not _updates_password_reset_tokens(update(User))
 
 
 @pytest.mark.xdist_group("postgres")

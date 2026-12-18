@@ -15,7 +15,7 @@ from backend.app.settings import Settings
 from backend.models.job import Job
 from backend.models.user import User
 from backend.services import job_read_service as job_read_service_module
-from backend.services import server_admin_service
+from backend.services.admin import server_admin_service
 from backend.services.job_queue import (
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     JobQueueService,

@@ -14,7 +14,7 @@ from backend.cli import main as cli_main
 from backend.cli.commands import admin as cli_admin
 from backend.models.auth_identity import UserIdentity
 from backend.models.user import User
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.spi.plugins import DtxwikiPlugin
 from backend.testing.fake_auth_method import FAKE_ISSUER, FakeAuthMethod
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite

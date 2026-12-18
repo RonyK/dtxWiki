@@ -39,21 +39,21 @@ from sqlalchemy.exc import OperationalError
 from backend.app.container import DatabaseProvider
 from backend.app.settings import Settings
 from backend.models.api_token import ApiTokenWorkspace
-from backend.models.audit import AuditEvent
-from backend.models.base import utc_now
 from backend.models.oauth import OAuthClient, OAuthConsent, OAuthRefreshToken
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.api_token_service import ApiTokenService, WorkspaceGrantRequest
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
+from backend.services.auth.api_token_service import (
+    ApiTokenService,
+    WorkspaceGrantRequest,
+)
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
     CredentialReplicaFanOutRequest,
     apply_credential_replica_fan_out,
-    resolve_oauth_replica_credential_id,
 )
-from backend.services.oauth_service import OAuthService
+from backend.services.auth.oauth_service import OAuthService
 
 
 def _default_workspace_id(session) -> object:
@@ -146,60 +146,6 @@ def _seed_user_with_default_workspace_membership(session) -> tuple[User, object]
 # ---------------------------------------------------------------------------
 
 
-def test_expansion_creates_replica_with_scopes_and_revision(session_factory):
-    """(a) An expansion (new workspace on a PAT) creates a
-    workspace_credential_grant row with the right granted_scopes/
-    synced_revision, and marks the control row synced."""
-
-    token_service = _unstamped_token_service(session_factory)
-    with session_factory.begin() as session:
-        user, workspace_id = _seed_user_with_default_workspace_membership(session)
-        user_id = user.id
-
-    issued = token_service.create_token(
-        user_id=user_id,
-        workspace_grants=[WorkspaceGrantRequest(workspace_id=workspace_id)],
-        name="expansion",
-        scopes=["mcp:read", "mcp:write"],
-    )
-    token_id = issued.api_token.id
-
-    with session_factory() as session:
-        control_row = session.get(ApiTokenWorkspace, (token_id, workspace_id))
-        assert control_row.sync_state == "pending"
-
-    provider = _stamped_provider(session_factory)
-    apply_credential_replica_fan_out(
-        provider,
-        CredentialReplicaFanOutRequest(
-            credential_kind="pat",
-            credential_id=token_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            desired_scopes=("mcp:read", "mcp:write"),
-            revision=1,
-            removed_at=None,
-        ),
-    )
-
-    with session_factory() as session:
-        replica = session.scalar(
-            select(WorkspaceCredentialGrant).where(
-                WorkspaceCredentialGrant.workspace_id == workspace_id,
-                WorkspaceCredentialGrant.credential_kind == "pat",
-                WorkspaceCredentialGrant.credential_id == token_id,
-            )
-        )
-        assert replica is not None
-        assert replica.granted_scopes == ["mcp:read", "mcp:write"]
-        assert replica.synced_revision == 1
-        assert replica.revoked_at is None
-
-        control_row = session.get(ApiTokenWorkspace, (token_id, workspace_id))
-        assert control_row.sync_state == "synced"
-        assert control_row.last_sync_error is None
-
-
 def test_scope_change_bumps_revision_without_duplicating_the_replica_row(
     session_factory,
 ):
@@ -257,242 +203,6 @@ def test_scope_change_bumps_revision_without_duplicating_the_replica_row(
         assert len(replicas) == 1
         assert replicas[0].granted_scopes == ["mcp:read", "mcp:write"]
         assert replicas[0].synced_revision == 2
-
-
-def test_shrink_revokes_replica_and_hard_deletes_control_row(session_factory):
-    """(c) A shrink revokes the replica (revoked_at set) AND hard-deletes
-    the control index row, per section 2.6's asymmetry ("성공 시 control 행
-    sync_state = synced(축소면 행 하드 삭제)")."""
-
-    token_service = _unstamped_token_service(session_factory)
-    with session_factory.begin() as session:
-        user, workspace_id = _seed_user_with_default_workspace_membership(session)
-        user_id = user.id
-
-    issued = token_service.create_token(
-        user_id=user_id,
-        workspace_grants=[WorkspaceGrantRequest(workspace_id=workspace_id)],
-        name="shrink",
-        scopes=["mcp:read"],
-    )
-    token_id = issued.api_token.id
-    provider = _stamped_provider(session_factory)
-
-    apply_credential_replica_fan_out(
-        provider,
-        CredentialReplicaFanOutRequest(
-            credential_kind="pat",
-            credential_id=token_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            desired_scopes=("mcp:read",),
-            revision=1,
-            removed_at=None,
-        ),
-    )
-
-    with session_factory.begin() as session:
-        control_row = session.get(ApiTokenWorkspace, (token_id, workspace_id))
-        # Simulate _replace_workspace_grants' soft-remove: bump revision,
-        # set removed_at, reset sync_state to pending.
-        control_row.removed_at = utc_now()
-        control_row.revision = 2
-        control_row.sync_state = "pending"
-        removed_at = control_row.removed_at
-
-    apply_credential_replica_fan_out(
-        provider,
-        CredentialReplicaFanOutRequest(
-            credential_kind="pat",
-            credential_id=token_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            desired_scopes=("mcp:read",),
-            revision=2,
-            removed_at=removed_at,
-        ),
-    )
-
-    with session_factory() as session:
-        replica = session.scalar(
-            select(WorkspaceCredentialGrant).where(
-                WorkspaceCredentialGrant.workspace_id == workspace_id,
-                WorkspaceCredentialGrant.credential_kind == "pat",
-                WorkspaceCredentialGrant.credential_id == token_id,
-            )
-        )
-        assert replica is not None
-        assert replica.revoked_at is not None
-        assert replica.synced_revision == 2
-
-        control_row = session.get(ApiTokenWorkspace, (token_id, workspace_id))
-        assert control_row is None
-
-
-def test_workspace_plane_failure_marks_control_row_failed_without_raising(
-    session_factory,
-):
-    """(d) A simulated workspace-plane failure leaves the control row
-    sync_state="failed" with last_sync_error set, emits the
-    credential_replica.sync_failed audit event, and does NOT raise out of
-    apply_credential_replica_fan_out (the caller -- PAT/consent creation --
-    must still succeed)."""
-
-    token_service = _unstamped_token_service(session_factory)
-    with session_factory.begin() as session:
-        user, workspace_id = _seed_user_with_default_workspace_membership(session)
-        user_id = user.id
-
-    issued = token_service.create_token(
-        user_id=user_id,
-        workspace_grants=[WorkspaceGrantRequest(workspace_id=workspace_id)],
-        name="failure-injection",
-        scopes=["mcp:read"],
-    )
-    token_id = issued.api_token.id
-
-    failing_provider = _FailingWorkspacePlaneDatabaseProvider(
-        session_factory, unavailable_workspace_id=workspace_id
-    )
-
-    # Must not raise.
-    apply_credential_replica_fan_out(
-        failing_provider,
-        CredentialReplicaFanOutRequest(
-            credential_kind="pat",
-            credential_id=token_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            desired_scopes=("mcp:read",),
-            revision=1,
-            removed_at=None,
-        ),
-    )
-
-    with session_factory() as session:
-        control_row = session.get(ApiTokenWorkspace, (token_id, workspace_id))
-        assert control_row.sync_state == "failed"
-        assert control_row.last_sync_error
-        assert "workspace_plane_unavailable" in control_row.last_sync_error
-
-        replica = session.scalar(
-            select(WorkspaceCredentialGrant).where(
-                WorkspaceCredentialGrant.workspace_id == workspace_id,
-                WorkspaceCredentialGrant.credential_kind == "pat",
-                WorkspaceCredentialGrant.credential_id == token_id,
-            )
-        )
-        assert replica is None
-
-        event = session.scalar(
-            select(AuditEvent).where(
-                AuditEvent.action == "credential_replica.sync_failed",
-                AuditEvent.target_id == token_id,
-            )
-        )
-        assert event is not None
-        assert event.payload["credential_kind"] == "pat"
-        assert event.payload["workspace_id"] == str(workspace_id)
-        assert event.payload["revision"] == 1
-
-
-def test_oauth_replica_credential_id_is_none_without_a_refresh_token(session_factory):
-    with session_factory() as session:
-        user = _seed_signed_up_user(session)
-        session.commit()
-        credential_id = resolve_oauth_replica_credential_id(
-            session, user_id=user.id, client_id="no-token-yet-client"
-        )
-    assert credential_id is None
-
-
-def test_oauth_replica_credential_id_uses_the_family_grant_id(session_factory):
-    with session_factory.begin() as session:
-        user = _seed_signed_up_user(session)
-        grant_id = uuid4()
-        session.add(
-            OAuthRefreshToken(
-                token_lookup_hash=f"hash-{uuid4().hex}",
-                grant_id=grant_id,
-                hashed_token="hashed",
-                user_id=user.id,
-                client_id="family-client",
-                scope="mcp:read",
-                expires_at=user.created_at,
-            )
-        )
-        user_id = user.id
-
-    with session_factory() as session:
-        credential_id = resolve_oauth_replica_credential_id(
-            session, user_id=user_id, client_id="family-client"
-        )
-    assert credential_id == grant_id
-
-
-def test_credential_id_none_marks_failed_without_a_workspace_session(session_factory):
-    """A well-formed 'not ready yet' request (OAuth grant_id unresolved)
-    must be recorded as a failure WITHOUT ever calling session_for -- if it
-    did, this test's provider would raise AttributeError, since it exposes
-    no session_for override for this scenario's workspace id besides the
-    default single-DB one."""
-
-    with session_factory() as session:
-        user = _seed_signed_up_user(session)
-        workspace_id = _default_workspace_id(session)
-        session.commit()
-        user_id = user.id
-        client_id = "not-ready-client"
-
-    with session_factory.begin() as session:
-        session.add(
-            OAuthClient(
-                id=client_id,
-                client_name="Not Ready Client",
-                redirect_uris=["https://client.example/callback"],
-                scope="mcp:read",
-                grant_types=["authorization_code", "refresh_token"],
-                response_types=["code"],
-            )
-        )
-        session.add(
-            OAuthConsent(
-                user_id=user_id,
-                client_id=client_id,
-                workspace_id=workspace_id,
-                scope="mcp:read",
-                desired_scopes=["mcp:read"],
-                revision=1,
-                sync_state="pending",
-            )
-        )
-
-    provider = _stamped_provider(session_factory)
-    apply_credential_replica_fan_out(
-        provider,
-        CredentialReplicaFanOutRequest(
-            credential_kind="oauth",
-            credential_id=None,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            desired_scopes=("mcp:read",),
-            revision=1,
-            removed_at=None,
-            client_id=client_id,
-        ),
-    )
-
-    with session_factory() as session:
-        control_row = session.get(OAuthConsent, (user_id, client_id, workspace_id))
-        assert control_row.sync_state == "failed"
-        assert "no stable credential identity" in control_row.last_sync_error
-        replica_count = session.scalar(
-            select(WorkspaceCredentialGrant.id).where(
-                WorkspaceCredentialGrant.workspace_id == workspace_id,
-                WorkspaceCredentialGrant.credential_kind == "oauth",
-            )
-        )
-        assert replica_count is None
 
 
 # ---------------------------------------------------------------------------

@@ -15,11 +15,11 @@ from backend.api.cookie_budget import set_bounded_cookie
 from backend.api.oauth import _try_bearer_revoker, parse_request_values
 from backend.domain.oauth_input import validate_identifier
 from backend.schemas.auth import OAuthConsentSettingsUpdateRequest
-from backend.services import oauth_service
+from backend.services.auth import oauth_service
 from backend.services.auth import request_actor as auth
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.oauth_cimd import CIMDFetchError, _parse_metadata
-from backend.services.oauth_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.oauth_cimd import CIMDFetchError, _parse_metadata
+from backend.services.auth.oauth_service import (
     InvalidClientRegistrationError,
     InvalidOAuthGrantError,
     InvalidOAuthRequestError,
@@ -30,12 +30,12 @@ from backend.services.oauth_service import (
     validate_redirect_uri,
     validate_state,
 )
-from backend.services.password_recovery_service import (
+from backend.services.auth.password_recovery_service import (
     EMAIL_VERIFICATION_TOKEN_PREFIX,
     InvalidPasswordResetTokenError,
     recovery_token_digest,
 )
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     InvalidSessionError,
     RecentReauthenticationCodec,
     RecentReauthenticationRequiredError,
@@ -90,7 +90,7 @@ def test_recovery_token_limit_precedes_digest(monkeypatch):
     for purpose, token in tokens.items():
         assert recovery_token_digest(token, purpose=purpose).startswith("sha256:")
     monkeypatch.setattr(
-        "backend.services.password_recovery_service.hashlib.sha256", fail
+        "backend.services.auth.password_recovery_service.hashlib.sha256", fail
     )
     for purpose, token in tokens.items():
         for invalid in (token + "a", token[:-1] + " ", None):

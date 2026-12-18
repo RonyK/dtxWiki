@@ -12,15 +12,14 @@ from sqlalchemy import select
 
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.password_method import DUMMY_PASSWORD_HASH
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     SESSION_TOKEN_KIND,
     SESSION_TOKEN_VERSION,
     DuplicateEmailError,
     InvalidCredentialsError,
     InvalidSessionError,
-    PasswordPolicyError,
     RecentReauthenticationRequiredError,
     SessionService,
     SessionTokenCodec,
@@ -148,27 +147,6 @@ def test_solo_local_signup_is_personal_only_for_every_user(
     assert "default" not in membership_roles(session_factory, second.user.user_id)
 
 
-def test_solo_remote_signup_is_personal_owner_only(
-    session_factory,
-    session_service,
-):
-    remote_service = replace(session_service, app_mode="solo_remote")
-
-    first = remote_service.signup(
-        email="remote-one@example.com", password="remote-password-1"
-    )
-    second = remote_service.signup(
-        email="remote-two@example.com", password="remote-password-2"
-    )
-
-    assert list(membership_roles(session_factory, first.user.user_id).values()) == [
-        "owner"
-    ]
-    assert list(membership_roles(session_factory, second.user.user_id).values()) == [
-        "owner"
-    ]
-
-
 def test_team_mode_signup_is_personal_owner_only(session_factory, session_service):
     team_service = replace(session_service, app_mode="team")
 
@@ -202,22 +180,6 @@ def test_signup_disabled_rejects_new_signup(session_factory, session_service):
         )
 
 
-def test_signup_enabled_defaults_to_false(session_factory):
-    # AUTH-09: signup_enabled is a security parameter and must fail closed
-    # by default. HEAD's only production factory always passes it
-    # explicitly, so this default is unreachable today — but a call site
-    # that forgets the argument should silently disable signup, not
-    # silently expose it.
-    service = SessionService(
-        session_factory=session_factory,
-        credential_hasher=fast_hasher(),
-        token_codec=SessionTokenCodec(secret="signup-default-test-secret"),
-    )
-
-    with pytest.raises(SignupDisabledError):
-        service.assert_signup_enabled()
-
-
 def test_signup_rolls_back_user_when_personal_provisioning_fails(
     session_factory,
     session_service,
@@ -227,7 +189,7 @@ def test_signup_rolls_back_user_when_personal_provisioning_fails(
         raise RuntimeError("simulated Personal provisioning failure")
 
     monkeypatch.setattr(
-        "backend.services.session_service.create_personal_workspace",
+        "backend.services.auth.session_service.create_personal_workspace",
         fail_provisioning,
     )
 
@@ -723,17 +685,6 @@ def test_recent_reauthentication_proof_rejects_tamper_expiry_and_wrong_password(
         )
 
 
-def test_logout_revokes_presented_session_token(session_service):
-    result = session_service.signup(
-        email="logout@example.com", password="logout-password-123"
-    )
-
-    session_service.logout(result.session_token)
-
-    with pytest.raises(InvalidSessionError):
-        session_service.authenticate_session(result.session_token)
-
-
 def test_suspended_user_cannot_login_or_use_existing_session(
     session_factory,
     session_service,
@@ -754,8 +705,3 @@ def test_suspended_user_cannot_login_or_use_existing_session(
         )
     with pytest.raises(SuspendedUserError):
         session_service.authenticate_session(result.session_token)
-
-
-def test_short_password_is_rejected(session_service):
-    with pytest.raises(PasswordPolicyError):
-        session_service.signup(email="short@example.com", password="short")

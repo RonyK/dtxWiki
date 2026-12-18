@@ -10,9 +10,9 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.oauth import OAuthClient, OAuthConsent
-from backend.services import oauth_service
-from backend.services.oauth_cimd import CIMDClientMetadata
-from backend.services.oauth_service import challenge_s256
+from backend.services.auth import oauth_service
+from backend.services.auth.oauth_cimd import CIMDClientMetadata
+from backend.services.auth.oauth_service import challenge_s256
 from backend.tests.conftest import authenticate_test_client
 
 CLIENT_ID = "https://client.example/oauth/client.json"

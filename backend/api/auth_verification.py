@@ -36,9 +36,9 @@ from backend.services.auth.email_reauthentication import (
     EmailReauthenticationService,
 )
 from backend.services.auth.login_transactions import AuthFlowError
+from backend.services.auth.mail_delivery import build_email_delivery_service
 from backend.services.auth.return_path import safe_return_path
-from backend.services.mail_delivery import build_email_delivery_service
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     SessionServiceError,
     consume_auth_slot,
 )

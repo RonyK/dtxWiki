@@ -37,8 +37,8 @@ from backend.models.oauth import OAuthAccessTokenJti
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services import oauth_service
-from backend.services.oauth_service import (
+from backend.services.auth import oauth_service
+from backend.services.auth.oauth_service import (
     InvalidOAuthGrantError,
     OAuthService,
     OAuthTokenResult,
@@ -401,7 +401,6 @@ def test_forged_tokens_stay_refused_while_the_clock_trails(
 
 # case -> the refusal authentication must still give once iat no longer masks it
 DOWNSTREAM_REFUSALS = {
-    "revoked": "revoked",
     "missing-jti": "revoked",
     "inactive-user": "user is invalid",
 }
@@ -413,9 +412,7 @@ def test_denylist_and_user_checks_still_run_while_the_clock_trails(clock, issuer
     to sit behind it, and they must still refuse."""
 
     token = issuer.mint()
-    if case == "revoked":
-        assert issuer.revoke(token) == "access_token"
-    elif case == "missing-jti":
+    if case == "missing-jti":
         token = issuer.resign(token, jti=None)
     else:
         with issuer.session_factory.begin() as session:

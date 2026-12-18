@@ -716,7 +716,7 @@ from backend.app.db import make_engine, make_session_factory
 from backend.models.context import ContextPageVersion
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services.credential_hashing import CredentialHasher
+from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.ops.runtime_lock import acquire_exclusive
 from backend.tests.utils.context_git_snapshots import seed_offline_context_snapshots
 from backend.tests.utils.workspace_graph_corpora import build_knowledge_40, fixture_time, fixture_uuid

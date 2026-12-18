@@ -46,7 +46,7 @@ class OAuthClock:
 
 @pytest.fixture(name="oauth_clock")
 def oauth_clock_fixture(monkeypatch) -> OAuthClock:
-    from backend.services import oauth_service
+    from backend.services.auth import oauth_service
 
     clock = OAuthClock()
     monkeypatch.setattr(oauth_service, "utc_now", clock.now)

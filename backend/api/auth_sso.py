@@ -58,7 +58,7 @@ from backend.services.auth.login_transactions import (
     FlowContext,
 )
 from backend.services.auth.return_path import safe_return_path
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     AuthRateLimitError,
     SessionServiceError,
     consume_auth_slot,

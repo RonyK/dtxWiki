@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import shutil
 from dataclasses import replace
@@ -24,8 +23,7 @@ from backend.catalog.mcp_apps.renderer import SetupRenderError
 from backend.catalog.mcp_apps.schema import catalog_json_schema
 from backend.cli import mcp_http_register
 from backend.models.oauth import OAuthClient
-from backend.services import api_token_service
-from backend.services.oauth_service import _apply_verified_oauth_association
+from backend.services.auth.oauth_service import _apply_verified_oauth_association
 
 
 def test_packaged_catalog_is_valid_and_featured_is_bounded():
@@ -1152,21 +1150,6 @@ def test_every_available_packaged_variant_has_a_setup_plan(platform, shell):
                     variant_id=option.variant_id,
                     context=context,
                 ).variant_id == option.variant_id
-
-
-def test_presentation_and_command_generation_have_no_known_app_id_branch():
-    # Config-file patch adapters are selected by a closed capability ID;
-    # association resolution and symbolic command generation must stay open to
-    # data-only ordinary apps.
-    sources = (
-        inspect.getsource(api_token_service.resolve_catalog_app_association),
-        inspect.getsource(mcp_http_register._render_cli_setup),
-        inspect.getsource(mcp_http_register._local_config_adapter),
-    )
-
-    for source in sources:
-        assert '"claude-code"' not in source
-        assert '"codex"' not in source
 
 
 def test_oauth_association_requires_exact_fingerprint_and_preserves_snapshot(

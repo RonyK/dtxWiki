@@ -68,22 +68,22 @@ from backend.policy.workspace_resolution import (
 )
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.audit_service import AuditService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
     CredentialReplicaFanOutRequest,
     register_fan_out,
     resolve_oauth_replica_credential_id,
 )
+from backend.services.auth.oauth_cimd import (
+    CIMDClientMetadata,
+    fetch_client_metadata_document,
+)
+from backend.services.auth.session_service import AuthenticatedUser, authenticated_user
 from backend.services.mcp_credential_health import (
     CredentialHealth,
     binding_key_for_client,
     load_credential_health,
 )
-from backend.services.oauth_cimd import (
-    CIMDClientMetadata,
-    fetch_client_metadata_document,
-)
-from backend.services.session_service import AuthenticatedUser, authenticated_user
 
 ALLOWED_OAUTH_SCOPES = (
     "mcp:read",
@@ -134,10 +134,10 @@ _DCR_BUCKET: dict[str, list[float]] = {}
 # handlers would need an asyncio.Lock; flagged in the Sprint_6 catalog.
 #
 # Initial baseline (Sprint-4 closure R-F6-1): per-IP 120 req/min,
-# per-client_id 60 req/min. Phase_3 leaves the thresholds unchanged
-# and adds the meta-test ``test_single_process_invariant_documented``
-# (test_rate_limit_in_process.py) so a future refactor that drops the
-# single-process commitment trips an explicit failure.
+# per-client_id 60 req/min. Phase_3 leaves the thresholds unchanged.
+# tests/packaging/test_systemd_units.py pins the backend unit to
+# ``Type=simple`` and one ``ExecStart`` so a future refactor that drops
+# the single-process commitment trips an explicit failure.
 _TOKEN_IP_BUCKET: dict[str, list[float]] = {}
 _TOKEN_CLIENT_BUCKET: dict[str, list[float]] = {}
 _OAUTH_REFRESH_LOCK = threading.RLock()
@@ -2629,7 +2629,7 @@ class OAuthService:
                 # read in require_workspace_role ever runs), and the
                 # resulting orphaned replica (if one existed) is left for
                 # T4.6's orphan-tombstone sweep -- identical reasoning to
-                # backend.services.oauth_service.revoke_workspace_oauth_
+                # backend.services.auth.oauth_service.revoke_workspace_oauth_
                 # consent below, which also hard-deletes without a fan-out
                 # call.
                 for workspace_id, existing in live_by_workspace.items():
@@ -4484,8 +4484,7 @@ def consume_token_slot(client_ip: str, client_id: str) -> None:
     each backend process owns its own ``_TOKEN_*_BUCKET`` dict; running
     more than one worker silently doubles the effective rate. Phase_4's
     systemd unit pins ``Type=simple`` + single ``ExecStart`` to enforce
-    this; ``test_single_process_invariant_documented`` guards the
-    contract once Phase_4 lands.
+    this; ``tests/packaging/test_systemd_units.py`` guards the unit.
 
     Raises:
         OAuthRateLimitError: when either bucket is full. The endpoint

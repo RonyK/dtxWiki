@@ -38,6 +38,16 @@ from backend.schemas.settings import (
     SettingsPolicies,
 )
 from backend.services.audit_service import AuditService
+from backend.services.auth.oauth_service import (
+    WorkspaceOAuthHealth,
+    attach_name_matched_oauth_client_ids,
+    connection_cursor_predicate,
+    decode_connection_cursor,
+    encode_connection_cursor,
+    load_workspace_oauth_health,
+    oauth_client_id_for_mcp_client,
+    refine_workspace_oauth_health,
+)
 from backend.services.citation_policy import (
     CitationPolicyError,
     coerce_document_kinds,
@@ -66,16 +76,6 @@ from backend.services.mcp_client_service import mcp_client_display_name
 from backend.services.mcp_credential_health import (
     binding_key_for_client,
     credential_id_for_binding,
-)
-from backend.services.oauth_service import (
-    WorkspaceOAuthHealth,
-    attach_name_matched_oauth_client_ids,
-    connection_cursor_predicate,
-    decode_connection_cursor,
-    encode_connection_cursor,
-    load_workspace_oauth_health,
-    oauth_client_id_for_mcp_client,
-    refine_workspace_oauth_health,
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.risk_policy import (

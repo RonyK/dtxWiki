@@ -1,6 +1,6 @@
 from itertools import count
 
-from backend.services import oauth_service
+from backend.services.auth import oauth_service
 
 
 def test_oauth_csrf_state_buckets_are_bounded(monkeypatch):

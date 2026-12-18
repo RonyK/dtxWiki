@@ -24,7 +24,7 @@ from backend.app.settings import Settings
 from backend.models.oauth import OAuthClient, OAuthConsent
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services.oauth_service import OAuthService
+from backend.services.auth.oauth_service import OAuthService
 
 BASE_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 

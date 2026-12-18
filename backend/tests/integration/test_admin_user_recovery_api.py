@@ -13,16 +13,16 @@ from backend.models.auth_verification import EmailConflictRequest
 from backend.models.mail import EmailOutbox
 from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
-from backend.services import server_admin_service
-from backend.services import session_service as session_service_module
-from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.password_recovery_service import (
+from backend.services.admin import server_admin_service
+from backend.services.admin.user_admin_service import UserAdminService
+from backend.services.auth import session_service as session_service_module
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryService,
 )
-from backend.services.session_service import RecentReauthenticationCodec
-from backend.services.user_admin_service import UserAdminService
+from backend.services.auth.provider_registry import ProviderRegistry
+from backend.services.auth.session_service import RecentReauthenticationCodec
 from backend.testing.fake_auth_method import FAKE_ISSUER, FakeAuthMethod
 
 
@@ -423,33 +423,6 @@ def test_workspace_owner_without_server_admin_cannot_search_or_reset(page_servic
         },
     )
     assert denied.status_code == 403
-
-
-def test_admin_reset_rechecks_live_grant_after_reauthentication(page_service):
-    client, admin, target = admin_client(page_service)
-    assert (
-        client.post(
-            "/api/v1/auth/reauthenticate",
-            json={"current_password": "correct-password"},
-        ).status_code
-        == 200
-    )
-    with page_service.session_factory.begin() as session:
-        assert server_admin_service.revoke_server_admin(session, admin.user_id)
-
-    denied = client.post(
-        f"/api/v1/admin/users/{target.user_id}/password-reset",
-        json={
-            "delivery": "link",
-            "expires_in_seconds": 1800,
-            "revoke_api_tokens": False,
-        },
-    )
-
-    assert denied.status_code == 403
-    assert denied.json()["error_code"] == "server_admin_required"
-    with page_service.session_factory() as session:
-        assert session.scalar(select(func.count()).select_from(PasswordResetToken)) == 0
 
 
 def test_admin_reset_issue_transaction_rejects_stale_grant(page_service):

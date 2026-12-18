@@ -28,8 +28,8 @@ from backend.models.server_admin import ServerAdmin
 from backend.models.user import User
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.audit_service import AuditService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.mail_delivery import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.mail_delivery import (
     EMAIL_VERIFICATION_LINK_PATH,
     PASSWORD_RESET_LINK_PATH,
     EmailDeliveryService,
@@ -37,8 +37,8 @@ from backend.services.mail_delivery import (
     one_time_token_link,
     terminalize_token_outboxes,
 )
-from backend.services.oauth_service import revoke_all_user_oauth_credentials
-from backend.services.session_service import (
+from backend.services.auth.oauth_service import revoke_all_user_oauth_credentials
+from backend.services.auth.session_service import (
     AuthenticatedUser,
     VerifiedSession,
     authenticated_user,

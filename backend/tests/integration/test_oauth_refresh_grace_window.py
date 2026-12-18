@@ -5,7 +5,7 @@ A rotated refresh token reused within 30 seconds of its OWN rotation mints a
 new sibling pair instead of triggering reuse-detection family revoke (Auth0
 "reuse interval" pattern). Reuse after the window, or when the first child
 from that rotation was itself already explicitly revoked, still revokes the
-whole family as before. See backend/services/oauth_service.py
+whole family as before. See backend/services/auth/oauth_service.py
 (_refresh_access_token_locked) for the implementation and
 REFRESH_REUSE_GRACE_WINDOW_SECONDS for the exact window length.
 
@@ -29,7 +29,7 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.oauth import OAuthRefreshToken
-from backend.services.oauth_service import (
+from backend.services.auth.oauth_service import (
     _DCR_BUCKET,
     challenge_s256,
     token_hash,

@@ -15,7 +15,7 @@ from backend.schemas.workspace_membership import (
     WorkspaceMemberRemovalResponse,
     WorkspaceMemberRoleUpdateRequest,
 )
-from backend.services.session_service import (
+from backend.services.auth.session_service import (
     EmailInputPolicyError,
     InvalidCredentialsError,
 )

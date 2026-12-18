@@ -27,13 +27,13 @@ from backend.models.workspace import Workspace, WorkspaceMembership
 from backend.policy.rbac import get_workspace_access, role_allows
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.audit_service import AuditService
-from backend.services.credential_hashing import CredentialHasher
-from backend.services.credential_replica_service import (
+from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.auth.credential_replica_service import (
     CredentialReplicaFanOutRequest,
     register_fan_out,
 )
+from backend.services.auth.session_service import AuthenticatedUser, authenticated_user
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
-from backend.services.session_service import AuthenticatedUser, authenticated_user
 
 LEGACY_GENERIC_MCP_CLIENT_TYPE = "generic"
 LEGACY_GENERIC_MCP_CLIENT_LABEL = "Generic MCP client"
