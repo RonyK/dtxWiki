@@ -811,7 +811,7 @@ def _extract_links(
     masked = bytearray(math_mask)
     # Citation addresses are owned by the citation parser, including malformed
     # historical tokens. Rewriting an inner autolink would corrupt the marker.
-    from backend.services.citation_parser import citation_token_spans
+    from backend.services.citation.parser import citation_token_spans
 
     citation_spans = citation_token_spans(rendered)
     line_offsets = markdown_line_offsets(rendered)
@@ -1458,7 +1458,7 @@ def citation_link_occurrences(body: str) -> tuple[LinkOccurrence, ...]:
     """
     if _CITATION_OPEN not in body:
         return ()
-    from backend.services.citation_parser import (
+    from backend.services.citation.parser import (
         extract_inline_citations,
         is_legacy_citation_key,
     )
@@ -1475,7 +1475,7 @@ def citation_link_occurrences(body: str) -> tuple[LinkOccurrence, ...]:
 
 
 def _citable(href: str, ctx: LinkContext) -> bool:
-    from backend.services.document_references import document_ref_from_href
+    from backend.services.citation.document_references import document_ref_from_href
     from backend.services.read_errors import ReadNotFoundError
 
     if not href or re.search(r"[\s{}]", href):

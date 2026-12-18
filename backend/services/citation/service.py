@@ -21,7 +21,7 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.document_references import (
+from backend.services.citation.document_references import (
     ReferenceDeltaConflict,
     apply_reference_delta,
     document_references_hash,

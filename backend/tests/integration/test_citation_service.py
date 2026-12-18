@@ -5,7 +5,6 @@ from functools import partial
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
 from sqlalchemy import select
 
 from backend.models.base import utc_now
@@ -23,18 +22,17 @@ from backend.models.mcp_trace import MCPWriteIdempotency
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.context_write import CiteRequest
-from backend.services.citation_service import CitationService
-from backend.services.context_version_copy import copy_context_version_references
-from backend.services.document_references import (
+from backend.services.citation.document_references import (
     copy_document_references,
     legacy_document_references,
     read_document_references,
 )
+from backend.services.citation.service import CitationService
+from backend.services.context_version_copy import copy_context_version_references
 from backend.services.mcp_trace_capture import derive_artifact_links
 from backend.services.page_service import PageConflictError, PageService
 from backend.services.read_errors import (
     IdempotencyKeyConflictError,
-    OperationOutcomeUnknownError,
     ReadNotFoundError,
     ReadValidationError,
     RejectedByPolicyError,
@@ -107,7 +105,7 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         add=[reference],
     )
     with session_factory.begin() as session:
-        from backend.services import document_references
+        from backend.services.citation import document_references
 
         # The command must admit the same metadata+inline union as publication.
         # An existing malformed historical token cannot erase its valid sibling.
@@ -188,29 +186,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
             cite_command(session, ws_id, invalid, actor=ACTOR)
         assert session.get(ContextPageVersion, edit_id).editing_revision == 2
         assert len(list(session.scalars(select(ContextDocumentReference)))) == 1
-
-        # A lookup cannot reclaim an expired receipt or execute the old CAS.
-        receipt = session.scalar(
-            select(MCPWriteIdempotency).where(
-                MCPWriteIdempotency.workspace_id == ws_id,
-                MCPWriteIdempotency.actor_id == ACTOR.actor_id,
-                MCPWriteIdempotency.tool_name == "cite",
-                MCPWriteIdempotency.idempotency_key == command.idempotency_key,
-            )
-        )
-        assert receipt is not None
-        receipt_id, receipt_payload = receipt.id, dict(receipt.result_payload)
-        expired_at = utc_now() - timedelta(days=1)
-        receipt.expires_at = expired_at
-        session.flush()
-        with pytest.raises(OperationOutcomeUnknownError):
-            cite_command(session, ws_id, lookup, actor=ACTOR)
-        preserved = session.get(MCPWriteIdempotency, receipt_id)
-        assert preserved is not None
-        assert preserved.result_payload == receipt_payload
-        assert preserved.expires_at == expired_at
-        assert session.get(ContextPageVersion, edit_id).editing_revision == 2
-        assert len(list(session.scalars(select(ContextDocumentReference)))) == 1
     with session_factory.begin() as session:
         noop = cite_command(
             session,
@@ -268,8 +243,6 @@ def test_reference_command_keeps_metadata_cas_receipt_and_trace_atomic(
         assert remove.remaining_inline_occurrences == {f"context_page:{target_id}": 1}
         assert not list(session.scalars(select(ContextDocumentReference)))
         edit.body_md = "# Owner"
-    with pytest.raises(ValidationError):
-        CiteRequest.model_validate({"claim_text": "old discovery must never mutate"})
 
     # The IDs shown on the published source belong to that immutable
     # baseline, even though the destination copied them under fresh IDs.

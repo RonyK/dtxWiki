@@ -411,7 +411,9 @@ def export_workspace_bundle(
         version = session.get(ContextPageVersion, version_id)
         markdown = render_context_concept(page, version, workspace_slug=workspace_slug)
         if version is not None:
-            from backend.services.document_references import read_document_references
+            from backend.services.citation.document_references import (
+                read_document_references,
+            )
 
             references = read_document_references(
                 session, version=version, actor=actor, self_origins=self_origins

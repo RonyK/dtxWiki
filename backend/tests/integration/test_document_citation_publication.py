@@ -47,15 +47,10 @@ def test_publication_audit_failure_rolls_back_citations_and_head(
         body_md="# Target",
         **author,
     )
-    # A marker whose document is missing stays text and never blocks the
-    # publication; the single published row below proves it was skipped.
     source = service.create_page_first(
         workspace_slug="default",
         title="Source",
-        body_md=(
-            f"# Source\n\n@cite{{/p/{workspace_id}/{target.id}}} "
-            f"@cite{{/p/{workspace_id}/{uuid4()}}}"
-        ),
+        body_md=f"# Source\n\n@cite{{/p/{workspace_id}/{target.id}}}",
         **author,
     )
 

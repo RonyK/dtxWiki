@@ -157,7 +157,9 @@ def copy_context_version_references(
         location = claim.location_in_page or {}
         if not unchanged and location and location != {"kind": "whole_page"}:
             anchors_preserved = False
-    from backend.services.document_references import legacy_citation_owner_condition
+    from backend.services.citation.document_references import (
+        legacy_citation_owner_condition,
+    )
 
     # Page-owned legacy evidence applies only until the selected source first
     # receives a publication manifest. Later versions already own its copied

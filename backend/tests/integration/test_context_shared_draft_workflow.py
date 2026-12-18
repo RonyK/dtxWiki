@@ -9,7 +9,7 @@ from backend.models.context import ContextPageVersion, ContextVersionHistoryPare
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services import document_references
+from backend.services.citation import document_references
 from backend.services.domain_read import DomainReadService
 from backend.services.page_service import PageConflictError
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError

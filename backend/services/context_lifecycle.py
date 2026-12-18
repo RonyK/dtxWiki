@@ -1563,8 +1563,10 @@ def _apply_context_publication(
     require_no_visible_legacy_media(
         workspace_id=page.workspace_id, body_markdown=version.body_md
     )
+    from backend.services.citation.document_references import (
+        publish_document_references,
+    )
     from backend.services.context_draft_workflow import metadata_dict, metadata_for
-    from backend.services.document_references import publish_document_references
 
     previous_id = page.current_published_version_id
     if previous_id != version.id:

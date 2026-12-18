@@ -1051,7 +1051,7 @@ class ServiceRegistry:
 
     @cached_property
     def citation(self):
-        from backend.services.citation_service import CitationService
+        from backend.services.citation.service import CitationService
 
         return CitationService(self_origins=self.body_preparer.self_origins)
 
@@ -1159,7 +1159,7 @@ class ServiceRegistry:
 
     @cached_property
     def citation_evidence(self):
-        from backend.services.citation_evidence import CitationEvidenceService
+        from backend.services.citation.evidence import CitationEvidenceService
 
         secret = (
             self.settings.effective_session_secret

@@ -146,7 +146,7 @@ class _LinkRule:
                 )
             )
         if self.rule_id == "link.unresolved" and ctx.stage != LintStage.READ:
-            from backend.services.citation_parser import (
+            from backend.services.citation.parser import (
                 extract_inline_citations,
                 incomplete_inline_citations,
                 is_legacy_citation_key,

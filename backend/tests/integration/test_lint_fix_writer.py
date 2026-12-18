@@ -17,9 +17,9 @@ from backend.models.lint import LintFinding
 from backend.models.mcp_trace import MCPWriteIdempotency
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
+from backend.services.citation.document_references import document_references_hash
 from backend.services.context_link_targets import markdown_link_targets
 from backend.services.context_links import editor_link_actor
-from backend.services.document_references import document_references_hash
 from backend.services.index_refs import format_index_ref
 from backend.services.lint import LintRegistry
 from backend.services.lint_fix_writer import LintFixWriter

@@ -35,7 +35,7 @@ from backend.repositories.workspace_scoped import (
     get_in_workspace,
     select_in_workspace,
 )
-from backend.services.document_references import ReferenceLimitError
+from backend.services.citation.document_references import ReferenceLimitError
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadValidationError,
@@ -461,7 +461,9 @@ class DraftMergePreview:
 
     def seal_candidate(self, session, candidate, *, self_origins=None):
         """Bind the prepared body, metadata, identities and effective references."""
-        from backend.services.document_references import merged_document_references_hash
+        from backend.services.citation.document_references import (
+            merged_document_references_hash,
+        )
         from backend.services.mcp_write_idempotency import request_fingerprint
 
         if self.reference_owner is None:
@@ -504,7 +506,7 @@ class DraftMergePreview:
         self_origins,
         purpose: Literal["publish", "bring_in"],
     ):
-        from backend.services.document_references import (
+        from backend.services.citation.document_references import (
             deleted_document_references,
             read_document_references,
         )
@@ -691,7 +693,7 @@ def preview_merge(
 def _seal_preview_references(
     session, preview, history, rows, owner, target_id, *, self_origins
 ):
-    from backend.services.document_reference_merge import (
+    from backend.services.citation.document_reference_merge import (
         authored_reference_snapshot,
         merge_authored_references_from_history,
         saved_later,
@@ -790,8 +792,10 @@ def matches_reference_result(
     self_origins,
     previous_body_md=None,
 ):
-    from backend.services.document_reference_merge import authored_reference_snapshot
-    from backend.services.document_references import (
+    from backend.services.citation.document_reference_merge import (
+        authored_reference_snapshot,
+    )
+    from backend.services.citation.document_references import (
         deleted_document_references,
         merged_document_references_hash,
     )
@@ -936,12 +940,14 @@ def _combined_preview(
     prepare,
     self_origins,
 ):
-    from backend.services.document_reference_merge import (
+    from backend.services.citation.document_reference_merge import (
         authored_reference_snapshot,
         merge_authored_references_from_history,
         saved_later,
     )
-    from backend.services.document_references import deleted_document_references
+    from backend.services.citation.document_references import (
+        deleted_document_references,
+    )
 
     ancestors = history.ancestors(source.id) | history.ancestors(destination.id)
     snapshots = {key: snapshot(page, rows[key]) for key in ancestors}
@@ -1027,8 +1033,8 @@ def plan_bring_in(
     self_origins=None,
     lock=False,
 ):
+    from backend.services.citation.document_references import document_references_hash
     from backend.services.context_drafts import load_draft_slots
-    from backend.services.document_references import document_references_hash
     from backend.services.mcp_write_idempotency import request_fingerprint
     from backend.services.temporal_read import publish_timeline
 
@@ -1332,12 +1338,12 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
     bytes, metadata and references using the existing policy resolver.
     """
     from backend.models.workspace import Workspace
+    from backend.services.citation.document_references import document_references_hash
     from backend.services.context_lifecycle import combined_draft_requires_human_review
     from backend.services.context_write_service import (
         ContextWriteService,
         _measure_update_event,
     )
-    from backend.services.document_references import document_references_hash
     from backend.services.review.auto_approval import evaluate_context_write
     from backend.services.review.risk_policy import (
         ReviewRiskResolver,
@@ -1499,7 +1505,7 @@ def materialize_publication(
     if preview.reference_owner is not None and (
         preview.kind != "fast_forward" or target is not version
     ):
-        from backend.services.document_references import (
+        from backend.services.citation.document_references import (
             replace_authored_document_references,
         )
 

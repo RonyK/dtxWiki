@@ -322,7 +322,7 @@ def test_registered_browser_routes_accept_router_variants_and_project_full_links
     )
     assert [(item.href, item.state) for item in anonymous] == [(None, "unavailable")]
     # The bibliography consumes the same body URL without a classifier mode.
-    from backend.services.document_references import document_ref_from_href
+    from backend.services.citation.document_references import document_ref_from_href
 
     reference = document_ref_from_href(full_href, UUID(destination_workspace))
     assert reference.target_kind == "context_page"

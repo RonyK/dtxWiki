@@ -1,6 +1,6 @@
 """Citation text-node eligibility is independent of database migration checks."""
 
-from backend.services.citation_parser import (
+from backend.services.citation.parser import (
     extract_inline_citations,
     incomplete_inline_citations,
 )

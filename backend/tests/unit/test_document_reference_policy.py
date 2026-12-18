@@ -7,12 +7,12 @@ import pytest
 from pydantic import ValidationError
 
 from backend.schemas.document_reference import DocumentReferenceInput
-from backend.services.citation_policy import (
+from backend.services.citation.document_references import inline_document_references
+from backend.services.citation.policy import (
     DOCUMENT_CITATION_KINDS,
     CitationPolicyError,
     normalized_citation_policy,
 )
-from backend.services.document_references import inline_document_references
 from backend.services.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,

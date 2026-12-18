@@ -4,7 +4,7 @@ from sqlalchemy import event, inspect, select
 
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
-from backend.services.document_reference_titles import context_reference_titles
+from backend.services.citation.document_reference_titles import context_reference_titles
 
 
 def test_reference_title_batch_uses_version_metadata_then_bounded_body(session_factory):

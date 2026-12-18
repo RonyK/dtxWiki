@@ -523,7 +523,7 @@ def _result_detail(
         safe_read = validate_read_projection(read_projection)
         return {"read_projection": safe_read} if safe_read else None
     if tool_name == "cite":
-        from backend.services.citation_trace import citation_result_detail
+        from backend.services.citation.trace import citation_result_detail
 
         return citation_result_detail(tool_name, payload)
     if tool_name not in CONTEXT_EDIT_TOOLS:
@@ -769,7 +769,7 @@ def _cite_links(
     data: dict[str, Any],
 ) -> list[ArtifactLinkCandidate]:
     """Compatibility entry point for the reference-command trace adapter."""
-    from backend.services.citation_trace import citation_artifact_links
+    from backend.services.citation.trace import citation_artifact_links
 
     return citation_artifact_links(data)
 

@@ -5,7 +5,7 @@ from itertools import product
 from uuid import NAMESPACE_URL, uuid5
 
 from backend.context_versions.domain import VersionNode
-from backend.services.document_references import (
+from backend.services.citation.document_references import (
     authored_document_references,
     deleted_document_references,
 )

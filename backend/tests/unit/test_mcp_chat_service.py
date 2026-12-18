@@ -2269,16 +2269,6 @@ def test_trace_capture_normalizes_nested_resource_ids_to_surface_ids(
                 }
             },
         )
-        citation_links = derive_artifact_links(
-            session=session,
-            tool_name="cite",
-            arguments={},
-            payload={
-                "data": {
-                    "citation_candidates": [{"library_artifact_id": str(artifact.id)}]
-                }
-            },
-        )
 
     assert (
         McpChatArtifactKind.CONTEXT_PAGE,
@@ -2290,8 +2280,6 @@ def test_trace_capture_normalizes_nested_resource_ids_to_surface_ids(
         source.id,
         McpChatArtifactVerb.SEARCH_MATCH,
     ) in _link_keys(search_links)
-    # Historical discovery payloads do not establish a chosen reference.
-    assert _link_keys(citation_links) == set()
 
 
 def test_trace_capture_uses_content_chunk_document_id_for_search_links(

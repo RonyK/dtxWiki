@@ -47,7 +47,7 @@ from backend.schemas.graph import (
 )
 from backend.services.actor_visible_read import library_item_visible
 from backend.services.bundle_service import AgentInputBundleService
-from backend.services.citation_evidence import CitationEvidenceService
+from backend.services.citation.evidence import CitationEvidenceService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.coverage_service import coverage_candidate_visible
 from backend.services.domain_read import DomainReadService

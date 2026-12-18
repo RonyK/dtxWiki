@@ -813,7 +813,7 @@ class ReviewService:
         from backend.services.context_draft_workflow import preview_merge
 
         if lock_references:
-            from backend.services.document_references import (
+            from backend.services.citation.document_references import (
                 lock_live_merge_reference_targets,
             )
 
