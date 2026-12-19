@@ -23,7 +23,7 @@ from backend.models.library import (
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.graph_service import (
+from backend.services.graph.service import (
     HYDRATORS,
     GraphService,
     graph_neighbor_visibility_predicate,

@@ -19,7 +19,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import MCPClient, Workspace
 from backend.schemas.read import SEARCH_QUERY_MAX_LENGTH
 from backend.services.extraction_service import ExtractionService
-from backend.services.graph_observation_service import GraphObservationService
+from backend.services.graph.observation_service import GraphObservationService
 from backend.services.library_service import LibraryService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace

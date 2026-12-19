@@ -28,19 +28,19 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
-from backend.services import graph_service as graph_service_module
-from backend.services import graph_session_activity
 from backend.services.ask.service import AskService
 from backend.services.ask.types import AskEvidence
 from backend.services.context_link_targets import markdown_link_targets
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_query_service import (
+from backend.services.graph import service as graph_service_module
+from backend.services.graph import session_activity as graph_session_activity
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.query_service import (
     GRAPH_OBSERVATION_PAGE_LIMIT,
     GraphQueryService,
     graph_node_id,
 )
-from backend.services.graph_semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
-from backend.services.graph_service import VISIBLE_PROJECTION_PAGE_LIMIT
+from backend.services.graph.semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
+from backend.services.graph.service import VISIBLE_PROJECTION_PAGE_LIMIT
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.tree_service import create_tree_node
 from backend.services.workspace_urls import workspace_path

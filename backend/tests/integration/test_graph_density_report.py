@@ -23,12 +23,12 @@ from backend.models.context import (
 )
 from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.models.workspace import Workspace
-from backend.services.graph_density import (
+from backend.services.graph.density import (
     RELATION_SUPPLY_MEDIAN_DEGREE_GATE,
     RelationDensityReport,
     relation_density_report,
 )
-from backend.services.graph_reprojection import reproject_workspace_graph
+from backend.services.graph.reprojection import reproject_workspace_graph
 from backend.tests.utils.workspace_graph_corpora import (
     WorkspaceGraphCorpus,
     WorkspaceGraphCorpusBuilder,
@@ -476,7 +476,7 @@ def test_relation_density_report_marks_revision_change_or_disappearance_unstable
     session_factory,
     monkeypatch,
 ) -> None:
-    from backend.services import graph_density
+    from backend.services.graph import density as graph_density
 
     with session_factory.begin() as session:
         corpus = _context_corpus(session, "density-revision-marker", context_count=2)

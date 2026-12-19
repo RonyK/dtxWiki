@@ -21,8 +21,8 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.graph import GraphBudget, GraphQueryRequest, GraphSeed
-from backend.services.co_access import rebuild_co_access_pairs
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.co_access import rebuild_co_access_pairs
+from backend.services.graph.query_service import GraphQueryService
 from backend.services.indexing.edge_registry import (
     rebuild_edge_projection,
 )
@@ -200,7 +200,7 @@ def test_view_trace_updates_lifetime_pairs_atomically_and_repairs_late_reads(
     five-read adjacency window and require removing that chat's contribution.
     """
     from backend.app.settings import Settings
-    from backend.services import co_access
+    from backend.services.graph import co_access
     from backend.services.job_queue import JobQueueService
     from backend.worker.runtime import OneShotWorker
 
@@ -315,7 +315,7 @@ def test_view_trace_updates_lifetime_pairs_atomically_and_repairs_late_reads(
         assert len(projected_artifacts) == projections_before_retry
         assert pair().support_session_count == 2
         assert edge().id == edge_id
-        from backend.services.graph_cache import edge_version
+        from backend.services.graph.cache import edge_version
 
         revision = edge_version(session, workspace_id)
         view(client, chat, left, now + timedelta(seconds=80))
@@ -397,7 +397,7 @@ def test_view_trace_updates_lifetime_pairs_atomically_and_repairs_late_reads(
         _read_pair(session, workspace_id, left, right, at=now + timedelta(days=2))
         assert pair().support_session_count == 3
         assert edge() is None
-        from backend.services.co_access import sync_co_access_projection
+        from backend.services.graph.co_access import sync_co_access_projection
 
         sync_co_access_projection(session, workspace_id, usage_signals_enabled=True)
         assert edge().weight == edge().support_session_count == 3

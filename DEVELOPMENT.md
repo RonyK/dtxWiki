@@ -491,7 +491,7 @@ tool catalog를 cache했다면 backend 재시작 후 연결을 다시 초기화�
 기존 row ID, no-op 상태와 usage의 지원 횟수·최초 관찰 시각을 보존합니다.
 관계 추출, 인용 발행, 읽기 pair 집계와 observation은 각 producer가 소유합니다.
 
-관리자 rebuild producer는 `graph_cache.lock_edge_projection_workspace()`로
+관리자 rebuild producer는 `graph.cache.lock_edge_projection_workspace()`로
 Workspace 행을 먼저 잠근 뒤 maintenance barrier를 잡고 edge를 조회·수정합니다. 읽기 usage
 hook은 새 per-call 행의 `viewed + succeeded + focused-read tool`만 처리하며,
 인용 등록·재시도를 열람 집계에서 제외합니다. 대화 행 잠금으로 같은 대화의 집계를

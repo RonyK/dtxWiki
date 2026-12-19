@@ -14,12 +14,12 @@ from backend.models.library import LibraryItem
 from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.context_links import configured_self_origins
 from backend.services.delegated_tasks import produce_folder_summary_tasks
+from backend.services.graph.workspace_graph_capability import (
+    usage_relation_signals_enabled,
+)
 from backend.services.indexing.edge_registry import rebuild_edge_projection
 from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.protocol import Indexer
-from backend.services.workspace_graph_capability import (
-    usage_relation_signals_enabled,
-)
 
 
 def reindex_workspace(
@@ -70,7 +70,7 @@ def reindex_workspace(
         # Reindex is the source-backed recovery path even when derived repair
         # jobs exhausted their retries. Rebuild counters/cursors first, then
         # publish all edge kinds together without an intermediate revision.
-        from backend.services.co_access import rebuild_co_access_pairs
+        from backend.services.graph.co_access import rebuild_co_access_pairs
 
         rebuild_co_access_pairs(
             session,

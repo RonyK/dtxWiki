@@ -31,12 +31,12 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.repositories.page_links import active_page_link_condition
 from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.entity_ref import EntityKind
-from backend.services.graph_cache import (
+from backend.services.graph.cache import (
     bump_edge_version,
     lock_edge_projection_workspace,
 )
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_semantics import EDGE_SEMANTICS
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.semantics import EDGE_SEMANTICS
 from backend.services.indexing.citation_edges import (
     citation_agent_rows as _citation_agent_rows,
 )
@@ -179,7 +179,7 @@ def co_read_source(session: Session, workspace_id: UUID, **filters) -> Iterator[
 
 def _co_access_rows(session: Session, workspace_id: UUID):
     """Delegate rebuilds to the current co-access row producer."""
-    from backend.services.co_access import co_access_projection_rows
+    from backend.services.graph.co_access import co_access_projection_rows
 
     return co_access_projection_rows(session, workspace_id)
 
@@ -1050,7 +1050,7 @@ def refresh_co_access_edge_projection(
         return restore_legacy_usage(
             session.connection(), workspace_id, now=now or datetime.now(UTC)
         )
-    from backend.services.co_access import sync_co_access_projection
+    from backend.services.graph.co_access import sync_co_access_projection
 
     return sync_co_access_projection(session, workspace_id, usage_signals_enabled=True)
 

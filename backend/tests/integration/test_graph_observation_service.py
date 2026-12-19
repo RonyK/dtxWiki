@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from backend.models.graph import GraphObservation
 from backend.models.workspace import Workspace
-from backend.services.graph_observation_service import GraphObservationService
+from backend.services.graph.observation_service import GraphObservationService
 from backend.services.read_errors import ReadValidationError
 
 pytestmark = pytest.mark.integration

@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

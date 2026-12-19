@@ -24,7 +24,7 @@ from backend.schemas.graph import (
     GraphTimeQuery,
 )
 from backend.schemas.tree import TreeFolderCreateRequest
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.query_service import GraphQueryService
 from backend.services.indexing.edge_registry import (
     refresh_page_edge_projection,
     refresh_tree_edge_projection,

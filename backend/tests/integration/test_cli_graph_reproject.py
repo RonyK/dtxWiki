@@ -24,7 +24,7 @@ from backend.models.context import (
 from backend.models.graph import GraphHistoryCoverage, GraphObservation
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.graph_observation_service import GraphObservationService
+from backend.services.graph.observation_service import GraphObservationService
 from backend.services.page_service import PageService
 from backend.tests.utils.context_git import save_then_publish
 
@@ -383,7 +383,7 @@ def test_graph_reproject_does_not_use_legacy_edge_refresh_paths(
     fixture = fixtures["default"]
     _erase_authored_link_projections(session_factory, fixture.id)
 
-    from backend.services import graph_reprojection
+    from backend.services.graph import reprojection as graph_reprojection
     from backend.services.indexing import edge_registry
 
     def _forbidden(*_args, **_kwargs):

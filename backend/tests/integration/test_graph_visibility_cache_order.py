@@ -19,9 +19,9 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
-from backend.services import graph_query_service as query_module
-from backend.services import graph_service as graph_module
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph import query_service as query_module
+from backend.services.graph import service as graph_module
+from backend.services.graph.query_service import GraphQueryService
 
 pytestmark = pytest.mark.integration
 

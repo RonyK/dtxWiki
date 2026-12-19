@@ -56,7 +56,7 @@ from backend.services.entity_ref import (
     EntityKind,
     library_stable_url,
 )
-from backend.services.graph_rank import (
+from backend.services.graph.rank import (
     DENOMINATOR_KINDS,
     ROLE_ORDER,
     RankDenominators,
@@ -66,8 +66,8 @@ from backend.services.graph_rank import (
     pagerank_weight,
     rank_score,
 )
-from backend.services.graph_reference_projection import document_edge_projection
-from backend.services.graph_semantics import EDGE_SEMANTICS
+from backend.services.graph.reference_projection import document_edge_projection
+from backend.services.graph.semantics import EDGE_SEMANTICS
 from backend.services.library_canonical import (
     LEGACY_READY_PROCESSING_STATUSES,
     get_canonical_library_version,

@@ -13,7 +13,7 @@ from backend.models.context import (
     PageLink,
 )
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.workspace_graph_service import WorkspaceGraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.workspace_graph_corpora import (
     add_hidden_draft_decoys,
     add_knowledge_40_relation_branch_fixtures,

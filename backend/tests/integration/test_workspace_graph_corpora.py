@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.workspace_graph_service import WorkspaceGraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.workspace_graph_corpora import (
     build_folder_mismatch_80,
     build_knowledge_40,

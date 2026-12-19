@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from uuid import uuid4
 
-from backend.services.workspace_graph_service import (
+from backend.services.graph.workspace_graph_service import (
     _cluster_id,
     _Group,
     _key_token,

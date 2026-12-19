@@ -26,15 +26,15 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.graph import GraphBudget, GraphQueryRequest, GraphSeed
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import graph_service as graph_service_module
-from backend.services.graph_query_service import GraphQueryService
-from backend.services.graph_rank import (
+from backend.services.graph import service as graph_service_module
+from backend.services.graph.query_service import GraphQueryService
+from backend.services.graph.rank import (
     citation_weight,
     rank_score,
     tree_weight,
     wikilink_weight,
 )
-from backend.services.graph_service import (
+from backend.services.graph.service import (
     HYDRATORS,
     RANK_DENOMINATOR_BATCH_SIZE,
     GraphService,

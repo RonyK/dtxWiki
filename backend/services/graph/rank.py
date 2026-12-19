@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from backend.services.graph_semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
+from backend.services.graph.semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
 
 
 @dataclass(frozen=True, slots=True)

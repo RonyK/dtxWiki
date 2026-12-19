@@ -12,7 +12,7 @@ import random
 from datetime import UTC, datetime
 from uuid import UUID
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.schemas.workspace_graph import (
     WorkspaceGraphExpansionOutcome,
     WorkspaceGraphOverviewRequest,

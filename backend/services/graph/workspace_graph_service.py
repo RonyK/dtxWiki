@@ -64,7 +64,7 @@ from backend.services.actor_visible_read import (
     agent_page_visible,
     library_item_visible,
 )
-from backend.services.graph_semantics import edge_semantic
+from backend.services.graph.semantics import edge_semantic
 from backend.services.read_errors import ReadValidationError
 from backend.services.workspace_urls import (
     agent_page_url,

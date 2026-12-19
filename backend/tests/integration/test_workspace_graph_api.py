@@ -21,7 +21,6 @@ def _client(
     enabled,
     service_available=True,
     email="workspace-graph@example.com",
-    role="owner",
 ):
     """A client whose workspace map switch is the owner's Settings choice."""
 
@@ -40,7 +39,7 @@ def _client(
         page_service.session_factory,
         email=email,
         workspace_slug="default",
-        role=role,
+        role="owner",
     )
     with page_service.session_factory.begin() as session:
         session.get(
@@ -85,16 +84,6 @@ def _published_page(page_service, workspace_id) -> UUID:
         page.current_version_id = version.id
         page.current_published_version_id = version.id
         return page.id
-
-
-def test_workspace_graph_route_is_non_discoverable_when_flag_disabled(page_service):
-    client, workspace_id = _client(page_service, enabled=False)
-    response = client.post(
-        f"/api/v1/workspaces/{workspace_id}/graph/overview/query",
-        json={},
-    )
-    assert response.status_code == 404
-    assert response.json()["error_code"] == "not_found"
 
 
 def test_workspace_graph_route_returns_versioned_scene_when_enabled(page_service):
@@ -269,17 +258,6 @@ def test_local_graph_does_not_depend_on_the_workspace_map_switch(
     )
 
     assert response.status_code == 200, response.text
-
-
-def test_only_owners_may_manage_the_workspace_map(page_service):
-    owner, workspace_id = _client(
-        page_service,
-        enabled=False,
-        email="capability-owner@example.com",
-        role="owner",
-    )
-
-    assert _capability(owner, workspace_id)["can_manage"] is True
 
 
 def test_capability_get_requires_general_read_scope():

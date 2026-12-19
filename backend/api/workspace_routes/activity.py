@@ -19,7 +19,7 @@ from backend.schemas.activity import (
     ActivityListResponse,
     ActivityReadGroupResponse,
 )
-from backend.services.activity_feed_service import (
+from backend.services.activity.feed_service import (
     ActivityFeedService,
     InvalidActivityTokenError,
 )

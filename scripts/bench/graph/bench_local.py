@@ -43,16 +43,18 @@ from backend.schemas.graph import (  # noqa: E402
 from backend.services.db_read_snapshot import (  # noqa: E402
     acquire_consistent_read_snapshot,
 )
-from backend.services.graph_cache import bump_edge_version  # noqa: E402
-from backend.services.graph_query_service import GraphQueryService  # noqa: E402
-from backend.services.graph_service import GraphService  # noqa: E402
+from backend.services.graph.cache import bump_edge_version  # noqa: E402
+from backend.services.graph.query_service import GraphQueryService  # noqa: E402
+from backend.services.graph.service import GraphService  # noqa: E402
+from backend.services.graph.workspace_graph_capability import (  # noqa: E402
+    usage_relation_signals_enabled,
+)
+from backend.services.graph.workspace_graph_service import (  # noqa: E402
+    WorkspaceGraphService,
+)
 from backend.services.indexing.edge_registry import (  # noqa: E402
     refresh_tree_edge_projection,
 )
-from backend.services.workspace_graph_capability import (  # noqa: E402
-    usage_relation_signals_enabled,
-)
-from backend.services.workspace_graph_service import WorkspaceGraphService  # noqa: E402
 from scripts.bench.graph._common import (  # noqa: E402
     OperationResult,
     ThreadLocalResource,

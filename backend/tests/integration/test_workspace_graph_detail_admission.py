@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.models.context import ContextPage
 from backend.models.tree import WorkspaceTreeNode
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest

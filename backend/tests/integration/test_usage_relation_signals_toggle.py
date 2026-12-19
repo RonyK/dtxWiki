@@ -29,11 +29,11 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.graph import GraphBudget, GraphQueryRequest, GraphSeed
-from backend.services import trail_analysis
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph import trail_analysis
+from backend.services.graph.query_service import GraphQueryService
+from backend.services.graph.trail_analysis import run_trail_tick
 from backend.services.indexing.edge_registry import rebuild_edge_projection
 from backend.services.mcp_chat_service import McpChatService
-from backend.services.trail_analysis import run_trail_tick
 from backend.tests.conftest import (
     authenticate_test_client_in_workspace,
     captured_log_messages,

@@ -12,7 +12,7 @@ from backend.models.context import ContextCitation, ContextPage
 from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.workspace_graph_service import WorkspaceGraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.workspace_graph_corpora import (
     WorkspaceGraphCorpusBuilder,
     add_cross_workspace_decoys,

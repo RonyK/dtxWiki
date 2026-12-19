@@ -20,11 +20,11 @@ from backend.services.mcp_trace_capture import derive_artifact_links
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROJECTION_SOURCES = {
-    "backend/services/co_access.py": 0,
+    "backend/services/graph/co_access.py": 0,
     "backend/services/indexing/co_read_source.py": 1,
     # Registry entrypoints delegate to the usage adapter; policy stays there.
     "backend/services/indexing/edge_registry.py": 0,
-    "backend/services/trail_analysis.py": 1,
+    "backend/services/graph/trail_analysis.py": 1,
 }
 # Projection verb filters may name only these allowlists. Both are pinned to
 # consumption below, so no filter can admit an exposure or authoring verb.
@@ -46,9 +46,7 @@ def test_co_access_reads_only_focused_reads():
     """
 
     assert CO_ACCESS_SOURCE_VERBS <= CONSUMPTION_VERBS
-    assert McpChatArtifactVerb.CITED not in CO_ACCESS_SOURCE_VERBS
     assert CO_ACCESS_SOURCE_VERBS == {McpChatArtifactVerb.VIEWED}
-    assert McpChatArtifactVerb.REFERENCED not in CO_ACCESS_SOURCE_VERBS
 
 
 @pytest.mark.counterexample(

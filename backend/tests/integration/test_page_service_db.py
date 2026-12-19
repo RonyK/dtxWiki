@@ -662,7 +662,7 @@ def test_wikilink_pin_survives_rename_rescan_and_restore():
     # and pages: reads must hide an old cached-only relation, then remove its
     # retired occurrences from a mixed cached relation before any rescan.
     # A parser/unit check cannot expose stale persisted PageLink/edge reads.
-    from backend.services.graph_service import GraphService
+    from backend.services.graph.service import GraphService
 
     with service.session_factory.begin() as session:
         retired = PageLink(

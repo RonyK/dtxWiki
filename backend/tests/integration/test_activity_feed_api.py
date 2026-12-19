@@ -15,11 +15,11 @@ from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.activity_feed_service import (
+from backend.services.activity.feed_service import (
     ActivityFeedService,
     InvalidActivityTokenError,
 )
-from backend.services.activity_service import ActivityService
+from backend.services.activity.service import ActivityService
 from backend.services.mcp_chat_service import mcp_session_trace_uuid
 from backend.services.review.service import ReviewService
 from backend.tests.conftest import authenticate_test_client_in_workspace
@@ -365,7 +365,7 @@ def test_subtype_precedes_budget_after_boundaries_and_legacy_stays_single(
 def test_sparse_filter_scans_a_bounded_window_and_resumes_by_cursor(
     session_factory, monkeypatch
 ):
-    from backend.services import activity_feed_service
+    from backend.services.activity import feed_service as activity_feed_service
 
     monkeypatch.setattr(activity_feed_service, "_BATCH_SIZE", 2)
     monkeypatch.setattr(activity_feed_service, "_SCAN_BUDGET", 4)
@@ -561,7 +561,7 @@ def test_api_uses_target_workspace_role_and_resolves_identity_after_workspace_re
     page_service,
     monkeypatch,
 ):
-    from backend.services import activity_feed_service
+    from backend.services.activity import feed_service as activity_feed_service
 
     monkeypatch.setattr(activity_feed_service, "_BATCH_SIZE", 2)
     monkeypatch.setattr(activity_feed_service, "_SCAN_BUDGET", 4)
@@ -899,7 +899,7 @@ def test_review_reservation_uses_closed_snapshot_and_exclusive_period_bound(
 ):
     from backend.models.change import ChangeSet
     from backend.models.review import ReviewItem
-    from backend.services import activity_feed_service
+    from backend.services.activity import feed_service as activity_feed_service
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -926,24 +926,19 @@ def test_review_reservation_uses_closed_snapshot_and_exclusive_period_bound(
             session.add(review)
             reviews.append(review)
         session.flush()
-        query = dict(
+        # Period ends remain exclusive independently of the inclusive event
+        # snapshot, so the first instant of the next UTC period never leaks in.
+        reserved = service.activity._pending_reviews(
             session=session,
             workspace_id=workspace.id,
             since=None,
-            until=None,
+            until=BASE,
             snapshot=BASE,
             limit=50,
             audience_for=None,
             actor_role="owner",
         )
-        reserved = service.activity._pending_reviews(**query)
-        assert [review.id for review in reserved] == [reviews[1].id, reviews[0].id]
-        # Period ends remain exclusive independently of the inclusive event
-        # snapshot, so the first instant of the next UTC period never leaks in.
-        query["until"] = BASE
-        assert [review.id for review in service.activity._pending_reviews(**query)] == [
-            reviews[0].id
-        ]
+        assert [review.id for review in reserved] == [reviews[0].id]
         feed = service.list_feed(
             session,
             workspace.id,

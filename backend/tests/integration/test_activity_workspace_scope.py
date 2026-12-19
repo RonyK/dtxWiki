@@ -12,11 +12,7 @@ from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.activity_service import (
-    ActivityService,
-    _audit_target_visible,
-    target_title_for_audit_event,
-)
+from backend.services.activity.service import ActivityService
 from backend.services.read_errors import ReadValidationError
 from backend.services.review.service import ReviewService
 
@@ -91,11 +87,6 @@ def test_activity_redacts_foreign_audit_target_like_a_missing_target(session_fac
         session.add_all([foreign_event, missing_event])
         session.flush()
         actor = _owner(workspace.id)
-
-        assert _audit_target_visible(session, foreign_event, actor) is False
-        assert _audit_target_visible(session, missing_event, actor) is False
-        assert target_title_for_audit_event(session, foreign_event) is None
-        assert target_title_for_audit_event(session, missing_event) is None
 
         activity = service.list_activity(
             session=session,

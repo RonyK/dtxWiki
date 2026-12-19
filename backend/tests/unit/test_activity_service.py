@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from backend.policy.auth import ActorContext
 from backend.schemas.activity import ActivityItemRead
-from backend.services.activity_service import (
+from backend.services.activity.service import (
     _MAX_ACTIVITY_OFFSET,
     ActivityService,
     _audit_target_visible,
@@ -28,7 +28,7 @@ def test_context_activity_owner_recovery_requires_declared_colocation():
     from sqlalchemy.dialects import sqlite
 
     from backend.app.container import SINGLE_DATABASE_TOPOLOGY
-    from backend.services.activity_projection import ContextActivityProjection
+    from backend.services.activity.projection import ContextActivityProjection
 
     class RecordingSession:
         def __init__(self):

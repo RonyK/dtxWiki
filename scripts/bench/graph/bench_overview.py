@@ -35,7 +35,7 @@ from backend.schemas.workspace_graph import (  # noqa: E402
 from backend.services.db_read_snapshot import (  # noqa: E402
     acquire_consistent_read_snapshot,
 )
-from backend.services.workspace_graph_service import (  # noqa: E402
+from backend.services.graph.workspace_graph_service import (  # noqa: E402
     WorkspaceGraphService,
 )
 from scripts.bench.graph._common import (  # noqa: E402

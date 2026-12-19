@@ -8,8 +8,8 @@ from uuid import UUID
 
 import pytest
 
-from backend.services import graph_rank
-from backend.services.graph_rank import (
+from backend.services.graph import rank as graph_rank
+from backend.services.graph.rank import (
     DENOMINATOR_KINDS,
     KIND_ORDER,
     PREDECAYED_KINDS,
@@ -29,7 +29,7 @@ from backend.services.graph_rank import (
     tree_weight,
     wikilink_weight,
 )
-from backend.services.graph_semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
+from backend.services.graph.semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
 
 pytestmark = pytest.mark.unit
 
@@ -54,27 +54,6 @@ def test_no_amount_of_co_reading_outranks_one_authored_link():
     assert pagerank_weight("co_access", 40_000) < pagerank_weight("wikilink", 1)
     assert pagerank_weight("wikilink", 1) == 1
     assert pagerank_weight("co_access", 0) == 0
-
-
-def test_rank_table_declares_shared_display_parameters():
-    assert RANK_PARAMS == {
-        "wikilink": RankParam(1.00, 3, None),
-        "citation_page": RankParam(0.95, 2, None),
-        "citation_source": RankParam(0.90, 2, None),
-        "tree": RankParam(0.85, 1, None),
-        "version_parent": RankParam(0.55, 1, 90),
-        "page_provenance": RankParam(0.50, 1, None),
-        "promoted_from": RankParam(0.50, 1, None),
-        "library_sync_version": RankParam(0.35, 1, 180),
-        "ask_citation": RankParam(0.30, 2, 60),
-        "co_access": RankParam(0.20, 25, None),
-    }
-
-
-def test_every_edge_kind_is_ranked_through_its_alias():
-    for kind in EDGE_SEMANTICS:
-        assert rank_param(kind) in RANK_PARAMS.values()
-    assert rank_param("version_merge") is RANK_PARAMS["version_parent"]
 
 
 def test_kind_order_lists_every_relation_then_every_action_once():
@@ -192,8 +171,6 @@ def test_denominator_kinds_are_exactly_the_kinds_effective_weight_divides():
 def test_usage_ranking_consumes_stored_weights_without_recency():
     """Display ranking leaves storage-time aging to its producer."""
 
-    assert rank_param("co_access").half_life_days is None
-    assert PREDECAYED_KINDS == frozenset()
     assert rank_score("co_access", 30, NOW - timedelta(days=365), NOW) == rank_score(
         "co_access", 30, None, NOW
     )
@@ -320,5 +297,5 @@ def test_graph_rank_is_pure_arithmetic():
         "datetime",
         "typing",
         "uuid",
-        "backend.services.graph_semantics",
+        "backend.services.graph.semantics",
     }

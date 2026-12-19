@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 from backend.policy.auth import ActorContext
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
 

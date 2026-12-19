@@ -1848,7 +1848,7 @@ class OneShotWorker:
     def _business_co_access_repair(
         self, session: Session, job: Job | _ClaimedJob, queue_job: Job | None
     ) -> dict[str, Any]:
-        from backend.services.co_access import record_co_access_read
+        from backend.services.graph.co_access import record_co_access_read
         from backend.services.mcp_focused_read_usage import co_access_write_budget
 
         with co_access_write_budget(session):
@@ -1864,8 +1864,8 @@ class OneShotWorker:
     def _business_trail_tick(
         self, session: Session, job: Job | _ClaimedJob, queue_job: Job | None
     ) -> dict[str, Any]:
-        from backend.services.trail_analysis import run_trail_tick
-        from backend.services.workspace_graph_capability import (
+        from backend.services.graph.trail_analysis import run_trail_tick
+        from backend.services.graph.workspace_graph_capability import (
             usage_relation_signals_enabled,
         )
 

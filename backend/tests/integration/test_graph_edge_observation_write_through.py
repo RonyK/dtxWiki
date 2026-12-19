@@ -16,8 +16,8 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
-from backend.services.graph_observation_service import GraphObservationService
-from backend.services.graph_query_service import GraphQueryService
+from backend.services.graph.observation_service import GraphObservationService
+from backend.services.graph.query_service import GraphQueryService
 from backend.services.indexing.edge_registry import refresh_page_edge_projection
 from backend.services.indexing.reindex import reindex_workspace
 from backend.services.page_service import PageService

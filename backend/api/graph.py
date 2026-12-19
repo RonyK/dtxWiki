@@ -28,11 +28,11 @@ from backend.schemas.workspace_graph import (
 )
 from backend.services.actor_display import DeferredIdentityLabels
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
-from backend.services.read_errors import ReadNotFoundError, ReadServiceError
-from backend.services.workspace_graph_capability import (
+from backend.services.graph.workspace_graph_capability import (
     usage_relation_signals_enabled,
     workspace_graph_capability,
 )
+from backend.services.read_errors import ReadNotFoundError, ReadServiceError
 
 router = APIRouter(prefix="/workspaces", tags=["graph"])
 

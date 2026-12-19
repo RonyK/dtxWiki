@@ -38,7 +38,7 @@ from backend.services.entity_ref import (
     normalize_entity_name,
     ranked_result_entity_ref,
 )
-from backend.services.graph_ppr import context_page_trust_priors
+from backend.services.graph.ppr import context_page_trust_priors
 from backend.services.page_name_lookup import (
     NAME_KIND_PRIORITY,
     VisiblePageNameMatch,
@@ -722,7 +722,7 @@ class SearchService:
         limit: int,
     ) -> list[RankedResult]:
         if self._graph_service is None:
-            from backend.services.graph_service import GraphService
+            from backend.services.graph.service import GraphService
 
             graph_service = GraphService()
         else:

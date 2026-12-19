@@ -17,8 +17,8 @@ from backend.app.container import DatabaseProvider
 from backend.app.db import make_session_factory_from_settings
 from backend.app.settings import Settings
 from backend.models.workspace import Workspace
-from backend.services.graph_density import relation_density_report
-from backend.services.graph_reprojection import (
+from backend.services.graph.density import relation_density_report
+from backend.services.graph.reprojection import (
     WorkspaceGraphReprojectionResult,
     reproject_workspace_graph,
 )

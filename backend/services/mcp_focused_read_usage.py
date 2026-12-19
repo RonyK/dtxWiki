@@ -37,7 +37,10 @@ def project_inserted_artifact_usage(
         or event.tool_name not in FOCUSED_READ_TOOLS
     ):
         return
-    from backend.services.co_access import CoAccessRepairRequired, record_co_access_read
+    from backend.services.graph.co_access import (
+        CoAccessRepairRequired,
+        record_co_access_read,
+    )
 
     try:
         # begin_nested flushes the original trace before the derived savepoint.

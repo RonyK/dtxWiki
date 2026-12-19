@@ -79,7 +79,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "Workspace writes recheck Workspace, User and membership on the control "
         "session, close it, then write connections and audit on the Workspace session."
     ),
-    "backend/services/co_access.py": (
+    "backend/services/graph/co_access.py": (
         "Reads only the control-plane Workspace usage-relation switch. "
         "Counters and trace history always use the caller's workspace Session. "
         "Single-database providers reuse that transaction to avoid "
@@ -455,7 +455,7 @@ SESSION_FACTORY_DEP_ALLOWLIST: dict[str, str] = {
         "Two control_session_factory uses, both reading only the two "
         "Knowledge graph Settings columns on the Workspace row "
         "(workspace_graph_enabled, usage_relation_signals_enabled) through "
-        "services/workspace_graph_capability.py: get_workspace_graph_"
+        "services/graph/workspace_graph_capability.py: get_workspace_graph_"
         "capability reports them, and query_workspace_graph re-checks them "
         "before opening its WorkspaceSessionFactoryDep for the map itself. "
         "No domain table is read on the control session."
@@ -1046,14 +1046,14 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "FIXED. list_context_page_activity applies DeferredIdentityLabels on "
         "the control session after the workspace session closes."
     ),
-    "backend/services/activity_feed_service.py": (
+    "backend/services/activity/feed_service.py": (
         "FIXED. The typed feed and group member reader pass DeferredIdentityLabels "
         "through the existing workspace projections and preserve the exact actor "
         "model instances in typed events. REST closes the workspace session before "
         "applying the sink on the control session. The behavioral proof is "
         "test_typed_activity_feed_preserves_deferred_labels_on_a_real_shard."
     ),
-    "backend/services/activity_service.py": (
+    "backend/services/activity/service.py": (
         "FIXED. list_activity(deferred_identity=...) leaves human labels as "
         "placeholders and resolve_mcp_client_actor_details returns the "
         "owner's ID rather than the owner's name, so no session reads both "
@@ -1066,11 +1066,11 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "FIXED. query_graph runs the scene on WorkspaceSessionFactoryDep, closes "
         "it, then applies DeferredIdentityLabels on SessionFactoryDep (control)."
     ),
-    "backend/services/graph_query_service.py": (
+    "backend/services/graph/query_service.py": (
         "FIXED. Holds a DeferredIdentityLabels sink and records a request per "
         "Ask session node; it never reads `users` itself."
     ),
-    "backend/services/graph_session_activity.py": (
+    "backend/services/graph/session_activity.py": (
         "FIXED. Uses only workspace_plane_actor_display_names (no read) for the "
         "Ask session placeholder label; the person's name is deferred."
     ),
@@ -1284,7 +1284,7 @@ def _two_plane_activity_fixture():
 
 
 def _activity_service():
-    from backend.services.activity_service import ActivityService
+    from backend.services.activity.service import ActivityService
     from backend.services.review.service import ReviewService
 
     return ActivityService(ReviewService())
@@ -1493,7 +1493,7 @@ def test_identity_deferring_gate_catches_the_pre_fix_route_shape(
 def test_typed_activity_feed_preserves_deferred_labels_on_a_real_shard() -> None:
     from backend.policy.auth import ActorContext
     from backend.repositories.actor_display import DeferredIdentityLabels
-    from backend.services.activity_feed_service import ActivityFeedService
+    from backend.services.activity.feed_service import ActivityFeedService
 
     control, shard, workspace_id, user_id, _client_id = _two_plane_activity_fixture()
     deferred = DeferredIdentityLabels()

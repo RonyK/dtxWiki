@@ -17,6 +17,7 @@ from backend.services.client_round_state import (
 )
 from backend.services.delegated_tasks import create_task
 from backend.services.extraction_service import ExtractionService
+from backend.services.graph.trail_analysis import run_trail_tick
 from backend.services.library_service import LibraryService
 from backend.services.maintenance_rounds import (
     TASK_TOKEN_BUDGET,
@@ -24,7 +25,6 @@ from backend.services.maintenance_rounds import (
     lease_round,
     submit_answers,
 )
-from backend.services.trail_analysis import run_trail_tick
 
 NOW = datetime(2026, 7, 12, 5, 0, tzinfo=UTC)
 

@@ -24,7 +24,7 @@ from backend.models.context import (
 from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.schemas.workspace_graph import WorkspaceGraphOverviewRequest
-from backend.services.workspace_graph_service import WorkspaceGraphService
+from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 from backend.tests.utils.migration_paths import configure_test_repositories
 from backend.tests.utils.postgres import drop_reflected_postgres_metadata
 from backend.tests.utils.workspace_graph_corpora import (

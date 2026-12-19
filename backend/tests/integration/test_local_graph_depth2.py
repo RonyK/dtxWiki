@@ -13,9 +13,9 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.graph import GraphBudget, GraphQueryRequest, GraphSeed
-from backend.services import graph_query_service as query_module
-from backend.services import graph_service as graph_service_module
-from backend.services.graph_query_service import GraphQueryService, graph_node_id
+from backend.services.graph import query_service as query_module
+from backend.services.graph import service as graph_service_module
+from backend.services.graph.query_service import GraphQueryService, graph_node_id
 
 pytestmark = pytest.mark.integration
 
@@ -398,7 +398,7 @@ def test_hidden_second_hop_does_not_change_visible_scene_or_omissions(
     session_factory, monkeypatch
 ):
     fixed = datetime(2026, 9, 28, tzinfo=UTC)
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: fixed)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: fixed)
     with session_factory.begin() as session:
         workspace_id = session.scalar(
             select(Workspace.id).where(Workspace.slug == "default")

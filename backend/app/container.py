@@ -998,7 +998,7 @@ class ServiceRegistry:
 
     @cached_property
     def activity(self):
-        from backend.services.activity_service import ActivityService
+        from backend.services.activity.service import ActivityService
 
         return ActivityService(review_service=self.review)
 
@@ -1147,13 +1147,13 @@ class ServiceRegistry:
 
     @cached_property
     def graph_service(self):
-        from backend.services.graph_service import GraphService
+        from backend.services.graph.service import GraphService
 
         return GraphService()
 
     @cached_property
     def graph_query(self):
-        from backend.services.graph_query_service import GraphQueryService
+        from backend.services.graph.query_service import GraphQueryService
 
         return GraphQueryService(graph_service=self.graph_service)
 
@@ -1172,7 +1172,7 @@ class ServiceRegistry:
 
     @cached_property
     def workspace_graph(self):
-        from backend.services.workspace_graph_service import WorkspaceGraphService
+        from backend.services.graph.workspace_graph_service import WorkspaceGraphService
 
         secret = (
             self.settings.effective_session_secret
@@ -1183,7 +1183,7 @@ class ServiceRegistry:
 
     @cached_property
     def graph_observations(self):
-        from backend.services.graph_observation_service import GraphObservationService
+        from backend.services.graph.observation_service import GraphObservationService
 
         return GraphObservationService()
 

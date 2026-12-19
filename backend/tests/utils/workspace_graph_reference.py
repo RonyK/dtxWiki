@@ -11,7 +11,7 @@ import random
 from datetime import UTC, datetime
 from uuid import UUID
 
-import backend.services.workspace_graph_service as graph
+import backend.services.graph.workspace_graph_service as graph
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 KINDS = (

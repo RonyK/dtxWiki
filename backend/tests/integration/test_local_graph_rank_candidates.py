@@ -28,15 +28,15 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
-from backend.services import graph_service as graph_service_module
-from backend.services.graph_query_service import GraphQueryService
-from backend.services.graph_rank import (
+from backend.services.graph import service as graph_service_module
+from backend.services.graph.query_service import GraphQueryService
+from backend.services.graph.rank import (
     RankDenominators,
     rank_score,
     tree_weight,
     wikilink_weight,
 )
-from backend.services.graph_service import HYDRATORS, GraphService
+from backend.services.graph.service import HYDRATORS, GraphService
 from backend.tests.integration.test_graph_visibility_predicate_parity import (
     _legacy_item,
     _library_item,
@@ -461,7 +461,7 @@ def test_hidden_tree_rows_cannot_change_local_scene_or_completeness(
     session_factory, monkeypatch
 ):
     fixed = datetime(2026, 9, 28, tzinfo=UTC)
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: fixed)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: fixed)
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seed = _page(session, workspace_id, title="Visible Seed")
@@ -498,7 +498,7 @@ def test_tree_target_or_ancestor_cannot_spend_local_raw_cap(
     session_factory, monkeypatch, hidden_by
 ):
     fixed = datetime(2026, 9, 28, tzinfo=UTC)
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: fixed)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: fixed)
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seed = _page(session, workspace_id, title="Visible Seed")
@@ -549,7 +549,7 @@ def test_hidden_tree_observations_cannot_spend_observation_raw_cap(
     session_factory, monkeypatch
 ):
     fixed = datetime(2026, 9, 28, tzinfo=UTC)
-    monkeypatch.setattr("backend.services.graph_query_service.utc_now", lambda: fixed)
+    monkeypatch.setattr("backend.services.graph.query_service.utc_now", lambda: fixed)
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seed = _page(session, workspace_id, title="Visible Seed")
@@ -1081,7 +1081,7 @@ def test_observed_duplicate_takes_the_current_relation_rank(
 
 
 def _candidates_from(payload, *, priority):
-    from backend.services.graph_query_service import _EdgeCandidate
+    from backend.services.graph.query_service import _EdgeCandidate
 
     nodes = {node.id: node for node in payload.nodes}
     return [
