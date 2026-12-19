@@ -18,7 +18,7 @@ from backend.services.client_round_state import (
 )
 from backend.services.coverage_service import record_coverage_gap
 from backend.services.delegated_tasks import create_task
-from backend.services.lint_service import LintService
+from backend.services.lint.service import LintService
 from backend.services.maintenance_rounds import (
     MAX_BATCH,
     TASK_BUILDERS,

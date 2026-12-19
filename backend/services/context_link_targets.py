@@ -827,7 +827,7 @@ def _finding_target_visible(
     finding_id: UUID,
     actor: ActorContext | None,
 ) -> bool:
-    from backend.services.lint_service import LintService
+    from backend.services.lint.service import LintService
 
     try:
         return finding_id in LintService().visible_finding_ids(
@@ -1038,7 +1038,7 @@ def _navigation_batch(
                 actor_role=(actor.role or actor.workspace_role) if actor else "viewer",
             )
         if finding_ids:
-            from backend.services.lint_service import LintService
+            from backend.services.lint.service import LintService
 
             visible_finding_ids = LintService().visible_finding_ids(
                 session, workspace_id, list(finding_ids), actor=actor
