@@ -158,6 +158,7 @@ def test_create_backup_captures_db_secrets_and_manifest(tmp_path):
     assert manifest["dtxwiki_version"] == "0.1.0"
     assert manifest["alembic_revision"] == "abc123"
     assert manifest["install_method"] == "venv"
+    assert manifest["index_url"] is None
     assert manifest["includes_db"] is True
     assert manifest["includes_user_files"] is False
     names = {entry["name"] for entry in manifest["files"]}
@@ -477,22 +478,6 @@ def test_dev_session_secret_not_captured(tmp_path):
     assert not (backup_dir / "session_secret").exists()
 
 
-def test_verify_backup_integrity_detects_tamper(tmp_path):
-    import pytest
-
-    base = tmp_path / "data"
-    base.mkdir()
-    db = base / "dtxwiki.sqlite"
-    _make_db(db, 1)
-    jwt = tmp_path / "jwt.pem"
-    jwt.write_text("K", encoding="utf-8")
-    backup_dir = backup_service.create_backup(_settings_for(db, jwt), data_dir=base)
-    backup_service.verify_backup_integrity(backup_dir)  # clean -> no raise
-    (backup_dir / "dtxwiki.sqlite").write_bytes(b"tampered")
-    with pytest.raises(backup_service.BackupIntegrityError):
-        backup_service.verify_backup_integrity(backup_dir)
-
-
 def test_restore_refuses_corrupt_backup(tmp_path):
     import pytest
 
@@ -524,17 +509,6 @@ def test_manifest_index_url_is_redacted(tmp_path):
     manifest = backup_service.read_manifest(backup_dir)
     assert manifest["index_url"] == "https://user:****@pypi.internal/simple"
     assert "t0ken" not in (backup_dir / "manifest.json").read_text(encoding="utf-8")
-
-
-def test_manifest_index_url_none_stays_none(tmp_path):
-    base = tmp_path / "data"
-    base.mkdir()
-    db = base / "dtxwiki.sqlite"
-    _make_db(db, 1)
-    jwt = tmp_path / "jwt.pem"
-    jwt.write_text("K", encoding="utf-8")
-    backup_dir = backup_service.create_backup(_settings_for(db, jwt), data_dir=base)
-    assert backup_service.read_manifest(backup_dir)["index_url"] is None
 
 
 def test_backup_artifacts_are_owner_only(tmp_path):

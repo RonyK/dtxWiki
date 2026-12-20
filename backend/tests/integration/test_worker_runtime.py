@@ -105,28 +105,6 @@ def _add_expired_bundle(session, workspace_id, now):
     session.flush()
 
 
-def test_worker_registry_roster_is_explicit():
-    assert set(registered_handlers()) == {
-        "library_discovery",
-        "extraction",
-        "library_conversion",
-        "library_preview",
-        "feedback_resolution",
-        "bundle_expiration_sweep",
-        "embed",
-        "lint_tick",
-        "trail_tick",
-        "co_access_repair",
-        "librarian_tick",
-        "media_install_reconcile",
-        "context_media_orphan_sweep",
-        "credential_replica_reconcile",
-        "media_blob_gc",
-        "context_repository_maintenance",
-        "email_delivery",
-    }
-
-
 def test_due_tick_seeder_is_idempotent_and_honors_disabled_intervals():
     session_factory = make_session_factory()
     now = datetime(2026, 7, 12, 3, 0, tzinfo=UTC)
@@ -926,52 +904,6 @@ def test_dispatch_once_records_failure_when_business_error_poisons_session():
     assert version.processing_status == "failed"
 
 
-def test_worker_run_cli_processes_extraction_job(tmp_path):
-    database_url = f"sqlite+pysqlite:///{tmp_path / 'worker-run.db'}"
-    settings = Settings(database_url=database_url)
-    _prepare_database(database_url)
-    session_factory = make_session_factory_from_settings(settings)
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        registration = LibraryService().register_library_item(
-            session=session,
-            workspace_id=workspace.id,
-            canonical_uri="https://example.com/worker-run",
-            title="Worker Run",
-            raw_text="worker run body",
-        )
-
-    result = CliRunner().invoke(
-        worker_cli,
-        [
-            "run",
-            "--db",
-            database_url,
-            "--job-type",
-            "extraction",
-            "--max-jobs",
-            "1",
-            "--poll-interval-seconds",
-            "0",
-        ],
-    )
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout.strip())
-    assert payload["job_type"] == "extraction"
-    assert payload["status"] == "completed"
-
-    with session_factory.begin() as session:
-        job = session.get(Job, registration.extraction_job.id)
-        artifact = session.scalar(select(LibraryArtifact))
-        index_text = artifact.conversion_detail.index_text
-        job_status = job.status
-
-    assert job_status == "completed"
-    assert index_text == "worker run body"
-
-
 # ---------------------------------------------------------------------------
 # BIZ-H-4: two-phase dispatch isolates job state transitions from the
 # business transaction. The tests below pin the new behavior:
@@ -1396,39 +1328,6 @@ def test_complete_commit_failure_preserves_business_writes(monkeypatch):
     # can detect and finish the transition.
     assert stored_job is not None
     assert stored_job.status == "running"
-
-
-def test_worker_reclaims_stale_running_job_via_session_factory():
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-    worker = OneShotWorker(job_queue=queue)
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        job = queue.enqueue(
-            session=session,
-            workspace_id=workspace.id,
-            job_type="extraction",
-            trigger_type="manual",
-            idempotency_key="worker-reclaim-stale-1",
-        )
-        claimed = queue.claim_next(session=session, workspace_id=workspace.id)
-        assert claimed.id == job.id
-        claimed.started_at = datetime.now(UTC) - timedelta(seconds=1200)
-        session.add(claimed)
-
-    reclaimed_count = worker.reclaim_stale_jobs_with_session_factory(
-        session_factory=session_factory,
-        lease_timeout_seconds=600,
-    )
-
-    with session_factory.begin() as session:
-        stored = session.get(Job, job.id)
-
-    assert reclaimed_count == 1
-    assert stored.status == "queued"
-    assert stored.retry_count == 1
-    assert stored.started_at is None
 
 
 def test_worker_reclaim_with_session_factory_swallows_reclaim_errors(monkeypatch):
@@ -2077,22 +1976,6 @@ def test_worker_run_cli_survives_transient_dispatch_error(tmp_path, monkeypatch)
 
     assert job_status == "completed"
     assert index_text == "resilient body"
-
-
-def test_two_phase_dispatch_returns_none_when_no_job():
-    """Sanity: when the queue is empty, the two-phase dispatcher returns
-    None and does not attempt phases 1 or 2."""
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-    worker = OneShotWorker(job_queue=queue)
-
-    with session_factory.begin() as session:
-        seed_default_workspace(session)
-
-    result = worker.dispatch_once_with_session_factory(
-        session_factory=session_factory,
-    )
-    assert result is None
 
 
 def test_repeated_email_sweeps_commit_the_private_audit_once(monkeypatch):

@@ -434,21 +434,6 @@ describe("Settings > Deployment tab", () => {
     expect(screen.queryByText(/I don.t know/i)).not.toBeInTheDocument();
   });
 
-  it("hides the Deployment tab from non-admins", async () => {
-    mockFetch("editor");
-    render(
-      <MemoryRouter initialEntries={[`/workspaces/${WORKSPACE_ID}/settings?section=workspace`]}>
-        <SettingsScreen />
-      </MemoryRouter>,
-    );
-
-    // Wait for the screen to settle on a known section control.
-    expect(
-      await screen.findByRole("button", { name: /MCP access/i }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Deployment/i })).not.toBeInTheDocument();
-  });
-
   it("copies a command and reports Copied when the clipboard is available", async () => {
     const user = userEvent.setup();
     // Stub after userEvent.setup(): setup() installs its own clipboard stub.

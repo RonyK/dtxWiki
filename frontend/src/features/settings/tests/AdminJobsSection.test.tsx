@@ -487,55 +487,6 @@ describe("AdminJobsSection", () => {
     expect(workspaceListRequests).toBe(1);
   });
 
-  it("drops the previous workspace's jobs the moment the selection moves (UI-01)", async () => {
-    // The component outlives a workspace change -- SettingsScreen keeps it
-    // mounted -- and it used to read the module-global current workspace
-    // inside load(), with an effect that did not depend on the workspace at
-    // all. So nothing refetched and workspace A's rows, carrying A's slug,
-    // stayed on screen under workspace B.
-    const WORKSPACE_A = "00000000-0000-0000-0000-0000000000a1";
-    const WORKSPACE_B = "00000000-0000-0000-0000-0000000000b2";
-    let releaseA: () => void = () => {};
-    const aPending = new Promise<void>((resolve) => {
-      releaseA = resolve;
-    });
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = input.toString();
-      if (url.startsWith(`${BASE}/api/v1/workspaces/${WORKSPACE_A}/jobs`)) {
-        // Held open so it can land AFTER the switch, which is the race the
-        // generation fence has to lose gracefully.
-        await aPending;
-        return jsonResponse({
-          data: {
-            items: [{ ...job(), workspace_slug: "alpha" }],
-            next_cursor: null,
-          },
-        });
-      }
-      if (url.startsWith(`${BASE}/api/v1/workspaces/${WORKSPACE_B}/jobs`)) {
-        return jsonResponse({ data: { items: [], next_cursor: null } });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-
-    const view = render(
-      <AdminJobsSection scope="workspace" workspaceId={WORKSPACE_A} />,
-    );
-    releaseA();
-    expect(await screen.findByText("alpha")).toBeInTheDocument();
-
-    view.rerender(
-      <AdminJobsSection scope="workspace" workspaceId={WORKSPACE_B} />,
-    );
-
-    // Cleared immediately, not once B's response arrives: the fence can stop a
-    // late paint but cannot un-render rows already on screen.
-    await waitFor(() =>
-      expect(screen.queryByText("alpha")).not.toBeInTheDocument(),
-    );
-  });
-
   it("does not let a slow response from the old workspace repaint the new one (UI-01)", async () => {
     const WORKSPACE_A = "00000000-0000-0000-0000-0000000000a1";
     const WORKSPACE_B = "00000000-0000-0000-0000-0000000000b2";

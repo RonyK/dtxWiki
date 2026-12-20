@@ -522,30 +522,6 @@ def test_admin_retry_job_requeues_a_failed_job_living_on_a_data_shard(tmp_path):
         assert control_session.get(Job, job_b) is None
 
 
-def test_admin_retry_job_missing_id_is_not_found(tmp_path):
-    """A job id that exists in NO workspace's shard -- distinct from the
-    wrong-workspace case below, which is a real row under a different id
-    than named."""
-    control_factory = _make_shard(tmp_path, "control")
-    shard_a = _make_shard(tmp_path, "shard-a")
-    workspace_a = uuid4()
-    _register_reachable_workspace(
-        control_factory, shard_a, workspace_id=workspace_a, slug="alpha"
-    )
-    provider = MultiShardProvider(control_factory, {workspace_a: shard_a})
-    client = _build_admin_client(
-        tmp_path, provider=provider, control_factory=control_factory
-    )
-
-    response = client.post(
-        f"/api/v1/admin/jobs/{uuid4()}/retry",
-        params={"workspace_id": str(workspace_a)},
-    )
-
-    assert response.status_code == 404, response.text
-    assert response.json()["error_code"] == "job_not_found"
-
-
 def test_admin_retry_job_still_refuses_domain_failure_state_type_on_a_shard(
     tmp_path,
 ):

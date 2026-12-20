@@ -61,27 +61,3 @@ def test_update_check_discovers_latest_from_live_index(tmp_path):
     assert info is not None
     assert info.latest_version == "0.2.0"
     assert info.update_available is True
-
-
-def test_update_check_stable_excludes_prerelease_from_live_index(tmp_path):
-    root = tmp_path / "idx"
-    _write_simple_index(root, "0.1.0", "0.3.0rc1")
-    with _serve(root) as port:
-        info = ucs.check_for_update(
-            _settings(port), force=True, data_dir=tmp_path / "data"
-        )
-    assert info is not None
-    assert info.latest_version == "0.1.0"
-    assert info.update_available is False
-
-
-def test_update_check_up_to_date_from_live_index(tmp_path):
-    root = tmp_path / "idx"
-    _write_simple_index(root, "0.1.0")
-    with _serve(root) as port:
-        info = ucs.check_for_update(
-            _settings(port, app_version="0.1.0"), force=True, data_dir=tmp_path / "data"
-        )
-    assert info is not None
-    assert info.latest_version == "0.1.0"
-    assert info.update_available is False

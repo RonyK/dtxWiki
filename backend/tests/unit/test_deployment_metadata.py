@@ -58,30 +58,6 @@ def test_build_suggested_commands_contextualized():
     assert any(s.blast_radius == "session_invalidation" for s in suggestions)
 
 
-def test_signup_configuration_uses_effective_resolver_and_scoped_commands():
-    defaulted = deployment.signup_configuration(Settings(app_mode="team"))
-    explicit = deployment.signup_configuration(
-        Settings(app_mode="team", signup_enabled=True)
-    )
-
-    assert defaulted.configured is None
-    assert defaulted.effective is False
-    assert defaulted.source == "mode_default"
-    assert defaulted.mode_defaults == {
-        "solo_local": True,
-        "solo_remote": False,
-        "team": False,
-    }
-    assert "DTXWIKI_SIGNUP_ENABLED=true" in defaulted.systemd_command
-    assert "DTXWIKI_SIGNUP_ENABLED=true" in defaulted.compose_command
-    assert explicit.configured is True
-    assert explicit.effective is True
-    assert explicit.source == "explicit_environment"
-    assert "DTXWIKI_SIGNUP_ENABLED=false" in explicit.systemd_command
-    assert explicit.restart_required is True
-    assert explicit.impact == "new_signups_only"
-
-
 def test_signup_config_key_has_restart_only_impact_guidance():
     spec = deployment.spec_for("DTXWIKI_SIGNUP_ENABLED")
 

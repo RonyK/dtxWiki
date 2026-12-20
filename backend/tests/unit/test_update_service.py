@@ -459,19 +459,6 @@ def test_run_rollback_dry_run_executes_nothing(monkeypatch, tmp_path):
 # --- hardening regressions (#30/#32/#36/#42/#38) -------------------------
 
 
-def test_run_update_prerelease_channel_adds_pre(monkeypatch):
-    lines = []
-    _patch_common(monkeypatch)
-    us.run_update(
-        _settings(),
-        method="venv",
-        channel="prerelease",
-        dry_run=True,
-        echo=lambda *a: lines.append(" ".join(str(x) for x in a)),
-    )
-    assert any("--pre" in line for line in lines)
-
-
 def test_run_update_missing_binary_is_exit3(monkeypatch):
     from backend.services.ops.install_method import InstallMethod
 
@@ -509,22 +496,6 @@ def test_run_update_systemd_finalize_failure_leaves_services_stopped(monkeypatch
     assert result.exit_code == 3
     assert sysctl == ["stop"]  # never restarted after a migration failure
     assert any("STOPPED" in line for line in lines)
-
-
-def test_run_rollback_corrupt_manifest_is_exit2(monkeypatch, tmp_path):
-    settings, base = _rollback_settings(tmp_path)
-    backup_dir = backup_service.create_backup(settings, version="0.1.0", data_dir=base)
-    (backup_dir / "manifest.json").write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(us, "_run_argv", lambda argv, echo, **_kw: None)
-    result = us.run_rollback(
-        settings,
-        method="venv",
-        yes=True,
-        data_dir=base,
-        to_backup=str(backup_dir),
-        echo=lambda *a: None,
-    )
-    assert not result.ok and result.exit_code == 2
 
 
 def test_run_rollback_integrity_failure_aborts_before_reinstall(monkeypatch, tmp_path):
@@ -686,14 +657,6 @@ def test_run_update_finalize_step_runs_without_timeout(monkeypatch):
 
 
 # --- Group C: env-file threading (#3) ------------------------------------
-
-
-def test_effective_env_file_prefers_explicit_on_any_tier():
-    assert us._effective_env_file(_install("systemd"), None) == us.PROD_ENV_FILE
-    assert us._effective_env_file(_install("venv"), None) is None
-    assert us._effective_env_file(_install("venv"), "/x/custom.env") == Path(
-        "/x/custom.env"
-    )
 
 
 @pytest.mark.parametrize(

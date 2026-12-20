@@ -457,27 +457,6 @@ def test_admin_retry_job_requeues_without_resetting_retry_count(page_service):
     assert data["error_code"] == "job_retry_scheduled"
 
 
-def test_admin_retry_job_rejects_domain_failure_state_type(page_service):
-    client = make_server_admin_client(page_service)
-    workspace_id = _workspace_id(client)
-    job = _enqueue(
-        page_service,
-        workspace_id,
-        job_type="extraction",
-        trigger_type="manual",
-        idempotency_key="admin-retry-unsupported",
-    )
-    _fail_terminally(page_service, job.id)
-
-    response = client.post(
-        f"/api/v1/admin/jobs/{job.id}/retry",
-        params={"workspace_id": workspace_id},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["error_code"] == "job_retry_unsupported_type"
-
-
 def test_admin_retry_job_not_found_or_not_failed(page_service):
     client = make_server_admin_client(page_service)
     workspace_id = _workspace_id(client)

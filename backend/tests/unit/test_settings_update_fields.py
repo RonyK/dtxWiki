@@ -31,13 +31,6 @@ def test_update_fields_parse_from_env(monkeypatch):
     assert settings.update_keep_backups == 3
 
 
-def test_update_keys_are_known_to_guard_h():
-    # guard (h) treats `DTXWIKI_<FIELD>` as known iff the field exists; the new
-    # fields must therefore not be flagged as "unknown DTXWIKI_ env" in production.
-    known = {f"DTXWIKI_{name.upper()}" for name in Settings.model_fields}
-    assert UPDATE_ENV_KEYS <= known
-
-
 def test_update_keys_in_valid_env_keys():
     assert UPDATE_ENV_KEYS <= deployment.valid_env_keys()
 

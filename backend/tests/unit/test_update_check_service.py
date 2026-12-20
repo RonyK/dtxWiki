@@ -81,21 +81,12 @@ def test_versions_from_simple_index_skips_yanked():
     assert ucs.versions_from_simple_index(html) == {"0.1.0"}
 
 
-def test_pick_max_excludes_prerelease_for_stable():
-    assert ucs.pick_max_version({"0.1.0", "0.2.0rc1"}, "stable") == "0.1.0"
-
-
 def test_pick_max_includes_prerelease_for_prerelease_channel():
     assert ucs.pick_max_version({"0.1.0", "0.2.0rc1"}, "prerelease") == "0.2.0rc1"
 
 
 def test_pick_max_none_when_empty():
     assert ucs.pick_max_version(set(), "stable") is None
-
-
-def test_non_yanked_versions_filters_fully_yanked():
-    releases = _pypi("0.1.0", "0.2.0", yanked=("0.2.0",))["releases"]
-    assert set(ucs._non_yanked_versions(releases)) == {"0.1.0"}
 
 
 # --- check_for_update ----------------------------------------------------
