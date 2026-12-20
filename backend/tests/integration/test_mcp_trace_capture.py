@@ -58,37 +58,6 @@ def _page_links(candidates):
     ]
 
 
-def test_read_concept_links_viewed_page(page_service):
-    with page_service.session_factory.begin() as session:
-        ws = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        page = ContextPage(
-            workspace_id=ws.id,
-            slug="concept-trace",
-            title="Concept Trace",
-            page_type="concept",
-        )
-        session.add(page)
-        session.flush()
-        candidates = derive_artifact_links(
-            session=session,
-            tool_name="read_concept",
-            arguments={
-                "workspace_id": str(ws.id),
-                "path": f"/p/{ws.id}/{page.id}",
-            },
-            payload={
-                "status": "found",
-                "page_id": str(page.id),
-                "version_id": "00000000-0000-0000-0000-000000000001",
-            },
-        )
-
-    links = _page_links(candidates)
-    assert len(links) == 1
-    assert links[0].resource_id == page.id
-    assert links[0].verb == McpChatArtifactVerb.VIEWED
-
-
 def test_grep_wiki_links_search_matched_pages(page_service):
     with page_service.session_factory.begin() as session:
         ws = session.scalar(select(Workspace).where(Workspace.slug == "default"))
@@ -169,7 +138,7 @@ def test_body_reads_are_viewed_and_structural_reads_remain_referenced(
             payload=payload,
         )
 
-    assert links
+    assert [link.resource_id for link in links] == [page_id]
     assert {link.verb for link in links} == {
         McpChatArtifactVerb.VIEWED
         if tool_name in FOCUSED_READ_TOOLS
@@ -217,94 +186,8 @@ def test_patch_context_edit_links_the_edited_page(page_service):
     assert links[0].root_hash == content_hash
 
 
-def test_read_context_outline_links_the_resolved_page(page_service):
-    with page_service.session_factory.begin() as session:
-        ws = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        page = ContextPage(
-            workspace_id=ws.id,
-            slug="outline-trace",
-            title="Outline Trace",
-            page_type="concept",
-        )
-        session.add(page)
-        session.flush()
-        candidates = derive_artifact_links(
-            session=session,
-            tool_name="read_context_outline",
-            # Links come from the response's resolved page, not the argument.
-            arguments={"workspace_id": str(ws.id), "page_id": f"/p/{page.id}"},
-            # ReadContextOutlineOutput is flat -- document lives at the
-            # payload's top level, not under a "data" wrapper like the write
-            # tools' outputs.
-            payload={"document": {"page_id": str(page.id)}},
-        )
-
-    links = _page_links(candidates)
-    assert len(links) == 1
-    assert links[0].resource_id == page.id
-    assert links[0].verb == McpChatArtifactVerb.REFERENCED
-
-
-def test_upload_image_links_the_created_asset_page_bound(page_service):
-    """upload_image, always bound to an existing page_id and the caller's own
-    open editing_version_id under the page-first contract, links
-    CONTEXT_MEDIA_ASSET keyed by the response's asset_id (not the page_id
-    argument) -- the asset id is what stays resolvable across a later claim
-    (Phase 5a)."""
-
-    with page_service.session_factory.begin() as session:
-        ws = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        page = ContextPage(
-            workspace_id=ws.id,
-            slug="upload-trace-page",
-            title="Upload Trace Page",
-            page_type="concept",
-        )
-        session.add(page)
-        session.flush()
-        asset_id = uuid4()
-        editing_version_id = uuid4()
-        candidates = derive_artifact_links(
-            session=session,
-            tool_name="upload_image",
-            arguments={
-                "workspace_id": str(ws.id),
-                "page_id": str(page.id),
-                "version_id": str(editing_version_id),
-                "filename": "diagram.png",
-                "mime_type": "image/png",
-                "marker_uuid": str(asset_id),
-            },
-            payload={
-                "data": {
-                    "asset_id": str(asset_id),
-                    "logical_ref": f"dtx-media://asset/{asset_id}",
-                    "reused": False,
-                }
-            },
-        )
-
-    assert len(candidates) == 1
-    assert candidates[0].resource_kind == McpChatArtifactKind.CONTEXT_MEDIA_ASSET
-    assert candidates[0].resource_id == asset_id
-    assert candidates[0].verb == McpChatArtifactVerb.CREATED
-
-
 def test_upload_image_edge_survives_the_real_response_and_redaction(page_service):
-    """The two tests above hand-write the payload dict, so they would stay
-    green even if the real response never carried `asset_id` where the
-    derivation looks for it.  This one starts from the actual
-    ``UploadImageToolOutput`` model, serializes it the way
-    ``mcp/protocol/runner.py:243`` does (``model_dump(mode="json")``), and
-    puts it through ``redact_tool_capture`` -- the only two transforms
-    standing between the handler's return value and
-    ``derive_artifact_links`` -- before asserting the edge.
-
-    Redaction is the part worth pinning: ``upload_image`` is the one tool with
-    a payload-scrubbing rule (``mcp_trace_redaction.py:413``), and it rewrites
-    the response dict.  A future widening of that scrub could silently erase
-    the id this edge is keyed by.
-    """
+    """The runner's serialization and redaction preserve the upload's asset ID."""
 
     asset_id = uuid4()
     workspace_id = uuid4()

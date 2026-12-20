@@ -2897,6 +2897,8 @@ def test_uuid_shaped_oauth_registration_cannot_claim_direct_client_identity(
 
     assert resolved.id != direct_id
     assert resolved.runtime_binding_key == f"oauth_grant:{grant_id}"
+    assert resolved.client_type == "oauth"
+    assert resolved.token_metadata["oauth_client_id"] == str(direct_id)
 
 
 def test_trace_pat_identity_reuses_legacy_row_and_avoids_prefix_collision(
@@ -2973,51 +2975,6 @@ def test_trace_pat_identity_reuses_legacy_row_and_avoids_prefix_collision(
         assert row_b.id != row_a.id
         assert row_b.token_metadata["token_id"] == str(token_b)
         assert row_b.name.endswith(f"({token_b})")
-
-
-def test_resolve_trace_mcp_client_does_not_treat_oauth_uuid_as_internal_client_id(
-    session_factory,
-):
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
-
-    with session_factory.begin() as session:
-        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        user = User(
-            email="trace-oauth-uuid@example.com",
-            password_hash="test-hash",
-            display_name="Trace OAuth UUID",
-        )
-        session.add(user)
-        session.flush()
-        internal = MCPClient(
-            workspace_id=workspace.id,
-            name="native-mcp-client",
-            client_type="generic",
-            scopes=["mcp:read"],
-            status="active",
-        )
-        session.add(internal)
-        session.flush()
-
-        actor = ActorContext(
-            actor_kind="human",
-            actor_id=str(user.id),
-            scopes=("mcp:read",),
-            user_id=user.id,
-            token_kind="oauth_jwt",
-            token_id=uuid4(),
-            client_id=str(internal.id),
-            provenance="oauth_client",
-        )
-        resolved = resolve_trace_mcp_client(
-            session,
-            workspace_id=workspace.id,
-            actor=actor,
-        )
-
-        assert resolved.id != internal.id
-        assert resolved.client_type == "oauth"
-        assert resolved.token_metadata["oauth_client_id"] == str(internal.id)
 
 
 def test_upsert_session_last_activity_never_regresses_on_naive_round_trip(

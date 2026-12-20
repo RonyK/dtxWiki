@@ -33,13 +33,6 @@ def _upload_arguments() -> dict:
     }
 
 
-def test_redact_tool_arguments_derives_bytes_and_sha256_on_first_pass():
-    summary = redact_tool_arguments("upload_image", _upload_arguments())
-    assert summary["bytes"] == len(PNG_BYTES)
-    assert summary["sha256"] == hashlib.sha256(PNG_BYTES).hexdigest()
-    assert "content_base64" not in summary
-
-
 def test_redact_tool_arguments_is_idempotent_on_reentry_without_payload():
     """No ``payload["data"]`` to restore from -- the shape of a rejected
     upload, which has no success envelope to recover the fingerprint from."""
@@ -50,6 +43,7 @@ def test_redact_tool_arguments_is_idempotent_on_reentry_without_payload():
 
     assert second_pass == first_pass
     assert third_pass == first_pass
+    assert "content_base64" not in first_pass
     assert second_pass["bytes"] == len(PNG_BYTES)
     assert second_pass["sha256"] == hashlib.sha256(PNG_BYTES).hexdigest()
 
