@@ -32,6 +32,7 @@
     "@codemirror/view": "^6.43.0",
     "@cosmos.gl/graph": "3.4.2",
     "@floating-ui/dom": "^1.7.6",
+    "@plantuml/core": "1.2026.10",
     "@uiw/react-codemirror": "^4.25.3",
     "d3-force": "3.0.0",
     "dompurify": "^3.4.16",

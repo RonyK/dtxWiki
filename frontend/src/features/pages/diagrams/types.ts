@@ -20,4 +20,12 @@ export type DiagramRenderer = {
   prepare?(root: Element): void;
   /** Runs on the parsed SVG after the shared filter, before DOMPurify. */
   finish?(root: Element): void;
+  /**
+   * The key the live preview reuses a sanitised result under. Without one a
+   * result is never reused: Mermaid's depends on the width and media of the
+   * place it is drawn in.
+   */
+  cacheKey?(source: string): string;
+  /** Runs on the SVG element each time the sanitised result is put on the page. */
+  mount?(svg: SVGSVGElement, mountId: string): void;
 };

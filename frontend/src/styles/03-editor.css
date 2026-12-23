@@ -6453,6 +6453,14 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   padding: 6px 8px;
 }
 
+/* The live preview's "still showing the last result" mark. */
+.diagram-figure-pending {
+  align-self: center;
+  margin-inline-end: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
 .diagram-figure-viewport {
   overflow: auto;
   background: var(--chart-surface, #ffffff);

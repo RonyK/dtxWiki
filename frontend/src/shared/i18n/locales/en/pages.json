@@ -624,6 +624,7 @@
     "viewerTitle": "Diagram viewer",
     "renderFailed": "{{label}} diagram could not be rendered.",
     "rendering": "Rendering {{label}} diagram…",
+    "updating": "Updating…",
     "diagram": "{{label}} diagram",
     "zoom": {
       "controls": "{{label}} zoom controls",

@@ -16,6 +16,13 @@ const mermaidMock = vi.hoisted(() => ({
 
 vi.mock("mermaid", () => ({ default: mermaidMock }));
 
+const plantUmlMock = vi.hoisted(() => {
+  const renderToString = vi.fn();
+  return { renderToString, load: vi.fn(async () => ({ renderToString })) };
+});
+
+vi.mock("../diagrams/plantumlEngine", () => ({ loadPlantUmlEngine: plantUmlMock.load }));
+
 describe("MarkdownView", () => {
   it("numbers citations after a soft line break that trims trailing whitespace", () => {
     const href = "/p/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222";
@@ -1208,7 +1215,7 @@ describe("MarkdownView", () => {
     render(
       <MemoryRouter>
         <MarkdownView
-          body={`\`\`\`mermaid\n${payload}\n\`\`\``}
+          body={`\`\`\`mermaid\n${payload}\n\`\`\`\n\n\`\`\`plantuml\nA -> B\n\`\`\``}
           renderPolicy="untrusted-preview"
         />
       </MemoryRouter>,
@@ -1226,6 +1233,7 @@ describe("MarkdownView", () => {
     expect(mermaidMock.initialize).not.toHaveBeenCalled();
     expect(mermaidMock.parse).not.toHaveBeenCalled();
     expect(mermaidMock.render).not.toHaveBeenCalled();
+    expect(plantUmlMock.load).not.toHaveBeenCalled();
   });
 
   it("activates only server-confirmed internal links in untrusted answers", async () => {
@@ -1649,6 +1657,97 @@ describe("MarkdownView", () => {
     expect(getComputedStyle(document.body).display).not.toBe("none");
     expect(getComputedStyle(screen.getByTestId("shell-backdrop-sentinel")).display)
       .not.toBe("none");
+  });
+
+  it("draws PlantUML with its data attributes dropped and ids unique per mounted copy", async () => {
+    plantUmlMock.renderToString.mockImplementationOnce(
+      (_lines: string[], onSuccess: (svg: string) => void) => onSuccess([
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" data-diagram-type="SEQUENCE">',
+        '<defs><linearGradient id="gr1"><stop offset="0" stop-color="#fff"/></linearGradient></defs>',
+        '<g id="ent0001" data-source-line="2" data-qualified-name="Alice">',
+        '<rect fill="url(#gr1)" width="10" height="10"/><text>Alice label</text></g>',
+        "</svg>",
+      ].join("")),
+    );
+
+    render(
+      <MemoryRouter>
+        <MarkdownView body={"```plantuml\n@startuml\nAlice -> Bob\n@enduml\n```"} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Alice label")).toBeInTheDocument();
+    expect(plantUmlMock.renderToString).toHaveBeenCalledWith(
+      ["@startuml", "Alice -> Bob", "@enduml"],
+      expect.any(Function),
+      expect.any(Function),
+      { dark: false },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Expand PlantUML diagram" }));
+    const copies = [".diagram-figure-svg svg", ".diagram-zoom-svg svg"].map((selector) => {
+      const svg = document.querySelector(selector) as SVGSVGElement;
+      const entity = svg.querySelector("g") as Element;
+      const gradient = svg.querySelector("linearGradient") as Element;
+      expect(svg.outerHTML).not.toContain("data-");
+      expect(entity.id).toMatch(/-ent0001$/);
+      expect(svg.querySelector("rect")).toHaveAttribute("fill", `url(#${gradient.id})`);
+      return entity.id;
+    });
+    expect(new Set(copies).size).toBe(2);
+  });
+
+  it("re-renders live PlantUML once the whole body is still and drops a superseded result", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: { lines: string[]; ok: (svg: string) => void }[] = [];
+      plantUmlMock.renderToString.mockImplementation(
+        (lines: string[], ok: (svg: string) => void) => calls.push({ lines, ok }),
+      );
+      const body = (message: string, prose = "Text.") =>
+        `\`\`\`plantuml\nA -> B : ${message}\n\`\`\`\n\n${prose}`;
+      const svg = (label: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>${label}</text></svg>`;
+      const settle = (ms = 0) => act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+      const figure = () => document.querySelector(".diagram-figure");
+      const { rerender } = render(<MarkdownView body={body("first")} sourceLineNumbers />);
+
+      await settle();
+      expect(calls).toHaveLength(1);
+      calls[0].ok(svg("first result"));
+      await settle();
+      expect(figure()).toHaveTextContent("first result");
+
+      rerender(<MarkdownView body={body("second")} sourceLineNumbers />);
+      await settle(600);
+      // Typing outside the fence holds the waiting render too.
+      rerender(<MarkdownView body={body("second", "Text, edited.")} sourceLineNumbers />);
+      await settle(999);
+      expect(calls).toHaveLength(1);
+      expect(figure()).toHaveAttribute("aria-busy", "true");
+      expect(figure()).toHaveTextContent("first result");
+      await settle(1);
+      expect(calls).toHaveLength(2);
+
+      rerender(<MarkdownView body={body("third")} sourceLineNumbers />);
+      calls[1].ok(svg("second result"));
+      await settle();
+      expect(figure()).toHaveTextContent("first result");
+      await settle(1000);
+      expect(calls.map((call) => call.lines)).toEqual([
+        ["A -> B : first"],
+        ["A -> B : second"],
+        ["A -> B : third"],
+      ]);
+      calls[2].ok(svg("third result"));
+      await settle();
+      expect(figure()).toHaveTextContent("third result");
+      expect(figure()).not.toHaveAttribute("aria-busy");
+    } finally {
+      plantUmlMock.renderToString.mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it("normalizes Mermaid root dimensions from a valid viewBox", async () => {

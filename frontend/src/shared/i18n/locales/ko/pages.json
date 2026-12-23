@@ -624,6 +624,7 @@
     "viewerTitle": "다이어그램 뷰어",
     "renderFailed": "{{label}} 다이어그램을 렌더링하지 못했습니다.",
     "rendering": "{{label}} 다이어그램 렌더링 중…",
+    "updating": "갱신 중…",
     "diagram": "{{label}} 다이어그램",
     "zoom": {
       "controls": "{{label}} 확대/축소 도구",

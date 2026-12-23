@@ -81,7 +81,9 @@ import {
 import { UnavailableReference } from "./UnavailableReference";
 import { WorkspaceLinkBadge } from "./WorkspaceLinkBadge";
 import { DiagramFigure } from "./diagrams/DiagramFigure";
+import { LiveDiagramPreviewContext } from "./diagrams/liveDiagramPreview";
 import { diagramRendererFor } from "./diagrams/registry";
+import { noteDiagramEdit } from "./diagrams/scheduler";
 import { notifyMarkdownGeometryChange } from "./markdownGeometry";
 import { parsePageDocument } from "./pageFrontmatter";
 import type { ReferenceView } from "../../shared/api/references";
@@ -323,6 +325,13 @@ export function MarkdownView({
       notifyMarkdownGeometryChange(articleRef.current);
     }
   }, [markdownBody, pageSourceLineNumbers]);
+  // Typing anywhere in the live preview's body holds back its waiting diagram
+  // renders, not only typing inside a diagram.
+  useEffect(() => {
+    if (pageSourceLineNumbers) {
+      noteDiagramEdit();
+    }
+  }, [markdownBody, pageSourceLineNumbers]);
 
   const linkBehavior = useMemo<MarkdownLinkBehavior>(() => ({
     sourceWorkspaceId: workspaceId ?? null,
@@ -445,9 +454,11 @@ export function MarkdownView({
         />
       ) : null}
       <MarkdownLinkBehaviorContext.Provider value={linkBehavior}>
-        {inRouter ? (
-          <MarkdownRouteStateProvider>{markdownContent}</MarkdownRouteStateProvider>
-        ) : markdownContent}
+        <LiveDiagramPreviewContext.Provider value={pageSourceLineNumbers}>
+          {inRouter ? (
+            <MarkdownRouteStateProvider>{markdownContent}</MarkdownRouteStateProvider>
+          ) : markdownContent}
+        </LiveDiagramPreviewContext.Provider>
       </MarkdownLinkBehaviorContext.Provider>
       {renderPolicy === "page" ? <ReferencesSection references={renderedReferences} anchorPrefix={referenceAnchorPrefix} checkingLocators={checkingLinkLocators} /> : null}
       {pageSourceLineNumbers ? (
@@ -2165,6 +2176,8 @@ function MarkdownCodeBlock({ children, node: _node, ...props }: MarkdownPreProps
   if (diagramRenderer) {
     return (
       <DiagramFigure
+        // A fence whose language changes in place starts a new figure.
+        key={diagramRenderer.label}
         renderer={diagramRenderer}
         source={codeText}
         sourceAnchorAttributes={sourceAnchorAttributes}
@@ -2289,6 +2302,7 @@ function displayLanguage(language: string | null) {
     rust: "Rust",
     ini: "INI",
     mermaid: "Mermaid",
+    plantuml: "PlantUML",
   };
   return labels[language] ?? language.toUpperCase();
 }

@@ -1,13 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { CodeBlockWrapper } from "../../../shared/components/CodeBlockWrapper";
 import { Dialog } from "../../../shared/components/Dialog";
 import { notifyMarkdownGeometryChange } from "../markdownGeometry";
+import { DiagramSvg } from "./DiagramSvg";
 import { DiagramZoomViewer } from "./DiagramZoomViewer";
+import { LiveDiagramPreviewContext } from "./liveDiagramPreview";
 import { mermaidRenderer } from "./mermaid";
 import { sanitizeDiagramSvg } from "./sanitizeDiagramSvg";
+import {
+  cacheDiagramSvg,
+  cachedDiagramSvg,
+  cancelDiagramRender,
+  DiagramRenderSuperseded,
+  requestDiagramRender,
+} from "./scheduler";
 import type { DiagramRenderer } from "./types";
 
 export type DiagramSourceAnchorAttributes = {
@@ -16,10 +25,12 @@ export type DiagramSourceAnchorAttributes = {
   "data-scroll-sync-anchor"?: string;
 };
 
+// `pending`: the live preview keeps showing the last result, marked, until the
+// newer source has rendered.
 type DiagramState =
   | { status: "rendering" }
-  | { status: "rendered"; svg: string }
-  | { status: "error"; message: string };
+  | { status: "rendered"; svg: string; pending: boolean }
+  | { status: "error"; source: string; pending: boolean };
 
 type DiagramFigureProps = {
   source: string;
@@ -39,56 +50,99 @@ export function DiagramFigure({
   decorateSvg,
 }: DiagramFigureProps & { renderer: DiagramRenderer }) {
   const { t } = useTranslation("pages");
+  const livePreview = useContext(LiveDiagramPreviewContext);
   const figureRef = useRef<HTMLElement | null>(null);
-  const [state, setState] = useState<DiagramState>({ status: "rendering" });
-  const [zoomOpen, setZoomOpen] = useState(false);
-  const titleId = useId();
-  const label = renderer.label;
   // The latest decorator, without re-rendering the diagram when only its
   // identity changes: a decorator's inputs are reflected in `source`.
   const decorateSvgRef = useRef(decorateSvg);
+  const [state, setState] = useState<DiagramState>(() => {
+    const svg = livePreview ? cachedResult(renderer, source) : undefined;
+    return svg === undefined
+      ? { status: "rendering" }
+      : { status: "rendered", svg: decorated(svg, decorateSvg), pending: false };
+  });
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const titleId = useId();
+  const label = renderer.label;
+  // The scheduler's handle for this figure's waiting render.
+  const [owner] = useState(() => ({}));
+  const shownRef = useRef(false);
   useLayoutEffect(() => {
     decorateSvgRef.current = decorateSvg;
   }, [decorateSvg]);
+  useLayoutEffect(() => {
+    shownRef.current ||= state.status !== "rendering";
+  }, [state.status]);
 
   useEffect(() => {
+    const show = (svg: string) =>
+      setState({ status: "rendered", svg: decorated(svg, decorateSvgRef.current), pending: false });
+    // Only the live preview reuses results: it mounts a figure again whenever
+    // a block is added above it. A reader renders afresh, so a diagram that
+    // draws the date or a random value shows it as of now.
+    const cached = livePreview ? cachedResult(renderer, source) : undefined;
+    if (cached !== undefined) {
+      show(cached);
+      return;
+    }
     let canceled = false;
-    setState({ status: "rendering" });
-    void renderer
+    const render = () => renderer
       .render(source, { placeWidth: diagramContentWidth(figureRef.current) })
-      .then((markup) => sanitizeDiagramSvg(markup, renderer))
+      .then((markup) => sanitizeDiagramSvg(markup, renderer));
+    let result: Promise<string>;
+    if (livePreview) {
+      setState((current) => current.status === "rendering" ? current : { ...current, pending: true });
+      // A figure's first render does not wait for the editor to be still.
+      result = requestDiagramRender(owner, shownRef.current, render);
+    } else {
+      setState({ status: "rendering" });
+      result = render();
+    }
+    result
       .then((svg) => {
+        if (livePreview && renderer.cacheKey) {
+          cacheDiagramSvg(resultKey(renderer, source), svg);
+        }
         if (!canceled) {
-          const decorate = decorateSvgRef.current;
-          setState({ status: "rendered", svg: decorate ? decorate(svg) : svg });
+          show(svg);
         }
       })
       .catch((error: unknown) => {
-        if (!canceled) {
-          setState({
-            status: "error",
-            message: error instanceof Error ? error.message : `Invalid ${label} diagram`,
-          });
+        if (!canceled && !(error instanceof DiagramRenderSuperseded)) {
+          setState({ status: "error", source, pending: false });
         }
       });
     return () => {
       canceled = true;
+      if (livePreview) {
+        cancelDiagramRender(owner);
+      }
     };
-  }, [label, renderer, source]);
+  }, [livePreview, owner, renderer, source]);
 
+  // Every committed result can change the figure's height, also when it
+  // replaces another result.
   useLayoutEffect(() => {
     notifyMarkdownGeometryChange(figureRef.current);
-  }, [state.status]);
+  }, [state]);
+
+  const pendingMark = state.status !== "rendering" && state.pending ? (
+    <span className="diagram-figure-pending" role="status">
+      {t("diagram.updating", { defaultValue: "Updating…" })}
+    </span>
+  ) : null;
 
   if (state.status === "rendered") {
     return (
       <>
         <figure
           {...sourceAnchorAttributes}
+          aria-busy={state.pending || undefined}
           className="diagram-figure diagram-figure-rendered"
           ref={figureRef}
         >
           <div className="diagram-figure-toolbar">
+            {pendingMark}
             <button
               aria-expanded={zoomOpen}
               aria-haspopup="dialog"
@@ -104,9 +158,10 @@ export function DiagramFigure({
             </button>
           </div>
           <div className="diagram-figure-viewport">
-            <div
+            <DiagramSvg
               className="diagram-figure-svg"
-              dangerouslySetInnerHTML={{ __html: state.svg }}
+              mount={renderer.mount}
+              svg={state.svg}
               onDoubleClick={() => setZoomOpen(true)}
             />
           </div>
@@ -122,6 +177,7 @@ export function DiagramFigure({
             </h2>
             <DiagramZoomViewer
               label={label}
+              mount={renderer.mount}
               svg={state.svg}
               onClose={() => setZoomOpen(false)}
             />
@@ -135,6 +191,7 @@ export function DiagramFigure({
     return (
       <figure
         {...sourceAnchorAttributes}
+        aria-busy={state.pending || undefined}
         className="diagram-figure diagram-figure-error"
         ref={figureRef}
       >
@@ -144,9 +201,10 @@ export function DiagramFigure({
             label,
           })}
         </figcaption>
-        <CodeBlockWrapper code={source} language={label}>
+        {pendingMark}
+        <CodeBlockWrapper code={state.source} language={label}>
           <pre>
-            <code>{source}</code>
+            <code>{state.source}</code>
           </pre>
         </CodeBlockWrapper>
       </figure>
@@ -167,6 +225,18 @@ export function DiagramFigure({
       </figcaption>
     </figure>
   );
+}
+
+function resultKey(renderer: DiagramRenderer, source: string) {
+  return `${renderer.label}\u0000${renderer.cacheKey?.(source) ?? ""}`;
+}
+
+function cachedResult(renderer: DiagramRenderer, source: string) {
+  return renderer.cacheKey ? cachedDiagramSvg(resultKey(renderer, source)) : undefined;
+}
+
+function decorated(svg: string, decorate: ((svg: string) => string) | undefined) {
+  return decorate ? decorate(svg) : svg;
 }
 
 /** A Mermaid diagram, for views that draw generated Mermaid source. */
