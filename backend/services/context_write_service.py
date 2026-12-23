@@ -148,7 +148,7 @@ from backend.services.lint import publish_floor_findings
 from backend.services.lint.rules_format import (
     body_relative_message,
 )
-from backend.services.mcp_client_service import find_trace_mcp_client
+from backend.services.mcp_chat.mcp_client_service import find_trace_mcp_client
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.page_name_lookup import unique_visible_page_name_match
 from backend.services.page_service import (

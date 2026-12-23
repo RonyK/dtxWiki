@@ -4,7 +4,7 @@ from uuid import UUID
 
 from backend.models.mcp_chat import McpChatArtifactKind, McpChatArtifactVerb
 from backend.models.mcp_trace import MCPToolCall
-from backend.services.mcp_artifact_activity import ArtifactLinkCandidate
+from backend.services.mcp_chat.mcp_artifact_activity import ArtifactLinkCandidate
 
 
 def _uuid(value):

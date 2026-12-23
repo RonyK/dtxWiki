@@ -136,7 +136,7 @@ from backend.services.lint import LintRegistry, publish_floor_findings
 from backend.services.lint.rules_format import (
     body_relative_message,
 )
-from backend.services.mcp_write_idempotency import (
+from backend.services.mcp_chat.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
 )

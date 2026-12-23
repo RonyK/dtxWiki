@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from backend.policy.auth import ActorContext
-from backend.services.mcp_chat_service import fetch_conversation_chats
+from backend.services.mcp_chat.service import fetch_conversation_chats
 
 NEW_CONVERSATION_SENTINEL = "new"
 

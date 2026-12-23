@@ -464,7 +464,7 @@ class DraftMergePreview:
         from backend.services.citation.document_references import (
             merged_document_references_hash,
         )
-        from backend.services.mcp_write_idempotency import request_fingerprint
+        from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
 
         if self.reference_owner is None:
             return candidate
@@ -1035,7 +1035,7 @@ def plan_bring_in(
 ):
     from backend.services.citation.document_references import document_references_hash
     from backend.services.context_drafts import load_draft_slots
-    from backend.services.mcp_write_idempotency import request_fingerprint
+    from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
     from backend.services.temporal_read import publish_timeline
 
     history, rows = history_for(session, page)

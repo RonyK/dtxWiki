@@ -27,7 +27,7 @@ const KNOWN_STATUSES = new Set([
 
 // Error codes with a localized label. Keep in step with the codes the MCP
 // envelope emits (backend/mcp/envelope.py ERROR_CODE_GUIDANCE) and the public
-// codes Activity carries (backend/services/mcp_read_projection.py
+// codes Activity carries (backend/services/mcp_chat/mcp_read_projection.py
 // _PUBLIC_ERRORS); the rest fall through to the raw code.
 const KNOWN_ERROR_CODES = new Set([
   "tool_failed",

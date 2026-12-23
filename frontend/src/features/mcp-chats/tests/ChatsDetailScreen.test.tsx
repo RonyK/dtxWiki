@@ -1598,7 +1598,7 @@ describe("ChatsDetailScreen", () => {
   });
 
   it("does not repeat the search query: the backend always echoes it into input_display_items too", async () => {
-    // backend/services/mcp_chat_service.py:_input_display_items adds a
+    // backend/services/mcp_chat/service.py:_input_display_items adds a
     // search_query text item for every search call unconditionally -- if the
     // panel rendered it alongside the query box, the same text would appear
     // twice back to back.

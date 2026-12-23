@@ -97,7 +97,7 @@ from backend.services.coverage_service import (
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
 from backend.services.grep_wiki import grep_wiki as grep_wiki_service
 from backend.services.maintenance_rounds import UNTRUSTED_CONTEXT_NOTICE
-from backend.services.mcp_context_projection import (
+from backend.services.mcp_chat.mcp_context_projection import (
     configured_mcp_public_origin,
     context_record,
     folder_links,
@@ -106,7 +106,7 @@ from backend.services.mcp_context_projection import (
     page_links,
     search_payload,
 )
-from backend.services.mcp_read_projection import record_served_read
+from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.services.okf import (
     build_workspace_index_document,
     project_context_frontmatter,

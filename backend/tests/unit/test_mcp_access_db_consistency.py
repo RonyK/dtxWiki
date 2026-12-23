@@ -23,8 +23,8 @@ from backend.services.auth.api_token_service import (
 )
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.oauth_service import WorkspaceOAuthHealth
-from backend.services.mcp_client_service import evaluate_mcp_client_runtime
-from backend.services.mcp_credential_health import CredentialHealth
+from backend.services.mcp_chat.mcp_client_service import evaluate_mcp_client_runtime
+from backend.services.mcp_chat.mcp_credential_health import CredentialHealth
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.settings_service import SettingsService
 from backend.tests.conftest import captured_log_records

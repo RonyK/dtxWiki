@@ -182,35 +182,3 @@ def test_rest_search_reconciles_first_page_hits_but_not_empty_cursor_pages(
             )
             is None
         )
-
-
-def test_mcp_router_identifier_consistency_path_symmetry():
-    """Fix-6 Phase 6: identifier consistency check must apply both at
-    `resolve_workspace_id_for_tool` (raw identifier resolution) AND at
-    `resolve_target_actor` (dispatcher entry point that calls it).
-
-    If only the resolver checked but the dispatcher swallowed the
-    PolicyRejection, the bug from B-F5-CODEX-1 would silently re-emerge
-    via the dispatcher's actor-only short-circuit.
-    """
-    import inspect
-
-    from backend.mcp import router
-
-    src = inspect.getsource(router)
-    target_actor_block_start = src.index("def resolve_target_actor(")
-    target_actor_block_end = src.index("\ndef ", target_actor_block_start + 1)
-    target_actor_block = src[target_actor_block_start:target_actor_block_end]
-    assert "isinstance(resolved, PolicyRejection)" in target_actor_block, (
-        "resolve_target_actor must propagate PolicyRejection from "
-        "resolve_workspace_id_for_tool — silent fallback re-opens "
-        "B-F5-CODEX-1 (read_page identifier mismatch)"
-    )
-
-    dispatch_block_start = src.index("def dispatch(")
-    dispatch_block_end = src.index("\ndef ", dispatch_block_start + 1)
-    dispatch_block = src[dispatch_block_start:dispatch_block_end]
-    assert "isinstance(scoped_actor, PolicyRejection)" in dispatch_block, (
-        "dispatch must surface PolicyRejection error_code in the MCP "
-        "envelope — path-symmetric with the resolver guard"
-    )

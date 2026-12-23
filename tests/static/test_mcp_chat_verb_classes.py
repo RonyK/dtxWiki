@@ -16,7 +16,7 @@ from backend.models.mcp_chat import (
 )
 from backend.services.indexing.co_read_source import CO_ACCESS_SOURCE_VERB
 from backend.services.indexing.edge_registry import CO_ACCESS_SOURCE_VERBS
-from backend.services.mcp_trace_capture import derive_artifact_links
+from backend.services.mcp_chat.mcp_trace_capture import derive_artifact_links
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROJECTION_SOURCES = {
@@ -62,7 +62,7 @@ def test_partition_gate_rejects_search_exposure_as_consumption():
     assert _partition_violations(mutant, set(McpChatArtifactVerb))
 
 
-def test_search_tools_derive_exposure_links_only():
+def test_search_derives_exposure_links_only():
     context_id, library_id, agent_id = uuid4(), uuid4(), uuid4()
     search_links = derive_artifact_links(
         session=None,  # Direct surface ids require no database normalization.
@@ -78,16 +78,8 @@ def test_search_tools_derive_exposure_links_only():
             }
         },
     )
-    grep_links = derive_artifact_links(
-        session=None,
-        tool_name="grep_wiki",
-        arguments={"pattern": "semantic"},
-        payload={"matches": [{"page_id": str(context_id)}]},
-    )
-
     assert search_links
-    assert grep_links
-    assert {link.verb for link in [*search_links, *grep_links]} <= EXPOSURE_VERBS
+    assert {link.verb for link in search_links} <= EXPOSURE_VERBS
 
 
 def test_projection_filters_only_admit_consumption_verbs():

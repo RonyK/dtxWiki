@@ -49,12 +49,12 @@ from backend.services.context_link_advisory import (
     CONTEXT_PAGE_HAS_NO_GRAPH_VISIBLE_LINKS,
     context_link_advisory_state,
 )
-from backend.services.mcp_chat_service import ensure_chat_session
-from backend.services.mcp_client_service import resolve_trace_mcp_client
-from backend.services.mcp_context_projection import (
+from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
+from backend.services.mcp_chat.mcp_context_projection import (
     configured_mcp_public_origin,
     page_links,
 )
+from backend.services.mcp_chat.service import ensure_chat_session
 from backend.services.page_service import (
     PageConflictError,
     PageNotFoundError,

@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from backend.schemas.mcp.upload_tools import MAX_ENCODED_IMAGE_CHARS
-from backend.services.mcp_display_text import (
+from backend.services.mcp_chat.mcp_display_text import (
     grapheme_clusters,
     mask_secret_tokens,
     sanitize_display_lines,

@@ -20,7 +20,7 @@ from backend.policy.trust_boundaries import (
     actor_with_target_workspace_scope,
     check_actor_can_access,
 )
-from backend.services.mcp_client_service import (
+from backend.services.mcp_chat.mcp_client_service import (
     MCPClientRuntimeDenied,
     evaluate_mcp_client_runtime,
 )

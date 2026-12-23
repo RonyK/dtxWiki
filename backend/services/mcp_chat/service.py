@@ -86,23 +86,23 @@ from backend.services.actor_visible_read import (
     library_item_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.mcp_artifact_activity import (
+from backend.services.mcp_chat.mcp_artifact_activity import (
     ArtifactLinkCandidate as ArtifactLinkCandidate,
 )
-from backend.services.mcp_artifact_activity import (
+from backend.services.mcp_chat.mcp_artifact_activity import (
     InsertedArtifactUsage,
 )
-from backend.services.mcp_client_service import mcp_client_display_name
-from backend.services.mcp_display_text import (
+from backend.services.mcp_chat.mcp_client_service import mcp_client_display_name
+from backend.services.mcp_chat.mcp_display_text import (
     sanitize_display_text as _sanitize_display_text,
 )
-from backend.services.mcp_display_text import (
+from backend.services.mcp_chat.mcp_display_text import (
     truncate_graphemes as _truncate_graphemes,
 )
-from backend.services.mcp_focused_read_usage import (
+from backend.services.mcp_chat.mcp_focused_read_usage import (
     project_inserted_artifact_usage,
 )
-from backend.services.mcp_trace_redaction import (
+from backend.services.mcp_chat.mcp_trace_redaction import (
     PATCH_OPERATION_KINDS,
     PREVIEW_BUDGET_EXHAUSTED_FIELD,
     PREVIEW_SUFFIX,
@@ -1381,7 +1381,9 @@ class McpChatService:
         # A trace names the exact versions it read or edited. Closed commits
         # remain readable even without a current draft or published head. Prove
         # each version's access before resolving its page-only artifact.
-        from backend.services.mcp_read_projection import validate_read_projection
+        from backend.services.mcp_chat.mcp_read_projection import (
+            validate_read_projection,
+        )
 
         version_ids: set[UUID] = set()
         for row in rows:

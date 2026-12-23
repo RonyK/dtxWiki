@@ -79,7 +79,7 @@ from backend.services.auth.oauth_cimd import (
     fetch_client_metadata_document,
 )
 from backend.services.auth.session_service import AuthenticatedUser, authenticated_user
-from backend.services.mcp_credential_health import (
+from backend.services.mcp_chat.mcp_credential_health import (
     CredentialHealth,
     binding_key_for_client,
     load_credential_health,

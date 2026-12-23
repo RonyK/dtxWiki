@@ -16,7 +16,6 @@ type Surface =
 const SURFACES: Surface[] = [
   { path: "/dashboard", heading: "Workspace Operations" },
   { path: "/agent", heading: "Agent pages" },
-  { path: "/chats", heading: "Chats" },
   { path: "/context", heading: "Context" },
   { path: "/library", heading: "Library" },
   { path: "/activity", heading: "Activity" },
@@ -89,7 +88,7 @@ test.describe("UI surface", () => {
       const suffix = surface.path === "/context/new"
         ? "context/pages/new"
         : surface.path.slice(1);
-      const scoped = surface.path === "/context/new" || ["agent", "chats", "context", "library", "activity", "review", "search", "lint", "setup"].includes(suffix);
+      const scoped = surface.path === "/context/new" || ["agent", "context", "library", "activity", "review", "search", "lint", "setup"].includes(suffix);
       await page.goto(scoped ? workspaceUrl(workspace.id, suffix) : surface.path);
 
       if (surface.heading !== undefined) {
@@ -126,7 +125,7 @@ test.describe("UI surface", () => {
       { path: "/setup", heading: "Setup" },
       { path: "/chats", heading: "Chats" },
     ]) {
-      await page.goto(surface.path === "/chats" ? workspaceUrl(workspace.id, "chats") : workspaceUrl(workspace.id, surface.path.slice(1)));
+      await page.goto(workspaceUrl(workspace.id, surface.path.slice(1)));
       await expect(page.getByRole("heading", { name: surface.heading, exact: true }))
         .toBeVisible();
       await expect(page.locator('a[href^="/workspaces/"][href$="/ask"]')).toHaveCount(0);

@@ -625,7 +625,7 @@ class ActivityFeedService:
             mcp_rows = loaded if source == "mcp" else {}
             mcp_projections = {}
             if source == "mcp":
-                from backend.services.mcp_read_projection import (
+                from backend.services.mcp_chat.mcp_read_projection import (
                     project_mcp_activity_batch,
                 )
 

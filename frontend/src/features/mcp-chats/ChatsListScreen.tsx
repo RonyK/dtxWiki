@@ -956,7 +956,7 @@ function linkedArtifactHint(
     return null;
   }
   // The list response carries only a chat's few most recent non-search rows
-  // (link_limit in mcp_chat_service.py), so a count here would pass a sample
+  // (link_limit in mcp_chat/service.py), so a count here would pass a sample
   // off as a total. Name the newest artifact, mark that there are others, and
   // offer the sampled titles as "recently linked".
   const titles = groupLinkedArtifacts(artifacts).map(({ latest }) =>

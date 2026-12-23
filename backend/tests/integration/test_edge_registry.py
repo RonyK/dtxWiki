@@ -154,7 +154,7 @@ _NON_EDGE_RELATION_SOURCES = {
     # P2.3 page-first creation: ContextMediaSession's page-less "session-bound"
     # ownership shape is gone -- every asset is page-owned via ContextPage
     # directly (classified above) AND now also carries the exact
-    # ContextPageVersion it was created for (mcp_chat_service.py's
+    # ContextPageVersion it was created for (mcp_chat/service.py's
     # media_created_for_version join uses this to detect a private "editing"
     # row), same non-edge reasoning as the ContextPage FKs above.
     "context_media_asset.created_for_version_id->context_page_version.id",

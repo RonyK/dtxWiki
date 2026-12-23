@@ -35,7 +35,7 @@ from backend.services.context_links import format_stable_url, parse_page_input
 from backend.services.context_visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
 from backend.services.index_refs import format_index_ref, index_line
-from backend.services.mcp_read_projection import record_served_read
+from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.services.read_errors import DuplicateSlugError
 from backend.utils.page_frontmatter import (
     _parse_scalar,

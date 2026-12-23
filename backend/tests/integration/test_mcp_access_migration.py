@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
-from backend.services.mcp_client_service import evaluate_mcp_client_runtime
+from backend.services.mcp_chat.mcp_client_service import evaluate_mcp_client_runtime
 
 migration = import_module(
     "backend.migrations.revision_modules.v0_1.efcbcf724889_core_schema.identity_access_schema"

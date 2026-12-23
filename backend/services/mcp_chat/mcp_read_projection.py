@@ -270,7 +270,7 @@ def project_mcp_activity_batch(
     session: Session, calls: list[MCPToolCall], actor: ActorContext | None
 ) -> dict[UUID, McpActivityProjection]:
     """One bounded source batch, with shared policy answers and edge lookups."""
-    from backend.services.mcp_chat_service import McpChatService, _ReaderGate
+    from backend.services.mcp_chat.service import McpChatService, _ReaderGate
 
     if not calls:
         return {}
@@ -328,7 +328,7 @@ def _prime_context_targets(calls, edges_by_call, gates) -> None:
     so a feed of distinct pages no longer costs about three reads per call.
     """
 
-    from backend.services.mcp_chat_service import _input_target_refs
+    from backend.services.mcp_chat.service import _input_target_refs
 
     context_page = McpChatArtifactKind.CONTEXT_PAGE.value
     wanted: dict[UUID, tuple[set[UUID], set[UUID]]] = {}
@@ -357,7 +357,7 @@ def _prime_context_targets(calls, edges_by_call, gates) -> None:
 
 def _project_mcp_activity(session, call, actor, gate, edges, chats):
     # Local imports prevent ordinary read services from depending on Chats.
-    from backend.services.mcp_chat_service import (
+    from backend.services.mcp_chat.service import (
         _input_target_refs,
         mcp_session_trace_uuid,
     )

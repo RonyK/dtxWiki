@@ -27,7 +27,7 @@ from backend.services.citation.document_references import (
     document_references_hash,
     read_document_references,
 )
-from backend.services.mcp_write_idempotency import (
+from backend.services.mcp_chat.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
 )

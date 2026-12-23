@@ -26,7 +26,7 @@ from backend.services.graph.query_service import GraphQueryService
 from backend.services.indexing.edge_registry import (
     rebuild_edge_projection,
 )
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 
 pytestmark = pytest.mark.integration
 

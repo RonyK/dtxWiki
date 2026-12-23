@@ -60,16 +60,16 @@ from backend.services.context_write_service import (
     stale_conversation_warning_message,
     stale_pages_for_conversation,
 )
-from backend.services.mcp_client_service import (
+from backend.services.mcp_chat.mcp_client_service import (
     MCPClientRuntimeDenied,
     evaluate_mcp_client_runtime,
 )
-from backend.services.mcp_operation_attempt import (
+from backend.services.mcp_chat.mcp_operation_attempt import (
     finish_operation_attempt,
     start_operation_attempt,
 )
-from backend.services.mcp_trace_capture import persist_mcp_tool_trace
-from backend.services.mcp_trace_redaction import (
+from backend.services.mcp_chat.mcp_trace_capture import persist_mcp_tool_trace
+from backend.services.mcp_chat.mcp_trace_redaction import (
     UPLOAD_IMAGE_TOOL,
     redact_tool_arguments,
     redact_tool_capture,

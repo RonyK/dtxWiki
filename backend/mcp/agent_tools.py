@@ -17,12 +17,12 @@ from backend.schemas.mcp.agent_tools import (
     WriteAgentPageDraftInput,
     WriteAgentPageDraftToolOutput,
 )
-from backend.services.mcp_chat_service import ensure_chat_session
-from backend.services.mcp_client_service import resolve_trace_mcp_client
-from backend.services.mcp_write_idempotency import (
+from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
+from backend.services.mcp_chat.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
 )
+from backend.services.mcp_chat.service import ensure_chat_session
 from backend.services.read_errors import ReadServiceError
 
 

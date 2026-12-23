@@ -56,7 +56,7 @@ from backend.services.graph.query_service import GraphQueryService, graph_node_i
 from backend.services.graph.service import GraphService
 from backend.services.library_service import LibraryService
 from backend.services.maintenance_rounds import TASK_BUILDERS
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.tree_projection import TreeProjectionService
 from backend.services.tree_service import _revived_library_lifecycle

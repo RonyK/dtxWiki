@@ -22,7 +22,7 @@ from backend.models.context import ContextPageVersion
 from backend.models.mcp_chat import McpChatSession
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 
 
 def _call(page_service, actor, name, arguments):

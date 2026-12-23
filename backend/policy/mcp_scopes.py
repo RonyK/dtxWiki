@@ -78,7 +78,7 @@ def expanded_actor_scopes(actor: ActorContext) -> set[str]:
 # treating their results as reads overstates what happened.
 #
 # Two surfaces depend on this being one definition: MCP-chat session-title
-# evidence (backend.services.mcp_chat_service) and the behavioural read
+# evidence (backend.services.mcp_chat.service) and the behavioural read
 # aggregates in backend.services.indexing.edge_registry / trail_analysis. If
 # they drift, a document can be "often read together" on one surface and
 # never read on the other.

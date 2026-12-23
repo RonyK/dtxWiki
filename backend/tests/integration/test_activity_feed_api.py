@@ -20,7 +20,7 @@ from backend.services.activity.feed_service import (
     InvalidActivityTokenError,
 )
 from backend.services.activity.service import ActivityService
-from backend.services.mcp_chat_service import mcp_session_trace_uuid
+from backend.services.mcp_chat.service import mcp_session_trace_uuid
 from backend.services.review.service import ReviewService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 

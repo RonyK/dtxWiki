@@ -33,8 +33,8 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.mcp.upload_tools import UploadImageToolOutput
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.context_version_storage import ContextStorageServiceError
-from backend.services.mcp_client_service import runtime_binding_key_for_actor
-from backend.services.mcp_read_projection import record_served_read
+from backend.services.mcp_chat.mcp_client_service import runtime_binding_key_for_actor
+from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.tests.conftest import captured_log_messages
 
 
@@ -773,7 +773,7 @@ def test_keyed_worker_records_errors_and_completes_after_caller_cancellation(
         assert session.scalar(select(McpChatSession.tool_call_count)) == 1
         assert session.scalar(select(McpChatSession.error_count)) == 1
 
-    from backend.services.mcp_operation_attempt import lookup_operation_status
+    from backend.services.mcp_chat.mcp_operation_attempt import lookup_operation_status
 
     def status(key="worker-lost-response"):
         with page_service.session_factory() as session:

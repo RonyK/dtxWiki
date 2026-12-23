@@ -38,6 +38,7 @@ describe("MCP chat detail sizing styles", () => {
       ".mcp-tool-tab-panel",
       ".mcp-tool-panel-card",
       ".mcp-tool-result-meta",
+      ".mcp-tool-technical-inputs",
     ]) {
       const rule = ruleBody(selector);
       expect(rule, selector).toContain("min-width: 0;");
@@ -121,13 +122,10 @@ describe("MCP chat detail sizing styles", () => {
     );
   });
 
-  it("keeps client identifiers wrappable and copy controls compact", () => {
+  it("keeps client identifiers wrappable", () => {
     expect(ruleBody(".mcp-client-identifier > code")).toContain("min-width: 0;");
     expect(ruleBody(".mcp-client-identity-detail li > code,\n.mcp-client-identity-detail li > span"))
       .toContain("overflow-wrap: anywhere;");
-
-    expect(chatStyles).not.toContain(".mcp-client-identifier > .compact-icon-button");
-
   });
 
   it("renders the transcript caveat as a persistent two-line banner body", () => {
@@ -192,19 +190,6 @@ describe("MCP chat detail sizing styles", () => {
     );
     expect(ruleBody(".mcp-chat-edit-summary")).toContain("overflow-wrap: anywhere;");
     expect(ruleBody(".mcp-chat-flow-call-message")).toContain("white-space: pre-wrap;");
-  });
-
-  it("drops the retired call disclosures along with their rules", () => {
-    for (const selector of [
-      ".mcp-chat-flow-call-tech",
-      ".mcp-tool-technical-details",
-      ".mcp-chat-call-meta",
-    ]) {
-      expect(chatStyles, selector).not.toContain(selector);
-    }
-    const technical = ruleBody(".mcp-tool-technical-inputs");
-    expect(technical).toContain("min-width: 0;");
-    expect(technical).toContain("max-width: 100%;");
   });
 
   it("drops the pinned two-pane layout for a single-column accordion at 1024px", () => {

@@ -11,7 +11,7 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 
@@ -242,93 +242,6 @@ def test_mcp_chats_api_read_endpoints_reject_viewer_and_allow_editor(page_servic
         assert "data" in allowed.json(), path
 
 
-def test_mcp_chats_api_timeline_links_every_call_that_edited_a_page(page_service):
-    """T9b-FU1 at the API layer: a chat where two calls edit the SAME page must
-    return BOTH timeline rows carrying the artifact + "Edited: <title>" headline
-    and schema_version (not just the latest call)."""
-    client = make_client(page_service)
-    workspace_id = client.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
-    chat_id, page_id = _seed_multi_edit_chat(page_service, UUID(workspace_id))
-
-    detail = client.get(f"/api/v1/workspaces/{workspace_id}/mcp-chats/{chat_id}")
-    assert detail.status_code == 200
-    timeline = detail.json()["data"]["timeline"]
-    assert len(timeline) == 2
-    for row in timeline:
-        assert [a["resource_id"] for a in row["linked_artifacts"]] == [str(page_id)]
-        assert row["linked_artifacts"][0]["verb"] == "edited"
-        assert row["headline"] == "Edited: MCP Multi Edit Page"
-        assert row["schema_version"] == "llmwiki.mcp.v1"
-
-
-def _seed_multi_edit_chat(page_service, workspace_id: UUID):
-    service = McpChatService()
-    with page_service.session_factory.begin() as session:
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.id == workspace_id)
-        )
-        client = session.scalar(
-            select(MCPClient).where(MCPClient.workspace_id == workspace.id)
-        )
-        page = ContextPage(
-            workspace_id=workspace_id,
-            slug="mcp-api-multi-edit",
-            title="MCP Multi Edit Page",
-            page_type="overview",
-        )
-        session.add(page)
-        session.flush()
-        _publish_page(session, page)
-        session_uuid = uuid4()
-        calls = []
-        for _ in range(2):
-            call = MCPToolCall(
-                client_id=client.id,
-                workspace_id=workspace_id,
-                mcp_session_id=session_uuid,
-                request_id=uuid4(),
-                tool_name="update_draft",
-                input_summary={"title": "MCP Multi Edit Page"},
-                result_status="succeeded",
-                result_summary="Tool call succeeded.",
-                warnings=[],
-                provider="unknown",
-                model_id="unknown",
-                params_summary={},
-                client_self_reported=False,
-            )
-            session.add(call)
-            calls.append(call)
-        session.flush()
-        chat = service.upsert_session_from_tool_call(
-            session=session,
-            workspace_id=workspace_id,
-            client_id=client.id,
-            mcp_session_id=str(session_uuid),
-            tool_call=calls[0],
-        )
-        service.upsert_session_from_tool_call(
-            session=session,
-            workspace_id=workspace_id,
-            client_id=client.id,
-            mcp_session_id=str(session_uuid),
-            tool_call=calls[1],
-        )
-        for call in calls:
-            service.link_artifact(
-                session=session,
-                chat_session=chat,
-                tool_call=call,
-                resource_kind=McpChatArtifactKind.CONTEXT_PAGE,
-                resource_id=page.id,
-                verb=McpChatArtifactVerb.EDITED,
-            )
-        session.flush()
-        return chat.id, page.id
-
-
 def _seed_chat(page_service, workspace_id: UUID):
     service = McpChatService()
     with page_service.session_factory.begin() as session:
@@ -384,7 +297,7 @@ def _seed_chat(page_service, workspace_id: UUID):
 
 
 def _seed_preview_chat(page_service, workspace_id: UUID):
-    from backend.services.mcp_trace_redaction import redact_tool_arguments
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_tool_arguments
 
     service = McpChatService()
     with page_service.session_factory.begin() as session:

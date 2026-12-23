@@ -25,7 +25,7 @@ from backend.services.auth.oauth_service import (
     derive_oauth_connection_state,
     encode_connection_cursor,
 )
-from backend.services.mcp_trace_capture import touch_mcp_client_last_used
+from backend.services.mcp_chat.mcp_trace_capture import touch_mcp_client_last_used
 from backend.services.settings_service import SettingsService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import (
