@@ -72,8 +72,8 @@ from backend.services.library_policy import (
     get_default_library_family_policy_service,
 )
 from backend.services.lint import LintPolicy, LintRegistry, LintStage
-from backend.services.mcp_client_service import mcp_client_display_name
-from backend.services.mcp_credential_health import (
+from backend.services.mcp_chat.mcp_client_service import mcp_client_display_name
+from backend.services.mcp_chat.mcp_credential_health import (
     binding_key_for_client,
     credential_id_for_binding,
 )

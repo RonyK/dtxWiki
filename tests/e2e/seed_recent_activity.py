@@ -24,7 +24,7 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.review import ReviewItem
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
-from backend.services.mcp_chat_service import mcp_session_trace_uuid
+from backend.services.mcp_chat.service import mcp_session_trace_uuid
 from backend.services.tree_service import ensure_primary_tree_placement
 
 # As long as a display name may be (DISPLAY_NAME_MAX_LENGTH = 32).

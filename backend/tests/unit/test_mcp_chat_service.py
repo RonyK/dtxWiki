@@ -30,12 +30,15 @@ from backend.models.media import (
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
-from backend.services.mcp_chat_service import (
+from backend.services.mcp_chat.mcp_trace_capture import (
+    _result_detail,
+    derive_artifact_links,
+)
+from backend.services.mcp_chat.service import (
     McpChatService,
     _as_utc,
     _is_legacy_count_title,
 )
-from backend.services.mcp_trace_capture import _result_detail, derive_artifact_links
 from backend.services.read_errors import ReadNotFoundError
 
 
@@ -2394,7 +2397,7 @@ def _tool_call(
 def test_ensure_chat_session_creates_row_and_is_idempotent(session_factory):
     # Codex #10: the chat row exists on the first write so chat_owner resolves.
     from backend.models.mcp_chat import McpChatSession
-    from backend.services.mcp_chat_service import ensure_chat_session
+    from backend.services.mcp_chat.service import ensure_chat_session
 
     with session_factory.begin() as session:
         workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
@@ -2433,7 +2436,7 @@ def test_ensure_chat_session_recovers_from_concurrent_insert(
     # row, so the INSERT hits uq_mcp_chat_session_per_workspace. ensure_chat_session
     # must re-read the existing row, not let the IntegrityError roll back the write.
     from backend.models.mcp_chat import McpChatSession
-    from backend.services.mcp_chat_service import ensure_chat_session
+    from backend.services.mcp_chat.service import ensure_chat_session
 
     with session_factory.begin() as seed:
         workspace = seed.scalar(select(Workspace).where(Workspace.slug == "default"))
@@ -2554,7 +2557,7 @@ def test_resolve_trace_mcp_client_recovers_from_concurrent_insert(
 ):
     # #12: resolve_trace_mcp_client had the same unguarded SELECT-then-INSERT;
     # a concurrent first-touch must fold onto the surviving client row.
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     user_id = uuid4()
     grant_id = uuid4()
@@ -2610,7 +2613,7 @@ def test_resolve_trace_mcp_client_preserves_disabled_status_and_issued_fields(
     # Trace capture resolves an identity; it must not undo an owner's Settings
     # disable or mirror the caller's current token scopes onto a row that was
     # already provisioned (scopes stay as issued, status stays as set).
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     user_id = uuid4()
     grant_id = uuid4()
@@ -2649,7 +2652,7 @@ def test_resolve_trace_mcp_client_preserves_disabled_status_and_issued_fields(
 def test_resolve_trace_mcp_client_oauth_rows_are_per_user(session_factory):
     # Two users of the SAME OAuth app must get distinct trace-identity rows;
     # a shared row would conflate issued_to_user_id and scopes across users.
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     user_a, user_b = uuid4(), uuid4()
     grant_a, grant_b = uuid4(), uuid4()
@@ -2688,7 +2691,7 @@ def test_resolve_trace_mcp_client_oauth_rows_are_per_user(session_factory):
 def test_resolve_trace_mcp_client_oauth_grant_is_not_treated_as_api_token(
     session_factory,
 ):
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     user_id = uuid4()
 
@@ -2733,7 +2736,7 @@ def test_distinct_pat_bindings_with_same_legacy_name_prefix_do_not_alias(
 ):
     """A display-name collision cannot transfer a disabled PAT lifecycle."""
 
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     first_token_id = UUID("12345678-0000-4000-8000-000000000001")
     second_token_id = UUID("12345678-0000-4000-8000-000000000002")
@@ -2803,7 +2806,7 @@ def test_distinct_oauth_grants_with_same_legacy_prefix_do_not_alias_tombstone(
 ):
     """A newly authorized grant receives a fresh binding despite name overlap."""
 
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     first_grant_id = UUID("abcdef12-0000-4000-8000-000000000001")
     second_grant_id = UUID("abcdef12-0000-4000-8000-000000000002")
@@ -2857,7 +2860,7 @@ def test_distinct_oauth_grants_with_same_legacy_prefix_do_not_alias_tombstone(
 def test_uuid_shaped_oauth_registration_cannot_claim_direct_client_identity(
     session_factory,
 ):
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     user_id = uuid4()
     grant_id = uuid4()
@@ -2904,7 +2907,7 @@ def test_uuid_shaped_oauth_registration_cannot_claim_direct_client_identity(
 def test_trace_pat_identity_reuses_legacy_row_and_avoids_prefix_collision(
     session_factory,
 ):
-    from backend.services.mcp_client_service import resolve_trace_mcp_client
+    from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
 
     token_a = UUID("aaaaaaaa-0000-4000-8000-000000000001")
     token_b = UUID("aaaaaaaa-0000-4000-8000-000000000002")

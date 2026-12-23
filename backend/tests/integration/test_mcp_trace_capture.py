@@ -18,8 +18,8 @@ from backend.schemas.mcp.upload_tools import (
     UploadImageResult,
     UploadImageToolOutput,
 )
-from backend.services.mcp_trace_capture import derive_artifact_links
-from backend.services.mcp_trace_redaction import redact_tool_capture
+from backend.services.mcp_chat.mcp_trace_capture import derive_artifact_links
+from backend.services.mcp_chat.mcp_trace_redaction import redact_tool_capture
 
 
 def _seed_change_set_with_page(session, workspace_id):
@@ -252,7 +252,7 @@ def test_every_tool_is_edge_deriving_or_declared_edge_less():
     is a test failure, not a blind spot."""
 
     from backend.mcp.router import TOOL_HANDLERS
-    from backend.services.mcp_trace_capture import (
+    from backend.services.mcp_chat.mcp_trace_capture import (
         EDGE_DERIVING_TOOLS,
         EDGE_LESS_TOOLS,
     )
@@ -280,7 +280,7 @@ def _edit_trace_payload(workspace_id, *, data, result_status="succeeded"):
 def _persist(page_service, actor, tool_name, arguments, payload, **trace_inputs):
     from datetime import UTC, datetime
 
-    from backend.services.mcp_trace_capture import persist_mcp_tool_trace
+    from backend.services.mcp_chat.mcp_trace_capture import persist_mcp_tool_trace
 
     now = datetime.now(UTC)
     with page_service.session_factory.begin() as session:
@@ -397,11 +397,11 @@ def test_pending_call_purge_survives_completion_and_bridge_capture(
     # Receipt redaction alone cannot exercise those separate transactions.
     from backend.models.mcp_chat import McpChatSession
     from backend.models.mcp_trace import MCPToolCall
-    from backend.services.mcp_chat_service import McpChatService
-    from backend.services.mcp_operation_attempt import (
+    from backend.services.mcp_chat.mcp_operation_attempt import (
         finish_operation_attempt,
         start_operation_attempt,
     )
+    from backend.services.mcp_chat.service import McpChatService
 
     actor = mcp_default_actor(scopes=("*",))
     workspace_id = actor.workspace_id

@@ -485,7 +485,7 @@ def test_cloud_overlay_composition_boot(tmp_path):
 def test_list_agent_page_refs_respects_bounded_limit():
     # M-05: the MCP resources/prompts LIST must advertise a bounded number of
     # per-page entry points instead of the whole catalog.
-    from backend.services.mcp_surface_service import list_agent_page_refs
+    from backend.services.mcp_chat.mcp_surface_service import list_agent_page_refs
 
     engine = make_engine("sqlite+pysqlite:///:memory:")
 

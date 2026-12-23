@@ -43,7 +43,7 @@ from backend.models.mcp_chat import (  # noqa: E402
 )
 from backend.models.mcp_trace import MCPToolCall  # noqa: E402
 from backend.models.workspace import MCPClient, Workspace  # noqa: E402
-from backend.services.mcp_chat_service import McpChatService  # noqa: E402
+from backend.services.mcp_chat.service import McpChatService  # noqa: E402
 from backend.spi.types import ActorContext  # noqa: E402
 
 
@@ -84,7 +84,7 @@ def _source_state() -> dict:
         ).rstrip("\n")
 
     source_paths = (
-        "backend/services/mcp_chat_service.py",
+        "backend/services/mcp_chat/service.py",
         "backend/repositories/mcp_chat_projection.py",
         "backend/models/mcp_trace.py",
         "scripts/bench/chats_list.py",

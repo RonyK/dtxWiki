@@ -15,9 +15,9 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.mcp.read_tools import ReadAgentPageOutput
 from backend.schemas.read import SEARCH_QUERY_MAX_LENGTH
 from backend.scripts.seed_dev import DEFAULT_AGENT_PAGE_SLUG
-from backend.services import mcp_context_projection
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
+from backend.services.mcp_chat import mcp_context_projection
 from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.outline_location import raw_body_sha256
 from backend.tests.utils.context_git import save_then_publish

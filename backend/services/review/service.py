@@ -141,7 +141,7 @@ BULK_REVIEW_LIMIT = 500
 CHANGES_REQUESTED_STATUS = "changes_requested"
 RESOLVED_REVIEW_STATUSES = ("approved", "rejected")
 # Soft-claim TTL (D1): a claim older than this is stale and may be taken over
-# by another actor. Mirrors mcp_chat_service.IDLE_CLOSE_MINUTES.
+# by another actor. Mirrors mcp_chat.service.IDLE_CLOSE_MINUTES.
 CLAIM_TTL_MINUTES = 30
 
 
@@ -1504,7 +1504,7 @@ class ReviewService:
         if context is None:
             return None
         page, version, siblings = context
-        from backend.services.mcp_write_idempotency import request_fingerprint
+        from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
 
         return _RejectionImpact(
             page,

@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.policy.mcp_scopes import FOCUSED_READ_TOOLS
-from backend.services.mcp_artifact_activity import InsertedArtifactUsage
+from backend.services.mcp_chat.mcp_artifact_activity import InsertedArtifactUsage
 
 logger = logging.getLogger(__name__)
 FOCUSED_VIEW_VERB = "viewed"

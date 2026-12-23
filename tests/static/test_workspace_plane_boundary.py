@@ -1103,7 +1103,7 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
 # see them; recorded here because they are the same defect on a different
 # control-plane table and the class record has to cover the class.
 IDENTITY_READS_OUTSIDE_THE_ACTOR_DISPLAY_MODULE: dict[str, str] = {
-    "backend/services/mcp_client_service.py": (
+    "backend/services/mcp_chat/mcp_client_service.py": (
         "UNFIXED. _trace_client_identity(:551) does session.get(ApiToken, ...) "
         "on the session its caller passes; api_tokens is control-plane."
     ),

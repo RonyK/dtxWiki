@@ -11,11 +11,11 @@ from backend.mcp.operation_tools import KEYED_TOOL_COMMANDS
 from backend.models.base import utc_now
 from backend.models.mcp_trace import MCPToolCall, MCPWriteIdempotency
 from backend.models.workspace import Workspace
-from backend.services.mcp_operation_attempt import (
+from backend.services.mcp_chat.mcp_operation_attempt import (
     lookup_operation_status,
     start_operation_attempt,
 )
-from backend.services.mcp_write_idempotency import (
+from backend.services.mcp_chat.mcp_write_idempotency import (
     IDEMPOTENCY_WINDOW,
     execute_idempotent_write,
 )
@@ -143,7 +143,9 @@ def test_expired_key_is_reclaimed_as_a_new_intent(session_factory, monkeypatch) 
     # backdating against one read of it and deciding against another would
     # put the receipt on either side of its own deadline.
     now = utc_now()
-    monkeypatch.setattr("backend.services.mcp_write_idempotency.utc_now", lambda: now)
+    monkeypatch.setattr(
+        "backend.services.mcp_chat.mcp_write_idempotency.utc_now", lambda: now
+    )
     with session_factory.begin() as session:
         workspace_id = session.scalar(
             select(Workspace.id).where(Workspace.slug == "default")
@@ -232,7 +234,7 @@ def test_operation_lifecycle_keeps_arrival_separate_and_prefers_atomic_receipt(
     # for a fix, and a key reused by another command reports the latest call.
     clock = [utc_now()]
     monkeypatch.setattr(
-        "backend.services.mcp_operation_attempt.utc_now", lambda: clock[0]
+        "backend.services.mcp_chat.mcp_operation_attempt.utc_now", lambda: clock[0]
     )
     with session_factory() as session:
         workspace_id = session.scalar(

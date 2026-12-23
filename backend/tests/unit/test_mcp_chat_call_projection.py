@@ -20,15 +20,15 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
-from backend.services.mcp_chat_service import (
-    McpChatService,
-    _ReaderGate,
-    purge_previews_for_page,
-)
-from backend.services.mcp_trace_redaction import (
+from backend.services.mcp_chat.mcp_trace_redaction import (
     redact_edit_receipt,
     redact_error_details,
     redact_tool_arguments,
+)
+from backend.services.mcp_chat.service import (
+    McpChatService,
+    _ReaderGate,
+    purge_previews_for_page,
 )
 
 BASE = datetime(2026, 9, 20, 9, 0, tzinfo=UTC)
@@ -873,7 +873,7 @@ def test_context_edit_inputs_never_feed_chat_labels():
     through these allowlists; a context-edit call's input (a private edit's
     title, tags, reason) must never be one of them."""
 
-    from backend.services import mcp_chat_service as module
+    from backend.services.mcp_chat import service as module
 
     label_tools = (
         set(module._SAFE_TEXT_INPUT_FIELDS)

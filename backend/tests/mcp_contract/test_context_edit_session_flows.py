@@ -25,7 +25,7 @@ from backend.models.mcp_trace import MCPWriteIdempotency
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
-from backend.services.mcp_write_idempotency import request_fingerprint
+from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
 from backend.services.review.service import ReviewService
 from backend.utils.block_identity import compute_block_map_with_ids
 

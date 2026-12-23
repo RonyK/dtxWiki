@@ -287,8 +287,8 @@ def test_disable_blocks_pat_workspace_calls_without_revoking_the_token(
     plain_token = issued.plain_token
     token_id = issued.api_token.id
 
-    # Mirrors the token_metadata shape resolve_trace_mcp_client would write
-    # for a PAT-authenticated MCP call (backend/services/mcp_client_service.py).
+    # Mirrors the token_metadata shape resolve_trace_mcp_client writes
+    # for a PAT-authenticated MCP call.
     with page_service.session_factory.begin() as session:
         mcp_client = MCPClient(
             workspace_id=UUID(workspace_id),

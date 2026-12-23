@@ -1141,7 +1141,7 @@ class ServiceRegistry:
 
     @cached_property
     def mcp_chat(self):
-        from backend.services.mcp_chat_service import McpChatService
+        from backend.services.mcp_chat.service import McpChatService
 
         return McpChatService()
 

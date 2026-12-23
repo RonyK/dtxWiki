@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from backend.services.mcp_trace_redaction import (
+from backend.services.mcp_chat.mcp_trace_redaction import (
     redact_tool_arguments,
     redact_tool_capture,
 )
@@ -555,7 +555,7 @@ def test_reference_notes_are_digest_only_and_reentry_is_idempotent(monkeypatch):
     assert first["page_id"] == arguments["page_id"]
     assert first["expected_editing_revision"] == 1
 
-    from backend.services import mcp_trace_redaction
+    from backend.services.mcp_chat import mcp_trace_redaction
 
     monkeypatch.setattr(mcp_trace_redaction, "_REFERENCE_TRACE_TARGET_LIMIT", 2)
     broken_note = "invalid\ud800note"
@@ -757,7 +757,7 @@ def _edit_receipt() -> dict:
 
 def test_edit_receipt_is_allowlisted_and_its_previews_are_masked() -> None:
     from backend.services.edit_receipt import build_edit_receipt
-    from backend.services.mcp_trace_redaction import redact_edit_receipt
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     receipt = redact_edit_receipt(
         _edit_receipt(),
@@ -813,7 +813,7 @@ def test_edit_receipt_accepts_the_in_process_shape() -> None:
     """The MCP handler serializes the receipt with ``model_dump()`` (not JSON
     mode), so a line range may still be a tuple and a revision may be None."""
 
-    from backend.services.mcp_trace_redaction import redact_edit_receipt
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     receipt = redact_edit_receipt(
         {
@@ -854,7 +854,7 @@ def test_edit_receipt_accepts_the_in_process_shape() -> None:
 
 
 def test_edit_receipt_drops_malformed_changed_blocks() -> None:
-    from backend.services.mcp_trace_redaction import redact_edit_receipt
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     receipt = redact_edit_receipt(
         {
@@ -876,7 +876,7 @@ def test_edit_receipt_drops_malformed_changed_blocks() -> None:
 
 
 def test_error_details_keep_their_structure_and_never_their_prose() -> None:
-    from backend.services.mcp_trace_redaction import redact_error_details
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_error_details
 
     details = redact_error_details(
         [
@@ -987,7 +987,7 @@ def test_patch_match_settings_and_block_scope_are_kept_as_metadata() -> None:
 
 
 def test_edit_receipt_keeps_how_a_replace_text_matched() -> None:
-    from backend.services.mcp_trace_redaction import redact_edit_receipt
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     receipt = _edit_receipt()
     receipt["operations"][0] |= {
@@ -1017,7 +1017,7 @@ def test_edit_receipt_keeps_how_a_replace_text_matched() -> None:
 
 
 def test_error_details_keep_match_candidates_as_positions_only() -> None:
-    from backend.services.mcp_trace_redaction import redact_error_details
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_error_details
 
     details = redact_error_details(
         [
@@ -1088,7 +1088,7 @@ def test_previews_keep_line_breaks_and_still_mask_across_them() -> None:
     sees the whole text: a credential whose value sits on the line after its
     label, or a PEM body spread over lines, is still removed."""
 
-    from backend.services.mcp_trace_redaction import redact_edit_receipt
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     code = "```python\r\nprint('x')\r\n```"
     listed = "- one\n- two\n\n| a | b |\n|---|---|"

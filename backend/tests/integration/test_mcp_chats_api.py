@@ -11,7 +11,7 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 
@@ -297,7 +297,7 @@ def _seed_chat(page_service, workspace_id: UUID):
 
 
 def _seed_preview_chat(page_service, workspace_id: UUID):
-    from backend.services.mcp_trace_redaction import redact_tool_arguments
+    from backend.services.mcp_chat.mcp_trace_redaction import redact_tool_arguments
 
     service = McpChatService()
     with page_service.session_factory.begin() as session:

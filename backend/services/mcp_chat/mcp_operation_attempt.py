@@ -17,11 +17,11 @@ from backend.models.mcp_trace import MCPToolCall, MCPWriteIdempotency
 from backend.policy.auth import ActorContext
 from backend.repositories.db_write_intent import acquire_workspace_write_intent
 from backend.repositories.workspace_scoped import select_in_workspace
-from backend.services.mcp_chat_service import mcp_session_trace_uuid
-from backend.services.mcp_client_service import resolve_trace_mcp_client
-from backend.services.mcp_trace_capture import persist_mcp_tool_trace
-from backend.services.mcp_trace_redaction import redact_tool_arguments
-from backend.services.mcp_write_idempotency import IDEMPOTENCY_WINDOW
+from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
+from backend.services.mcp_chat.mcp_trace_capture import persist_mcp_tool_trace
+from backend.services.mcp_chat.mcp_trace_redaction import redact_tool_arguments
+from backend.services.mcp_chat.mcp_write_idempotency import IDEMPOTENCY_WINDOW
+from backend.services.mcp_chat.service import mcp_session_trace_uuid
 
 DEFAULT_OPERATION_TIMEOUT_SECONDS = 120
 RESEND_GUIDANCE = (

@@ -20,8 +20,7 @@ from backend.models.mcp_chat import (
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
-from backend.services.mcp_chat_service import McpChatService
-from backend.services.mcp_read_projection import (
+from backend.services.mcp_chat.mcp_read_projection import (
     capture_served_reads,
     finish_served_read,
     project_mcp_activity,
@@ -29,7 +28,8 @@ from backend.services.mcp_read_projection import (
     record_served_read,
     validate_read_projection,
 )
-from backend.services.mcp_trace_capture import persist_mcp_tool_trace
+from backend.services.mcp_chat.mcp_trace_capture import persist_mcp_tool_trace
+from backend.services.mcp_chat.service import McpChatService
 
 BASE = datetime(2026, 10, 20, 9, tzinfo=UTC)
 

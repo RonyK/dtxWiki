@@ -1,7 +1,7 @@
 """Display-safe text primitives shared by MCP trace capture and Chats reads.
 
 Trace capture (``mcp_trace_redaction``) and the Chats projection
-(``mcp_chat_service``) both turn client-authored text into something a screen
+(``mcp_chat.service``) both turn client-authored text into something a screen
 may show. They must agree on what "safe" means, so the rules live here rather
 than in either consumer.
 """

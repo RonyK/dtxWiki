@@ -16,7 +16,7 @@ from backend.models.mcp_chat import (
 )
 from backend.services.indexing.co_read_source import CO_ACCESS_SOURCE_VERB
 from backend.services.indexing.edge_registry import CO_ACCESS_SOURCE_VERBS
-from backend.services.mcp_trace_capture import derive_artifact_links
+from backend.services.mcp_chat.mcp_trace_capture import derive_artifact_links
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROJECTION_SOURCES = {

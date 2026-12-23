@@ -29,7 +29,7 @@ from backend.services.citation.document_references import (
 )
 from backend.services.citation.service import CitationService
 from backend.services.context_version_copy import copy_context_version_references
-from backend.services.mcp_trace_capture import derive_artifact_links
+from backend.services.mcp_chat.mcp_trace_capture import derive_artifact_links
 from backend.services.page_service import PageConflictError, PageService
 from backend.services.read_errors import (
     IdempotencyKeyConflictError,

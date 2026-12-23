@@ -33,7 +33,7 @@ from backend.services.graph import trail_analysis
 from backend.services.graph.query_service import GraphQueryService
 from backend.services.graph.trail_analysis import run_trail_tick
 from backend.services.indexing.edge_registry import rebuild_edge_projection
-from backend.services.mcp_chat_service import McpChatService
+from backend.services.mcp_chat.service import McpChatService
 from backend.tests.conftest import (
     authenticate_test_client_in_workspace,
     captured_log_messages,

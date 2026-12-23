@@ -253,7 +253,7 @@ def test_every_write_tool_requires_a_conversation():
     already counts as a write must be in it, or a new write tool could quietly
     skip the contract and resume splitting one chat per call."""
     from backend.mcp.scopes import TOOL_REQUIRED_SCOPES
-    from backend.services.mcp_chat_service import WRITE_TOOLS
+    from backend.services.mcp_chat.service import WRITE_TOOLS
 
     assert WRITE_TOOLS <= CONTENT_TOOLS, WRITE_TOOLS - CONTENT_TOOLS
     for tool in CONTENT_TOOLS:

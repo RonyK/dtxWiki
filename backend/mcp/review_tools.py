@@ -19,10 +19,10 @@ from backend.schemas.mcp.review_tools import (
     ListRequestedChangesInput,
     ListRequestedChangesOutput,
 )
-from backend.services.mcp_chat_service import (
+from backend.services.mcp_chat.mcp_context_projection import page_links
+from backend.services.mcp_chat.service import (
     resolve_effective_principal,
 )
-from backend.services.mcp_context_projection import page_links
 from backend.services.read_errors import ReadServiceError
 
 

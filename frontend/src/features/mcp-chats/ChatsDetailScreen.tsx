@@ -1427,7 +1427,7 @@ function ChatDisplayItems({ items }: { items: ChatDisplayItem[] }) {
 }
 
 function artifactNavigationPath(artifact: { navigation_path: string | null }, workspaceId: string) {
-  // The server (mcp_chat_service.py's _artifact_title_and_path) already
+  // The server (mcp_chat/service.py's _artifact_title_and_path) already
   // computes this per resource_kind and returns null when the resource is
   // missing or not visible to the requesting actor. Rebuilding a path
   // client-side from resource_kind/resource_id alone would bypass that

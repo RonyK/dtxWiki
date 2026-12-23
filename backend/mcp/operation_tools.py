@@ -19,8 +19,8 @@ from backend.schemas.mcp.operation_tools import (
     OperationStatusResult,
 )
 from backend.schemas.page import DiscardContextEditResult, PagePayload
-from backend.services.mcp_operation_attempt import lookup_operation_status
-from backend.services.mcp_write_idempotency import restore_ledger_result
+from backend.services.mcp_chat.mcp_operation_attempt import lookup_operation_status
+from backend.services.mcp_chat.mcp_write_idempotency import restore_ledger_result
 
 
 @dataclass(frozen=True)

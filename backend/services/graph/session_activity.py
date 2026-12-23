@@ -399,7 +399,7 @@ class McpChatActivitySource:
     ) -> SessionActivityBatch:
         if not _mcp_chats_visible(actor):
             return SessionActivityBatch()
-        from backend.services.mcp_chat_service import McpChatService
+        from backend.services.mcp_chat.service import McpChatService
 
         overlapping_chats = select_projection_in_workspace(
             McpChatSession,
@@ -521,7 +521,7 @@ class McpChatActivitySource:
         origin stamp cannot credit a version to the wrong chat.
         """
 
-        from backend.services.mcp_chat_service import (
+        from backend.services.mcp_chat.service import (
             PRESENTATION_ELIGIBLE_STATUSES,
             VERSION_RECEIPT_TOOLS,
         )

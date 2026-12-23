@@ -1849,7 +1849,9 @@ class OneShotWorker:
         self, session: Session, job: Job | _ClaimedJob, queue_job: Job | None
     ) -> dict[str, Any]:
         from backend.services.graph.co_access import record_co_access_read
-        from backend.services.mcp_focused_read_usage import co_access_write_budget
+        from backend.services.mcp_chat.mcp_focused_read_usage import (
+            co_access_write_budget,
+        )
 
         with co_access_write_budget(session):
             record_co_access_read(

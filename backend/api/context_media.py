@@ -88,7 +88,9 @@ from backend.services.context_media_ticket import (
     InvalidContextMediaTicket,
 )
 from backend.services.library_blob_storage import LibraryBlobStorageError
-from backend.services.mcp_trace_capture import record_context_media_ticket_upload
+from backend.services.mcp_chat.mcp_trace_capture import (
+    record_context_media_ticket_upload,
+)
 from backend.services.page_service import PageConflictError
 
 CONTEXT_MEDIA_UPLOAD_RESPONSES = {

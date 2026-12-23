@@ -132,7 +132,7 @@ from backend.services.list_pagination import (
     _encode_keyset_cursor,
     keyset_utc_timestamp,
 )
-from backend.services.mcp_read_projection import record_served_read
+from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.services.okf import (
     EXCLUDED_LIBRARY_LIFECYCLE_STATUSES,
     library_stable_url,

@@ -21,23 +21,23 @@ from backend.models.workspace import MCPClient
 from backend.policy.auth import ActorContext
 from backend.repositories.db_write_intent import acquire_workspace_write_intent
 from backend.repositories.workspace_scoped import select_in_workspace
-from backend.services.mcp_artifact_activity import ArtifactLinkCandidate
-from backend.services.mcp_chat_service import (
-    CONTEXT_EDIT_TOOLS,
-    McpChatService,
-    mcp_session_trace_uuid,
-)
-from backend.services.mcp_client_service import resolve_trace_mcp_client
-from backend.services.mcp_read_projection import (
+from backend.services.mcp_chat.mcp_artifact_activity import ArtifactLinkCandidate
+from backend.services.mcp_chat.mcp_client_service import resolve_trace_mcp_client
+from backend.services.mcp_chat.mcp_read_projection import (
     PURE_READ_TOOLS,
     validate_read_projection,
 )
-from backend.services.mcp_trace_redaction import (
+from backend.services.mcp_chat.mcp_trace_redaction import (
     UPLOAD_IMAGE_TOOL,
     null_previews,
     redact_edit_receipt,
     redact_error_details,
     redact_tool_capture,
+)
+from backend.services.mcp_chat.service import (
+    CONTEXT_EDIT_TOOLS,
+    McpChatService,
+    mcp_session_trace_uuid,
 )
 from backend.services.retrieval.identity import ranked_result_document_id
 

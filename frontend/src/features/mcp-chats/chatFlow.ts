@@ -21,7 +21,7 @@ export type ChatFlowGrouping = {
 // whose detail is just noise. They still count toward the session totals;
 // they are only excluded from the flow steps and summarized separately.
 //
-// Deliberately narrower than backend/services/mcp_chat_service.py:
+// Deliberately narrower than backend/services/mcp_chat/service.py:
 // _BOOTSTRAP_TOOLS, which decides title evidence rather than flow membership.
 // `guide` is a title-less orientation call there, but here it is a step of
 // its own: reading the workspace guide is something the agent did, and a
@@ -103,7 +103,7 @@ export function totalLatencyMs(items: McpChatTimelineItem[]): number | null {
  * A step's first call is not always its best summary: "tried, conflicted,
  * retried, succeeded" is a common write pattern, and a failed call never
  * gets an artifact-derived title from the backend (see
- * PRESENTATION_ELIGIBLE_STATUSES in mcp_chat_service.py), so leading with it
+ * PRESENTATION_ELIGIBLE_STATUSES in mcp_chat/service.py), so leading with it
  * would show a generic tool name for a step that actually succeeded. Prefer
  * the most recent non-error call; if every call in the step failed, fall
  * back to the most recent one so the step still reads as what was last
