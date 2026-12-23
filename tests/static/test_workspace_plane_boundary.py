@@ -262,7 +262,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
     # session.after_commit listener (JobQueueService._register_job_hint) so
     # it never runs inside, or can affect the outcome of, the workspace-plane
     # transaction that enqueued the job.
-    "backend/services/job_hints.py": (
+    "backend/services/jobs/job_hints.py": (
         "record_workspace_job_hint's only DB access is "
         "database_provider.control_session_factory() to upsert "
         "WorkspaceJobHint, a control-plane routing table (workspace_id -> "
@@ -852,7 +852,7 @@ CROSS_PLANE_WRITE_PRODUCERS = (
     "backend/services/page_service.py",
     "backend/services/tree_service.py",
     "backend/services/context_write_service.py",
-    "backend/services/job_hints.py",
+    "backend/services/jobs/job_hints.py",
 )
 
 

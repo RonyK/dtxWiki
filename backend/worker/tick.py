@@ -13,7 +13,7 @@ from backend.services.context_media_policy import (
     ContextMediaPolicy,
     resolve_context_media_policy,
 )
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.worker.periodic import due_job_types, scheduled_jobs
 
 

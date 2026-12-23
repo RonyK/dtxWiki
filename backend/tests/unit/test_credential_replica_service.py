@@ -76,7 +76,7 @@ def _fast_hasher() -> CredentialHasher:
 def _unstamped_token_service(session_factory) -> ApiTokenService:
     """Deliberately built WITHOUT routing through DatabaseProvider.session_
     factory, so no session it opens carries session.info["database_provider"]
-    -- register_fan_out no-ops (see backend/services/job_hints.py's own
+    -- register_fan_out no-ops (see backend/services/jobs/job_hints.py's own
     documented fallback), leaving whatever control row it writes exactly at
     revision=1/sync_state="pending" for an "apply" test to act on."""
 

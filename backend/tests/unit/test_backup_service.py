@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from backend.app.settings import Settings
-from backend.services import backup_service
+from backend.services.ops import backup_service
 
 
 def _make_db(path: Path, rows: int) -> None:

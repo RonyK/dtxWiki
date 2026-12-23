@@ -29,7 +29,7 @@ from backend.services.context_media_orphan_sweep import (
     OrphanSweepResult,
 )
 from backend.services.context_media_policy import ContextMediaPolicy
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.worker.runtime import OneShotWorker
 from backend.worker.tick import seed_due_jobs
 

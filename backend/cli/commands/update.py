@@ -1,7 +1,8 @@
 """`dtxwiki update` / `dtxwiki rollback` commands.
 
 Thin Typer wrappers; the orchestration lives in
-:mod:`backend.services.update_service` and :mod:`backend.services.backup_service`.
+:mod:`backend.services.ops.update_service` and
+:mod:`backend.services.ops.backup_service`.
 """
 
 from __future__ import annotations
@@ -18,8 +19,12 @@ from backend.app.bootstrap import bootstrap_core as bootstrap_app
 from backend.app.runtime_resources import RuntimeResources, acquire_paths
 from backend.cli import prod_setup
 from backend.cli.invocation import invocation_settings, prepared_environment_file
-from backend.services import backup_service, update_service
-from backend.services.ops import install_method, runtime_lock
+from backend.services.ops import (
+    backup_service,
+    install_method,
+    runtime_lock,
+    update_service,
+)
 from backend.services.ops.maintenance_handoff import (
     HandoffError,
     verify_finalizer_handoff,

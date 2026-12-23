@@ -68,7 +68,6 @@ from backend.schemas.auth import (
     SignupRequest,
 )
 from backend.schemas.common import RESTErrorBody
-from backend.services import deployment as deployment_service
 from backend.services.admin import server_admin_service
 from backend.services.audit_service import AuditService
 from backend.services.auth.api_token_service import (
@@ -113,6 +112,7 @@ from backend.services.auth.session_service import (
     VerifiedRecentReauthentication,
     consume_auth_slot,
 )
+from backend.services.ops import deployment as deployment_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

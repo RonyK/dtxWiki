@@ -43,8 +43,8 @@ from backend.services.actor_visible_read import (
     context_page_visible,
     library_item_visible,
 )
-from backend.services.job_queue import HIDDEN_JOB_TYPES
-from backend.services.job_read_service import public_job_failure_code
+from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
+from backend.services.jobs.job_read_service import public_job_failure_code
 from backend.services.read_errors import ReadValidationError
 from backend.services.review.service import ReviewService
 from backend.services.tree_read import TreeReadService

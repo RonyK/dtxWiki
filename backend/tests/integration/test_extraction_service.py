@@ -21,7 +21,7 @@ from backend.models.library import (
 from backend.models.tree import WorkspaceTreeNode
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.extraction_service import ExtractionError, ExtractionService
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_service import LibraryService
 
 

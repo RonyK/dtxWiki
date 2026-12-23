@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import httpx
 
 from backend.app.settings import Settings
-from backend.services import update_check_service as ucs
+from backend.services.ops import update_check_service as ucs
 
 
 class _Resp:

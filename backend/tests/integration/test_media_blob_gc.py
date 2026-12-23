@@ -58,7 +58,7 @@ from backend.repositories.media_blob_reference import (
     SqlAlchemyBlobReferenceLedger,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_blob_storage import FilesystemLibraryBlobStore
 from backend.services.library_service import LibraryService
 from backend.services.media_blob_gc_holds import media_blob_gc_hold_is_active

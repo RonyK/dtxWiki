@@ -83,7 +83,7 @@ from backend.models.oauth import OAuthConsent, OAuthRefreshToken
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.rbac import WorkspacePlaneUnavailableError
 from backend.services.audit_service import AuditService
-from backend.services.job_hints import record_workspace_job_hint
+from backend.services.jobs.job_hints import record_workspace_job_hint
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +197,7 @@ def register_fan_out(session: Session, request: CredentialReplicaFanOutRequest) 
     commits (section 2.6's fan-out trigger row).
 
     Mirrors ``JobQueueService._register_job_hint``'s nested-transaction-safe
-    ``after_commit`` registration (``backend/services/job_queue.py``)
+    ``after_commit`` registration (``backend/services/jobs/job_queue.py``)
     exactly, generalized from a bare workspace-id hint to a full fan-out
     request: a rolled-back session must fire no apply attempt at all (a
     request queued from a nested SAVEPOINT that itself rolls back must not
@@ -747,7 +747,7 @@ def reconcile_workspace_credential_replicas(
        one ``credential_replica.sync_failed`` audit row per credential per
        pass, forever. Raising here instead surfaces the outage ONCE, as a
        failed job (see the job_type's ``NOISY_UNTIL_FAILED_JOB_TYPES``
-       registration in ``backend.services.job_queue``), and leaves the
+       registration in ``backend.services.jobs.job_queue``), and leaves the
        control rows' existing diagnostics alone.
     2. Read the control index (and decide the orphan verdicts, which need
        control lookups) in ONE control session, then close it.

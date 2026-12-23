@@ -37,7 +37,7 @@ from backend.services.auth.password_recovery_service import (
     PasswordRecoveryService,
     UsedPasswordResetTokenError,
 )
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     DEFAULT_JOB_MAX_ATTEMPTS,
 )
 

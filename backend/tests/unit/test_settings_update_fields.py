@@ -1,7 +1,7 @@
 """The self-update Settings fields must be real fields (guard (h) / config show)."""
 
 from backend.app.settings import Settings
-from backend.services import deployment
+from backend.services.ops import deployment
 
 UPDATE_ENV_KEYS = {
     "DTXWIKI_NO_UPDATE_NOTIFIER",

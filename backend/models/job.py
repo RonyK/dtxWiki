@@ -83,7 +83,7 @@ from backend.models.library_discovery import (  # noqa: E402
 class WorkspaceJobHint(Base):
     """Advisory hint: "workspace_id may have queued work".
 
-    Control-plane only -- see backend/services/job_hints.py for
+    Control-plane only -- see backend/services/jobs/job_hints.py for
     the write/peek/clear contract and worker/runtime.py's ``_claim_via_hint``
     for the consumer.
 

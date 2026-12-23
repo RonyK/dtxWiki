@@ -12,7 +12,7 @@ from backend.services.activity.service import (
     activity_event_metadata,
     job_summary,
 )
-from backend.services.job_read_service import (
+from backend.services.jobs.job_read_service import (
     PUBLIC_JOB_FAILURE_CODES,
     public_job_failure_code,
 )

@@ -28,7 +28,11 @@ from sqlalchemy.exc import ArgumentError
 
 from backend.app.settings import APP_MODES, Settings, default_signup_enabled
 from backend.cli.integrations._common import atomic_write_text, backup_once
-from backend.services.deployment import env_to_field, is_service_env_key, valid_env_keys
+from backend.services.ops.deployment import (
+    env_to_field,
+    is_service_env_key,
+    valid_env_keys,
+)
 from backend.utils.env_file import (
     parse_env_key,
 )

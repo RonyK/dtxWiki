@@ -6,10 +6,10 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
 from backend.app.settings import Settings
-from backend.services import update_check_service
 from backend.services.admin import server_admin_service
 from backend.services.admin.user_admin_service import UserAdminService
 from backend.services.auth.credential_hashing import CredentialHasher
+from backend.services.ops import update_check_service
 
 
 def make_client(

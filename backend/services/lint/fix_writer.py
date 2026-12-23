@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from backend.context_media.ports import ContextMediaRepository
-    from backend.services.job_queue import JobQueueService
+    from backend.services.jobs.job_queue import JobQueueService
 
 
 class LintFixResult(BaseModel):

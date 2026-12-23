@@ -10,8 +10,8 @@ from backend.models.bundle import AgentInputBundle
 from backend.models.job import Job
 from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.audit_service import AuditService
-from backend.services.job_queue import JobQueueService
-from backend.services.periodic_job_keys import minute_bucket, periodic_job_key
+from backend.services.jobs.job_queue import JobQueueService
+from backend.services.jobs.periodic_job_keys import minute_bucket, periodic_job_key
 
 
 @dataclass(frozen=True)

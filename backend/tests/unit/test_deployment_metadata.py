@@ -12,7 +12,7 @@ import pytest
 
 from backend.app.settings import Settings
 from backend.cli import prod_setup
-from backend.services import deployment
+from backend.services.ops import deployment
 
 
 def test_field_env_roundtrip():

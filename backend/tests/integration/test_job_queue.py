@@ -10,7 +10,7 @@ from backend.models.base import Base, utc_now
 from backend.models.job import Job
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     DEFAULT_JOB_MAX_ATTEMPTS,
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     MAX_RETRY_BACKOFF_SECONDS,
@@ -42,7 +42,7 @@ def queue_clock(monkeypatch):
 
     # An anchor only: nothing reads the host clock through it again.
     clock = [utc_now()]
-    monkeypatch.setattr("backend.services.job_queue.utc_now", lambda: clock[0])
+    monkeypatch.setattr("backend.services.jobs.job_queue.utc_now", lambda: clock[0])
     return clock
 
 
@@ -80,7 +80,7 @@ def test_job_hint_waits_for_outer_commit_across_savepoint(monkeypatch):
     queue = JobQueueService()
     recorded: list = []
     monkeypatch.setattr(
-        "backend.services.job_hints.record_workspace_job_hint",
+        "backend.services.jobs.job_hints.record_workspace_job_hint",
         lambda _provider, workspace_id: recorded.append(workspace_id),
     )
 
@@ -106,7 +106,7 @@ def test_job_hint_from_rolled_back_savepoint_is_not_published(monkeypatch):
     queue = JobQueueService()
     recorded: list = []
     monkeypatch.setattr(
-        "backend.services.job_hints.record_workspace_job_hint",
+        "backend.services.jobs.job_hints.record_workspace_job_hint",
         lambda _provider, workspace_id: recorded.append(workspace_id),
     )
 

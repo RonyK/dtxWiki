@@ -254,7 +254,7 @@ class DatabaseProvider:
         # depends on. A factory without `configure` simply carries no
         # back-reference, so its sessions produce no hints: latency, never
         # correctness, which is the same guarantee a dropped hint already
-        # has (backend/services/job_hints.py).
+        # has (backend/services/jobs/job_hints.py).
         configure = getattr(factory, "configure", None)
         if callable(configure):
             configure(
@@ -1129,13 +1129,13 @@ class ServiceRegistry:
 
     @cached_property
     def job_queue(self):
-        from backend.services.job_queue import JobQueueService
+        from backend.services.jobs.job_queue import JobQueueService
 
         return JobQueueService()
 
     @cached_property
     def job_read(self):
-        from backend.services.job_read_service import JobReadService
+        from backend.services.jobs.job_read_service import JobReadService
 
         return JobReadService()
 

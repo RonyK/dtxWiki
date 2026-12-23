@@ -240,7 +240,7 @@ class JobQueueService:
     @staticmethod
     def _register_job_hint(session: Session, workspace_id: UUID) -> None:
         """Phase 6b (plan §3 D-2): best-effort "this workspace may have
-        work" -- see backend/services/job_hints.py for the full contract.
+        work" -- see backend/services/jobs/job_hints.py for the full contract.
 
         Registered as a ``session.after_commit`` listener rather than
         written here directly, for two reasons that both matter:
@@ -305,7 +305,7 @@ class JobQueueService:
             provider = _session.info.get("database_provider")
             if provider is None:
                 return
-            from backend.services.job_hints import record_workspace_job_hint
+            from backend.services.jobs.job_hints import record_workspace_job_hint
 
             for pending_workspace_id in workspace_ids:
                 record_workspace_job_hint(provider, pending_workspace_id)

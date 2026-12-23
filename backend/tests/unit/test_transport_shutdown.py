@@ -79,7 +79,7 @@ shutdown = _ShutdownSignals()
 try:
     with shutdown.installed(), shutdown.interruptible():
         if sys.argv[1] == 'preview':
-            from backend.services.bounded_subprocess import run_bounded_subprocess
+            from backend.services.ops.bounded_subprocess import run_bounded_subprocess
             run_bounded_subprocess(
                 command, cwd=Path(sys.argv[5]), stdin=b'', stdin_limit=1024,
                 stdout_limit=1024, stderr_limit=1024, timeout_seconds=30,

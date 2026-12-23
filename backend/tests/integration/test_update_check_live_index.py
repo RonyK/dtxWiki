@@ -12,7 +12,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from backend.app.settings import Settings
-from backend.services import update_check_service as ucs
+from backend.services.ops import update_check_service as ucs
 
 
 def _write_simple_index(root: Path, *versions: str) -> None:

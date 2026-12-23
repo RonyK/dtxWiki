@@ -47,7 +47,7 @@ from backend.repositories.media_blob_reference import (
 from backend.repositories.workspace_scoped import join_in_workspace, select_in_workspace
 from backend.services.actor_visible_read import actor_can_read_library_trust_level
 from backend.services.audit_service import AuditService
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_storage import inline_text_ref
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import ReadNotFoundError

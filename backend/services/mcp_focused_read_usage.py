@@ -59,7 +59,7 @@ def project_inserted_artifact_usage(
         logger.exception("Co-access projection deferred; original read trace retained")
     else:
         return
-    from backend.services.job_queue import JobQueueService
+    from backend.services.jobs.job_queue import JobQueueService
 
     try:
         with session.begin_nested():

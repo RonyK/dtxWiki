@@ -47,8 +47,8 @@ from backend.services.activity.service import (
     _system_audit_event_clause,
     period_bounds,
 )
-from backend.services.job_queue import HIDDEN_JOB_TYPES
-from backend.services.job_read_service import public_job_failure_code
+from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
+from backend.services.jobs.job_read_service import public_job_failure_code
 from backend.services.workspace_urls import (
     agent_page_url,
     context_page_url,

@@ -13,10 +13,10 @@ from typer.testing import CliRunner
 from backend.app.runtime_resources import RuntimeResources, acquire_paths
 from backend.app.settings import Settings
 from backend.cli.main import app
-from backend.services import backup_service
-from backend.services import update_service as us
+from backend.services.ops import backup_service
+from backend.services.ops import update_service as us
 from backend.services.ops.maintenance_handoff import verify_finalizer_handoff
-from backend.services.update_check_service import UpdateInfo
+from backend.services.ops.update_check_service import UpdateInfo
 
 
 def _raise(exc):

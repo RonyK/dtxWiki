@@ -539,9 +539,9 @@ def write_fixture(root: Path, relative: str, source: str) -> None:
         ),
         (
             "backend/library_media/domain/version.py",
-            "from backend.services.backup_service import BackupService\n",
+            "from backend.services.ops.backup_service import BackupService\n",
             "backend/library_media/domain/version.py imports "
-            "backend.services.backup_service",
+            "backend.services.ops.backup_service",
         ),
         (
             "backend/library_media/application/convert.py",
