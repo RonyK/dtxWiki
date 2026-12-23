@@ -25,7 +25,7 @@ from backend.schemas.mcp_apps import (
     McpSetupPlanRequest,
     McpSetupPlanResponse,
 )
-from backend.services import deployment as deployment_service
+from backend.services.ops import deployment as deployment_service
 
 router = APIRouter(prefix="/workspaces", tags=["settings"])
 

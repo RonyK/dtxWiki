@@ -76,7 +76,7 @@ from backend.services.actor_visible_read import (
 )
 from backend.services.audit_service import AuditService
 from backend.services.body_preparer import BodyPreparer
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_undo_embed_idempotency_key,
 )

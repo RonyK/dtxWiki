@@ -184,7 +184,7 @@ def conversion_clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     monkeypatch.setattr(
         "backend.services.conversion.orchestrator.utc_now", lambda: clock[0]
     )
-    monkeypatch.setattr("backend.services.job_queue.utc_now", lambda: clock[0])
+    monkeypatch.setattr("backend.services.jobs.job_queue.utc_now", lambda: clock[0])
     return clock
 
 

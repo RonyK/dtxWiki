@@ -364,7 +364,7 @@ def _print_update_notice(settings: Settings) -> None:
     Kept off stdout so `info --json` stays machine-parseable. The cache is
     refreshed by `dtxwiki update --check`; here we only surface what's cached.
     """
-    from backend.services import update_check_service
+    from backend.services.ops import update_check_service
 
     info = update_check_service.check_for_update(settings, allow_network=False)
     if info is not None and info.update_available:

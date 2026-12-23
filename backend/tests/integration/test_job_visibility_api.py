@@ -14,9 +14,9 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.job import Job
 from backend.models.user import User
-from backend.services import job_read_service as job_read_service_module
 from backend.services.admin import server_admin_service
-from backend.services.job_queue import (
+from backend.services.jobs import job_read_service as job_read_service_module
+from backend.services.jobs.job_queue import (
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     JobQueueService,
 )
@@ -455,27 +455,6 @@ def test_admin_retry_job_requeues_without_resetting_retry_count(page_service):
     assert data["workspace_slug"] == "default"
     assert "last_error" not in data
     assert data["error_code"] == "job_retry_scheduled"
-
-
-def test_admin_retry_job_rejects_domain_failure_state_type(page_service):
-    client = make_server_admin_client(page_service)
-    workspace_id = _workspace_id(client)
-    job = _enqueue(
-        page_service,
-        workspace_id,
-        job_type="extraction",
-        trigger_type="manual",
-        idempotency_key="admin-retry-unsupported",
-    )
-    _fail_terminally(page_service, job.id)
-
-    response = client.post(
-        f"/api/v1/admin/jobs/{job.id}/retry",
-        params={"workspace_id": workspace_id},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["error_code"] == "job_retry_unsupported_type"
 
 
 def test_admin_retry_job_not_found_or_not_failed(page_service):

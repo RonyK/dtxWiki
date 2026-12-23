@@ -9,7 +9,7 @@ import pytest
 
 from backend.app.settings import Settings
 from backend.policy.public_origin import resolve_public_origin
-from backend.services import deployment
+from backend.services.ops import deployment
 
 
 def test_capability_reads_never_touch_the_network(monkeypatch):

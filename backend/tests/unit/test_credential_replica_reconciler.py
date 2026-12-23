@@ -48,7 +48,7 @@ from backend.services.auth.credential_replica_service import (
     has_due_credential_replica_work,
     reconcile_workspace_credential_replicas,
 )
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.worker.runtime import OneShotWorker
 
 # ---------------------------------------------------------------------------

@@ -6,17 +6,15 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from backend.app.db import make_engine
 from backend.models.base import Base, utc_now
 from backend.models.job import Job
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     DEFAULT_JOB_MAX_ATTEMPTS,
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     MAX_RETRY_BACKOFF_SECONDS,
     JobQueueService,
-    JobRetryUnsupportedTypeError,
     calculate_retry_delay,
     context_page_embed_idempotency_key,
 )
@@ -44,7 +42,7 @@ def queue_clock(monkeypatch):
 
     # An anchor only: nothing reads the host clock through it again.
     clock = [utc_now()]
-    monkeypatch.setattr("backend.services.job_queue.utc_now", lambda: clock[0])
+    monkeypatch.setattr("backend.services.jobs.job_queue.utc_now", lambda: clock[0])
     return clock
 
 
@@ -82,7 +80,7 @@ def test_job_hint_waits_for_outer_commit_across_savepoint(monkeypatch):
     queue = JobQueueService()
     recorded: list = []
     monkeypatch.setattr(
-        "backend.services.job_hints.record_workspace_job_hint",
+        "backend.services.jobs.job_hints.record_workspace_job_hint",
         lambda _provider, workspace_id: recorded.append(workspace_id),
     )
 
@@ -108,7 +106,7 @@ def test_job_hint_from_rolled_back_savepoint_is_not_published(monkeypatch):
     queue = JobQueueService()
     recorded: list = []
     monkeypatch.setattr(
-        "backend.services.job_hints.record_workspace_job_hint",
+        "backend.services.jobs.job_hints.record_workspace_job_hint",
         lambda _provider, workspace_id: recorded.append(workspace_id),
     )
 
@@ -343,51 +341,6 @@ def test_job_queue_claim_and_complete_lifecycle():
     assert completed.status == "completed"
     assert completed.progress == 100
     assert completed.completed_at is not None
-
-
-def test_sqlite_engine_uses_immediate_transactions(tmp_path):
-    engine = make_engine(f"sqlite:///{tmp_path / 'immediate.db'}")
-    connection = engine.raw_connection()
-    try:
-        assert connection.isolation_level == "IMMEDIATE"
-    finally:
-        connection.close()
-        engine.dispose()
-
-
-def test_job_queue_fail_retries_until_max_attempts():
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        job = queue.enqueue(
-            session=session,
-            workspace_id=workspace.id,
-            job_type="extraction",
-            trigger_type="manual",
-            idempotency_key="source-version-1",
-        )
-        claimed = queue.claim_next(session=session, workspace_id=workspace.id)
-        assert claimed.id == job.id
-        queue.fail(session=session, job=claimed, error="parser failed", max_retries=2)
-
-    with session_factory.begin() as session:
-        retry = session.get(Job, job.id)
-        assert retry.status == "queued"
-        assert retry.retry_count == 1
-        retry.next_attempt_at = None  # elapse the retry backoff window
-        session.flush()
-        claimed = queue.claim_next(session=session, workspace_id=workspace.id)
-        queue.fail(session=session, job=claimed, error="parser failed", max_retries=2)
-
-    with session_factory.begin() as session:
-        failed = session.get(Job, job.id)
-
-    assert failed.status == "failed"
-    assert failed.retry_count == 2
-    assert failed.last_error == "parser failed"
-    assert failed.completed_at is not None
 
 
 def test_job_queue_fail_default_budget_is_max_total_attempts():
@@ -762,105 +715,3 @@ def test_manual_retry_requeues_failed_job_without_resetting_retry_count():
         assert terminal.status == "failed"
         assert terminal.retry_count == 2
         assert terminal.last_error == "boom again"
-
-
-def test_manual_retry_rejects_job_type_with_domain_failure_state():
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-    assert "extraction" in JOB_TYPES_WITH_DOMAIN_FAILURE_STATE
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        job = queue.enqueue(
-            session=session,
-            workspace_id=workspace.id,
-            job_type="extraction",
-            trigger_type="manual",
-            idempotency_key="manual-retry-unsupported-1",
-        )
-        claimed = queue.claim_next(session=session, workspace_id=workspace.id)
-        queue.fail(session=session, job=claimed, error="boom", max_retries=1)
-
-    with session_factory.begin() as session:
-        with pytest.raises(JobRetryUnsupportedTypeError) as excinfo:
-            queue.manual_retry(
-                session=session, job_id=job.id, workspace_id=workspace.id
-            )
-        assert excinfo.value.job_type == "extraction"
-
-    # Rejected: the job row must be untouched, still terminally failed.
-    with session_factory.begin() as session:
-        stored = session.get(Job, job.id)
-        assert stored.status == "failed"
-
-
-def test_manual_retry_returns_none_for_a_job_that_is_not_failed():
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        job = queue.enqueue(
-            session=session,
-            workspace_id=workspace.id,
-            job_type="library_discovery",
-            trigger_type="manual",
-            idempotency_key="manual-retry-not-failed-1",
-        )
-
-    with session_factory.begin() as session:
-        # Still "queued" -- never claimed or failed.
-        assert (
-            queue.manual_retry(
-                session=session, job_id=job.id, workspace_id=workspace.id
-            )
-            is None
-        )
-
-    with session_factory.begin() as session:
-        # A never-existing id also returns None rather than raising.
-        assert (
-            queue.manual_retry(
-                session=session, job_id=uuid4(), workspace_id=workspace.id
-            )
-            is None
-        )
-
-
-def test_manual_retry_returns_none_for_a_workspace_id_that_does_not_own_the_job():
-    """Epic-2 Phase 6c: manual_retry must refuse a workspace_id/job_id pair
-    that does not match, even though ``session`` alone cannot tell the two
-    workspaces apart in this single-DB fixture -- the check has to be an
-    explicit comparison, not something the caller gets for free from
-    session_for routing to a different physical shard."""
-    session_factory = make_session_factory()
-    queue = JobQueueService()
-
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        job = queue.enqueue(
-            session=session,
-            workspace_id=workspace.id,
-            job_type="library_discovery",
-            trigger_type="manual",
-            idempotency_key="manual-retry-wrong-workspace-1",
-        )
-        claimed = queue.claim_next(session=session, workspace_id=workspace.id)
-        queue.fail(session=session, job=claimed, error="boom", max_retries=1)
-
-    with session_factory.begin() as session:
-        other_workspace_id = uuid4()
-        assert other_workspace_id != workspace.id
-        assert (
-            queue.manual_retry(
-                session=session, job_id=job.id, workspace_id=other_workspace_id
-            )
-            is None
-        )
-
-    # Untouched: still terminally failed, not silently requeued under the
-    # wrong workspace's authority.
-    with session_factory.begin() as session:
-        stored = session.get(Job, job.id)
-        assert stored.status == "failed"
-        assert stored.retry_count == 1

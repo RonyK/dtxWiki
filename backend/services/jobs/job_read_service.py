@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.models.base import utc_now
 from backend.models.job import Job
 from backend.models.workspace import Workspace
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     ALWAYS_HIDDEN_JOB_TYPES,
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     NOISY_UNTIL_FAILED_JOB_TYPES,

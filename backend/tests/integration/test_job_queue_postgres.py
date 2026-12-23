@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.job import Job
 from backend.models.workspace import Workspace
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.tests.utils.postgres import create_isolated_postgres_metadata
 
 # Every test here reflects and drops the tables of whatever PostgreSQL database

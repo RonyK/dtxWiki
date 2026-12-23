@@ -28,7 +28,7 @@ from backend.services.actor_visible_read import (
     library_item_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.read_errors import ReadNotFoundError
 from backend.utils.uuid import parse_uuid_or_none
 

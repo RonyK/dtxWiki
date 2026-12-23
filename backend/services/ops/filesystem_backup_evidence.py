@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from backend.services import backup_service
+from backend.services.ops import backup_service
 from backend.services.ops.db_revision_inventory import (
     BackupEvidenceFailure,
     DatabaseCheckpointBinding,

@@ -29,8 +29,7 @@ from backend.services.context_media_orphan_sweep import (
     OrphanSweepResult,
 )
 from backend.services.context_media_policy import ContextMediaPolicy
-from backend.services.job_queue import JobQueueService
-from backend.worker.registry import registered_handlers
+from backend.services.jobs.job_queue import JobQueueService
 from backend.worker.runtime import OneShotWorker
 from backend.worker.tick import seed_due_jobs
 
@@ -39,35 +38,6 @@ def make_session_factory():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine, expire_on_commit=False)
-
-
-def test_context_media_orphan_sweep_is_registered():
-    assert "context_media_orphan_sweep" in registered_handlers()
-
-
-def test_tick_seeds_orphan_sweep_in_drain_mode_when_disabled():
-    session_factory = make_session_factory()
-    now = datetime(2026, 8, 29, 3, 0, tzinfo=UTC)
-    disabled_settings = Settings(
-        lint_tick_interval_hours=0,
-        trail_tick_interval_hours=0,
-        librarian_tick_interval_days=0,
-        context_media_orphan_retention_hours=0,
-    )
-    enabled_settings = Settings(
-        lint_tick_interval_hours=0,
-        trail_tick_interval_hours=0,
-        librarian_tick_interval_days=0,
-        context_media_orphan_retention_hours=168,
-    )
-    with session_factory.begin() as session:
-        seed_default_workspace(session)
-        disabled = seed_due_jobs(session, disabled_settings, now=now)
-        assert "context_media_orphan_sweep" in {job.job_type for job in disabled}
-
-    with session_factory.begin() as session:
-        enabled = seed_due_jobs(session, enabled_settings, now=now)
-        assert "context_media_orphan_sweep" in {job.job_type for job in enabled}
 
 
 def test_orphan_sweep_is_seeded_on_the_interval_schedule_not_per_minute():

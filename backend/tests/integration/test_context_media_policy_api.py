@@ -149,7 +149,7 @@ def test_api_changes_apply_to_real_queued_sweeps_without_restarting_worker(
     from backend.services.context_media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
-    from backend.services.job_queue import JobQueueService
+    from backend.services.jobs.job_queue import JobQueueService
     from backend.tests.integration.test_context_media_attachments_api import (
         _seed_asset,
     )
@@ -254,7 +254,7 @@ def test_sweep_keeps_starting_snapshot_when_policy_is_saved_mid_run(page_service
     from backend.services.context_media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
-    from backend.services.job_queue import JobQueueService
+    from backend.services.jobs.job_queue import JobQueueService
     from backend.tests.integration.test_context_media_attachments_api import _seed_asset
     from backend.worker.runtime import OneShotWorker
 

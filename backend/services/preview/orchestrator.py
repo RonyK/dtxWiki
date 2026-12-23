@@ -51,7 +51,7 @@ from backend.repositories.media_blob_reference import (
     lock_workspace_blob_reference_intent,
 )
 from backend.repositories.workspace_scoped import get_in_workspace
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_blob_storage import (
     FilesystemBlobHandle,
     FilesystemLibraryBlobStore,

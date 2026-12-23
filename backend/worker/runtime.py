@@ -33,11 +33,11 @@ from backend.services.feedback.actor_identities import SYSTEM_FEEDBACK_RESOLVER_
 from backend.services.feedback.errors import FeedbackItemNotFoundError
 from backend.services.feedback.resolver_service import FeedbackResolverService
 from backend.services.indexing import CompositeIndexer, build_indexer
-from backend.services.job_hints import (
+from backend.services.jobs.job_hints import (
     clear_hint_if_not_refreshed,
     peek_oldest_hinted_workspace,
 )
-from backend.services.job_queue import DEFAULT_JOB_MAX_ATTEMPTS, JobQueueService
+from backend.services.jobs.job_queue import DEFAULT_JOB_MAX_ATTEMPTS, JobQueueService
 from backend.services.library_service import LibraryCandidateInput, LibraryService
 from backend.spi.plugins import (
     JobFailure,

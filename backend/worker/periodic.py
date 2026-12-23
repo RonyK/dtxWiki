@@ -27,8 +27,8 @@ from backend.services.auth.credential_replica_service import (
 )
 from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context_media_policy import ContextMediaPolicy
-from backend.services.job_queue import JobQueueService
-from backend.services.periodic_job_keys import (
+from backend.services.jobs.job_queue import JobQueueService
+from backend.services.jobs.periodic_job_keys import (
     MINUTE_JOB_TYPES,
     PERIODIC_JOB_TYPES,
     periodic_job_key,

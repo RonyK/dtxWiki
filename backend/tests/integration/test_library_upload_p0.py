@@ -28,7 +28,7 @@ from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.tests.conftest import (
     authenticate_test_client_in_workspace,

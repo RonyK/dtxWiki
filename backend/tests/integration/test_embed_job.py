@@ -10,7 +10,7 @@ from backend.models.chunk import ChunkEmbedding, ContentChunk
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.indexing import DbNativeIndexer
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.vector_store import BruteForceVectorStore
 from backend.worker.runtime import OneShotWorker
 

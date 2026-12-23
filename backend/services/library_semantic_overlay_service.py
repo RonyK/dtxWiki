@@ -27,7 +27,7 @@ from backend.services.actor_visible_read import actor_can_read_library_trust_lev
 from backend.services.audit_service import AuditService
 from backend.services.indexing.db_native import remove_document_chunks
 from backend.services.indexing.fts5 import sync_library_doc_sources
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_canonical import (
     EffectiveLibraryMarkdown,
     get_canonical_library_version,

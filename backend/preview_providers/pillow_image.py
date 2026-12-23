@@ -485,7 +485,7 @@ def _bundled_distribution_digest() -> str:
         Path(__file__).resolve(),
         (backend_root / "app" / "process_tree.py").resolve(),
         (backend_root / "preview_providers" / "__init__.py").resolve(),
-        (backend_root / "services" / "bounded_subprocess.py").resolve(),
+        (backend_root / "services" / "ops" / "bounded_subprocess.py").resolve(),
         (backend_root / "services" / "preview" / "contracts.py").resolve(),
         (backend_root / "services" / "preview" / "execution.py").resolve(),
         (backend_root / "services" / "preview" / "provider_registry.py").resolve(),

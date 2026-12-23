@@ -128,7 +128,7 @@ from backend.services.edit_receipt import (
     patch_operation_receipts,
 )
 from backend.services.entity_ref import normalize_entity_name
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_embed_idempotency_key,
 )

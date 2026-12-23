@@ -201,7 +201,7 @@ def test_view_trace_updates_lifetime_pairs_atomically_and_repairs_late_reads(
     """
     from backend.app.settings import Settings
     from backend.services.graph import co_access
-    from backend.services.job_queue import JobQueueService
+    from backend.services.jobs.job_queue import JobQueueService
     from backend.worker.runtime import OneShotWorker
 
     projected_artifacts = []

@@ -28,7 +28,7 @@ from backend.models.password_reset import PasswordResetToken
 from backend.models.user import User
 from backend.models.workspace import WorkspaceMembership
 from backend.services.audit_service import AuditService
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     ALWAYS_HIDDEN_JOB_TYPES,
     DEFAULT_JOB_MAX_ATTEMPTS,
 )

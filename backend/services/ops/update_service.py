@@ -34,13 +34,14 @@ from backend.app import bootstrap, versioning
 from backend.app import data_dir as data_dir_paths
 from backend.app.runtime_resources import LockSet, RuntimeResources
 from backend.app.settings import Settings
-from backend.services import backup_service, update_check_service
 from backend.services.ops import (
+    backup_service,
     db_lock,
     healthcheck,
     index,
     install_method,
     runtime_lock,
+    update_check_service,
 )
 from backend.services.ops import service_control as svc
 from backend.services.ops.maintenance_handoff import (

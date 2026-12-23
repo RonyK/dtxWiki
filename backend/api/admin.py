@@ -82,8 +82,6 @@ from backend.schemas.workspace_membership import (
     WorkspaceMemberMutationResponse,
     WorkspaceMemberRoleUpdateRequest,
 )
-from backend.services import deployment as deployment_service
-from backend.services import update_check_service
 from backend.services.actor_display import resolve_actor_display_names
 from backend.services.admin.audit import AdminAuditCursorError, AdminAuditService
 from backend.services.admin.context_media import (
@@ -124,8 +122,13 @@ from backend.services.context_media_orphan_sweep import (
     list_orphans as list_context_media_orphans,
 )
 from backend.services.context_media_orphan_sweep import orphan_read_projection
-from backend.services.job_queue import JobQueueService, JobRetryUnsupportedTypeError
-from backend.services.job_read_service import JobReadService
+from backend.services.jobs.job_queue import (
+    JobQueueService,
+    JobRetryUnsupportedTypeError,
+)
+from backend.services.jobs.job_read_service import JobReadService
+from backend.services.ops import deployment as deployment_service
+from backend.services.ops import update_check_service
 from backend.services.workspace_membership_service import (
     WorkspaceMemberCursorInvalidError,
     WorkspaceMembershipConflictError,

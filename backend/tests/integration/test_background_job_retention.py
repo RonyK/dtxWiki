@@ -13,7 +13,7 @@ from backend.models.base import Base
 from backend.models.job import Job
 from backend.models.mcp_trace import MCPToolCall, MCPWriteIdempotency
 from backend.models.workspace import MCPClient, Workspace
-from backend.services.background_job_retention import prune_background_history
+from backend.services.jobs.background_job_retention import prune_background_history
 
 pytestmark = pytest.mark.xdist_group("postgres")
 

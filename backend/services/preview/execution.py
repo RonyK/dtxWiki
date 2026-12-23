@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Any, Protocol
 
-from backend.services.bounded_subprocess import (
+from backend.services.ops.bounded_subprocess import (
     BoundedSubprocessError,
     run_bounded_subprocess,
 )

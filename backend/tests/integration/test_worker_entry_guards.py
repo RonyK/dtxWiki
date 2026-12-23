@@ -36,7 +36,7 @@ from backend.app.runtime_resources import ACTIVITY_ENV, RuntimeResources
 from backend.app.settings import Settings
 from backend.models.job import Job
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.ops import runtime_lock
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite
 from backend.tests.utils.migration_paths import configure_test_repositories

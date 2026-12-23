@@ -70,7 +70,7 @@ from backend.services.conversion.result_validator import (
     SANITIZER_VERSION,
     validate_conversion_result,
 )
-from backend.services.job_queue import JobQueueService
+from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library_blob_storage import (
     FilesystemLibraryBlobStore,
     StagedLibraryBlob,

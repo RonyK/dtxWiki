@@ -135,7 +135,7 @@ from backend.services.context_visibility import (
     editable_head_context_version_expression,
     editable_head_context_version_id,
 )
-from backend.services.job_queue import (
+from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_embed_idempotency_key,
 )
