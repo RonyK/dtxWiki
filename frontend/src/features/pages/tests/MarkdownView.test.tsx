@@ -1222,7 +1222,7 @@ describe("MarkdownView", () => {
     expect(code?.childNodes).toHaveLength(1);
     expect(code?.firstChild?.nodeType).toBe(Node.TEXT_NODE);
     expect(document.querySelector(".markdown-code-block")).not.toBeInTheDocument();
-    expect(document.querySelector(".mermaid-diagram")).not.toBeInTheDocument();
+    expect(document.querySelector(".diagram-figure")).not.toBeInTheDocument();
     expect(mermaidMock.initialize).not.toHaveBeenCalled();
     expect(mermaidMock.parse).not.toHaveBeenCalled();
     expect(mermaidMock.render).not.toHaveBeenCalled();
@@ -1633,7 +1633,7 @@ describe("MarkdownView", () => {
       expect.stringContaining("graph TD"),
       expect.any(HTMLElement),
     );
-    const diagram = document.querySelector(".mermaid-diagram");
+    const diagram = document.querySelector(".diagram-figure");
     expect(diagram).toHaveAttribute("data-source-line", "1");
     expect(diagram).toHaveAttribute("data-scroll-sync-anchor", "true");
     expect(diagram).toHaveAttribute("data-source-end-line", "4");
@@ -1669,7 +1669,7 @@ describe("MarkdownView", () => {
     );
 
     expect(await screen.findByText("Intrinsic geometry")).toBeInTheDocument();
-    const svg = document.querySelector(".mermaid-diagram-svg > svg");
+    const svg = document.querySelector(".diagram-figure-svg > svg");
     expect(svg).toHaveAttribute("width", "640.5");
     expect(svg).toHaveAttribute("height", "320.25");
     expect(svg?.getAttribute("style")).not.toMatch(/(?:max-)?width|height/);
@@ -1706,8 +1706,8 @@ describe("MarkdownView", () => {
 
     expect(await screen.findByText("Mermaid diagram could not be rendered."))
       .toBeInTheDocument();
-    expect(document.querySelector(".mermaid-diagram-svg > svg")).not.toBeInTheDocument();
-    expect(document.querySelector(".mermaid-diagram-error code"))
+    expect(document.querySelector(".diagram-figure-svg > svg")).not.toBeInTheDocument();
+    expect(document.querySelector(".diagram-figure-error code"))
       .toHaveTextContent("stateDiagram-v2");
   });
 
@@ -1740,7 +1740,7 @@ describe("MarkdownView", () => {
     );
 
     expect(await screen.findByText("Sequence label")).toBeInTheDocument();
-    const diagram = document.querySelector(".mermaid-diagram") as Element;
+    const diagram = document.querySelector(".diagram-figure") as Element;
     const inline = (selector: string, property: string) =>
       (diagram.querySelector(selector) as SVGElement).style.getPropertyValue(property);
     expect(diagram.querySelector("style")).not.toBeInTheDocument();
@@ -1787,7 +1787,7 @@ describe("MarkdownView", () => {
     );
 
     expect(await screen.findByText("Plain label")).toBeInTheDocument();
-    const diagram = document.querySelector(".mermaid-diagram") as Element;
+    const diagram = document.querySelector(".diagram-figure") as Element;
     expect(diagram.querySelector("foreignObject")).not.toBeInTheDocument();
     const label = diagram.querySelector("g.em-box text") as SVGTextElement;
     expect(label).toHaveAttribute("x", "70");

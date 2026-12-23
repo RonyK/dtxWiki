@@ -619,15 +619,15 @@
     "openOriginal": "Open original",
     "openOriginalAria": "Open original image: {{name}}"
   },
-  "mermaid": {
-    "expand": "Expand Mermaid diagram",
+  "diagram": {
+    "expand": "Expand {{label}} diagram",
     "viewerTitle": "Diagram viewer",
-    "renderFailed": "Mermaid diagram could not be rendered.",
-    "rendering": "Rendering Mermaid diagram…",
-    "diagram": "Mermaid diagram",
+    "renderFailed": "{{label}} diagram could not be rendered.",
+    "rendering": "Rendering {{label}} diagram…",
+    "diagram": "{{label}} diagram",
     "zoom": {
-      "controls": "Mermaid zoom controls",
-      "close": "Close Mermaid zoom"
+      "controls": "{{label}} zoom controls",
+      "close": "Close {{label}} zoom"
     }
   },
   "table": {
