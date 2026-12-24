@@ -1,6 +1,6 @@
-// The default colours Mermaid diagrams are drawn in. They are defined once, as
-// the --chart-* custom properties on :root (03-editor.css); these defaults are
-// the same values, for a document with no stylesheet loaded. Some colours stay
+import type { DiagramColours } from "../../src/features/pages/diagrams/types";
+
+// The default colours Mermaid diagrams are drawn in. Some colours stay
 // outside them: those a renderer fixes (Sankey's own palette, C4 shapes, Journey
 // actors) and those an author sets in the diagram.
 //
@@ -8,11 +8,10 @@
 // Mermaid fixes some colours itself (C4 relations) and authors fix others
 // (`style`, `classDef`, `rect rgb()`), all of them chosen for a light page.
 
-const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 // Mermaid numbers its section colours up to 12; past the palette they repeat.
 const MERMAID_SCALE_SLOTS = 12;
 
-const CHART_TOKEN_DEFAULTS = {
+export const DEFAULT_COLOURS: DiagramColours = {
   surface: "#ffffff",
   ink: "#000000",
   line: "#475569",
@@ -24,48 +23,27 @@ const CHART_TOKEN_DEFAULTS = {
   note: "#edf2ae",
   noteBorder: "#666666",
   noteInk: "#333333",
+  // Eight hues told apart under every common colour-vision deficiency, in the
+  // order series take them.
+  series: [
+    "#257de0",
+    "#f47230",
+    "#00b894",
+    "#f2a600",
+    "#ee7fac",
+    "#008a17",
+    "#6a4ce2",
+    "#ec4647",
+  ],
 };
 
-// Eight hues told apart under every common colour-vision deficiency, in the
-// order series take them.
-const CHART_SERIES_DEFAULTS = [
-  "#257de0",
-  "#f47230",
-  "#00b894",
-  "#f2a600",
-  "#ee7fac",
-  "#008a17",
-  "#6a4ce2",
-  "#ec4647",
-];
-
-export type ChartTokens = typeof CHART_TOKEN_DEFAULTS & { series: string[] };
-
-/** The chart tokens in effect on `element`, each one a `#rrggbb` colour. */
-export function readChartTokens(element: Element): ChartTokens {
-  const style = getComputedStyle(element);
-  const css = (name: string, fallback: string) => {
-    const value = style.getPropertyValue(name).trim();
-    return HEX_COLOUR.test(value) ? value : fallback;
-  };
-  const tokens = Object.fromEntries(
-    Object.entries(CHART_TOKEN_DEFAULTS).map(([key, fallback]) => [
-      key,
-      css(`--chart-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`, fallback),
-    ]),
-  ) as typeof CHART_TOKEN_DEFAULTS;
-  const series = CHART_SERIES_DEFAULTS.map((fallback, index) =>
-    css(`--chart-series-${index + 1}`, fallback));
-  return { ...tokens, series };
-}
-
 /**
- * Mermaid `base` theme variables for every diagram family, from the tokens.
+ * Mermaid `base` theme variables for every diagram family, from a theme's colours.
  * Families with their own variable blocks or fixed defaults get them from the
- * same tokens.
+ * same colours.
  */
 export function mermaidThemeVariables(
-  t: ChartTokens,
+  t: DiagramColours,
   font: { fontFamily: string; fontSize: string },
 ): Record<string, unknown> {
   const tint = (colour: string, amount: number) => mixColours(colour, t.surface, amount);

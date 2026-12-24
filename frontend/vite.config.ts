@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { configDefaults } from "vitest/config";
 
+import { diagramPlugins } from "./diagramPlugins";
 import { thirdPartyNotices } from "./thirdPartyNotices";
 
 /**
@@ -36,15 +37,21 @@ function readBackendDevOrigin() {
   return `http://127.0.0.1:${backendPort}`;
 }
 
+// Filled by the diagram plugin builds, which run first.
+const pluginSources = new Set<string>();
+
 export default defineConfig({
-  plugins: [react(), thirdPartyNotices()],
+  plugins: [
+    react(),
+    diagramPlugins(pluginSources),
+    thirdPartyNotices({ extraSources: pluginSources }),
+  ],
   build: {
     // Surface bundle bloat early: any single chunk above this size in kB
     // will print a Rollup warning. Default is 500 kB which is too noisy
-    // for our current editor/markdown surfaces (markdown-renderer ~800 kB,
-    // wardley ~613 kB, mermaid.core ~582 kB). 800 kB is the smallest cap
-    // that keeps the current build warning-free; once we further split
-    // these chunks we should ratchet this down toward 600.
+    // for our current editor/markdown surfaces (markdown-renderer ~800 kB).
+    // 800 kB is the smallest cap that keeps the current build warning-free;
+    // once we further split these chunks we should ratchet this down toward 600.
     chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
@@ -97,6 +104,7 @@ export default defineConfig({
       "/api": { target: readBackendDevOrigin(), changeOrigin: true },
       "/oauth": { target: readBackendDevOrigin(), changeOrigin: true },
       "/health": { target: readBackendDevOrigin(), changeOrigin: true },
+      "/ext": { target: readBackendDevOrigin(), changeOrigin: true },
     },
   },
   test: {

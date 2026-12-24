@@ -247,7 +247,53 @@ def _check_frontend_bundle(root: Path) -> list[str]:
         failures.append(
             "backend/static/index.html references no entry under backend/static/assets/"
         )
+    failures.extend(_check_web_plugins(static))
     return failures
+
+
+def _check_web_plugins(static: Path) -> list[str]:
+    """Check that every built-in diagram renderer the list names is packaged.
+
+    index.html does not reference them: the browser asks for one when a page
+    uses its language.
+    """
+
+    listing = static / "plugins.json"
+    if not listing.is_file():
+        return ["backend/static/plugins.json is missing (no diagram renderers)"]
+    plugins = json.loads(listing.read_text(encoding="utf-8"))["plugins"]
+    if not plugins:
+        return ["backend/static/plugins.json lists no diagram renderer"]
+    failures = []
+    for plugin in plugins:
+        package = static / "assets" / "plugins" / plugin["digest"]
+        if _package_digest(package) != plugin["digest"]:
+            failures.append(
+                f"backend/static/assets/plugins/{plugin['digest']} does not carry the "
+                f"files {plugin['manifest']['name']} was built with"
+            )
+        failures.extend(
+            f"{plugin['manifest']['name']} names {contribution['entry']}, "
+            "which its package does not carry"
+            for contribution in plugin["manifest"]["contributes"]
+            if not (package / contribution["entry"]).is_file()
+        )
+    return failures
+
+
+def _package_digest(package: Path) -> str:
+    """The name frontend/diagramPlugins.ts gives a package with these files."""
+
+    files = {
+        path.relative_to(package).as_posix(): path
+        for path in package.rglob("*")
+        if path.is_file()
+    }
+    listed = "".join(
+        f"{name}\0{hashlib.sha256(files[name].read_bytes()).hexdigest()}\n"
+        for name in sorted(files)
+    )
+    return hashlib.sha256(listed.encode()).hexdigest()
 
 
 def _check_graph_release_bundle(root: Path) -> list[str]:
@@ -332,6 +378,11 @@ def _check_license_payload(root: Path) -> list[str]:
         failures.append(f"{THIRD_PARTY_NOTICES.as_posix()} is missing")
         return failures
     text = notices.read_text(encoding="utf-8")
+    failures.extend(
+        f"{THIRD_PARTY_NOTICES.as_posix()} omits {name}, which a diagram plugin ships"
+        for name in ("mermaid", "@plantuml/core")
+        if f"\n- {name}@" not in text
+    )
     assets = root / "backend" / "static" / "assets"
     if any(assets.glob("pdf.worker*")) and (
         "\n- pdfjs-dist@" not in text or "Apache License" not in text

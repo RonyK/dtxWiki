@@ -77,6 +77,7 @@ from backend.catalog.mcp_apps import get_mcp_app_catalog_repository
 from backend.domain.input_policy import InputPolicyError
 from backend.services.auth.provider_registry import ProviderRegistry
 from backend.services.context_version_storage import ContextStorageServiceError
+from backend.services.web_plugins import PACKAGES_DIRECTORY, WEB_PLUGIN_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +289,15 @@ def create_app(
     )
     app.state.settings = resolved_settings
     app.state.container = resolved_container
+    app.state.static_root = (
+        static_root
+        or (
+            Path(resolved_settings.static_root)
+            if resolved_settings.static_root
+            else None
+        )
+        or DEFAULT_STATIC_ROOT
+    )
     app.state.plugin_registry = plugin_registry
     app.state.auth_providers = auth_providers
     if bootstrap_on_startup:
@@ -418,14 +428,12 @@ def create_app(
     include_shared_router(app, oauth_router)
     include_shared_router(app, mcp_http_router)
     include_shared_router(app, metrics_router)
+    mount_web_plugins(app)
     plugin_registry.mount(app)
     if extra_mount is not None:
         extra_mount(app)
     mount_api_fallback(app)
-    resolved_static_root = static_root or (
-        Path(resolved_settings.static_root) if resolved_settings.static_root else None
-    )
-    mount_spa(app, static_root=resolved_static_root)
+    mount_spa(app, static_root=app.state.static_root)
     return app
 
 
@@ -491,6 +499,7 @@ RESERVED_NON_SPA_PREFIXES: frozenset[str] = frozenset(
     }
 )
 
+DEFAULT_STATIC_ROOT = Path(__file__).resolve().parents[1] / "static"
 SPA_INDEX_CACHE_CONTROL = "no-store"
 SPA_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
@@ -502,9 +511,36 @@ class ImmutableStaticFiles(StaticFiles):
         return response
 
 
+class WebPluginFiles(ImmutableStaticFiles):
+    async def check_config(self) -> None:
+        # The dev server may build the packages after this process starts.
+        if not Path(self.directory).is_dir():
+            raise HTTPException(
+                status_code=404,
+                detail={"error_code": "not_found", "message": "route not found"},
+            )
+        await super().check_config()
+
+
+def mount_web_plugins(app: FastAPI) -> None:
+    """Serve plugin modules to every browser that draws a page.
+
+    Public pages need them, so no session is asked for. `_web` cannot be a
+    Python plugin's name, whose own files are at /ext/<name>.
+    """
+    app.mount(
+        WEB_PLUGIN_PATH,
+        WebPluginFiles(
+            directory=str(app.state.static_root / PACKAGES_DIRECTORY),
+            check_dir=False,
+        ),
+        name="web-plugins",
+    )
+
+
 def mount_spa(app: FastAPI, static_root: Path | None = None) -> None:
     if static_root is None:
-        static_root = Path(__file__).resolve().parents[1] / "static"
+        static_root = DEFAULT_STATIC_ROOT
     index = static_root / "index.html"
     assets = static_root / "assets"
     if not index.is_file():

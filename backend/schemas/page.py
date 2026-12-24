@@ -35,6 +35,7 @@ from backend.schemas.edit_receipt import EditReceipt
 from backend.schemas.input_policy import InputRequest
 from backend.schemas.read import (
     ContextLinkTarget,
+    DiagramRendererView,
     PendingReviewInfo,
     PublishedVersionInfo,
     TreePathEntry,
@@ -206,6 +207,7 @@ class PublicPagePayload(BaseModel):
     exposure_scope: Literal["indexed_web", "unlisted_web"]
     link_targets: list[ContextLinkTarget] = Field(default_factory=list)
     references: list[ReferenceView] = Field(default_factory=list)
+    diagrams: list[DiagramRendererView] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 

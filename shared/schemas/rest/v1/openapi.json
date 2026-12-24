@@ -9794,6 +9794,44 @@
         "title": "DeploymentUpdateStatusResponse",
         "type": "object"
       },
+      "DiagramRendererView": {
+        "additionalProperties": false,
+        "description": "What a page needs to draw one renderer's fences.\n\nAnonymous readers of a public page receive it too: it names no installer\nand no plugin that is off.",
+        "properties": {
+          "contract": {
+            "title": "Contract",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "module_url": {
+            "title": "Module Url",
+            "type": "string"
+          },
+          "renderer_id": {
+            "title": "Renderer Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "renderer_id",
+          "label",
+          "contract",
+          "languages",
+          "module_url"
+        ],
+        "title": "DiagramRendererView",
+        "type": "object"
+      },
       "DiscardContextEditRequest": {
         "additionalProperties": false,
         "properties": {
@@ -21460,6 +21498,13 @@
             "title": "Body Md",
             "type": "string"
           },
+          "diagrams": {
+            "items": {
+              "$ref": "#/components/schemas/DiagramRendererView"
+            },
+            "title": "Diagrams",
+            "type": "array"
+          },
           "exposure_scope": {
             "enum": [
               "indexed_web",
@@ -28054,6 +28099,13 @@
               }
             ],
             "title": "Description"
+          },
+          "diagrams": {
+            "items": {
+              "$ref": "#/components/schemas/DiagramRendererView"
+            },
+            "title": "Diagrams",
+            "type": "array"
           },
           "goal": {
             "title": "Goal",

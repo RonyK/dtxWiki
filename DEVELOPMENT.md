@@ -667,6 +667,13 @@ backend 정규화 테스트와 실제 MarkdownView 렌더링 테스트가 함께
 make frontend-dev
 ```
 
+다이어그램 엔진(Mermaid, PlantUML)은 앱 번들에 들어가지 않는 웹 플러그인입니다.
+`frontend/plugins/<이름>/`마다 `plugin.json`과 진입 모듈 `index.ts`가 있고, Vite가
+앱과 별도로 빌드합니다. `make frontend-dev`는 이 플러그인을 `backend/static`에
+함께 빌드하며 플러그인 소스가 바뀌면 다시 빌드합니다. backend가 그 목록을 API로
+알리고 파일을 `/ext/_web/`에서 제공하므로, 다이어그램을 보려면 `make backend-dev`도
+실행 중이어야 합니다. 목록이 없으면 다이어그램 자리에 원문 코드가 표시됩니다.
+
 반면 `.venv/bin/dtxwiki --no-open`으로 여는 packaged server는
 `backend/static`의 bundled frontend를 serve합니다. Frontend source를 바꾼 뒤
 packaged server 화면에서도 확인하려면 bundle을 다시 생성해야 합니다.
@@ -681,6 +688,8 @@ make bundle-frontend
 바뀐 커밋을 다른 checkout 에서 확인하려면 그 checkout 에서 `make bundle-frontend` 를 다시 실행한 뒤
 backend 를 재시작하세요. 반영 여부는 `curl -fsS http://127.0.0.1:21080/` 가 가리키는
 `index-*.js`/`index-*.css` hash 가 새로 빌드한 파일과 같은지로 확인합니다.
+다이어그램 플러그인만 바뀐 경우에는 이 hash 가 그대로일 수 있으므로 `backend/static/plugins.json`의
+`digest`를 비교합니다.
 
 wheel까지 검증하려면 다음을 사용합니다.
 

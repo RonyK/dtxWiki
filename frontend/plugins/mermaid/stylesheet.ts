@@ -2,7 +2,7 @@
 // the app document (see diagrams/sanitizeDiagramSvg). This module
 // resolves that sheet onto the elements it styles so the block can go.
 
-import { hasUnsafeCss } from "./diagrams/cssSafety";
+import { hasUnsafeCss } from "../../src/features/pages/diagrams/cssSafety";
 
 // The properties Mermaid's generated stylesheets paint, lay text out with, or
 // position shapes with, plus any custom property. They cross the boundary as

@@ -1,5 +1,6 @@
 import { apiRequest } from "./client";
 import { translate } from "../i18n";
+import type { components } from "./types.gen";
 import { beginTreeFavoriteRead, clearTreeFavoriteCache, reconcileTreeFavorites } from "./treeFavorites";
 
 const SELECTED_WORKSPACE_ID_KEY = "dtxwiki.selectedWorkspaceId";
@@ -177,6 +178,14 @@ export async function listWorkspaces() {
     workspaceListRequest = { generation, promise };
   }
   return workspaceListRequest.promise;
+}
+
+/** The diagram renderers the workspace's content is drawn with. */
+export async function readWorkspaceDiagrams(workspaceId: string) {
+  const response = await apiRequest<components["schemas"]["WorkspaceDetailResponse"]>(
+    `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`,
+  );
+  return response.data.diagrams ?? [];
 }
 
 /** Landing preference only; resource requests use the workspace in the URL. */

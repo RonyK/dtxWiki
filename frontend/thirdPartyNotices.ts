@@ -388,16 +388,22 @@ function render(packages: BundledPackage[], vendored: VendoredNotice[]): string 
 // followed by the vendored components registered above. The build fails when
 // a bundled package ships no license text or a registered component cannot be
 // resolved, because the notice file would otherwise under-report what the
-// bundle redistributes. The options exist for tests.
+// bundle redistributes. `extraSources` are files shipped beside the bundle, from
+// builds of their own (diagramPlugins.ts); the other options exist for tests.
 export function thirdPartyNotices({
   vendored = VENDORED_COMPONENTS,
   repoRoot = REPO_ROOT,
-}: { vendored?: readonly VendoredComponent[]; repoRoot?: string } = {}): Plugin {
+  extraSources = new Set<string>(),
+}: {
+  vendored?: readonly VendoredComponent[];
+  repoRoot?: string;
+  extraSources?: ReadonlySet<string>;
+} = {}): Plugin {
   return {
     name: "dtxwiki-third-party-notices",
     apply: "build",
     generateBundle(_options, bundle) {
-      const sources = new Set<string>(this.getModuleIds());
+      const sources = new Set<string>([...this.getModuleIds(), ...extraSources]);
       for (const output of Object.values(bundle)) {
         if (output.type === "asset") {
           for (const name of output.originalFileNames) {

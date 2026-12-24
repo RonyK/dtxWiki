@@ -17,6 +17,6 @@
     "types": ["vite/client", "vitest/globals", "node"],
     "jsx": "react-jsx"
   },
-  "include": ["src"],
+  "include": ["src", "plugins"],
   "references": []
 }

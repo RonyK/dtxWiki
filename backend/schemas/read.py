@@ -49,6 +49,24 @@ class WorkspaceSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DiagramRendererView(BaseModel):
+    """What a page needs to draw one renderer's fences.
+
+    Anonymous readers of a public page receive it too: it names no installer
+    and no plugin that is off.
+    """
+
+    renderer_id: str
+    # Shown on the figure's controls and its error.
+    label: str
+    contract: int
+    # Fence languages, lower case.
+    languages: list[str]
+    module_url: str
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class WorkspaceDetail(WorkspaceSummary):
     description: str | None = None
     library_policy: dict[str, Any]
@@ -57,6 +75,8 @@ class WorkspaceDetail(WorkspaceSummary):
     agent_injection_policy: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    # Not a workspace column: the route adds what the server serves.
+    diagrams: list[DiagramRendererView] = Field(default_factory=list)
 
 
 class WorkspaceListData(BaseModel):

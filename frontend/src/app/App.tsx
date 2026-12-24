@@ -15,6 +15,7 @@ import { AUTHORING_ROUTES, BROWSER_ROUTES, LEGACY_WORKSPACE_ROUTES } from "../sh
 import { WorkspaceGraphGate } from "../features/graph/WorkspaceGraphGate";
 import { AuthProvider, useAuth } from "../shared/auth/AuthContext";
 import { Shell } from "../shared/components/Shell";
+import { WorkspaceDiagrams } from "../features/pages/diagrams/WorkspaceDiagrams";
 import { RouteLoading } from "../shared/components/RouteLoading";
 import { StatusBanner } from "../shared/components/StatusBanner";
 import {
@@ -368,7 +369,7 @@ export function WorkspaceScope({ children }: { children: ReactNode }) {
       sessionUserId={user?.user_id ?? null}
       routeWorkspaceId={routeWorkspaceId}
     >
-      {children}
+      <WorkspaceDiagrams signedIn={user !== null}>{children}</WorkspaceDiagrams>
     </WorkspaceProvider>
   );
 }

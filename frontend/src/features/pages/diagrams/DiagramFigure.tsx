@@ -8,7 +8,11 @@ import { notifyMarkdownGeometryChange } from "../markdownGeometry";
 import { DiagramSvg } from "./DiagramSvg";
 import { DiagramZoomViewer } from "./DiagramZoomViewer";
 import { LiveDiagramPreviewContext } from "./liveDiagramPreview";
-import { mermaidRenderer } from "./mermaid";
+import {
+  type DiagramRendererConfig,
+  loadDiagramModule,
+  useDiagramRenderer,
+} from "./registry";
 import { sanitizeDiagramSvg } from "./sanitizeDiagramSvg";
 import {
   cacheDiagramSvg,
@@ -17,7 +21,6 @@ import {
   DiagramRenderSuperseded,
   requestDiagramRender,
 } from "./scheduler";
-import type { DiagramRenderer } from "./types";
 
 export type DiagramSourceAnchorAttributes = {
   "data-source-line"?: number | string;
@@ -49,22 +52,22 @@ export function DiagramFigure({
   source,
   sourceAnchorAttributes = {},
   decorateSvg,
-}: DiagramFigureProps & { renderer: DiagramRenderer }) {
+}: DiagramFigureProps & { renderer: DiagramRendererConfig }) {
   const { t } = useTranslation("pages");
   const livePreview = useContext(LiveDiagramPreviewContext);
+  const { label, module_url: moduleUrl, renderer_id: rendererId } = renderer;
   const figureRef = useRef<HTMLElement | null>(null);
   // The latest decorator, without re-rendering the diagram when only its
   // identity changes: a decorator's inputs are reflected in `source`.
   const decorateSvgRef = useRef(decorateSvg);
   const [state, setState] = useState<DiagramState>(() => {
-    const svg = livePreview ? cachedResult(renderer, source) : undefined;
+    const svg = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, source)) : undefined;
     return svg === undefined
       ? { status: "rendering" }
-      : { status: "rendered", svg: decorated(svg, decorateSvg, renderer.label), pending: false };
+      : { status: "rendered", svg: decorated(svg, decorateSvg, label), pending: false };
   });
   const [zoomOpen, setZoomOpen] = useState(false);
   const titleId = useId();
-  const label = renderer.label;
   // The scheduler's handle for this figure's waiting render.
   const [owner] = useState(() => ({}));
   const shownRef = useRef(false);
@@ -79,36 +82,51 @@ export function DiagramFigure({
     const show = (svg: string) =>
       setState({
         status: "rendered",
-        svg: decorated(svg, decorateSvgRef.current, renderer.label),
+        svg: decorated(svg, decorateSvgRef.current, label),
         pending: false,
       });
     // Only the live preview reuses results: it mounts a figure again whenever
     // a block is added above it. A reader renders afresh, so a diagram that
     // draws the date or a random value shows it as of now.
-    const cached = livePreview ? cachedResult(renderer, source) : undefined;
+    const cached = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, source)) : undefined;
     if (cached !== undefined) {
       show(cached);
       return;
     }
     let canceled = false;
-    const sanitize = (markup: string) => sanitizeDiagramSvg(markup, renderer.label);
-    const render = () => renderer
-      .render(source, { placeWidth: diagramContentWidth(figureRef.current), sanitize })
-      .then(sanitize);
+    const sanitize = (markup: string) => sanitizeDiagramSvg(markup, label);
+    const render = async () => {
+      const plugin = await loadDiagramModule(rendererId, moduleUrl).catch((error: unknown) => {
+        // Reported as Vite reports a chunk that is gone after an update: the
+        // app opens the page again (preloadRecovery.ts). A figure the reader
+        // has left must not do that to the page they are on now.
+        if (!canceled) {
+          window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+        }
+        throw error;
+      });
+      const svg = sanitize(await plugin.render(source, {
+        placeWidth: diagramContentWidth(figureRef.current),
+        theme: null,
+        options: {},
+        sanitize,
+      }));
+      if (livePreview && plugin.cacheable) {
+        cacheDiagramSvg(resultKey(moduleUrl, source), svg);
+      }
+      return svg;
+    };
     let result: Promise<string>;
     if (livePreview) {
       setState((current) => current.status === "rendering" ? current : { ...current, pending: true });
       // A figure's first render does not wait for the editor to be still.
-      result = requestDiagramRender(owner, shownRef.current, render);
+      result = requestDiagramRender(rendererId, owner, shownRef.current, render);
     } else {
       setState({ status: "rendering" });
       result = render();
     }
     result
       .then((svg) => {
-        if (livePreview && renderer.cacheable) {
-          cacheDiagramSvg(resultKey(renderer, source), svg);
-        }
         if (!canceled) {
           show(svg);
         }
@@ -126,7 +144,7 @@ export function DiagramFigure({
         cancelDiagramRender(owner);
       }
     };
-  }, [livePreview, owner, renderer, source]);
+  }, [label, livePreview, moduleUrl, owner, rendererId, source]);
 
   // Every committed result can change the figure's height, also when it
   // replaces another result.
@@ -233,12 +251,8 @@ export function DiagramFigure({
   );
 }
 
-function resultKey(renderer: DiagramRenderer, source: string) {
-  return `${renderer.label}\u0000${source}`;
-}
-
-function cachedResult(renderer: DiagramRenderer, source: string) {
-  return renderer.cacheable ? cachedDiagramSvg(resultKey(renderer, source)) : undefined;
+function resultKey(moduleUrl: string, source: string) {
+  return `${moduleUrl}\u0000${source}`;
 }
 
 function decorated(
@@ -249,9 +263,24 @@ function decorated(
   return decorate ? sanitizeDiagramSvg(decorate(svg), label) : svg;
 }
 
-/** A Mermaid diagram, for views that draw generated Mermaid source. */
-export function MermaidDiagram(props: DiagramFigureProps) {
-  return <DiagramFigure renderer={mermaidRenderer} {...props} />;
+/**
+ * A diagram in `language`, for views that write its source themselves. The
+ * source shows while the workspace has no renderer for it.
+ */
+export function LanguageDiagram({
+  language,
+  ...props
+}: DiagramFigureProps & { language: string }) {
+  const renderer = useDiagramRenderer(language);
+  return renderer ? (
+    <DiagramFigure key={renderer.renderer_id} renderer={renderer} {...props} />
+  ) : (
+    <CodeBlockWrapper code={props.source} language={language}>
+      <pre>
+        <code>{props.source}</code>
+      </pre>
+    </CodeBlockWrapper>
+  );
 }
 
 // The width a diagram is shown in: inside the figure's padding, or inside the

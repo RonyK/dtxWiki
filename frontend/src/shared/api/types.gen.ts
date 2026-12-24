@@ -7368,6 +7368,25 @@ export interface components {
             data: components["schemas"]["DeploymentUpdateStatus"];
             envelope?: components["schemas"]["RESTResultEnvelope"];
         };
+        /**
+         * DiagramRendererView
+         * @description What a page needs to draw one renderer's fences.
+         *
+         *     Anonymous readers of a public page receive it too: it names no installer
+         *     and no plugin that is off.
+         */
+        DiagramRendererView: {
+            /** Contract */
+            contract: number;
+            /** Label */
+            label: string;
+            /** Languages */
+            languages: string[];
+            /** Module Url */
+            module_url: string;
+            /** Renderer Id */
+            renderer_id: string;
+        };
         /** DiscardContextEditRequest */
         DiscardContextEditRequest: {
             /**
@@ -11436,6 +11455,8 @@ export interface components {
         PublicPagePayload: {
             /** Body Md */
             body_md: string;
+            /** Diagrams */
+            diagrams?: components["schemas"]["DiagramRendererView"][];
             /**
              * Exposure Scope
              * @enum {string}
@@ -13730,6 +13751,8 @@ export interface components {
             default_language: string;
             /** Description */
             description?: string | null;
+            /** Diagrams */
+            diagrams?: components["schemas"]["DiagramRendererView"][];
             /** Goal */
             goal: string;
             /**

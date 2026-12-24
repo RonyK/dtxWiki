@@ -1,13 +1,14 @@
-import { loadPlantUmlEngine } from "./plantumlEngine";
-import { parseSvg, serializeSvg } from "./svgDocument";
-import type { DiagramRenderer } from "./types";
+import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDocument";
+import type { DiagramModule } from "../../src/features/pages/diagrams/types";
+import { loadPlantUmlEngine } from "./engine";
 
-export const plantUmlRenderer: DiagramRenderer = {
-  languages: ["plantuml"],
-  label: "PlantUML",
+const plantUmlPlugin: DiagramModule = {
+  contract: 1,
   render: renderPlantUml,
   cacheable: true,
 };
+
+export default plantUmlPlugin;
 
 // A syntax error comes back as a successful SVG that draws the error and its
 // line. onError means the engine could not draw at all: an unsupported diagram

@@ -66,6 +66,10 @@ vi.mock("../../../shared/auth/AuthContext", async (importOriginal) => ({
   useOptionalAuth: () => ctxAuth.current,
 }));
 vi.mock("mermaid", () => ({ default: contextMermaid }));
+vi.mock("../../pages/diagrams/registry", async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  ...await import("../../../tests/diagramRegistry"),
+}));
 // The Knowledge Map link follows the server capability for this workspace.
 vi.mock("../../graph/useWorkspaceGraphCapability", () => ({
   useWorkspaceGraphCapability: () => ({

@@ -1,3 +1,5 @@
+import json
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -5,6 +7,7 @@ from fastapi.testclient import TestClient
 from backend.app.container import assemble
 from backend.app.main import create_app
 from backend.app.settings import Settings
+from backend.services.web_plugins import diagram_renderers
 
 
 def test_bundled_spa_served_when_static_assets_exist(tmp_path):
@@ -27,6 +30,37 @@ def test_bundled_assets_are_immutable(tmp_path):
         response.headers["cache-control"]
         == "public, max-age=31536000, immutable"
     )
+
+
+def test_diagram_plugins_are_listed_and_served_to_any_browser(tmp_path):
+    """Public pages draw with them, and a dev backend has no SPA beside them."""
+    contribution = {
+        "point": "dtxwiki.diagram.renderer",
+        "contract": 1,
+        "rendererId": "dtxwiki.mermaid",
+        "languages": ["mermaid"],
+        "entry": "index.js",
+    }
+    manifest = {"name": "Mermaid", "contributes": [contribution]}
+    client = TestClient(create_app(settings=_settings(tmp_path), static_root=tmp_path))
+    assert diagram_renderers(tmp_path) == []
+    assert client.get("/ext/_web/aa/index.js").status_code == 404
+
+    package = tmp_path / "assets" / "plugins" / "aa"
+    package.mkdir(parents=True)
+    (package / "index.js").write_text("export default {}", encoding="utf-8")
+    (tmp_path / "plugins.json").write_text(
+        json.dumps({"plugins": [{"digest": "aa", "manifest": manifest}]}),
+        encoding="utf-8",
+    )
+
+    [renderer] = diagram_renderers(tmp_path)
+    assert renderer.renderer_id == "dtxwiki.mermaid"
+    response = client.get(renderer.module_url)
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert client.get("/ext/_web/aa/missing.js").status_code == 404
 
 
 def test_spa_history_route_falls_back_to_index(tmp_path):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyMermaidStyleRules, type MermaidStyleRule } from "../mermaidStylesheet";
+import { applyMermaidStyleRules, type MermaidStyleRule } from "./stylesheet";
 
 function svgRoot(markup: string) {
   return new DOMParser().parseFromString(

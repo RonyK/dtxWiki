@@ -1,14 +1,15 @@
 // Diagram engines run on the main thread, and a render that has started runs
 // to its end. In the editor's live preview, renders therefore start only once
-// the whole body has been still for a second, one at a time, and a figure's
-// newer source replaces its waiting one. A render already running is not
+// the whole body has been still for a second, one at a time for each renderer,
+// and a figure's newer source replaces its waiting one. A render already running is not
 // stopped: a large diagram can still hold the page for as long as it takes,
 // and a render that never settles (an engine import that never ends) holds
-// the queue. Readers never wait: they render as soon as a figure mounts.
+// its renderer's queue. Readers never wait: they render as soon as a figure mounts.
 const LIVE_IDLE_MS = 1000;
 const CACHE_LIMIT = 32;
 
 type Job = {
+  rendererId: string;
   canceled: boolean;
   owner: object;
   waitForIdle: boolean;
@@ -21,9 +22,10 @@ type Job = {
 export class DiagramRenderSuperseded extends Error {}
 
 let queue: Job[] = [];
-// Taken from the queue, its run not started yet (it starts a microtask later).
-let starting: Job | null = null;
-let running = false;
+// Taken from the queue, their run not started yet (it starts a microtask later).
+const starting = new Set<Job>();
+// The renderers with a render under way.
+const running = new Set<string>();
 let lastEditAt = Number.NEGATIVE_INFINITY;
 let timer: ReturnType<typeof setTimeout> | null = null;
 const cache = new Map<string, string>();
@@ -36,9 +38,10 @@ export function noteDiagramEdit() {
 /**
  * Queue a live-preview render for `owner`, replacing the one it has waiting.
  * `waitForIdle` is false for a figure's first render, which starts as soon as
- * no other render is running.
+ * its renderer has no other render running.
  */
 export function requestDiagramRender(
+  rendererId: string,
   owner: object,
   waitForIdle: boolean,
   run: () => Promise<string>,
@@ -48,14 +51,14 @@ export function requestDiagramRender(
     noteDiagramEdit();
   }
   return new Promise<string>((resolve, reject) => {
-    queue.push({ canceled: false, owner, waitForIdle, run, resolve, reject });
+    queue.push({ rendererId, canceled: false, owner, waitForIdle, run, resolve, reject });
     pump();
   });
 }
 
 export function cancelDiagramRender(owner: object) {
-  if (starting?.owner === owner) {
-    starting.canceled = true;
+  for (const job of starting) {
+    job.canceled ||= job.owner === owner;
   }
   const dropped = queue.filter((job) => job.owner === owner);
   queue = queue.filter((job) => job.owner !== owner);
@@ -73,23 +76,25 @@ function pump() {
     clearTimeout(timer);
     timer = null;
   }
-  if (running) {
-    return;
-  }
   const idleIn = lastEditAt + LIVE_IDLE_MS - Date.now();
-  const index = queue.findIndex((job) => !job.waitForIdle || idleIn <= 0);
-  if (index === -1) {
-    if (queue.length > 0) {
-      timer = setTimeout(pump, idleIn);
+  for (const job of queue.filter((waiting) => !waiting.waitForIdle || idleIn <= 0)) {
+    if (!running.has(job.rendererId)) {
+      queue = queue.filter((waiting) => waiting !== job);
+      start(job);
     }
-    return;
   }
-  const [job] = queue.splice(index, 1);
-  running = true;
-  starting = job;
+  // A render that ends pumps again, so only the quiet second needs a timer.
+  if (idleIn > 0 && queue.some((job) => !running.has(job.rendererId))) {
+    timer = setTimeout(pump, idleIn);
+  }
+}
+
+function start(job: Job) {
+  running.add(job.rendererId);
+  starting.add(job);
   void Promise.resolve()
     .then(() => {
-      starting = null;
+      starting.delete(job);
       if (job.canceled) {
         throw new DiagramRenderSuperseded();
       }
@@ -97,7 +102,7 @@ function pump() {
     })
     .then(job.resolve, job.reject)
     .finally(() => {
-      running = false;
+      running.delete(job.rendererId);
       pump();
     });
 }
