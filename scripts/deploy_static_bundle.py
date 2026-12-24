@@ -1,7 +1,8 @@
 """Deploy a Vite bundle without breaking already-open browser tabs.
 
-The live index is replaced only after every other file has been copied and the
-entry files referenced by the new index have been verified in the destination.
+The live index and the list of diagram plugins beside it are replaced only
+after every other file has been copied and the entry files referenced by the
+new index have been verified in the destination.
 Old content-hashed assets stay in place until the explicit prune command.
 """
 
@@ -21,6 +22,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 MANIFEST_DIRECTORY = ".index-manifests"
+PLUGIN_LIST_FILE = "plugins.json"
 DEFAULT_RETAIN_DAYS = 7
 DEFAULT_RETAIN_MANIFESTS = 5
 
@@ -78,6 +80,7 @@ def _deploy_bundle_locked(
 ) -> dict[str, object]:
     source_index = source / "index.html"
     destination_index = destination / "index.html"
+    source_plugin_list = source / PLUGIN_LIST_FILE
     if not source_index.is_file():
         raise FileNotFoundError(f"bundle index does not exist: {source_index}")
 
@@ -91,7 +94,7 @@ def _deploy_bundle_locked(
     files = [
         path
         for path in source.rglob("*")
-        if path.is_file() and path != source_index
+        if path.is_file() and path not in (source_index, source_plugin_list)
     ]
     files.sort(
         key=lambda path: (
@@ -117,6 +120,7 @@ def _deploy_bundle_locked(
     created_at = datetime.now(UTC)
     manifest = _build_manifest(
         source_index,
+        plugin_list=source_plugin_list,
         assets=sorted(
             path.relative_to(source).as_posix()
             for path in files
@@ -127,12 +131,16 @@ def _deploy_bundle_locked(
     manifest_path = _write_manifest(destination, manifest)
     _remove_duplicate_manifests(
         destination,
-        index_sha256=str(manifest["index_sha256"]),
+        version=_manifest_version(manifest),
         keep=manifest_path,
     )
 
-    # Keep this as the final filesystem operation: clients must never receive
-    # an index that points at files which are absent from the destination.
+    # Keep these as the final filesystem operations: clients must never receive
+    # a list or an index that points at files absent from the destination.
+    if source_plugin_list.is_file():
+        _atomic_copy(source_plugin_list, destination / PLUGIN_LIST_FILE)
+    else:
+        (destination / PLUGIN_LIST_FILE).unlink(missing_ok=True)
     _swap_index(source_index, destination_index)
     return manifest
 
@@ -172,7 +180,9 @@ def _prune_bundle_locked(
     manifest_paths = sorted(manifest_directory.glob("*.json"), reverse=True)
     current_time = now or datetime.now(UTC)
     cutoff = current_time - timedelta(days=retain_days)
-    current_index_hash = _current_index_hash(destination / "index.html")
+    current_version = _bundle_version(
+        destination / "index.html", destination / PLUGIN_LIST_FILE
+    )
 
     records: list[tuple[Path, dict[str, object], datetime]] = []
     for path in manifest_paths:
@@ -180,8 +190,8 @@ def _prune_bundle_locked(
         created_at = datetime.fromisoformat(str(payload["created_at"]))
         records.append((path, payload, created_at))
 
-    if current_index_hash is None or not any(
-        payload.get("index_sha256") == current_index_hash
+    if not any(
+        _manifest_version(payload) == current_version
         for _path, payload, _created_at in records
     ):
         raise RuntimeError(
@@ -192,10 +202,7 @@ def _prune_bundle_locked(
     retained_paths: set[Path] = set()
     protected_assets: set[str] = set()
     for position, (path, payload, created_at) in enumerate(records):
-        is_current = (
-            current_index_hash is not None
-            and payload.get("index_sha256") == current_index_hash
-        )
+        is_current = _manifest_version(payload) == current_version
         if position < retain_manifests or created_at >= cutoff or is_current:
             retained_paths.add(path)
             protected_assets.update(str(item) for item in payload.get("assets", []))
@@ -297,12 +304,13 @@ def _refresh_live_manifest(destination: Path) -> None:
     if not index.is_file():
         return
 
-    index_sha256 = hashlib.sha256(index.read_bytes()).hexdigest()
+    plugin_list = destination / PLUGIN_LIST_FILE
+    version = _bundle_version(index, plugin_list)
     manifest_directory = destination / MANIFEST_DIRECTORY
     matching: list[tuple[Path, dict[str, object]]] = []
     for path in manifest_directory.glob("*.json"):
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("index_sha256") == index_sha256:
+        if _manifest_version(payload) == version:
             matching.append((path, payload))
 
     if matching:
@@ -322,6 +330,7 @@ def _refresh_live_manifest(destination: Path) -> None:
 
     refreshed = _build_manifest(
         index,
+        plugin_list=plugin_list,
         assets=assets,
         created_at=datetime.now(UTC),
     )
@@ -334,13 +343,16 @@ def _refresh_live_manifest(destination: Path) -> None:
 def _build_manifest(
     index: Path,
     *,
+    plugin_list: Path,
     assets: list[str],
     created_at: datetime,
 ) -> dict[str, object]:
     index_html = index.read_text(encoding="utf-8")
+    index_sha256, plugins_sha256 = _bundle_version(index, plugin_list)
     return {
         "created_at": created_at.isoformat(),
-        "index_sha256": hashlib.sha256(index.read_bytes()).hexdigest(),
+        "index_sha256": index_sha256,
+        "plugins_sha256": plugins_sha256,
         "entry_files": sorted(
             path.as_posix() for path in _local_entry_files(index_html)
         ),
@@ -365,7 +377,7 @@ def _write_manifest(
 def _remove_duplicate_manifests(
     destination: Path,
     *,
-    index_sha256: str,
+    version: tuple[object, object],
     keep: Path,
 ) -> None:
     manifest_directory = destination / MANIFEST_DIRECTORY
@@ -373,7 +385,7 @@ def _remove_duplicate_manifests(
         if path == keep:
             continue
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("index_sha256") == index_sha256:
+        if _manifest_version(payload) == version:
             path.unlink()
 
 
@@ -408,10 +420,29 @@ def _swap_index(source_index: Path, destination_index: Path) -> None:
     _atomic_copy(source_index, destination_index)
 
 
-def _current_index_hash(index: Path) -> str | None:
-    if not index.is_file():
+def _bundle_version(
+    index: Path,
+    plugin_list: Path,
+) -> tuple[str | None, str | None]:
+    """The two files that name every other one.
+
+    The diagram plugins are not part of the app's bundle, so an update of a
+    plugin alone changes their list and leaves the index as it is.
+    """
+
+    return _file_sha256(index), _file_sha256(plugin_list)
+
+
+def _manifest_version(
+    manifest: dict[str, object],
+) -> tuple[object, object]:
+    return manifest.get("index_sha256"), manifest.get("plugins_sha256")
+
+
+def _file_sha256(path: Path) -> str | None:
+    if not path.is_file():
         return None
-    return hashlib.sha256(index.read_bytes()).hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _remove_empty_directories(root: Path) -> None:

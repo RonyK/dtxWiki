@@ -31,6 +31,7 @@ PUBLIC_FIELDS = {
     "updated_at",
     "exposure_scope",
     "link_targets",
+    "diagrams",
 }
 # Internal fields that must NEVER appear in the public payload.
 LEAKED_FIELDS = {

@@ -1,9 +1,14 @@
 import mermaid from "mermaid";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MarkdownView } from "../MarkdownView";
+
+vi.mock("../diagrams/registry", async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  ...await import("../../../tests/diagramRegistry"),
+}));
 
 const REAL_MERMAID_FIXTURES = [
   ["flowchart", "flowchart LR\n  A[Alpha] --> B[Beta]"],

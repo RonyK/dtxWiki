@@ -9,6 +9,7 @@ from backend.api.deps import (
     RestActorDep,
     ServicesDep,
     SessionFactoryDep,
+    StaticRootDep,
     WorkspaceOwnerAccessDep,
     WorkspaceSessionFactoryDep,
     WorkspaceViewerAccessDep,
@@ -34,6 +35,7 @@ from backend.schemas.tree import (
 )
 from backend.services.favorite_service import set_favorite
 from backend.services.read_errors import ReadServiceError, RejectedByPolicyError
+from backend.services.web_plugins import diagram_renderers
 from backend.services.workspace_content_storage import WorkspaceContentStorageError
 from backend.services.workspace_purge_grant import (
     consume_purge_grant,
@@ -139,8 +141,9 @@ def get_workspace(
     _actor: RestActorDep,
     _access: WorkspaceViewerAccessDep,
     control_session_factory: SessionFactoryDep,
+    static_root: StaticRootDep,
 ):
-    # Every field of WorkspaceDetail is a `workspace` column, and `workspace`
+    # Every other field of WorkspaceDetail is a `workspace` column, and `workspace`
     # is control-plane -- a shard does not carry the table at all. This is the
     # same read `get_settings_policies` serves the policy cards from, so the
     # two routes have to answer off the same plane or `library_policy` means
@@ -151,7 +154,14 @@ def get_workspace(
                 session=session,
                 workspace_id=workspace_id,
             )
-            return {"data": detail.model_copy(update={"role": _access.role})}
+            return {
+                "data": detail.model_copy(
+                    update={
+                        "role": _access.role,
+                        "diagrams": diagram_renderers(static_root),
+                    }
+                )
+            }
     except ReadServiceError as exc:
         return read_service_error_response(exc)
 

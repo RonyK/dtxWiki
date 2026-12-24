@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "dtxwiki.plantuml",
+  "version": "1.0.0",
+  "name": "PlantUML",
+  "author": "dtxWiki",
+  "license": "AGPL-3.0-only OR Elastic-2.0",
+  "contributes": [
+    {
+      "point": "dtxwiki.diagram.renderer",
+      "contract": 1,
+      "rendererId": "dtxwiki.plantuml",
+      "languages": ["plantuml"],
+      "entry": "index.js"
+    }
+  ]
+}

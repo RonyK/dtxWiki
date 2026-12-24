@@ -82,7 +82,7 @@ import { UnavailableReference } from "./UnavailableReference";
 import { WorkspaceLinkBadge } from "./WorkspaceLinkBadge";
 import { DiagramFigure } from "./diagrams/DiagramFigure";
 import { LiveDiagramPreviewContext } from "./diagrams/liveDiagramPreview";
-import { diagramRendererFor } from "./diagrams/registry";
+import { useDiagramRenderer } from "./diagrams/registry";
 import { noteDiagramEdit } from "./diagrams/scheduler";
 import { notifyMarkdownGeometryChange } from "./markdownGeometry";
 import { parsePageDocument } from "./pageFrontmatter";
@@ -147,7 +147,7 @@ type DeletedSourceMark = {
 };
 
 export { MARKDOWN_GEOMETRY_CHANGE_EVENT } from "./markdownGeometry";
-export { MermaidDiagram } from "./diagrams/DiagramFigure";
+export { LanguageDiagram } from "./diagrams/DiagramFigure";
 
 type MarkdownAnchorProps = ComponentPropsWithoutRef<"a"> & {
   "data-internal"?: string;
@@ -2172,12 +2172,12 @@ function MarkdownCodeBlock({ children, node: _node, ...props }: MarkdownPreProps
   const codeText = extractCodeText(children);
   const rawLanguage = extractCodeLanguage(children);
   const sourceAnchorAttributes = pickSourceAnchorAttributes(props, children);
-  const diagramRenderer = diagramRendererFor(rawLanguage);
+  const diagramRenderer = useDiagramRenderer(rawLanguage);
   if (diagramRenderer) {
     return (
       <DiagramFigure
         // A fence whose language changes in place starts a new figure.
-        key={diagramRenderer.label}
+        key={diagramRenderer.renderer_id}
         renderer={diagramRenderer}
         source={codeText}
         sourceAnchorAttributes={sourceAnchorAttributes}

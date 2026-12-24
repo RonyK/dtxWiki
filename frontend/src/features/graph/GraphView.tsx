@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useMediaQuery } from "../../shared/hooks/useMediaQuery";
-import { MermaidDiagram } from "../pages/MarkdownView";
+import { LanguageDiagram } from "../pages/MarkdownView";
 import { LOCAL_EDGE_VISUAL_KIND_ORDER, localEdgeVisualKind } from "./local/edgeKinds";
 import { decorateStaticDiagramSvg, graphSceneToMermaid, type StaticDiagramVisuals } from "./local/staticDiagram";
 import { GraphCanvasRatioPicker, GraphPreviewBadge, GraphScopeSelector, GraphTypeSelector, eventInvolves } from "./local/LocalGraphChrome";
@@ -1150,7 +1150,7 @@ export function GraphView({
           </div>
         ) : null}
         {staticOpen ? staticDiagram !== null ? (
-          <MermaidDiagram decorateSvg={decorateStaticSvg} source={staticDiagram.source} />
+          <LanguageDiagram decorateSvg={decorateStaticSvg} language="mermaid" source={staticDiagram.source} />
         ) : (
           <>
             <p>{t("graph.staticFallbackList", {

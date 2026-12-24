@@ -20,6 +20,7 @@ from backend.api.context_media import (
     CONTEXT_MEDIA_CONTENT_RESPONSES,
     context_media_content_response,
 )
+from backend.api.deps import StaticRootDep
 from backend.api.middleware.public_headers import UNLISTED_PUBLIC_SURFACE_HEADERS
 from backend.app.errors import build_rest_error_response
 from backend.app.state import get_container_from_app
@@ -39,6 +40,7 @@ from backend.services.public_workspace_service import (
     PublicWorkspaceNotFoundError,
     read_public_workspace_profile,
 )
+from backend.services.web_plugins import diagram_renderers
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -141,6 +143,7 @@ def get_page_service(request: Request, workspace_slug: str) -> PageService:
 def read_public_page(
     request: Request,
     response: Response,
+    static_root: StaticRootDep,
     # Bounded like the authenticated by-slug route (max_length=64): the regex
     # alone is unbounded, and this endpoint is unauthenticated + unthrottled.
     workspace_slug: str = Path(min_length=1, max_length=80, pattern=SLUG_PATTERN),
@@ -161,7 +164,9 @@ def read_public_page(
         )
     if page.exposure_scope == UNLISTED_WEB:
         _apply_unlisted_headers(response)
-    return {"data": page}
+    return {
+        "data": page.model_copy(update={"diagrams": diagram_renderers(static_root)})
+    }
 
 
 @router.head(

@@ -102,7 +102,7 @@ vi.mock("../GraphCanvas", async () => {
 });
 
 vi.mock("../../pages/MarkdownView", () => ({
-  MermaidDiagram: ({ source }: { source: string }) => <pre data-testid="mock-mermaid-diagram">{source}</pre>,
+  LanguageDiagram: ({ source }: { source: string }) => <pre data-testid="mock-mermaid-diagram">{source}</pre>,
 }));
 
 describe("GraphView", () => {

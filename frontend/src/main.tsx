@@ -4,10 +4,14 @@ import { I18nextProvider } from "react-i18next";
 
 import { App } from "./app/App";
 import { registerVitePreloadErrorRecovery } from "./app/preloadRecovery";
+import { requestedDiagramModules } from "./features/pages/diagrams/registry";
 import { i18n } from "./shared/i18n";
 import "./styles/index.css";
 
-registerVitePreloadErrorRecovery({ entryUrl: import.meta.url });
+registerVitePreloadErrorRecovery({
+  entryUrl: import.meta.url,
+  pluginUrls: requestedDiagramModules,
+});
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

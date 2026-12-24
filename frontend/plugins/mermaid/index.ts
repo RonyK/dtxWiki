@@ -1,8 +1,8 @@
-import { resolveMermaidStylesheet } from "../mermaidStylesheet";
-import { mermaidThemeVariables, readChartTokens } from "../mermaidTheme";
-import { hasUnsafeCss } from "./cssSafety";
-import { parseSvg, serializeSvg } from "./svgDocument";
-import type { DiagramEnv, DiagramRenderer } from "./types";
+import { hasUnsafeCss } from "../../src/features/pages/diagrams/cssSafety";
+import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDocument";
+import type { DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
+import { resolveMermaidStylesheet } from "./stylesheet";
+import { DEFAULT_COLOURS, mermaidThemeVariables } from "./theme";
 
 const MERMAID_FONT_FAMILY =
   'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -15,11 +15,10 @@ const SVG_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 let mermaidDiagramSequence = 0;
 
-export const mermaidRenderer: DiagramRenderer = {
-  languages: ["mermaid"],
-  label: "Mermaid",
+const mermaidPlugin: DiagramModule = {
+  contract: 1,
   async render(source, env) {
-    const root = parseSvg(await drawMermaidDiagram(source, env.placeWidth), "Mermaid");
+    const root = parseSvg(await drawMermaidDiagram(source, env), "Mermaid");
     resolveMermaidStylesheet(root);
     carryMermaidLabels(root);
     normalizeMermaidSvgDimensions(root, env.sanitize);
@@ -28,7 +27,9 @@ export const mermaidRenderer: DiagramRenderer = {
   },
 };
 
-async function drawMermaidDiagram(source: string, width: number) {
+export default mermaidPlugin;
+
+async function drawMermaidDiagram(source: string, { placeWidth: width, theme }: RenderEnv) {
   mermaidDiagramSequence += 1;
   const diagramId = `dtxwiki-mermaid-${mermaidDiagramSequence}`;
   const mermaid = (await import("mermaid")).default;
@@ -49,7 +50,7 @@ async function drawMermaidDiagram(source: string, width: number) {
     startOnLoad: false,
     theme: "base",
     themeCSS: "",
-    themeVariables: mermaidThemeVariables(readChartTokens(document.documentElement), {
+    themeVariables: mermaidThemeVariables(theme ?? DEFAULT_COLOURS, {
       fontFamily: MERMAID_FONT_FAMILY,
       fontSize: MERMAID_FONT_SIZE,
     }),
@@ -144,7 +145,7 @@ function constrainMermaidSequenceNumbers(root: Element) {
 // Renderers provide their measured geometry in viewBox; use that single,
 // type-independent source when it is well formed. A renderer that omits it
 // (`info` sizes itself with only `width="100%"`) is measured instead.
-function normalizeMermaidSvgDimensions(root: Element, sanitize: DiagramEnv["sanitize"]) {
+function normalizeMermaidSvgDimensions(root: Element, sanitize: RenderEnv["sanitize"]) {
   let viewBox = parseMermaidViewBox(root.getAttribute("viewBox"));
   if (!viewBox && !root.hasAttribute("viewBox")) {
     viewBox = measureMermaidSvgContent(root, sanitize);
@@ -181,7 +182,7 @@ const MERMAID_MEASURED_PADDING = 8;
 
 // Measure the content of an SVG that carries no viewBox. Only markup that has
 // already been through the shared filter is mounted, hidden, for one getBBox() call.
-function measureMermaidSvgContent(root: Element, sanitize: DiagramEnv["sanitize"]) {
+function measureMermaidSvgContent(root: Element, sanitize: RenderEnv["sanitize"]) {
   const host = window.document.createElement("div");
   host.innerHTML = sanitize(serializeSvg(root));
   const probe = host.firstElementChild;

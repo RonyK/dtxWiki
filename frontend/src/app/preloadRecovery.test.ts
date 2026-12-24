@@ -24,11 +24,13 @@ describe("vite preload recovery", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("hard-reloads exactly once for the same entry hash and pathname", () => {
+  it("hard-reloads exactly once for the same entry hash, plugins and pathname", () => {
     const reload = vi.fn();
+    let pluginUrls: string[] = [];
     window.history.replaceState(null, "", "/pages/guide");
     const unregister = register({
       entryUrl: "https://wiki.example/assets/index-entryHash123.js",
+      pluginUrls: () => pluginUrls,
       reload,
     });
 
@@ -54,6 +56,12 @@ describe("vite preload recovery", () => {
 
     expect(reload).toHaveBeenCalledTimes(1);
     expect(secondError.defaultPrevented).toBe(false);
+
+    // A plugin update leaves the entry hash as it is.
+    pluginUrls = ["/ext/_web/next/index.js"];
+    window.dispatchEvent(new CustomEvent("vite:preloadError", { cancelable: true }));
+    window.dispatchEvent(new CustomEvent("vite:preloadError", { cancelable: true }));
+    expect(reload).toHaveBeenCalledTimes(2);
     unregister();
   });
 

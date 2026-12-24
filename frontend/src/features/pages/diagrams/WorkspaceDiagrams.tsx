@@ -1,0 +1,64 @@
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { readWorkspaceDiagrams } from "../../../shared/api/workspace";
+import { useWorkspaceContext } from "../../../shared/workspace/WorkspaceContext";
+import {
+  type DiagramRendererConfig,
+  type DiagramRenderers,
+  DiagramRenderersContext,
+} from "./registry";
+
+/**
+ * Gives every signed-in view the diagram renderers of the active workspace. An
+ * address names a workspace before the session is known, so nothing is read
+ * until `signedIn`.
+ */
+export function WorkspaceDiagrams({
+  children,
+  signedIn,
+}: {
+  children: ReactNode;
+  signedIn: boolean;
+}) {
+  const { selectedId } = useWorkspaceContext();
+  const [loaded, setLoaded] = useState<{
+    workspaceId: string;
+    list: readonly DiagramRendererConfig[];
+  } | null>(null);
+  // The latest request; an earlier one that answers late is dropped.
+  const reading = useRef<{ workspaceId: string } | null>(null);
+
+  const reload = useCallback(() => {
+    if (!signedIn || !selectedId || reading.current?.workspaceId === selectedId) {
+      return;
+    }
+    const request = { workspaceId: selectedId };
+    reading.current = request;
+    readWorkspaceDiagrams(selectedId)
+      .then((list) => {
+        if (reading.current === request) {
+          setLoaded({ workspaceId: selectedId, list });
+        }
+      })
+      // Diagrams show their source; the next fence shown asks again.
+      .catch(() => undefined)
+      .finally(() => {
+        if (reading.current === request) {
+          reading.current = null;
+        }
+      });
+  }, [selectedId, signedIn]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const value = useMemo<DiagramRenderers>(() => ({
+    list: loaded?.workspaceId === selectedId ? loaded.list : null,
+    reload,
+  }), [loaded, reload, selectedId]);
+
+  return (
+    <DiagramRenderersContext.Provider value={value}>{children}</DiagramRenderersContext.Provider>
+  );
+}

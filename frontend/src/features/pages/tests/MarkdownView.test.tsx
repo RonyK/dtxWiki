@@ -21,7 +21,11 @@ const plantUmlMock = vi.hoisted(() => {
   return { renderToString, load: vi.fn(async () => ({ renderToString })) };
 });
 
-vi.mock("../diagrams/plantumlEngine", () => ({ loadPlantUmlEngine: plantUmlMock.load }));
+vi.mock("../../../../plugins/plantuml/engine", () => ({ loadPlantUmlEngine: plantUmlMock.load }));
+vi.mock("../diagrams/registry", async (importOriginal) => ({
+  ...await importOriginal<object>(),
+  ...await import("../../../tests/diagramRegistry"),
+}));
 
 describe("MarkdownView", () => {
   it("numbers citations after a soft line break that trims trailing whitespace", () => {

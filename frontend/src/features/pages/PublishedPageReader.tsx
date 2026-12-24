@@ -9,6 +9,7 @@ import {
 } from "../../shared/api/contextMedia";
 import { RouteLoading } from "../../shared/components/RouteLoading";
 import { formatDisplayDateTime } from "../../shared/lib/datetime";
+import { type DiagramRenderers, DiagramRenderersContext } from "./diagrams/registry";
 import { MarkdownView } from "./MarkdownView";
 
 // Unauthenticated public reader for a published page (T16 27-b). Renders ONLY
@@ -35,6 +36,12 @@ export function PublishedPageReader() {
       url: contextMediaPublicContentUrl(workspaceSlug, slug, assetId),
     }),
     [slug, workspaceSlug],
+  );
+
+  // The page brings its renderers with it, so there is nothing to ask for.
+  const diagrams = useMemo<DiagramRenderers>(
+    () => ({ list: page?.diagrams ?? [], reload: () => {} }),
+    [page?.diagrams],
   );
 
   // Client-side backstop for the shared SPA shell: only an unlisted payload (or
@@ -132,14 +139,16 @@ export function PublishedPageReader() {
             {t("publicReader.lastUpdated", { time: updatedAt })}
           </time>
         </header>
-        <MarkdownView
-          body={page.body_md}
-          references={page.references}
-          resolveContextMediaAsset={resolveContextMediaAsset}
-          stripLeadingHeading={page.title}
-          wikilinkMode="plain"
-          linkTargets={page.link_targets}
-        />
+        <DiagramRenderersContext.Provider value={diagrams}>
+          <MarkdownView
+            body={page.body_md}
+            references={page.references}
+            resolveContextMediaAsset={resolveContextMediaAsset}
+            stripLeadingHeading={page.title}
+            wikilinkMode="plain"
+            linkTargets={page.link_targets}
+          />
+        </DiagramRenderersContext.Provider>
       </article>
     </main>
   );

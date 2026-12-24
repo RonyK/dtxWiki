@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -60,6 +61,11 @@ def get_services(request: Request) -> ServiceRegistry:
     return get_container_from_app(request).get_services()
 
 
+def get_static_root(request: Request) -> Path:
+    """Where this process serves the built web UI from."""
+    return request.app.state.static_root
+
+
 def get_workspace_session_factory(
     request: Request, workspace_id: UUID
 ) -> sessionmaker[Session]:
@@ -109,6 +115,7 @@ DatabaseProviderDep = Annotated[DatabaseProvider, Depends(get_database_provider)
 SearchServiceDep = Annotated[SearchService, Depends(get_search_service)]
 AskServiceDep = Annotated[AskService, Depends(get_ask_service)]
 ServicesDep = Annotated[ServiceRegistry, Depends(get_services)]
+StaticRootDep = Annotated[Path, Depends(get_static_root)]
 
 
 def workspace_access(required_role: str):

@@ -210,12 +210,18 @@
 - Leaving the editor from Close, an in-app link or navigation sends no extra
   save. The confirmation says that changes still saving may not be saved.
 
+### Diagram plugins
+
+- Mermaid and PlantUML are web plugins now. Each is a package of its own that
+  the browser loads from `/ext/_web/` when a page uses its language, and both
+  stay on in every workspace. `GET /workspaces/{id}` and the public page
+  response list the renderers in `diagrams`.
+
 ### Mermaid diagrams
 
-- Mermaid diagrams draw in one default palette, defined once as the
-  `--chart-*` CSS custom properties: eight series hues that stay distinct
-  under common colour-vision deficiencies, plus shared ink, line, node and
-  note colours. XY charts and pies no longer draw in near-invisible greys,
+- Mermaid diagrams draw in one default palette, defined once in the Mermaid
+  plugin: eight series hues that stay distinct under common colour-vision
+  deficiencies, plus shared ink, line, node and note colours. XY charts and pies no longer draw in near-invisible greys,
   and packet, tree view, railroad, venn, Cynefin and event modeling no
   longer keep Mermaid's own colours. Colours a renderer fixes (Sankey, C4
   shapes, Journey actors) and colours an author sets stay as they are.

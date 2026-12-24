@@ -1,0 +1,17 @@
+{
+  "manifest": 1,
+  "id": "dtxwiki.mermaid",
+  "version": "1.0.0",
+  "name": "Mermaid",
+  "author": "dtxWiki",
+  "license": "AGPL-3.0-only OR Elastic-2.0",
+  "contributes": [
+    {
+      "point": "dtxwiki.diagram.renderer",
+      "contract": 1,
+      "rendererId": "dtxwiki.mermaid",
+      "languages": ["mermaid"],
+      "entry": "index.js"
+    }
+  ]
+}

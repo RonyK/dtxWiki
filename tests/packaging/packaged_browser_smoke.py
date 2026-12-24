@@ -280,6 +280,14 @@ for (const { name, group } of [
 const seededAgents = await requestData('GET',
   `${workspacePath}/agent/pages?lifecycle_status=active`);
 expect(seededAgents.map(agent => agent.slug)).toEqual(['default-system-prompt']);
+// The last document draws with both built-in diagram plugins. The PlantUML one
+// needs each file its engine asks for by name: a theme, an emoji and an icon.
+const fence = '`'.repeat(3);
+const diagrams = [
+  ['mermaid', 'flowchart LR', '  a[Packaged Mermaid] --> b'],
+  ['plantuml', '@startuml', '!theme cerulean',
+    'rectangle "Packaged PlantUML <:smile:> <&circle-check>"', '@enduml'],
+].map(lines => `${fence}${lines.join('\n')}\n${fence}`).join('\n\n');
 const documents = [];
 for (let index = 0; index < 8; index++) {
   const previous = documents[index - 1];
@@ -287,6 +295,7 @@ for (let index = 0; index < 8; index++) {
     title: `Packaged smoke document ${index}`,
     body_md: previous
       ? `Connected to [Previous document](/p/${workspace.id}/${previous.id}).`
+        + (index === 7 ? `\n\n${diagrams}` : '')
       : 'Packaged Worker root.',
   });
   const submitted = await requestData('POST',
@@ -418,6 +427,10 @@ const workersBeforeContext = workerUrls.length;
 const localPageUrl = `${baseUrl}/workspaces/${workspace.id}/context/pages/`
   + documents.at(-1).id;
 await page.goto(localPageUrl);
+for (const text of ['Packaged Mermaid', 'Packaged PlantUML']) {
+  await expect(page.locator('.diagram-figure-svg svg').filter({ hasText: text }))
+    .toBeVisible({ timeout: 30000 });
+}
 const localResponsePromise = page.waitForResponse(response =>
   new URL(response.url()).pathname === `${workspacePath}/graph/query`
   && response.request().method() === 'POST');

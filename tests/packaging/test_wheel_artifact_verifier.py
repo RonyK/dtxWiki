@@ -43,6 +43,8 @@ INDEX_HTML = (
 LICENSE_TEXTS = ("LICENSE", "LICENSE-AGPL-3.0", "LICENSE-ELv2", "NOTICE")
 THIRD_PARTY_NOTICES = (
     "Third-party software bundled with the dtxWiki web UI\n\n"
+    "- @plantuml/core@1.2026.10: MIT\n"
+    "- mermaid@11.16.1: MIT\n"
     "- pdfjs-dist@5.4.296: Apache-2.0\n\n"
     "--- LICENSE ---\n\nApache License\nVersion 2.0, January 2004\n"
 )
@@ -66,6 +68,17 @@ def _stage(tmp_path, name="stage"):
     assets = stage / "backend" / "static" / "assets"
     assets.mkdir(parents=True)
     (assets.parent / "index.html").write_text(INDEX_HTML, encoding="utf-8")
+    module = b"export default {};\n"
+    listed = f"index.js\0{hashlib.sha256(module).hexdigest()}\n"
+    digest = hashlib.sha256(listed.encode()).hexdigest()
+    package = assets / "plugins" / digest
+    package.mkdir(parents=True)
+    (package / "index.js").write_bytes(module)
+    manifest = {"name": "Mermaid", "contributes": [{"entry": "index.js"}]}
+    (assets.parent / "plugins.json").write_text(
+        json.dumps({"plugins": [{"digest": digest, "manifest": manifest}]}),
+        encoding="utf-8",
+    )
     (assets / "index-abc123.js").write_text("export {};\n", encoding="utf-8")
     (assets / "index-abc123.css").write_text(":root{}\n", encoding="utf-8")
     (assets / "pdf.worker.min-abc123.mjs").write_text("export {};\n", encoding="utf-8")
