@@ -1662,10 +1662,10 @@ describe("MarkdownView", () => {
   it("draws PlantUML with its data attributes dropped and ids unique per mounted copy", async () => {
     plantUmlMock.renderToString.mockImplementationOnce(
       (_lines: string[], onSuccess: (svg: string) => void) => onSuccess([
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" data-diagram-type="SEQUENCE">',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" aria-labelledby="ent0001" data-diagram-type="SEQUENCE">',
         '<defs><linearGradient id="gr1"><stop offset="0" stop-color="#fff"/></linearGradient></defs>',
         '<g id="ent0001" data-source-line="2" data-qualified-name="Alice">',
-        '<rect fill="url(#gr1)" width="10" height="10"/><text>Alice label</text></g>',
+        '<rect fill="URL(#gr1)" width="10" height="10"/><text>Alice label</text></g>',
         "</svg>",
       ].join("")),
     );
@@ -1690,6 +1690,7 @@ describe("MarkdownView", () => {
       const gradient = svg.querySelector("linearGradient") as Element;
       expect(svg.outerHTML).not.toContain("data-");
       expect(entity.id).toMatch(/-ent0001$/);
+      expect(svg).toHaveAttribute("aria-labelledby", entity.id);
       expect(svg.querySelector("rect")).toHaveAttribute("fill", `url(#${gradient.id})`);
       return entity.id;
     });
@@ -1844,8 +1845,8 @@ describe("MarkdownView", () => {
       (diagram.querySelector(selector) as SVGElement).style.getPropertyValue(property);
     expect(diagram.querySelector("style")).not.toBeInTheDocument();
     expect(inline("line.messageLine0", "stroke")).toBe("#334155");
-    expect(inline("#authored-message", "stroke")).toBe("#16a34a");
-    expect(diagram.querySelector("#escaped")).not.toHaveAttribute("fill");
+    expect(inline('[id$="-authored-message"]', "stroke")).toBe("#16a34a");
+    expect(diagram.querySelector('[id$="-escaped"]')).not.toHaveAttribute("fill");
     // The <switch> fallback stands in for the removed HTML label, in its colour.
     expect(diagram.querySelector("foreignObject")).not.toBeInTheDocument();
     const fallback = diagram.querySelector("switch text") as SVGElement;

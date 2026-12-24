@@ -282,9 +282,13 @@ describe("graphModel", () => {
       ${endpointDiagram.edges.map(({ id }, index) => `<path class="flowchart-link" id="${id}" d="M0 ${index * 10}L40 ${index * 10}"
         ${index === 1 ? 'style="marker-end:url(#original-arrow)"' : 'marker-end="url(#original-arrow)"'}
         marker-start="url(#original-arrow)" />`).join("")}
+      <text>no\u00a0break</text>
     </svg>`;
     const decorated = document.createElement("div");
-    decorated.innerHTML = decorateStaticDiagramSvg(svg, endpointDiagram.nodes, visuals, endpointDiagram.edges);
+    const markup = decorateStaticDiagramSvg(svg, endpointDiagram.nodes, visuals, endpointDiagram.edges);
+    // It crosses the diagram filter again, which reads strict XML.
+    expect(new DOMParser().parseFromString(markup, "image/svg+xml").querySelector("parsererror")).toBeNull();
+    decorated.innerHTML = markup;
     const paths = [...decorated.querySelectorAll<SVGPathElement>("path.flowchart-link")];
     expect(paths[0].getAttribute("marker-end")).toBe("url(#original-arrow)");
     expect(paths[0].style.getPropertyValue("marker-end")).toBe("");

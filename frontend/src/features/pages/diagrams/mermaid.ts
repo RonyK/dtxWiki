@@ -1,7 +1,7 @@
-import DOMPurify from "dompurify";
-
-import { hasUnsafeCss, resolveMermaidStylesheet } from "../mermaidStylesheet";
+import { resolveMermaidStylesheet } from "../mermaidStylesheet";
 import { mermaidThemeVariables, readChartTokens } from "../mermaidTheme";
+import { hasUnsafeCss } from "./cssSafety";
+import { parseSvg, serializeSvg } from "./svgDocument";
 import type { DiagramEnv, DiagramRenderer } from "./types";
 
 const MERMAID_FONT_FAMILY =
@@ -18,18 +18,17 @@ let mermaidDiagramSequence = 0;
 export const mermaidRenderer: DiagramRenderer = {
   languages: ["mermaid"],
   label: "Mermaid",
-  render: renderMermaidDiagram,
-  prepare(root) {
+  async render(source, env) {
+    const root = parseSvg(await drawMermaidDiagram(source, env.placeWidth), "Mermaid");
     resolveMermaidStylesheet(root);
     carryMermaidLabels(root);
-  },
-  finish(root) {
-    normalizeMermaidSvgDimensions(root);
+    normalizeMermaidSvgDimensions(root, env.sanitize);
     constrainMermaidSequenceNumbers(root);
+    return serializeSvg(root);
   },
 };
 
-async function renderMermaidDiagram(source: string, { placeWidth: width }: DiagramEnv) {
+async function drawMermaidDiagram(source: string, width: number) {
   mermaidDiagramSequence += 1;
   const diagramId = `dtxwiki-mermaid-${mermaidDiagramSequence}`;
   const mermaid = (await import("mermaid")).default;
@@ -68,7 +67,7 @@ async function renderMermaidDiagram(source: string, { placeWidth: width }: Diagr
   }
   // Render into a container we own. Mermaid declares the xlink namespace only
   // on that path, and C4 writes `xlink:href`: without the declaration the
-  // strict XML parse in sanitizeDiagramSvg rejects the whole diagram. The
+  // strict XML parse of the result rejects the whole diagram. The
   // container is as wide as the place the diagram is shown in (the page when
   // that place is not laid out), because renderers such as gantt size
   // themselves against their parent's width; it stays hidden while Mermaid
@@ -145,10 +144,10 @@ function constrainMermaidSequenceNumbers(root: Element) {
 // Renderers provide their measured geometry in viewBox; use that single,
 // type-independent source when it is well formed. A renderer that omits it
 // (`info` sizes itself with only `width="100%"`) is measured instead.
-function normalizeMermaidSvgDimensions(root: Element) {
+function normalizeMermaidSvgDimensions(root: Element, sanitize: DiagramEnv["sanitize"]) {
   let viewBox = parseMermaidViewBox(root.getAttribute("viewBox"));
   if (!viewBox && !root.hasAttribute("viewBox")) {
-    viewBox = measureMermaidSvgContent(root);
+    viewBox = measureMermaidSvgContent(root, sanitize);
     if (viewBox) {
       root.setAttribute("viewBox", viewBox.join(" "));
     }
@@ -181,21 +180,17 @@ function parseMermaidViewBox(value: string | null) {
 const MERMAID_MEASURED_PADDING = 8;
 
 // Measure the content of an SVG that carries no viewBox. Only markup that has
-// already been through DOMPurify is mounted, hidden, for one getBBox() call.
-function measureMermaidSvgContent(root: Element) {
-  const fragment = DOMPurify.sanitize(
-    new window.XMLSerializer().serializeToString(root),
-    { RETURN_DOM_FRAGMENT: true, USE_PROFILES: { svg: true, svgFilters: true } },
-  );
-  const probe = fragment.firstElementChild;
+// already been through the shared filter is mounted, hidden, for one getBBox() call.
+function measureMermaidSvgContent(root: Element, sanitize: DiagramEnv["sanitize"]) {
+  const host = window.document.createElement("div");
+  host.innerHTML = sanitize(serializeSvg(root));
+  const probe = host.firstElementChild;
   if (!(probe instanceof window.SVGSVGElement)) {
     return null;
   }
-  const host = window.document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText =
     "position:absolute;top:0;left:0;visibility:hidden;pointer-events:none";
-  host.append(probe);
   window.document.body.append(host);
   try {
     const box = probe.getBBox();

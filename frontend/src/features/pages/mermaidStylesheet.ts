@@ -1,6 +1,8 @@
 // Mermaid's SVG carries its look in a <style> block, which cannot cross into
-// the app document (see sanitizeMermaidSvg in MarkdownView). This module
+// the app document (see diagrams/sanitizeDiagramSvg). This module
 // resolves that sheet onto the elements it styles so the block can go.
+
+import { hasUnsafeCss } from "./diagrams/cssSafety";
 
 // The properties Mermaid's generated stylesheets paint, lay text out with, or
 // position shapes with, plus any custom property. They cross the boundary as
@@ -334,20 +336,4 @@ function mermaidBalancedLength(text: string, open: string, close: string) {
     }
   }
   return text.length;
-}
-
-// Only a reference to an element of the same SVG (a marker, gradient or clip
-// path) may cross: any other url() would load once the diagram is shown.
-// Escapes are refused outright because CSS decodes them, so `u\72l(` is a
-// url() the patterns here would not see.
-export function hasUnsafeCss(value: string, owner: Document) {
-  if (/\\|@import|expression\s*\(/i.test(value)) {
-    return true;
-  }
-  const urls = value.match(/url\s*\(/gi)?.length ?? 0;
-  const fragments = Array.from(
-    value.matchAll(/url\(\s*(["']?)#([\w-]+)\1\s*\)/gi),
-    (match) => match[2],
-  );
-  return urls !== fragments.length || fragments.some((id) => !owner.getElementById(id));
 }
