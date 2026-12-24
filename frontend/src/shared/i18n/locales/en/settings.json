@@ -106,6 +106,14 @@
     "workspaceLlm": {
       "label": "Shared LLM connections",
       "description": "LLM services this workspace pays for. Owners manage them; the keys belong to the workspace."
+    },
+    "plugins": {
+      "label": "Plugins",
+      "description": "Turn on the plugins that draw this workspace's diagrams."
+    },
+    "serverPlugins": {
+      "label": "Plugins",
+      "description": "Install plugins for every workspace on this server."
     }
   },
   "crossLinks": {
@@ -2309,5 +2317,29 @@
     "endpointCustom": "Entered address",
     "endpointUrlHint": "dtxWiki's server sends requests and the key to this address. http and https are accepted.",
     "policySummary": "Endpoint addresses for shared LLM connections in this workspace."
+  },
+  "plugins": {
+    "loading": "Loading plugins…",
+    "loadFailed": "Could not load the plugins.",
+    "saveFailed": "Could not save the change.",
+    "ownerOnly": "Only workspace administrators can turn plugins on or off.",
+    "serverAdminOnly": "Only server admins can install plugins.",
+    "trustHint": "A plugin's code runs in the browser of everyone who opens a page that uses it, signed in as them. Install only plugins you trust.",
+    "install": "Install from a zip file",
+    "builtIn": "Built in",
+    "languages": "Code block languages: {{languages}}",
+    "on": "On",
+    "off": "Off",
+    "useHere": "Use {{name}} in this workspace",
+    "alwaysOn": "Always on",
+    "alwaysOnFor": "Keep {{name}} on in every workspace",
+    "remove": "Remove",
+    "removeNamed": "Remove {{name}}",
+    "removeTitle": "Remove {{name}}?",
+    "removeHint": "Its code blocks show their source in every workspace. No page is changed.",
+    "python": {
+      "title": "Server plugins (Python)",
+      "hint": "These run on the server. Add or remove them with pip and DTXWIKI_PLUGINS, then restart the server."
+    }
   }
 }

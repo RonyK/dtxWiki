@@ -1,19 +1,40 @@
-"""Diagram renderers a workspace's pages are drawn with.
+"""Web plugins: what draws a workspace's diagrams, and how one is installed.
 
 A web plugin is a package of static files: `plugin.json` and the ES module it
-names. The browser imports the module from `/ext/_web/<digest>/`; the server
-never runs any of it.
+names. The browser imports the module from `/ext/_web/`; the server never runs
+any of it. The built-in ones ship with the web UI. The server administrator
+installs others from a zip, which is unpacked into the data folder; the
+database holds what was installed and where it is on.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import re
+import shutil
+import zipfile
+import zlib
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from time import monotonic, sleep
+from typing import Annotated, Any, BinaryIO, Literal
+from uuid import UUID, uuid4
 
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from backend.app.data_dir import data_dir
+from backend.models.web_plugin import WebPluginRecord, WorkspaceWebPlugin
 from backend.schemas.read import DiagramRendererView
+from backend.services.audit_service import AuditService
+from backend.utils.file_lock import RuntimeLockHeldError, acquire_path
 
 WEB_PLUGIN_PATH = "/ext/_web"
 DIAGRAM_RENDERER_POINT = "dtxwiki.diagram.renderer"
+BUILT_IN_ID_PREFIX = "dtxwiki."
 
 # Written by the frontend build (frontend/diagramPlugins.ts). The packages sit
 # under assets/, so the deploy script keeps those of earlier builds for tabs
@@ -21,27 +42,454 @@ DIAGRAM_RENDERER_POINT = "dtxwiki.diagram.renderer"
 PLUGIN_LIST_FILE = "plugins.json"
 PACKAGES_DIRECTORY = Path("assets") / "plugins"
 
+MANIFEST_FILE = "plugin.json"
+MAX_PACKAGE_BYTES = 32 * 1024 * 1024
+MAX_UNPACKED_BYTES = 128 * 1024 * 1024
+MAX_PACKAGE_FILES = 2000
+MAX_MANIFEST_BYTES = 64 * 1024
+MAX_PATH_BYTES = 200
+_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
-def diagram_renderers(static_root: Path) -> list[DiagramRendererView]:
-    """The built-in renderers, on in every workspace.
+# An author's name and the plugin's, as in `acme.nomnoml`. It names a folder.
+_ID = r"^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$"
+_VERSION = r"^[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$"
+# No separator or other character that a file system would read its own way.
+_FILE_NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]')
 
-    Empty when the web UI has not been built: diagrams then show their source.
+_PluginId = Annotated[str, Field(pattern=_ID, max_length=100)]
+_Language = Annotated[str, Field(pattern=r"^[a-z0-9_+-]+$", max_length=40)]
+
+
+class WebPluginError(RuntimeError):
+    def __init__(self, error_code: str, message: str, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.status_code = status_code
+
+
+class DiagramRendererContribution(BaseModel):
+    point: Literal["dtxwiki.diagram.renderer"]
+    contract: Literal[1]
+    rendererId: _PluginId
+    languages: Annotated[list[_Language], Field(min_length=1, max_length=20)]
+    entry: Annotated[str, Field(pattern=r"^[A-Za-z0-9_./-]+\.m?js$", max_length=200)]
+
+
+class WebPluginManifest(BaseModel):
+    """`plugin.json`; fields this version does not know are left alone."""
+
+    manifest: Literal[1]
+    id: _PluginId
+    version: Annotated[str, Field(pattern=_VERSION, max_length=64)]
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    author: Annotated[str, Field(max_length=120)] = ""
+    license: Annotated[str, Field(max_length=120)] = ""
+    contributes: Annotated[
+        list[DiagramRendererContribution], Field(min_length=1, max_length=20)
+    ]
+
+
+@dataclass(frozen=True)
+class WebPlugin:
+    manifest: dict[str, Any]
+    # The address of its files, without a trailing slash.
+    base_url: str
+    built_in: bool
+    always_on: bool
+
+    @property
+    def plugin_id(self) -> str:
+        return self.manifest["id"]
+
+    @property
+    def renderers(self) -> list[dict[str, Any]]:
+        return [
+            contribution
+            for contribution in self.manifest["contributes"]
+            if contribution["point"] == DIAGRAM_RENDERER_POINT
+        ]
+
+    @property
+    def languages(self) -> list[str]:
+        return [name for item in self.renderers for name in item["languages"]]
+
+
+def installed_packages_root() -> Path:
+    return data_dir() / "plugins"
+
+
+def web_plugins(session: Session, static_root: Path) -> list[WebPlugin]:
+    """Every plugin this server has: the built-in ones, then the installed.
+
+    The built-in ones are missing while the web UI has not been built.
     """
-    try:
-        listed = json.loads(
-            (static_root / PLUGIN_LIST_FILE).read_text(encoding="utf-8")
+    records = {
+        record.plugin_id: record
+        for record in session.scalars(
+            select(WebPluginRecord).order_by(WebPluginRecord.plugin_id)
         )
-    except FileNotFoundError:
-        return []
+    }
+    built_in = []
+    for package in _built_in_packages(static_root):
+        record = records.get(package["manifest"]["id"])
+        built_in.append(
+            WebPlugin(
+                manifest=package["manifest"],
+                base_url=f"{WEB_PLUGIN_PATH}/{package['digest']}",
+                built_in=True,
+                always_on=record is None or record.always_on,
+            )
+        )
+    return built_in + [
+        WebPlugin(
+            manifest=record.manifest,
+            base_url=f"{WEB_PLUGIN_PATH}/{record.plugin_id}/{record.version}",
+            built_in=False,
+            always_on=record.always_on,
+        )
+        for record in records.values()
+        if record.manifest is not None
+    ]
+
+
+def workspace_web_plugins(
+    session: Session, static_root: Path, workspace_id: UUID
+) -> list[tuple[WebPlugin, bool]]:
+    """Every plugin, with whether it is on in this workspace.
+
+    Until the workspace chooses, a built-in one is on and an installed one off.
+    """
+    choices = {
+        row.plugin_id: row.enabled
+        for row in session.scalars(
+            select(WorkspaceWebPlugin).where(
+                WorkspaceWebPlugin.workspace_id == workspace_id
+            )
+        )
+    }
+    return [
+        (
+            plugin,
+            plugin.always_on or choices.get(plugin.plugin_id, plugin.built_in),
+        )
+        for plugin in web_plugins(session, static_root)
+    ]
+
+
+def diagram_renderers(
+    session: Session, static_root: Path, workspace_id: UUID
+) -> list[DiagramRendererView]:
+    """What draws this workspace's diagrams; other fences show their source."""
     return [
         DiagramRendererView(
-            renderer_id=contribution["rendererId"],
-            label=plugin["manifest"]["name"],
-            contract=contribution["contract"],
-            languages=contribution["languages"],
-            module_url=f"{WEB_PLUGIN_PATH}/{plugin['digest']}/{contribution['entry']}",
+            renderer_id=renderer["rendererId"],
+            label=plugin.manifest["name"],
+            contract=renderer["contract"],
+            languages=renderer["languages"],
+            module_url=f"{plugin.base_url}/{renderer['entry']}",
         )
-        for plugin in listed["plugins"]
-        for contribution in plugin["manifest"]["contributes"]
-        if contribution["point"] == DIAGRAM_RENDERER_POINT
+        for plugin, enabled in workspace_web_plugins(session, static_root, workspace_id)
+        if enabled
+        for renderer in plugin.renderers
     ]
+
+
+def set_workspace_choice(
+    session: Session,
+    static_root: Path,
+    workspace_id: UUID,
+    plugin_id: str,
+    *,
+    enabled: bool,
+) -> None:
+    plugin = _require(session, static_root, plugin_id)
+    if plugin.always_on:
+        raise WebPluginError(
+            "plugin_always_on",
+            "the server administrator keeps this plugin on",
+            status_code=409,
+        )
+    session.merge(
+        WorkspaceWebPlugin(
+            workspace_id=workspace_id, plugin_id=plugin_id, enabled=enabled
+        )
+    )
+
+
+def set_always_on(
+    session: Session,
+    static_root: Path,
+    plugin_id: str,
+    *,
+    always_on: bool,
+    admin_id: UUID,
+) -> None:
+    _require(session, static_root, plugin_id)
+    record = _record(session, plugin_id)
+    if record is None:
+        record = WebPluginRecord(plugin_id=plugin_id, always_on=always_on)
+        session.add(record)
+    record.always_on = always_on
+    session.flush()
+    _audit(session, admin_id, "updated", record)
+
+
+def install_web_plugin(
+    session_factory: sessionmaker[Session],
+    static_root: Path,
+    package: BinaryIO,
+    *,
+    admin_id: UUID,
+) -> None:
+    """Unpack a zip and make it the plugin's version.
+
+    The files and the record change together: the files are moved into place
+    just before the commit, and moved back if it fails.
+    """
+    root = installed_packages_root()
+    staged, replaced = (root / f".{uuid4().hex}" for _ in range(2))
+    target: Path | None = None
+    with _packages_lock():
+        try:
+            with session_factory.begin() as session:
+                manifest = _unpack(session, static_root, package, staged)
+                record = _record(session, manifest.id)
+                if record is None:
+                    record = WebPluginRecord(plugin_id=manifest.id, always_on=False)
+                    session.add(record)
+                # The version just replaced stays for the tabs that are open.
+                keep = {manifest.version, record.version}
+                record.version = manifest.version
+                record.manifest = manifest.model_dump()
+                session.flush()
+                _audit(session, admin_id, "installed", record)
+                folder = root / manifest.id / manifest.version
+                folder.parent.mkdir(exist_ok=True)
+                if folder.exists():
+                    folder.rename(replaced)
+                target = folder
+                staged.rename(folder)
+        except BaseException:
+            shutil.rmtree(staged, ignore_errors=True)
+            if target is not None:
+                shutil.rmtree(target, ignore_errors=True)
+                if replaced.exists():
+                    replaced.rename(target)
+                else:
+                    with suppress(OSError):
+                        target.parent.rmdir()
+            raise
+        shutil.rmtree(replaced, ignore_errors=True)
+        _remove_packages(manifest.id, keep=keep)
+
+
+def remove_web_plugin(
+    session_factory: sessionmaker[Session], plugin_id: str, *, admin_id: UUID
+) -> None:
+    """Forget an installed plugin and every workspace's choice of it."""
+    with _packages_lock():
+        with session_factory.begin() as session:
+            record = _record(session, plugin_id)
+            if record is None or record.manifest is None:
+                raise _not_found()
+            _audit(session, admin_id, "removed", record)
+            session.execute(
+                delete(WorkspaceWebPlugin).where(
+                    WorkspaceWebPlugin.plugin_id == plugin_id
+                )
+            )
+            session.delete(record)
+        _remove_packages(plugin_id)
+
+
+@contextmanager
+def _packages_lock() -> Iterator[None]:
+    """One change to the installed packages at a time, in every process."""
+    deadline = monotonic() + 60
+    while True:
+        try:
+            lock = acquire_path(data_dir() / ".plugins.lock", "exclusive")
+            break
+        except RuntimeLockHeldError:
+            if monotonic() > deadline:
+                raise
+            sleep(0.05)
+    with lock:
+        yield
+
+
+def _remove_packages(plugin_id: str, *, keep: Collection[str | None] = ()) -> None:
+    folder = installed_packages_root() / plugin_id
+    if folder.is_dir():
+        for version in folder.iterdir():
+            if version.name not in keep:
+                shutil.rmtree(version, ignore_errors=True)
+        with suppress(OSError):
+            folder.rmdir()
+
+
+def _audit(
+    session: Session, admin_id: UUID, action: str, record: WebPluginRecord
+) -> None:
+    AuditService().emit(
+        session=session,
+        workspace_id=None,
+        actor_kind="human",
+        actor_id=str(admin_id),
+        action=f"web_plugin.{action}",
+        target_kind="web_plugin",
+        target_id=record.id,
+        payload={
+            "plugin_id": record.plugin_id,
+            "version": record.version,
+            "always_on": record.always_on,
+        },
+    )
+
+
+def _built_in_packages(static_root: Path) -> list[dict[str, Any]]:
+    try:
+        text = (static_root / PLUGIN_LIST_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    return json.loads(text)["plugins"]
+
+
+def _record(session: Session, plugin_id: str) -> WebPluginRecord | None:
+    return session.scalar(
+        select(WebPluginRecord).where(WebPluginRecord.plugin_id == plugin_id)
+    )
+
+
+def _require(session: Session, static_root: Path, plugin_id: str) -> WebPlugin:
+    for plugin in web_plugins(session, static_root):
+        if plugin.plugin_id == plugin_id:
+            return plugin
+    raise _not_found()
+
+
+def _not_found() -> WebPluginError:
+    return WebPluginError("plugin_not_found", "plugin not found", status_code=404)
+
+
+def _invalid(message: str) -> WebPluginError:
+    return WebPluginError("plugin_package_invalid", message)
+
+
+def _package_files(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    """The package's files, by their path beside `plugin.json`.
+
+    A zip of the plugin's folder is as good as a zip of what is in it. What an
+    operating system or an editor adds (`__MACOSX/`, `.DS_Store`) is left out.
+    """
+    entries = {info.filename: info for info in archive.infolist() if not info.is_dir()}
+    roots = [
+        name.removesuffix(MANIFEST_FILE)
+        for name in entries
+        if name == MANIFEST_FILE or re.fullmatch(rf"[^/]+/{MANIFEST_FILE}", name)
+    ]
+    root = "" if "" in roots else roots[0] if len(roots) == 1 else None
+    if root is None:
+        raise _invalid(f"the zip has no {MANIFEST_FILE}")
+    files: dict[str, zipfile.ZipInfo] = {}
+    for name, info in entries.items():
+        path = name.removeprefix(root)
+        parts = path.split("/")
+        if (
+            not name.startswith(root)
+            or parts[0] == "__MACOSX"
+            or any(part.startswith(".") for part in parts)
+        ):
+            continue
+        if len(path.encode()) > MAX_PATH_BYTES or not all(
+            _FILE_NAME.fullmatch(part) for part in parts
+        ):
+            raise _invalid(f"file name not allowed: {path[:200]!r}")
+        if info.flag_bits & 0x1 or info.compress_type not in _COMPRESSION:
+            raise _invalid("the zip is encrypted or compressed in an unusual way")
+        files[path] = info
+    names = {path.lower() for path in files}
+    folders = {str(parent) for name in names for parent in PurePosixPath(name).parents}
+    if len(names) != len(files) or names & folders:
+        raise _invalid("two files have the same name")
+    if (
+        len(files) > MAX_PACKAGE_FILES
+        or sum(info.file_size for info in files.values()) > MAX_UNPACKED_BYTES
+    ):
+        raise WebPluginError(
+            "plugin_package_too_large", "the plugin is too large", status_code=413
+        )
+    return files
+
+
+def _read_manifest(
+    archive: zipfile.ZipFile, files: dict[str, zipfile.ZipInfo]
+) -> WebPluginManifest:
+    info = files[MANIFEST_FILE]
+    if info.file_size > MAX_MANIFEST_BYTES:
+        raise _invalid(f"{MANIFEST_FILE} is too large")
+    try:
+        manifest = WebPluginManifest.model_validate_json(archive.read(info))
+    except ValidationError as exc:
+        error = exc.errors(include_url=False, include_input=False)[0]
+        where = ".".join(str(part) for part in error["loc"]) or "content"
+        raise _invalid(f"{MANIFEST_FILE}: {where}: {error['msg']}") from exc
+    languages = [name for item in manifest.contributes for name in item.languages]
+    renderer_ids = [item.rendererId for item in manifest.contributes]
+    if len(set(languages)) < len(languages) or len(set(renderer_ids)) < len(
+        renderer_ids
+    ):
+        raise _invalid(f"{MANIFEST_FILE} names a language or a rendererId twice")
+    for contribution in manifest.contributes:
+        if contribution.entry not in files:
+            raise _invalid(f"the zip has no {contribution.entry}")
+    return manifest
+
+
+def _check_conflicts(
+    session: Session, static_root: Path, manifest: WebPluginManifest
+) -> None:
+    """One plugin draws a language, so no workspace has to choose between two."""
+    if manifest.id.startswith(BUILT_IN_ID_PREFIX):
+        raise WebPluginError(
+            "plugin_id_reserved",
+            f"names that start with {BUILT_IN_ID_PREFIX} belong to dtxWiki",
+            status_code=409,
+        )
+    languages = {name for item in manifest.contributes for name in item.languages}
+    renderer_ids = {item.rendererId for item in manifest.contributes}
+    for plugin in web_plugins(session, static_root):
+        if plugin.plugin_id == manifest.id:
+            continue
+        taken_ids = {item["rendererId"] for item in plugin.renderers}
+        if languages.intersection(plugin.languages) or renderer_ids & taken_ids:
+            raise WebPluginError(
+                "plugin_language_taken",
+                f"{plugin.manifest['name']} already draws one of its languages",
+                status_code=409,
+            )
+
+
+def _unpack(
+    session: Session, static_root: Path, package: BinaryIO, folder: Path
+) -> WebPluginManifest:
+    """Check a zip and write its files to `folder`."""
+    try:
+        with zipfile.ZipFile(package) as archive:
+            files = _package_files(archive)
+            manifest = _read_manifest(archive, files)
+            _check_conflicts(session, static_root, manifest)
+            for path, info in files.items():
+                file = folder.joinpath(*path.split("/"))
+                file.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as source, file.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+        UnicodeDecodeError,
+    ) as exc:
+        raise _invalid("the file is not a zip archive this server can read") from exc
+    return manifest

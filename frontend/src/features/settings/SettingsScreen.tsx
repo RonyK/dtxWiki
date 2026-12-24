@@ -14,6 +14,7 @@ import {
   Pencil,
   Plug,
   Plus,
+  Puzzle,
   Server,
   Settings2,
   ShieldCheck,
@@ -127,6 +128,7 @@ import { LabsSection } from "./LabsSection";
 import { invalidateWorkspaceLabsPreferences } from "../../shared/hooks/useLabsPreferences";
 import { DeploymentUpdateCard } from "./DeploymentUpdateCard";
 import { AdminJobsSection } from "./AdminJobsSection";
+import { ServerPluginsSection, WorkspacePluginsSection } from "./PluginsSection";
 import { AdminUserRecoverySection } from "./AdminUserRecoverySection";
 import { useDocumentTitle } from "../../shared/hooks/useDocumentTitle";
 import { useMediaQuery } from "../../shared/hooks/useMediaQuery";
@@ -225,6 +227,8 @@ export type SettingsSection =
   | "users"
   | "jobs"
   | "attachments"
+  | "plugins"
+  | "server-plugins"
   | "deployment";
 
 /**
@@ -699,7 +703,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
       searchParams.get("section"),
       searchParams.get("tab"),
     );
-  const activeSection: SettingsSection = scope === "account" ? routeSettings.section === "labs" || routeSettings.section === "llm" ? routeSettings.section : "mcp" : scope === "server" ? (["deployment", "users", "jobs", "attachments"].includes(routeSettings.section) ? routeSettings.section : "deployment") : routeSettings.section;
+  const activeSection: SettingsSection = scope === "account" ? routeSettings.section === "labs" || routeSettings.section === "llm" ? routeSettings.section : "mcp" : scope === "server" ? (["deployment", "users", "jobs", "attachments", "server-plugins"].includes(routeSettings.section) ? routeSettings.section : "deployment") : routeSettings.section;
   const activePolicyTab = routeSettings.tab;
   useEffect(() => {
     if (scope === "account" && routeSettings.section === "labs" && navigationWorkspaceId) {
@@ -2035,7 +2039,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
   }
 
   function settingsDestination(section: SettingsSection) {
-    if (["deployment", "users"].includes(section) || scope === "server" && ["jobs", "attachments"].includes(section)) return "/settings/server";
+    if (["deployment", "users", "server-plugins"].includes(section) || scope === "server" && ["jobs", "attachments"].includes(section)) return "/settings/server";
     if (section === "mcp") {
       return navigationWorkspaceId
         ? workspacePath(navigationWorkspaceId, "settings/integrations")
@@ -2096,6 +2100,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
     showUsers: true,
     showLabs: true,
     showWorkspaceLlm: true,
+    showPlugins: true,
     tokenCount: activeTokenCount,
   });
   const activeDestination = (() => {
@@ -3660,6 +3665,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
               showUsers={isServerAdmin}
               showLabs={canEditPolicies && Boolean(routeWorkspaceId)}
               showWorkspaceLlm={canEditPolicies && Boolean(routeWorkspaceId)}
+              showPlugins={canEditPolicies && Boolean(routeWorkspaceId)}
               tokenCount={activeTokenCount}
             />
           ) : (
@@ -3677,6 +3683,7 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
             showUsers={isServerAdmin}
             showLabs={canEditPolicies && Boolean(routeWorkspaceId)}
             showWorkspaceLlm={canEditPolicies && Boolean(routeWorkspaceId)}
+              showPlugins={canEditPolicies && Boolean(routeWorkspaceId)}
             tokenCount={activeTokenCount}
           />
           )}
@@ -3716,6 +3723,28 @@ function SettingsScreenBody({ scope }: { scope: "workspace" | "account" | "serve
                   </>
                 ) : !error ? <SettingsLoadingRow>{t("labs.loading")}</SettingsLoadingRow> : null}
               </LabsSection>
+            ) : null}
+            {activeSection === "plugins" ? (
+              canEditPolicies && routeWorkspaceId ? (
+                <WorkspacePluginsSection
+                  key={routeWorkspaceId}
+                  labelledBy={SETTINGS_DESTINATION_HEADING_ID}
+                  workspaceId={routeWorkspaceId}
+                />
+              ) : (
+                <section className="feature-section">
+                  <StatusBanner tone="info">{t("plugins.ownerOnly")}</StatusBanner>
+                </section>
+              )
+            ) : null}
+            {activeSection === "server-plugins" ? (
+              isServerAdmin ? (
+                <ServerPluginsSection labelledBy={SETTINGS_DESTINATION_HEADING_ID} />
+              ) : (
+                <section className="feature-section">
+                  <StatusBanner tone="info">{t("plugins.serverAdminOnly")}</StatusBanner>
+                </section>
+              )
             ) : null}
             {activeSection === "deployment" ? (
               isServerAdmin ? (
@@ -6798,6 +6827,7 @@ export type SettingsDestinationFlags = {
   showUsers: boolean;
   showLabs?: boolean;
   showWorkspaceLlm?: boolean;
+  showPlugins?: boolean;
   tokenCount: number;
 };
 
@@ -6871,6 +6901,7 @@ export function settingsDestinations(
     showUsers,
     showLabs = false,
     showWorkspaceLlm = false,
+    showPlugins = false,
     tokenCount,
   }: SettingsDestinationFlags,
 ): { sections: SettingsDestination[]; groups: Array<{ id: SettingsSectionGroup; label: string }> } {
@@ -6947,6 +6978,14 @@ export function settingsDestinations(
       description: t("sections.workspaceLlm.description"),
     },
     {
+      id: "plugins",
+      group: "workspace",
+      icon: Puzzle,
+      workspaceAdminOnly: true,
+      label: t("sections.plugins.label"),
+      description: t("sections.plugins.description"),
+    },
+    {
       id: "labs",
       group: "workspace",
       icon: FlaskConical,
@@ -7011,6 +7050,14 @@ export function settingsDestinations(
   // /etc); hide the tab from non-owners entirely.
   if (showDeployment) {
     sections.push({
+      id: "server-plugins",
+      group: "system",
+      icon: Puzzle,
+      adminOnly: true,
+      label: t("sections.serverPlugins.label"),
+      description: t("sections.serverPlugins.description"),
+    });
+    sections.push({
       id: "deployment",
       group: "system",
       icon: Server,
@@ -7048,7 +7095,8 @@ export function settingsDestinations(
     sections: sections.filter(
       (section) =>
         (showLabs || section.id !== "labs") &&
-        (showWorkspaceLlm || section.id !== "workspace-llm"),
+        (showWorkspaceLlm || section.id !== "workspace-llm") &&
+        (showPlugins || section.id !== "plugins"),
     ),
     groups,
   };
@@ -7063,6 +7111,7 @@ function SettingsSectionNav({
   showUsers,
   showLabs,
   showWorkspaceLlm,
+  showPlugins,
   tokenCount,
 }: {
   activeSection: SettingsSection;
@@ -7073,6 +7122,7 @@ function SettingsSectionNav({
   showUsers: boolean;
   showLabs: boolean;
   showWorkspaceLlm: boolean;
+  showPlugins: boolean;
   tokenCount: number;
 }) {
   const { t } = useTranslation("settings");
@@ -7084,6 +7134,7 @@ function SettingsSectionNav({
     showUsers,
     showLabs,
     showWorkspaceLlm,
+    showPlugins,
     tokenCount,
   });
   // The same pure filter the picker uses, so the two lists cannot disagree
@@ -10524,7 +10575,9 @@ function settingsSectionFromParam(section: string): SettingsRoute | null {
     section === "users" ||
     section === "deployment" ||
     section === "jobs" ||
-    section === "attachments"
+    section === "attachments" ||
+    section === "plugins" ||
+    section === "server-plugins"
   ) {
     return { section, tab: null };
   }

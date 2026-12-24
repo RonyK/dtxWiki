@@ -164,9 +164,12 @@ def read_public_page(
         )
     if page.exposure_scope == UNLISTED_WEB:
         _apply_unlisted_headers(response)
-    return {
-        "data": page.model_copy(update={"diagrams": diagram_renderers(static_root)})
-    }
+    container = get_container_from_app(request)
+    directory = container.get_services().workspace_directory
+    with container.db.control_session_factory()() as session:
+        workspace_id = directory.workspace_id_by_slug(session, workspace_slug)
+        diagrams = diagram_renderers(session, static_root, workspace_id)
+    return {"data": page.model_copy(update={"diagrams": diagrams})}
 
 
 @router.head(

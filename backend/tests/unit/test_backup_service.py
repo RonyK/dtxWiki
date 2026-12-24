@@ -566,6 +566,9 @@ def test_include_files_restored(tmp_path):
     (base / "uploads" / "a.png").write_bytes(b"img")
     (base / "library").mkdir()
     (base / "library" / "doc.txt").write_text("hello", encoding="utf-8")
+    plugin = base / "plugins" / "acme.nomnoml"
+    (plugin / "1.0.0").mkdir(parents=True)
+    (plugin / "1.0.0" / "index.js").write_text("one", encoding="utf-8")
     settings = _settings_for(db, jwt)
     backup_dir = backup_service.create_backup(
         settings, data_dir=base, include_files=True
@@ -576,11 +579,14 @@ def test_include_files_restored(tmp_path):
 
     _shutil.rmtree(base / "uploads")
     (base / "library" / "doc.txt").write_text("CHANGED", encoding="utf-8")
+    (plugin / "1.0.0").rename(plugin / "2.0.0")
 
     backup_service.restore_backup(backup_dir, settings, data_dir=base)
 
     assert (base / "uploads" / "a.png").read_bytes() == b"img"
     assert (base / "library" / "doc.txt").read_text(encoding="utf-8") == "hello"
+    # The restored database names the plugin versions, so they come back with it.
+    assert [version.name for version in plugin.iterdir()] == ["1.0.0"]
 
 
 def test_default_backup_checkpoints_configured_library_and_restores_it(tmp_path):

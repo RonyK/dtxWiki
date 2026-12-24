@@ -37,10 +37,12 @@ CONTROL_PLANE_TABLES: frozenset[str] = frozenset(
         "users",
         "user_identities",
         "user_llm_connection",
+        "web_plugin",
         "workspace",
         "workspace_join_requests",
         "workspace_job_hint",
         "workspace_memberships",
+        "workspace_web_plugin",
     }
 )
 

@@ -199,6 +199,10 @@ REST_REQUIRED_SCOPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/api/v1/workspaces/{workspace_id}"): ("workspace-read",),
     ("POST", "/api/v1/workspaces"): ("workspace-admin",),
     ("GET", "/api/v1/workspaces/{workspace_id}/settings/policies"): ("workspace-read",),
+    ("GET", "/api/v1/workspaces/{workspace_id}/plugins"): ("workspace-read",),
+    ("PATCH", "/api/v1/workspaces/{workspace_id}/plugins/{plugin_id}"): (
+        "workspace-admin",
+    ),
     ("GET", "/api/v1/workspaces/{workspace_id}/settings/mcp-clients"): (
         "workspace-read",
     ),

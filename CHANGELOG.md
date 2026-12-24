@@ -214,8 +214,19 @@
 
 - Mermaid and PlantUML are web plugins now. Each is a package of its own that
   the browser loads from `/ext/_web/` when a page uses its language, and both
-  stay on in every workspace. `GET /workspaces/{id}` and the public page
+  start on in every workspace. `GET /workspaces/{id}` and the public page
   response list the renderers in `diagrams`.
+- Server admins install, update and remove diagram plugins from a zip file
+  under Settings > System > Plugins, without a restart. Workspace owners turn
+  them on or off under Settings > Workspace > Plugins, and a server admin can
+  keep one on in every workspace. A plugin's code runs in the browser of
+  everyone who opens a page that uses it, so install only plugins you trust.
+- Installed files are in the data directory's `plugins/`. `dtxwiki backup`
+  includes them for SQLite installs; PostgreSQL operators back the directory
+  up with the database.
+- DB schema: migration `a73ab6a2ef86` follows `4e7b7717f77a` and adds
+  `web_plugin` and `workspace_web_plugin`. Downgrading forgets the installed
+  plugins and leaves their files.
 
 ### Mermaid diagrams
 

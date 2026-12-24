@@ -127,6 +127,7 @@ from backend.models.server_admin import ServerAdmin
 from backend.models.tree import TreePolicy, WorkspaceTreeNode
 from backend.models.upload import UploadAsset, UploadAssetBinding
 from backend.models.user import User
+from backend.models.web_plugin import WebPluginRecord, WorkspaceWebPlugin
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.models.workspace_join import WorkspaceJoinRequest
@@ -249,6 +250,7 @@ __all__ = [
     "UserIdentity",
     "UserFavorite",
     "UserLLMConnection",
+    "WebPluginRecord",
     "WorkspaceTreeNode",
     "Workspace",
     "WorkspaceMembership",
@@ -258,4 +260,5 @@ __all__ = [
     "WorkspaceJoinRequest",
     "WorkspaceLLMConnection",
     "WorkspacePurgeGrant",
+    "WorkspaceWebPlugin",
 ]

@@ -27,9 +27,16 @@ export function WorkspaceDiagrams({
   } | null>(null);
   // The latest request; an earlier one that answers late is dropped.
   const reading = useRef<{ workspaceId: string } | null>(null);
+  const selected = useRef(selectedId);
 
-  const reload = useCallback(() => {
-    if (!signedIn || !selectedId || reading.current?.workspaceId === selectedId) {
+  const reload = useCallback((changed = false) => {
+    if (
+      !signedIn
+      || !selectedId
+      // A change saved in the workspace that was just left.
+      || selected.current !== selectedId
+      || (!changed && reading.current?.workspaceId === selectedId)
+    ) {
       return;
     }
     const request = { workspaceId: selectedId };
@@ -50,8 +57,9 @@ export function WorkspaceDiagrams({
   }, [selectedId, signedIn]);
 
   useEffect(() => {
+    selected.current = selectedId;
     reload();
-  }, [reload]);
+  }, [reload, selectedId]);
 
   const value = useMemo<DiagramRenderers>(() => ({
     list: loaded?.workspaceId === selectedId ? loaded.list : null,

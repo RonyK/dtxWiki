@@ -89,6 +89,7 @@ OPENAPI_SESSION_COOKIE_ROUTES: set[RouteKey] = {
     ("POST", "/oauth/consents/cleanup"),
     ("GET", "/api/v1/admin/deployment"),
     ("POST", "/api/v1/admin/deployment/update-check"),
+    ("GET", "/api/v1/admin/plugins"),
     # Epic-2 Phase 1c (job visibility): same require_server_admin-only gate as
     # /admin/deployment, no recent-reauthentication step -- this is an
     # operations surface, not the protected user-recovery directory.
@@ -104,6 +105,9 @@ OPENAPI_SESSION_COOKIE_ROUTES: set[RouteKey] = {
 
 OPENAPI_RECENT_REAUTHENTICATION_ROUTES: set[RouteKey] = {
     ("PATCH", "/api/v1/admin/user-deletion-policy"),
+    ("POST", "/api/v1/admin/plugins"),
+    ("PATCH", "/api/v1/admin/plugins/{plugin_id}"),
+    ("DELETE", "/api/v1/admin/plugins/{plugin_id}"),
     ("DELETE", "/api/v1/admin/users/{user_id}"),
     ("GET", "/api/v1/admin/users/{user_id}/deletion-preview"),
     ("POST", "/api/v1/admin/users/{user_id}/deletion-restore"),

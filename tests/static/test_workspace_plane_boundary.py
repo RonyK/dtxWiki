@@ -418,6 +418,15 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
 # separate allowlist rather than folded into CONTROL_SESSION_FACTORY_
 # ALLOWLIST above). Each entry records which identity-plane reads are allowed.
 SESSION_FACTORY_DEP_ALLOWLIST: dict[str, str] = {
+    "backend/api/admin_plugins.py": (
+        "Server admin only: installed web plugins are the control-plane "
+        "web_plugin table; no workspace content is read."
+    ),
+    "backend/api/workspace_routes/plugins.py": (
+        "A workspace's plugin switches are the control-plane "
+        "workspace_web_plugin table, beside web_plugin; no workspace content "
+        "is read."
+    ),
     "backend/api/ask_stream.py": (
         "The model catalog uses the control-plane factory only for the "
         "authenticated user's personal LLM connections. Workspace connections "
