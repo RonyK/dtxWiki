@@ -116,6 +116,8 @@ export function DiagramFigure({
       .catch((error: unknown) => {
         if (!canceled && !(error instanceof DiagramRenderSuperseded)) {
           setState({ status: "error", source, pending: false });
+          // The error has no zoom viewer; a later result must not reopen it.
+          setZoomOpen(false);
         }
       });
     return () => {
