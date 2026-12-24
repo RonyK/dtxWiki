@@ -6461,10 +6461,22 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   font-size: 12px;
 }
 
+/* The light paper holds in the browser's own dark modes too. Automatic dark
+   mode lightens a diagram's dark ink but leaves its light fills, and a
+   forced-colours theme blackens the paper under black ink: either way labels
+   vanish. */
 .diagram-figure-viewport {
   overflow: auto;
   background: var(--chart-surface, #ffffff);
   padding: 14px;
+  color-scheme: only light;
+  forced-color-adjust: none;
+}
+
+/* The graph's static diagram is drawn in the system colours, on the system
+   paper. */
+@media (forced-colors: active) {
+  .graph-static-fallback .diagram-figure-viewport { forced-color-adjust: auto; }
 }
 
 .diagram-figure-svg {
@@ -6631,6 +6643,7 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   max-height: none;
   height: auto;
   background: var(--chart-surface, #ffffff);
+  color-scheme: only light;
 }
 
 /* Fitted inside the viewport at 100%, never enlarged past its own pixels
