@@ -98,13 +98,13 @@ describe("Mermaid projection and intrinsic geometry contract", () => {
 
       await waitFor(
         () => {
-          expect(container.querySelector(".mermaid-diagram-svg > svg"))
+          expect(container.querySelector(".diagram-figure-svg > svg"))
             .toBeInTheDocument();
         },
         { timeout: 20_000 },
       );
 
-      const svg = container.querySelector(".mermaid-diagram-svg > svg");
+      const svg = container.querySelector(".diagram-figure-svg > svg");
       const viewBox = svg
         ?.getAttribute("viewBox")
         ?.trim()
@@ -180,11 +180,11 @@ describe("Mermaid projection and intrinsic geometry contract", () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector(".mermaid-diagram-svg > svg"))
+      expect(container.querySelector(".diagram-figure-svg > svg"))
         .toBeInTheDocument();
     });
 
-    expect(container.querySelector(".mermaid-diagram-svg style")).toBeNull();
+    expect(container.querySelector(".diagram-figure-svg style")).toBeNull();
     expect(getComputedStyle(document.body).display).not.toBe("none");
     expect(
       getComputedStyle(
@@ -201,12 +201,12 @@ describe("Mermaid projection and intrinsic geometry contract", () => {
     );
     await waitFor(
       () => {
-        expect(container.querySelector(".mermaid-diagram-svg > svg"))
+        expect(container.querySelector(".diagram-figure-svg > svg"))
           .toBeInTheDocument();
       },
       { timeout: 20_000 },
     );
-    return container.querySelector(".mermaid-diagram-svg > svg") as SVGElement;
+    return container.querySelector(".diagram-figure-svg > svg") as SVGElement;
   }
 
   // Both directions on purpose. Asserting only the ER half would still pass if

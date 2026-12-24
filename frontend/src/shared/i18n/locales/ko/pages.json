@@ -619,15 +619,16 @@
     "openOriginal": "원본 열기",
     "openOriginalAria": "원본 이미지 열기: {{name}}"
   },
-  "mermaid": {
-    "expand": "Mermaid 다이어그램 확대",
+  "diagram": {
+    "expand": "{{label}} 다이어그램 확대",
     "viewerTitle": "다이어그램 뷰어",
-    "renderFailed": "Mermaid 다이어그램을 렌더링하지 못했습니다.",
-    "rendering": "Mermaid 다이어그램 렌더링 중…",
-    "diagram": "Mermaid 다이어그램",
+    "renderFailed": "{{label}} 다이어그램을 렌더링하지 못했습니다.",
+    "rendering": "{{label}} 다이어그램 렌더링 중…",
+    "updating": "갱신 중…",
+    "diagram": "{{label}} 다이어그램",
     "zoom": {
-      "controls": "Mermaid 확대/축소 도구",
-      "close": "Mermaid 확대 보기 닫기"
+      "controls": "{{label}} 확대/축소 도구",
+      "close": "{{label}} 확대 보기 닫기"
     }
   },
   "table": {

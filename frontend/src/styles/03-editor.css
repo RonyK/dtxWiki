@@ -6429,7 +6429,7 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   --chart-series-8: #ec4647;
 }
 
-.mermaid-diagram {
+.diagram-figure {
   position: relative;
   overflow: auto;
   margin: 16px 0;
@@ -6439,12 +6439,12 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   padding: 14px;
 }
 
-.mermaid-diagram-rendered {
+.diagram-figure-rendered {
   overflow: hidden;
   padding: 0;
 }
 
-.mermaid-diagram-toolbar {
+.diagram-figure-toolbar {
   display: flex;
   justify-content: flex-end;
   min-height: 42px;
@@ -6453,48 +6453,68 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   padding: 6px 8px;
 }
 
-.mermaid-diagram-viewport {
+/* The live preview's "still showing the last result" mark. */
+.diagram-figure-pending {
+  align-self: center;
+  margin-inline-end: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+/* The light paper holds in the browser's own dark modes too. Automatic dark
+   mode lightens a diagram's dark ink but leaves its light fills, and a
+   forced-colours theme blackens the paper under black ink: either way labels
+   vanish. */
+.diagram-figure-viewport {
   overflow: auto;
   background: var(--chart-surface, #ffffff);
   padding: 14px;
+  color-scheme: only light;
+  forced-color-adjust: none;
 }
 
-.mermaid-diagram-svg {
+/* The graph's static diagram is drawn in the system colours, on the system
+   paper. */
+@media (forced-colors: active) {
+  .graph-static-fallback .diagram-figure-viewport { forced-color-adjust: auto; }
+}
+
+.diagram-figure-svg {
   width: max-content;
   max-width: none;
   margin-inline: auto;
   cursor: zoom-in;
 }
 
-.mermaid-diagram svg {
+.diagram-figure svg {
   display: block;
   width: auto;
   max-width: none;
   height: auto;
 }
 
-.mermaid-diagram figcaption {
+.diagram-figure figcaption {
   margin: 0;
   color: var(--ink-muted);
   font-size: 13px;
   font-weight: 700;
 }
 
-.mermaid-diagram-error {
+.diagram-figure-error {
   display: grid;
   gap: 10px;
   border-color: var(--warning);
   background: var(--warning-soft);
 }
 
-.mermaid-diagram-loading {
+.diagram-figure-loading {
   background: var(--surface-subtle);
 }
 
 /* Icon-only 30px squares: without the .icon-button padding and min-height,
    which left the 14px glyph 8px wide in a 30x34 box. */
 .markdown-table-tool,
-.mermaid-diagram-zoom-trigger {
+.diagram-figure-zoom-trigger {
   position: static;
   width: 30px;
   height: 30px;
@@ -6508,8 +6528,8 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
 
 .markdown-table-tool:hover,
 .markdown-table-tool:focus-visible,
-.mermaid-diagram-zoom-trigger:hover,
-.mermaid-diagram-zoom-trigger:focus-visible {
+.diagram-figure-zoom-trigger:hover,
+.diagram-figure-zoom-trigger:focus-visible {
   background: var(--surface);
 }
 
@@ -6611,18 +6631,19 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   will-change: transform;
 }
 
-.mermaid-zoom-svg {
+.diagram-zoom-svg {
   flex: 0 0 auto;
   width: 100%;
 }
 
-.mermaid-zoom-svg svg {
+.diagram-zoom-svg svg {
   display: block;
   width: 100%;
   max-width: 100%;
   max-height: none;
   height: auto;
   background: var(--chart-surface, #ffffff);
+  color-scheme: only light;
 }
 
 /* Fitted inside the viewport at 100%, never enlarged past its own pixels
@@ -7292,13 +7313,13 @@ button.graph-seed-pill:focus-visible { outline: 2px solid var(--context); outlin
 .graph-frame .graph-legend { margin: 0; padding-top: 10px; border-width: 1px 0 0; border-radius: 0; }
 /* The static diagram spans the graph view, inset like the legend rows, on
    the graph surface its cards and labels are coloured for. */
-.graph-static-fallback > .mermaid-diagram { margin: 0 12px 12px; }
+.graph-static-fallback > .diagram-figure { margin: 0 12px 12px; }
 .graph-static-description { margin: 0 12px 12px; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
 .graph-static-coverage { margin: 0 12px 12px; font-size: 12px; }
 .graph-static-coverage .status-banner { margin: 0; align-items: start; }
 .graph-static-coverage p { margin: 6px 0 0; }
 .graph-static-coverage ul { margin: 6px 0 0; padding-left: 18px; }
-.graph-static-fallback > .mermaid-diagram .mermaid-diagram-viewport { background: var(--graph-surface); }
+.graph-static-fallback > .diagram-figure .diagram-figure-viewport { background: var(--graph-surface); }
 /* In fullscreen the frame, not the in-page .graph-view, has the width every
    graph-view container rule inside it (Details sheet or panel, list gutters,
    phone controls) must follow: the frame becomes that container. */

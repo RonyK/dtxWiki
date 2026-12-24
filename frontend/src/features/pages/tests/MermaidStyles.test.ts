@@ -20,21 +20,21 @@ function ruleBody(selector: string) {
 
 describe("Mermaid sizing styles", () => {
   it("keeps inline diagrams at their natural width and scrolls only overflow", () => {
-    expect(ruleBody(".mermaid-diagram")).toContain("overflow: auto;");
-    expect(ruleBody(".mermaid-diagram-rendered")).toContain("overflow: hidden;");
-    expect(ruleBody(".mermaid-diagram-viewport")).toContain("overflow: auto;");
+    expect(ruleBody(".diagram-figure")).toContain("overflow: auto;");
+    expect(ruleBody(".diagram-figure-rendered")).toContain("overflow: hidden;");
+    expect(ruleBody(".diagram-figure-viewport")).toContain("overflow: auto;");
 
-    const triggerRule = ruleBody(".mermaid-diagram-zoom-trigger");
+    const triggerRule = ruleBody(".diagram-figure-zoom-trigger");
     expect(triggerRule).toContain("position: static;");
     expect(triggerRule).not.toContain("position: absolute;");
 
-    const hostRule = ruleBody(".mermaid-diagram-svg");
+    const hostRule = ruleBody(".diagram-figure-svg");
     expect(hostRule).toContain("width: max-content;");
     expect(hostRule).toContain("max-width: none;");
     expect(hostRule).toContain("margin-inline: auto;");
     expect(hostRule).not.toContain("min-width: 100%");
 
-    const svgRule = ruleBody(".mermaid-diagram svg");
+    const svgRule = ruleBody(".diagram-figure svg");
     expect(svgRule).toContain("width: auto;");
     expect(svgRule).toContain("max-width: none;");
     expect(svgRule).toContain("height: auto;");
@@ -58,7 +58,7 @@ describe("Mermaid sizing styles", () => {
     expect(viewportRule).toContain("overflow: hidden;");
     expect(viewportRule).toContain("cursor: grab;");
 
-    const svgRule = ruleBody(".mermaid-zoom-svg svg");
+    const svgRule = ruleBody(".diagram-zoom-svg svg");
     expect(svgRule).toContain("width: 100%;");
     expect(svgRule).toContain("max-width: 100%;");
     expect(svgRule).toContain("max-height: none;");

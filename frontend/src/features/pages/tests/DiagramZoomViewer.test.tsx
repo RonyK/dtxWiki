@@ -2,12 +2,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { MermaidZoomViewer } from "../MermaidZoomViewer";
+import { DiagramZoomViewer } from "../diagrams/DiagramZoomViewer";
 
-describe("MermaidZoomViewer", () => {
+describe("DiagramZoomViewer", () => {
   it("renders zoom controls and sanitized SVG content", () => {
     render(
-      <MermaidZoomViewer
+      <DiagramZoomViewer label="Mermaid"
         svg='<svg xmlns="http://www.w3.org/2000/svg"><text>Diagram</text></svg>'
         onClose={vi.fn()}
       />,
@@ -24,7 +24,7 @@ describe("MermaidZoomViewer", () => {
   });
 
   it("zooms with controls and resets to 100 percent", async () => {
-    render(<MermaidZoomViewer svg="<svg/>" onClose={vi.fn()} />);
+    render(<DiagramZoomViewer label="Mermaid" svg="<svg/>" onClose={vi.fn()} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(screen.getByRole("button", { name: "Current zoom 120%" }))
@@ -36,7 +36,7 @@ describe("MermaidZoomViewer", () => {
   });
 
   it("supports keyboard zoom shortcuts while mounted", async () => {
-    render(<MermaidZoomViewer svg="<svg/>" onClose={vi.fn()} />);
+    render(<DiagramZoomViewer label="Mermaid" svg="<svg/>" onClose={vi.fn()} />);
 
     await userEvent.keyboard("+");
     expect(screen.getByRole("button", { name: "Current zoom 120%" }))
@@ -48,7 +48,7 @@ describe("MermaidZoomViewer", () => {
   });
 
   it("supports touch pinch zoom", () => {
-    render(<MermaidZoomViewer svg="<svg/>" onClose={vi.fn()} />);
+    render(<DiagramZoomViewer label="Mermaid" svg="<svg/>" onClose={vi.fn()} />);
 
     const viewport = screen.getByRole("img", { name: "Mermaid diagram" });
     fireEvent.touchStart(viewport, {
@@ -70,7 +70,7 @@ describe("MermaidZoomViewer", () => {
 
   it("calls onClose from the close button", async () => {
     const onClose = vi.fn();
-    render(<MermaidZoomViewer svg="<svg/>" onClose={onClose} />);
+    render(<DiagramZoomViewer label="Mermaid" svg="<svg/>" onClose={onClose} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Close Mermaid zoom" }));
 
