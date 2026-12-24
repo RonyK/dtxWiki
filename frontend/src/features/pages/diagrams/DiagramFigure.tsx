@@ -40,8 +40,9 @@ type DiagramFigureProps = {
 
 /**
  * A diagram drawn by its renderer through the shared sanitising pipeline,
- * with the zoom viewer. `decorateSvg` may add to the sanitised SVG before it
- * is shown (the graph's static view draws its legend glyphs this way).
+ * with the zoom viewer. `decorateSvg` may add to the sanitised SVG (the
+ * graph's static view draws its legend glyphs this way); what it returns
+ * crosses the same filter again before it is shown.
  */
 export function DiagramFigure({
   renderer,
@@ -59,7 +60,7 @@ export function DiagramFigure({
     const svg = livePreview ? cachedResult(renderer, source) : undefined;
     return svg === undefined
       ? { status: "rendering" }
-      : { status: "rendered", svg: decorated(svg, decorateSvg), pending: false };
+      : { status: "rendered", svg: decorated(svg, decorateSvg, renderer.label), pending: false };
   });
   const [zoomOpen, setZoomOpen] = useState(false);
   const titleId = useId();
@@ -76,7 +77,11 @@ export function DiagramFigure({
 
   useEffect(() => {
     const show = (svg: string) =>
-      setState({ status: "rendered", svg: decorated(svg, decorateSvgRef.current), pending: false });
+      setState({
+        status: "rendered",
+        svg: decorated(svg, decorateSvgRef.current, renderer.label),
+        pending: false,
+      });
     // Only the live preview reuses results: it mounts a figure again whenever
     // a block is added above it. A reader renders afresh, so a diagram that
     // draws the date or a random value shows it as of now.
@@ -86,9 +91,10 @@ export function DiagramFigure({
       return;
     }
     let canceled = false;
+    const sanitize = (markup: string) => sanitizeDiagramSvg(markup, renderer.label);
     const render = () => renderer
-      .render(source, { placeWidth: diagramContentWidth(figureRef.current) })
-      .then((markup) => sanitizeDiagramSvg(markup, renderer));
+      .render(source, { placeWidth: diagramContentWidth(figureRef.current), sanitize })
+      .then(sanitize);
     let result: Promise<string>;
     if (livePreview) {
       setState((current) => current.status === "rendering" ? current : { ...current, pending: true });
@@ -100,7 +106,7 @@ export function DiagramFigure({
     }
     result
       .then((svg) => {
-        if (livePreview && renderer.cacheKey) {
+        if (livePreview && renderer.cacheable) {
           cacheDiagramSvg(resultKey(renderer, source), svg);
         }
         if (!canceled) {
@@ -160,7 +166,6 @@ export function DiagramFigure({
           <div className="diagram-figure-viewport">
             <DiagramSvg
               className="diagram-figure-svg"
-              mount={renderer.mount}
               svg={state.svg}
               onDoubleClick={() => setZoomOpen(true)}
             />
@@ -177,7 +182,6 @@ export function DiagramFigure({
             </h2>
             <DiagramZoomViewer
               label={label}
-              mount={renderer.mount}
               svg={state.svg}
               onClose={() => setZoomOpen(false)}
             />
@@ -228,15 +232,19 @@ export function DiagramFigure({
 }
 
 function resultKey(renderer: DiagramRenderer, source: string) {
-  return `${renderer.label}\u0000${renderer.cacheKey?.(source) ?? ""}`;
+  return `${renderer.label}\u0000${source}`;
 }
 
 function cachedResult(renderer: DiagramRenderer, source: string) {
-  return renderer.cacheKey ? cachedDiagramSvg(resultKey(renderer, source)) : undefined;
+  return renderer.cacheable ? cachedDiagramSvg(resultKey(renderer, source)) : undefined;
 }
 
-function decorated(svg: string, decorate: ((svg: string) => string) | undefined) {
-  return decorate ? decorate(svg) : svg;
+function decorated(
+  svg: string,
+  decorate: ((svg: string) => string) | undefined,
+  label: string,
+) {
+  return decorate ? sanitizeDiagramSvg(decorate(svg), label) : svg;
 }
 
 /** A Mermaid diagram, for views that draw generated Mermaid source. */

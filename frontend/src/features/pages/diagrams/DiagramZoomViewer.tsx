@@ -2,16 +2,14 @@ import { useTranslation } from "react-i18next";
 
 import { ZoomPanViewer } from "../../../shared/components/ZoomPanViewer";
 import { DiagramSvg } from "./DiagramSvg";
-import type { DiagramRenderer } from "./types";
 
 type Props = {
   label: string;
-  mount?: DiagramRenderer["mount"];
   svg: string;
   onClose: () => void;
 };
 
-export function DiagramZoomViewer({ label, mount, svg, onClose }: Props) {
+export function DiagramZoomViewer({ label, svg, onClose }: Props) {
   const { t } = useTranslation("pages");
   return (
     <ZoomPanViewer
@@ -23,7 +21,7 @@ export function DiagramZoomViewer({ label, mount, svg, onClose }: Props) {
       })}
       onClose={onClose}
     >
-      <DiagramSvg className="diagram-zoom-svg" mount={mount} svg={svg} />
+      <DiagramSvg className="diagram-zoom-svg" svg={svg} />
     </ZoomPanViewer>
   );
 }

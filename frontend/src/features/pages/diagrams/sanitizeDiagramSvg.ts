@@ -1,39 +1,27 @@
 import DOMPurify from "dompurify";
 
-import { hasUnsafeCss } from "../mermaidStylesheet";
-import type { DiagramRenderer } from "./types";
+import { hasUnsafeCss } from "./cssSafety";
+import { parseSvg, serializeSvg } from "./svgDocument";
 
 /**
- * The one boundary every diagram's SVG crosses before it is shown: parse,
- * the renderer's `prepare`, the shared filter, its `finish`, then DOMPurify.
+ * The one boundary every diagram's SVG crosses before it is shown: strict
+ * parse, the shared filter, then DOMPurify.
  */
-export function sanitizeDiagramSvg(
-  markup: string,
-  renderer: Pick<DiagramRenderer, "label" | "prepare" | "finish">,
-) {
+export function sanitizeDiagramSvg(markup: string, label: string) {
   if (typeof window === "undefined") {
-    throw new Error(`${renderer.label} rendering requires a browser DOM`);
+    throw new Error(`${label} rendering requires a browser DOM`);
   }
-  const document = new window.DOMParser().parseFromString(markup, "image/svg+xml");
-  if (document.querySelector("parsererror")) {
-    throw new Error(`${renderer.label} returned invalid SVG`);
-  }
-  const root = document.documentElement;
-  if (root.localName.toLowerCase() !== "svg") {
-    throw new Error(`${renderer.label} returned a non-SVG document`);
-  }
-  renderer.prepare?.(root);
+  const root = parseSvg(markup, label);
   filterDiagramElement(root);
-  renderer.finish?.(root);
   return String(
-    DOMPurify.sanitize(new window.XMLSerializer().serializeToString(root), {
+    DOMPurify.sanitize(serializeSvg(root), {
       USE_PROFILES: { svg: true, svgFilters: true },
     }),
   );
 }
 
 /** True for a parsed element the shared filter removes with its subtree. */
-export function isForbiddenDiagramSvgElement(tagName: string) {
+function isForbiddenDiagramSvgElement(tagName: string) {
   return [
     "audio",
     "animate",
@@ -65,7 +53,7 @@ function filterDiagramElement(root: Element) {
     // syntactically safe CSS can escape the diagram and hide or restyle the
     // application shell (for example `body { display:none }`). A renderer
     // whose drawing depends on its stylesheet resolves it onto the elements
-    // in `prepare`, so no authored or generated style element crosses here.
+    // before it returns, so no authored or generated style element crosses here.
     if (tagName === "style") {
       element.remove();
       continue;

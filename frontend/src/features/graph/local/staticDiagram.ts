@@ -132,7 +132,11 @@ export function decorateStaticDiagramSvg(
   try {
     // The cards and labels are coloured for the graph surface; the SVG
     // carries it, so the zoom viewer shows them on the same ground.
-    host.querySelector("svg")?.style.setProperty("background-color", visuals.tokens.surface);
+    const root = host.querySelector("svg");
+    if (!root) {
+      return svg;
+    }
+    root.style.setProperty("background-color", visuals.tokens.surface);
     decorateEdges(host, edges, visuals);
     for (const group of Array.from(host.querySelectorAll<SVGGElement>("svg g.node"))) {
       const index = /-flowchart-n(\d+)-/.exec(group.id)?.[1];
@@ -141,7 +145,8 @@ export function decorateStaticDiagramSvg(
         decorateNode(group, node, visuals);
       }
     }
-    return host.innerHTML;
+    // XML, not innerHTML: the filter it crosses next cannot read `&nbsp;`.
+    return new XMLSerializer().serializeToString(root);
   } finally {
     host.remove();
   }
