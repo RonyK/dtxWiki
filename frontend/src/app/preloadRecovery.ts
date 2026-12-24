@@ -3,6 +3,8 @@ const PRELOAD_RELOAD_STORAGE_PREFIX = "dtxwiki.preloadReload";
 type PreloadRecoveryOptions = {
   entryUrl?: string;
   pathname?: () => string;
+  /** The plugin builds in use; they change without a new app entry. */
+  pluginUrls?: () => readonly string[];
   reload?: () => void;
   storage?: Storage;
   target?: Window;
@@ -14,6 +16,7 @@ export function registerVitePreloadErrorRecovery(
   const target = options.target ?? window;
   const storage = options.storage ?? window.sessionStorage;
   const pathname = options.pathname ?? (() => window.location.pathname);
+  const pluginUrls = options.pluginUrls ?? (() => []);
   const reload = options.reload ?? (() => window.location.reload());
   const entryHash = entryHashFromUrl(options.entryUrl ?? import.meta.url);
 
@@ -51,7 +54,7 @@ export function registerVitePreloadErrorRecovery(
       // the event un-prevented so nothing else mistakes it for handled.
       return;
     }
-    const key = preloadReloadKey(entryHash, pathname());
+    const key = preloadReloadKey(entryHash, pathname(), pluginUrls());
     try {
       if (storage.getItem(key) !== null) {
         // Do not prevent the second error: React Router's eager root boundary
@@ -86,10 +89,15 @@ export function entryHashFromUrl(entryUrl: string) {
   return match?.[1] ?? stem;
 }
 
-export function preloadReloadKey(entryHash: string, pathname: string) {
+export function preloadReloadKey(
+  entryHash: string,
+  pathname: string,
+  pluginUrls: readonly string[] = [],
+) {
   return [
     PRELOAD_RELOAD_STORAGE_PREFIX,
     encodeURIComponent(entryHash),
     encodeURIComponent(pathname),
+    ...pluginUrls.map(encodeURIComponent),
   ].join(":");
 }

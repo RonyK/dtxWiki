@@ -37,6 +37,15 @@ export function useDiagramRenderer(language: string | null) {
 }
 
 const modules = new Map<string, Promise<DiagramModule>>();
+const requestedUrls = new Map<string, string>();
+
+/**
+ * The plugin builds this document asked for. They change without the app's
+ * own build, so both together say which version a page is running.
+ */
+export function requestedDiagramModules() {
+  return [...requestedUrls.values()].sort();
+}
 
 /**
  * The renderer's module, imported when the first diagram needs it. An open
@@ -48,6 +57,7 @@ export function loadDiagramModule(id: string, url: string) {
   if (!loaded) {
     loaded = importDiagramModule(`${getApiBaseUrl()}${url}`);
     modules.set(id, loaded);
+    requestedUrls.set(id, url);
     loaded.catch(() => modules.delete(id));
   }
   return loaded;

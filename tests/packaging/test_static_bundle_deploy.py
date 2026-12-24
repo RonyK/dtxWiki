@@ -1,3 +1,4 @@
+import os
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -214,12 +215,23 @@ def test_fresh_deploy_drops_assets_no_longer_referenced(tmp_path):
 
 
 def test_merging_deploy_keeps_assets_an_open_tab_may_still_request(tmp_path):
+    """The second build changes only a plugin, the third the app itself."""
+
     destination = tmp_path / "static"
-    _write_bundle(tmp_path / "first", entry_hash="aaaa")
-    deploy_static_bundle.deploy_bundle(tmp_path / "first", destination)
+    long_ago = (datetime.now(UTC) - timedelta(days=30)).timestamp()
+    builds = [("aaaa", "one"), ("aaaa", "two"), ("bbbb", "two")]
+    for number, (entry_hash, plugin) in enumerate(builds):
+        source = tmp_path / f"build-{number}"
+        _write_bundle(source, entry_hash=entry_hash)
+        module = source / "assets" / "plugins" / plugin / "index.js"
+        module.parent.mkdir(parents=True)
+        module.write_text("export default {};", encoding="utf-8")
+        (source / "plugins.json").write_text(plugin, encoding="utf-8")
+        for path in (source / "assets").rglob("*.js"):
+            os.utime(path, (long_ago, long_ago))
+        deploy_static_bundle.deploy_bundle(source, destination)
 
-    _write_bundle(tmp_path / "second", entry_hash="bbbb")
-    deploy_static_bundle.deploy_bundle(tmp_path / "second", destination)
-
-    assert (destination / "assets" / "index-bbbb.js").is_file()
+    # Pruning goes by when a build was replaced, not by when it was built.
+    assert deploy_static_bundle.prune_bundle(destination)["assets"] == []
     assert (destination / "assets" / "index-aaaa.js").is_file()
+    assert (destination / "assets" / "plugins" / "one" / "index.js").is_file()

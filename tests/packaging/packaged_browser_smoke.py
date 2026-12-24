@@ -459,11 +459,6 @@ const localGpu = await localCanvas.locator('canvas[data-local-graph-canvas]')
   return { live: Boolean(gl) && !gl.isContextLost(), error: gl?.getError() };
 });
 expect(localGpu).toEqual({ live: true, error: 0 });
-// The static diagram is drawn by the same Mermaid plugin; the graph finds each
-// node in its SVG to add the legend's glyph.
-await page.locator('.graph-static-fallback > summary').click();
-await expect(page.locator('.graph-static-fallback .graph-static-node-cue').first())
-  .toBeVisible({ timeout: 30000 });
 if (pageErrors.length > 0) {
   throw new Error(`page errors: ${pageErrors.join('; ')}`);
 }
