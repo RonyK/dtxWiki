@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +37,7 @@ from backend.utils.block_identity import (
 )
 from backend.utils.content_hash import content_hash as calculate_content_hash
 from backend.utils.page_frontmatter import (
+    DEFAULT_PAGE_TYPE,
     derive_nav_description,
     validate_page_markdown_input,
 )
@@ -86,6 +88,45 @@ def current_page_versions_statement(
             ContextPage.slug.asc(),
         )
     )
+
+
+def page_type_in(column, types):
+    """SQL form of ``is_page_type``: letter case does not matter.
+
+    SQLite's lower() folds ASCII only, so the exact spelling is matched too.
+    """
+    values = list(types)
+    return or_(
+        column.in_(values),
+        func.lower(column).in_([value.lower() for value in values]),
+    )
+
+
+def list_page_types(
+    session: Session, *, workspace_id: UUID, visible_version_id, limit: int = 50
+) -> list[str]:
+    """Types of the pages a reader sees, most used first, one spelling each."""
+    page_type = func.coalesce(
+        ContextPageVersion.page_metadata["page_type"].as_string(),
+        ContextPage.page_type,
+    )
+    rows = session.execute(
+        select(page_type, func.count())
+        .select_from(ContextPage)
+        .join(ContextPageVersion, ContextPageVersion.id == visible_version_id)
+        .where(
+            ContextPage.workspace_id == workspace_id,
+            ContextPage.lifecycle_status != "archived",
+        )
+        .group_by(page_type)
+    ).all()
+    spellings: dict[str, str] = {}
+    counts: Counter[str] = Counter()
+    for value, count in sorted(rows, key=lambda row: (-row[1], row[0])):
+        spellings.setdefault(value.casefold(), value)
+        counts[value.casefold()] += count
+    ordered = sorted(counts, key=lambda key: (-counts[key], key))
+    return [spellings[key] for key in ordered[:limit]]
 
 
 def visible_page_body_totals(
@@ -451,7 +492,7 @@ def insert_page(
     workspace_id: UUID,
     slug: str,
     title: str,
-    page_type: str = "overview",
+    page_type: str = DEFAULT_PAGE_TYPE,
     tags: list[str] | None = None,
     aliases: list[str] | None = None,
 ) -> ContextPage:
@@ -473,7 +514,7 @@ def insert_page_or_get_locked(
     workspace_id: UUID,
     slug: str,
     title: str,
-    page_type: str = "overview",
+    page_type: str = DEFAULT_PAGE_TYPE,
     tags: list[str] | None = None,
     aliases: list[str] | None = None,
 ) -> tuple[ContextPage, bool]:

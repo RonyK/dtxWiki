@@ -19,8 +19,9 @@ from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.models.lint import LintFinding, LintRun
 from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
+from backend.repositories.context_page_repo import page_type_in
 from backend.repositories.workspace_scoped import get_in_workspace
-from backend.schemas.context_write import CONTEXT_PAGE_TYPES, WriteDraftRequest
+from backend.schemas.context_write import WriteDraftRequest
 from backend.schemas.page import ALIAS_MAX_LENGTH
 from backend.schemas.read import SEARCH_QUERY_MAX_LENGTH
 from backend.services.actor_visible_read import (
@@ -40,6 +41,7 @@ from backend.services.library_canonical import (
 )
 from backend.services.maintenance_answer_contracts import answer_schema, validate_answer
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.utils.page_frontmatter import PAGE_TYPE_MAX_LENGTH
 
 if TYPE_CHECKING:
     from backend.services.context_write_service import ContextWriteService
@@ -672,7 +674,7 @@ def _folder_has_overview(session: Session, workspace_id: UUID, folder_id: UUID) 
                 WorkspaceTreeNode.workspace_id == workspace_id,
                 WorkspaceTreeNode.parent_id == folder_id,
                 WorkspaceTreeNode.visibility_status == "visible",
-                ContextPage.page_type == "overview",
+                page_type_in(ContextPage.page_type, ["overview"]),
                 ContextPage.lifecycle_status != "archived",
             )
             .limit(1)
@@ -1041,7 +1043,9 @@ def _validate_import_classification(
         not isinstance(answer["title"], str)
         or not answer["title"].strip()
         or len(answer["title"]) > 120
-        or answer["page_type"] not in CONTEXT_PAGE_TYPES
+        or not isinstance(answer["page_type"], str)
+        or not answer["page_type"].strip()
+        or len(answer["page_type"]) > PAGE_TYPE_MAX_LENGTH
         or not isinstance(answer["placement_hint"], str)
         or len(answer["placement_hint"]) > 500
     ):

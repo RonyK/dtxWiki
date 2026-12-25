@@ -28,6 +28,7 @@ from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
     actor_can_read_sensitive_agent_pages,
 )
+from backend.repositories.context_page_repo import page_type_in
 from backend.repositories.search_projection import (
     FtsDocumentHit,
     WorkspaceFts5ProjectionRepository,
@@ -291,10 +292,13 @@ class KeywordRetriever:
         ]
         if filters.context_type:
             conditions.append(
-                func.coalesce(
-                    ContextPageVersion.page_metadata["page_type"].as_string(),
-                    ContextPage.page_type,
-                ).in_(filters.context_type)
+                page_type_in(
+                    func.coalesce(
+                        ContextPageVersion.page_metadata["page_type"].as_string(),
+                        ContextPage.page_type,
+                    ),
+                    filters.context_type,
+                )
             )
         if filters.status:
             conditions.append(ContextPage.lifecycle_status.in_(filters.status))
@@ -381,10 +385,13 @@ class KeywordRetriever:
                 ContextPageVersion,
                 workspace_id=workspace_id,
                 conditions=(
-                    func.coalesce(
-                        ContextPageVersion.page_metadata["page_type"].as_string(),
-                        ContextPage.page_type,
-                    ).in_(filters.context_type),
+                    page_type_in(
+                        func.coalesce(
+                            ContextPageVersion.page_metadata["page_type"].as_string(),
+                            ContextPage.page_type,
+                        ),
+                        filters.context_type,
+                    ),
                 ),
             )
         if filters.status:

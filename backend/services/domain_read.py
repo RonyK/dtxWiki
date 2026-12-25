@@ -40,6 +40,7 @@ from backend.repositories.actor_display import (
     resolve_actor_display_name,
     resolve_actor_display_names,
 )
+from backend.repositories.context_page_repo import page_type_in
 from backend.repositories.context_review_disposition import (
     context_closed_reasons,
     context_version_review_disposition,
@@ -811,7 +812,7 @@ class DomainReadService:
                 base,
                 ContextPage,
                 workspace_id=workspace_id,
-                conditions=(ContextPage.page_type == page_type,),
+                conditions=(page_type_in(ContextPage.page_type, [page_type]),),
             )
         if status is not None:
             base = where_in_workspace(
