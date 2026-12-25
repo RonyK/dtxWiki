@@ -33,7 +33,7 @@ export function WorkspacePluginsSection({ labelledBy, workspaceId }: {
 
   return (
     <section aria-labelledby={labelledBy} className="feature-section plugin-settings">
-      {error ? <StatusBanner tone="warning">{error}</StatusBanner> : null}
+      {error}
       {plugins ? (
         <ul className="plugin-list">
           {plugins.map((plugin: WorkspacePlugin) => (
@@ -94,7 +94,7 @@ export function ServerPluginsSection({ labelledBy }: { labelledBy: string }) {
           {t("plugins.install")}
         </button>
       </div>
-      {error ? <StatusBanner tone="warning">{error}</StatusBanner> : null}
+      {error}
       {retry ? (
         <IdentityVerificationPanel
           onVerified={() => void retry()}
@@ -196,44 +196,70 @@ function usePlugins<T>(load: () => Promise<T>) {
   const { t } = useTranslation("settings");
   const { reload: reloadDiagrams } = useContext(DiagramRenderersContext);
   const [data, setData] = useState<T | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
   const [retry, setRetry] = useState<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     let active = true;
     setData(null);
-    setError(null);
+    setFailure(null);
     load().then(
       (loaded) => active && setData(loaded),
-      (caught: unknown) =>
-        active && setError(apiErrorMessage(caught, t("plugins.loadFailed"))),
+      (caught: unknown) => active && setFailure(caught),
     );
     return () => { active = false; };
-  }, [load, t]);
+  }, [attempt, load]);
 
   async function run(change: () => Promise<T>) {
     setBusy(true);
-    setError(null);
+    setFailure(null);
     setRetry(null);
     try {
       setData(await change());
       // Diagrams on this tab's other pages follow without a page reload.
       reloadDiagrams(true);
     } catch (caught) {
-      const code = caught instanceof ApiError ? caught.body.error_code : null;
-      if (code === "recent_reauthentication_required") {
+      if (errorCode(caught) === "recent_reauthentication_required") {
         setRetry(() => () => run(change));
       } else {
-        // What is wrong with a package is for its author, in the server's words.
-        const detail = caught instanceof ApiError && code === "plugin_package_invalid"
-          ? ` (${caught.body.message})` : "";
-        setError(apiErrorMessage(caught, t("plugins.saveFailed")) + detail);
+        setFailure(caught);
+        if (errorCode(caught) === "plugin_not_found") {
+          // Another administrator removed it; the list on screen is old.
+          await load().then(setData, () => undefined);
+        }
       }
     } finally {
       setBusy(false);
     }
   }
 
+  let error: ReactNode = null;
+  if (failure !== null) {
+    // What is wrong with a package is for its author, in the server's words.
+    const detail = failure instanceof ApiError && errorCode(failure) === "plugin_package_invalid"
+      ? ` (${failure.body.message})` : "";
+    error = (
+      <StatusBanner
+        action={data ? undefined : (
+          <button
+            className="text-button"
+            onClick={() => setAttempt((count) => count + 1)}
+            type="button"
+          >
+            {t("shell:actions.retry")}
+          </button>
+        )}
+        tone="warning"
+      >
+        {apiErrorMessage(failure, t(data ? "plugins.saveFailed" : "plugins.loadFailed")) + detail}
+      </StatusBanner>
+    );
+  }
   return { busy, data, error, retry, run };
+}
+
+function errorCode(caught: unknown) {
+  return caught instanceof ApiError ? caught.body.error_code : null;
 }

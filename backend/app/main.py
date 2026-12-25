@@ -517,8 +517,8 @@ class ImmutableStaticFiles(StaticFiles):
         return response
 
 
-class WebPluginFiles(StaticFiles):
-    """The built-in packages, at their digest, and the installed, at id/version."""
+class WebPluginFiles(ImmutableStaticFiles):
+    """The built-in packages and the installed; a new build has a new folder."""
 
     def __init__(self, built_in: Path, installed: Path) -> None:
         super().__init__(directory=str(built_in), check_dir=False)
@@ -527,15 +527,6 @@ class WebPluginFiles(StaticFiles):
     async def check_config(self) -> None:
         # Either folder may appear after this process starts.
         return
-
-    async def get_response(self, path: str, scope):
-        response = await super().get_response(path, scope)
-        # A digest names one content for good. A plugin's id, which has a dot,
-        # and its version do not: the author may upload the same version again.
-        response.headers["Cache-Control"] = (
-            "no-cache" if "." in Path(path).parts[0] else SPA_ASSET_CACHE_CONTROL
-        )
-        return response
 
 
 def mount_web_plugins(app: FastAPI) -> None:

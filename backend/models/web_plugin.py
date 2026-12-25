@@ -9,9 +9,9 @@ from backend.models.base import Base, CreatedAtMixin, UuidPrimaryKeyMixin
 class WebPluginRecord(UuidPrimaryKeyMixin, CreatedAtMixin, Base):
     """What the server administrator decided about one web plugin.
 
-    An installed plugin has a row with its version and manifest; its files are
-    in the data folder. A built-in one ships with the app, so it has a row only
-    once `always_on` was changed, without a version or a manifest.
+    An installed plugin has a row with its manifest and the folder its files are
+    in. A built-in one ships with the app, so it has a row only once `always_on`
+    was changed, without either.
     """
 
     __tablename__ = "web_plugin"
@@ -19,8 +19,11 @@ class WebPluginRecord(UuidPrimaryKeyMixin, CreatedAtMixin, Base):
 
     plugin_id: Mapped[str] = mapped_column(Text)
     always_on: Mapped[bool] = mapped_column()
-    version: Mapped[str | None] = mapped_column(Text)
     manifest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    # Every upload has a folder of its own, below the plugin's id. The one it
+    # replaced stays for the tabs that are open.
+    folder: Mapped[str | None] = mapped_column(Text)
+    replaced_folder: Mapped[str | None] = mapped_column(Text)
 
 
 class WorkspaceWebPlugin(Base):

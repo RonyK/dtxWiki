@@ -41,6 +41,10 @@ export function WorkspaceDiagrams({
     }
     const request = { workspaceId: selectedId };
     reading.current = request;
+    if (changed) {
+      // Were this read to fail, the next fence shown would ask again.
+      setLoaded(null);
+    }
     readWorkspaceDiagrams(selectedId)
       .then((list) => {
         if (reading.current === request) {

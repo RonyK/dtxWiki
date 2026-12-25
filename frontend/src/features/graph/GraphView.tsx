@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useMediaQuery } from "../../shared/hooks/useMediaQuery";
+import { useDiagramRenderer } from "../pages/diagrams/registry";
 import { LanguageDiagram } from "../pages/MarkdownView";
 import { LOCAL_EDGE_VISUAL_KIND_ORDER, localEdgeVisualKind } from "./local/edgeKinds";
 import { decorateStaticDiagramSvg, graphSceneToMermaid, type StaticDiagramVisuals } from "./local/staticDiagram";
@@ -272,6 +273,7 @@ export function GraphView({
     };
   }, [applyHistoryVisibility, canvasScopeKey, currentNode, filters, historical, historyCatalog, hoveredEventId, payload, scene, showFuture, t, timeline, visibleCursor]);
   // Static relationships stay current even while the canvas replays history.
+  const canDrawStatic = useDiagramRenderer(staticOpen ? "mermaid" : null) !== null;
   const staticScene = useMemo(() => localizedGraphScene(
     filterGraphScene(staticPayload, filters), t), [filters, staticPayload, t]);
   const staticDiagram = useMemo(
@@ -1149,14 +1151,14 @@ export function GraphView({
             </StatusBanner>
           </div>
         ) : null}
-        {staticOpen ? staticDiagram !== null ? (
+        {staticOpen ? staticDiagram !== null && canDrawStatic ? (
           <LanguageDiagram decorateSvg={decorateStaticSvg} language="mermaid" source={staticDiagram.source} />
         ) : (
           <>
-            <p>{t("graph.staticFallbackList", {
+            {staticDiagram === null ? <p>{t("graph.staticFallbackList", {
               defaultValue: "This scene exceeds the diagram limit of {{limit}} relationships. All nodes and relationships are listed here.",
               limit: STATIC_DIAGRAM_EDGE_LIMIT,
-            })}</p>
+            })}</p> : null}
             <GraphTextContents scene={staticScene} />
           </>
         ) : null}

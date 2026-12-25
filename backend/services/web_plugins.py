@@ -10,11 +10,12 @@ database holds what was installed and where it is on.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import zipfile
 import zlib
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -24,13 +25,17 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.data_dir import data_dir
 from backend.models.web_plugin import WebPluginRecord, WorkspaceWebPlugin
+from backend.policy.auth import ActorContext
 from backend.schemas.read import DiagramRendererView
 from backend.services.audit_service import AuditService
 from backend.utils.file_lock import RuntimeLockHeldError, acquire_path
+
+logger = logging.getLogger(__name__)
 
 WEB_PLUGIN_PATH = "/ext/_web"
 DIAGRAM_RENDERER_POINT = "dtxwiki.diagram.renderer"
@@ -55,6 +60,8 @@ _ID = r"^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$"
 _VERSION = r"^[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$"
 # No separator or other character that a file system would read its own way.
 _FILE_NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]')
+
+_UPLOAD_FOLDER = re.compile(r".+-[0-9a-f]{32}")
 
 _PluginId = Annotated[str, Field(pattern=_ID, max_length=100)]
 _Language = Annotated[str, Field(pattern=r"^[a-z0-9_+-]+$", max_length=40)]
@@ -143,7 +150,7 @@ def web_plugins(session: Session, static_root: Path) -> list[WebPlugin]:
     return built_in + [
         WebPlugin(
             manifest=record.manifest,
-            base_url=f"{WEB_PLUGIN_PATH}/{record.plugin_id}/{record.version}",
+            base_url=f"{WEB_PLUGIN_PATH}/{record.plugin_id}/{record.folder}",
             built_in=False,
             always_on=record.always_on,
         )
@@ -195,43 +202,55 @@ def diagram_renderers(
 
 
 def set_workspace_choice(
-    session: Session,
+    session_factory: sessionmaker[Session],
     static_root: Path,
     workspace_id: UUID,
     plugin_id: str,
     *,
     enabled: bool,
+    actor: ActorContext,
 ) -> None:
-    plugin = _require(session, static_root, plugin_id)
-    if plugin.always_on:
-        raise WebPluginError(
-            "plugin_always_on",
-            "the server administrator keeps this plugin on",
-            status_code=409,
+    with _changes_lock(), session_factory.begin() as session:
+        if _require(session, static_root, plugin_id).always_on:
+            raise WebPluginError(
+                "plugin_always_on",
+                "the server administrator keeps this plugin on",
+                status_code=409,
+            )
+        session.merge(
+            WorkspaceWebPlugin(
+                workspace_id=workspace_id, plugin_id=plugin_id, enabled=enabled
+            )
         )
-    session.merge(
-        WorkspaceWebPlugin(
-            workspace_id=workspace_id, plugin_id=plugin_id, enabled=enabled
+        AuditService().emit(
+            session=session,
+            workspace_id=workspace_id,
+            actor_kind=actor.actor_kind,
+            actor_id=actor.actor_id,
+            action="web_plugin.workspace_choice_updated",
+            target_kind="workspace",
+            target_id=workspace_id,
+            payload={"plugin_id": plugin_id, "enabled": enabled},
         )
-    )
 
 
 def set_always_on(
-    session: Session,
+    session_factory: sessionmaker[Session],
     static_root: Path,
     plugin_id: str,
     *,
     always_on: bool,
     admin_id: UUID,
 ) -> None:
-    _require(session, static_root, plugin_id)
-    record = _record(session, plugin_id)
-    if record is None:
-        record = WebPluginRecord(plugin_id=plugin_id, always_on=always_on)
-        session.add(record)
-    record.always_on = always_on
-    session.flush()
-    _audit(session, admin_id, "updated", record)
+    with _changes_lock(), session_factory.begin() as session:
+        _require(session, static_root, plugin_id)
+        record = _record(session, plugin_id)
+        if record is None:
+            record = WebPluginRecord(plugin_id=plugin_id)
+            session.add(record)
+        record.always_on = always_on
+        session.flush()
+        _audit(session, admin_id, "updated", record)
 
 
 def install_web_plugin(
@@ -241,53 +260,33 @@ def install_web_plugin(
     *,
     admin_id: UUID,
 ) -> None:
-    """Unpack a zip and make it the plugin's version.
+    """Unpack a zip into a new folder and make it the plugin's current one.
 
-    The files and the record change together: the files are moved into place
-    just before the commit, and moved back if it fails.
+    Nothing uses the folder until the commit, so an install that fails leaves
+    the plugin as it was.
     """
-    root = installed_packages_root()
-    staged, replaced = (root / f".{uuid4().hex}" for _ in range(2))
-    target: Path | None = None
-    with _packages_lock():
+    with _changes_lock():
         try:
             with session_factory.begin() as session:
-                manifest = _unpack(session, static_root, package, staged)
+                manifest, folder = _unpack(session, static_root, package)
                 record = _record(session, manifest.id)
                 if record is None:
                     record = WebPluginRecord(plugin_id=manifest.id, always_on=False)
                     session.add(record)
-                # The version just replaced stays for the tabs that are open.
-                keep = {manifest.version, record.version}
-                record.version = manifest.version
+                record.replaced_folder = record.folder
+                record.folder = folder
                 record.manifest = manifest.model_dump()
                 session.flush()
                 _audit(session, admin_id, "installed", record)
-                folder = root / manifest.id / manifest.version
-                folder.parent.mkdir(exist_ok=True)
-                if folder.exists():
-                    folder.rename(replaced)
-                target = folder
-                staged.rename(folder)
-        except BaseException:
-            shutil.rmtree(staged, ignore_errors=True)
-            if target is not None:
-                shutil.rmtree(target, ignore_errors=True)
-                if replaced.exists():
-                    replaced.rename(target)
-                else:
-                    with suppress(OSError):
-                        target.parent.rmdir()
-            raise
-        shutil.rmtree(replaced, ignore_errors=True)
-        _remove_packages(manifest.id, keep=keep)
+        finally:
+            _remove_unused_packages(session_factory)
 
 
 def remove_web_plugin(
     session_factory: sessionmaker[Session], plugin_id: str, *, admin_id: UUID
 ) -> None:
     """Forget an installed plugin and every workspace's choice of it."""
-    with _packages_lock():
+    with _changes_lock():
         with session_factory.begin() as session:
             record = _record(session, plugin_id)
             if record is None or record.manifest is None:
@@ -299,12 +298,12 @@ def remove_web_plugin(
                 )
             )
             session.delete(record)
-        _remove_packages(plugin_id)
+        _remove_unused_packages(session_factory)
 
 
 @contextmanager
-def _packages_lock() -> Iterator[None]:
-    """One change to the installed packages at a time, in every process."""
+def _changes_lock() -> Iterator[None]:
+    """One change to the plugins at a time, in every process of this server."""
     deadline = monotonic() + 60
     while True:
         try:
@@ -318,14 +317,33 @@ def _packages_lock() -> Iterator[None]:
         yield
 
 
-def _remove_packages(plugin_id: str, *, keep: Collection[str | None] = ()) -> None:
-    folder = installed_packages_root() / plugin_id
-    if folder.is_dir():
-        for version in folder.iterdir():
-            if version.name not in keep:
-                shutil.rmtree(version, ignore_errors=True)
-        with suppress(OSError):
-            folder.rmdir()
+def _remove_unused_packages(session_factory: sessionmaker[Session]) -> None:
+    """Delete the unpacked folders no record names.
+
+    That covers what a replaced, removed or failed install left, also when the
+    server stopped before it got here. Only folders named as `_unpack` names
+    them are touched. The change itself is over, so a failure here waits for
+    the next one.
+    """
+    try:
+        with session_factory() as session:
+            used = {
+                (record.plugin_id, folder)
+                for record in session.scalars(select(WebPluginRecord))
+                for folder in (record.folder, record.replaced_folder)
+            }
+        for package in installed_packages_root().glob("*/*"):
+            plugin_id = package.parent.name
+            if (
+                (plugin_id, package.name) not in used
+                and re.fullmatch(_ID, plugin_id)
+                and _UPLOAD_FOLDER.fullmatch(package.name)
+            ):
+                shutil.rmtree(package)
+                with suppress(OSError):
+                    package.parent.rmdir()
+    except (OSError, SQLAlchemyError):
+        logger.warning("unused plugin files were not removed", exc_info=True)
 
 
 def _audit(
@@ -341,7 +359,7 @@ def _audit(
         target_id=record.id,
         payload={
             "plugin_id": record.plugin_id,
-            "version": record.version,
+            "version": record.manifest and record.manifest["version"],
             "always_on": record.always_on,
         },
     )
@@ -471,16 +489,17 @@ def _check_conflicts(
 
 
 def _unpack(
-    session: Session, static_root: Path, package: BinaryIO, folder: Path
-) -> WebPluginManifest:
-    """Check a zip and write its files to `folder`."""
+    session: Session, static_root: Path, package: BinaryIO
+) -> tuple[WebPluginManifest, str]:
+    """Check a zip and write its files to a new folder below the plugin's id."""
     try:
         with zipfile.ZipFile(package) as archive:
             files = _package_files(archive)
             manifest = _read_manifest(archive, files)
             _check_conflicts(session, static_root, manifest)
+            folder = f"{manifest.version}-{uuid4().hex}"
             for path, info in files.items():
-                file = folder.joinpath(*path.split("/"))
+                file = installed_packages_root() / manifest.id / folder / path
                 file.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info) as source, file.open("wb") as output:
                     shutil.copyfileobj(source, output)
@@ -489,7 +508,7 @@ def _unpack(
         zlib.error,
         EOFError,
         NotImplementedError,
-        UnicodeDecodeError,
+        ValueError,
     ) as exc:
         raise _invalid("the file is not a zip archive this server can read") from exc
-    return manifest
+    return manifest, folder

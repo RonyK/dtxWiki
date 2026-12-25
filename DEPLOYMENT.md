@@ -361,7 +361,7 @@ remembered 갱신은 `auth.session.renewed` audit event 로 Activity 에 남습�
 
 서버 관리자는 **설정 > 시스템 > 플러그인**에서 다이어그램 플러그인의 zip 파일을 올려
 설치합니다. 서버 재시작이나 앱 재배포는 필요 없습니다. 파일은
-`<data_dir>/plugins/<id>/<version>/`에 풀리고, DB에는 설치 기록과 켜짐 상태를 저장합니다.
+`<data_dir>/plugins/<id>/<version>-<고유값>/`에 풀리고, DB에는 설치 기록과 켜짐 상태를 저장합니다.
 
 - 같은 ID의 zip을 다시 올리면 업데이트됩니다. 바로 전 버전의 파일은 열려 있는 탭을 위해
   다음 업데이트까지 남습니다.

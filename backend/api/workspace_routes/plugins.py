@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.api.admin_plugins import web_plugin_error_response, web_plugin_fields
 from backend.api.deps import (
+    RestActorDep,
     SessionFactoryDep,
     StaticRootDep,
     WorkspaceOwnerAccessDep,
@@ -67,19 +68,20 @@ def update_workspace_plugin(
     plugin_id: str,
     request_body: WorkspacePluginUpdateRequest,
     _access: WorkspaceOwnerAccessDep,
+    actor: RestActorDep,
     session_factory: SessionFactoryDep,
     static_root: StaticRootDep,
 ):
     try:
-        with session_factory.begin() as session:
-            set_workspace_choice(
-                session,
-                static_root,
-                workspace_id,
-                plugin_id,
-                enabled=request_body.enabled,
-            )
-            session.flush()
-            return _listed(session, static_root, workspace_id)
+        set_workspace_choice(
+            session_factory,
+            static_root,
+            workspace_id,
+            plugin_id,
+            enabled=request_body.enabled,
+            actor=actor,
+        )
     except WebPluginError as exc:
         return web_plugin_error_response(exc)
+    with session_factory() as session:
+        return _listed(session, static_root, workspace_id)

@@ -139,14 +139,13 @@ def admin_update_plugin(
     admin: RecentAdminDep,
 ):
     try:
-        with session_factory.begin() as session:
-            set_always_on(
-                session,
-                static_root,
-                plugin_id,
-                always_on=request_body.always_on,
-                admin_id=admin.user_id,
-            )
+        set_always_on(
+            session_factory,
+            static_root,
+            plugin_id,
+            always_on=request_body.always_on,
+            admin_id=admin.user_id,
+        )
     except WebPluginError as exc:
         return web_plugin_error_response(exc)
     return _listed(session_factory, static_root, request)
