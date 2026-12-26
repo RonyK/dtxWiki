@@ -40,6 +40,7 @@ from backend.utils.frontmatter_header import Header, edit_header
 from backend.utils.page_frontmatter import (
     DEFAULT_PAGE_TYPE,
     derive_nav_description,
+    entry_text,
     parse_page_frontmatter,
 )
 from backend.utils.page_frontmatter import (
@@ -619,7 +620,7 @@ def import_okf_bundle(
         if locator.kind != "stable_full":
             continue
         parsed = parse_page_frontmatter(bundle[path])
-        slug = parsed.header.values.get("slug") or f"p-{locator.page_id}"
+        slug = entry_text(parsed.header.get("slug")) or f"p-{locator.page_id}"
         try:
             if _page_exists(page_service, workspace_slug, slug):
                 skipped.append(slug)

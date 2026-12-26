@@ -98,7 +98,8 @@ def test_import_okf_bundle_is_liberal(session_factory):
             "Imported body content."
         ),
         weird_url: (
-            "---\ntype: BigQuery Table\ntitle: Weird\nslug: weird\n---\n\nWeird body."
+            '---\ntype: BigQuery Table\ntitle: "Weird \\ud83d\\ude00"\n'
+            "slug: 007\n---\n\nWeird body."
         ),
     }
     slugs = import_okf_bundle(
@@ -108,16 +109,17 @@ def test_import_okf_bundle_is_liberal(session_factory):
         actor_id="00000000-0000-0000-0000-000000000010",
         actor_provenance="browser_session",
     )
-    assert set(slugs) == {"imported", "weird"}
+    assert set(slugs) == {"imported", "007"}
     with session_factory() as session:
         imported = session.scalar(
             select(ContextPage).where(ContextPage.slug == "imported")
         )
-        weird = session.scalar(select(ContextPage).where(ContextPage.slug == "weird"))
+        weird = session.scalar(select(ContextPage).where(ContextPage.slug == "007"))
     assert imported.title == "Imported Title"
     assert imported.page_type == "concept"
     # Any OKF type is the page type as written.
     assert weird.page_type == "BigQuery Table"
+    assert weird.title == "Weird 😀"
 
 
 def test_import_okf_bundle_skips_existing_slugs(session_factory, monkeypatch):

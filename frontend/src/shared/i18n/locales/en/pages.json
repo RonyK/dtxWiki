@@ -688,7 +688,7 @@
   "properties": {
     "title": "Properties",
     "count": "{{count}}",
-    "unreadable": "The page's properties cannot be read. Check line {{line}} of the properties.",
+    "unreadable": "Line {{line}} of the page's properties is not valid YAML.",
     "viewLabel": "How to edit properties",
     "viewFields": "Fields",
     "description": "Description",
@@ -710,7 +710,7 @@
     "yamlLabel": "Saved at the top of the document",
     "unreadableLine": "Line {{line}} cannot be read.",
     "duplicateLine": "“{{name}}” on line {{line}} is written twice.",
-    "unreadableHint": "The draft is saved as typed. Fields are unavailable until this is fixed.",
+    "unreadableHint": "The draft is saved as typed.",
     "notHeader": "This is not in “name: value” form.",
     "notHeaderHint": "It is not saved yet. Write each property as “name: value”."
   }

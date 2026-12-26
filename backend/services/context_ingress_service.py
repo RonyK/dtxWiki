@@ -504,13 +504,15 @@ class ContextIngressService:
                 can_have_children=True,
                 move_existing=True,
             )
+        # Accepting decides the type, whatever the body's header says.
+        page_type = request.final_page_type or page.page_type
         prepared = self.body_preparer.prepare(
             BodyInput(
                 body,
                 metadata=PageMetadataInput(
                     title=page.title,
                     slug=page.slug,
-                    page_type=request.final_page_type,
+                    page_type=page_type,
                 ),
                 fallback_metadata=PreparedMetadata(
                     page_type=page.page_type,
@@ -529,6 +531,12 @@ class ContextIngressService:
                 session=session,
             ),
         )
+        if not is_page_type(prepared.metadata.page_type, page_type):
+            # The review rules were checked against the accepted type.
+            raise ReadValidationError(
+                "the type in the body's header is repeated by another key and "
+                "cannot be changed to the accepted type"
+            )
         version = insert_context_version(
             session=session,
             page=page,

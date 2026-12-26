@@ -47,18 +47,21 @@
 - A Context page keeps its whole YAML header. A save writes only the edited
   keys anew, so comments, order and keys dtxWiki does not know stay. An edited
   list gets one item per line, and the first edit gives a header written as
-  one `{key: value}` mapping one key per line. dtxWiki no longer writes `slug`, `icon` or
-  empty lists into the header. A header that is not valid YAML is saved as
-  written with a warning. Any block between `---` lines at the top of a page
-  that holds a `key:` line is a header, also when dtxWiki knows none of its
-  keys, and is no longer shown as body text.
+  one `{key: value}` mapping one key per line. dtxWiki no longer writes
+  `slug`, `icon` or empty lists into the header. A value that is not valid
+  YAML, such as `owner: @kim`, is read as text and saved as written with a
+  warning; the other keys stay readable and editable. Any block between `---`
+  lines at the top of a page that holds a `key:` line or only comments is a
+  header, also when dtxWiki knows none of its keys, and is no longer shown as
+  body text.
 - A page shows its `description` under the title and in Context lists, and its
   other header values under Properties. The editor edits any property, or the
   header as YAML. Version comparisons include the header, and merges combine
   it key by key. MCP `read_concept` returns the stored document and all header
-  values; an unreadable header gives a null `frontmatter` with
-  `frontmatter_problem`. `version_status` and the page address are no longer
-  repeated inside `frontmatter`.
+  values, the page's own fields as text; `frontmatter_problem` names what is
+  not YAML, and `frontmatter` is null only when nothing could be read.
+  `version_status` and the page address are no longer repeated inside
+  `frontmatter`.
 - Migration `07e771bac1ce` follows `a73ab6a2ef86` and removes the database
   rule on page types. Back up the database first: a downgrade stops once a
   page or any of its versions uses a type outside the former list.

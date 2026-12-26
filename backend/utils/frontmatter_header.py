@@ -1,10 +1,12 @@
 """The YAML header of a Markdown document: where it is, what it says, one edit.
 
-The header is the author's text. Reading never changes it. An edit writes the
-named keys anew and leaves the lines of every other key, all comments and the
-key order alone; a header in an unusual form first gets one key per line. Every
-reader of the header boundary uses :func:`header_end_line`. ``pageFrontmatter.ts``
-follows the same rules; ``header_edits.json`` holds both to the same results.
+The header is the author's text. Reading never changes it, and a value that is
+not YAML costs only itself: it reads as the text it is, and every other key
+stays readable and editable. An edit writes the named keys anew and leaves the
+lines of every other key, all comments and the key order alone; a header in an
+unusual form first gets one key per line. Every reader of the header boundary
+uses :func:`header_end_line`. ``pageFrontmatter.ts`` follows the same rules;
+``header_edits.json`` holds both to the same results.
 """
 
 from __future__ import annotations
@@ -13,13 +15,15 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
 import yaml
 
 _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+# JSON writes an emoji as two escapes, which only the Python loader takes.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
 _BOM = "\ufeff"
 _NEWLINE = re.compile(r"\r\n|\r|\n")
 # What a browser's trim() removes. Pages are split the same way on both sides.
@@ -30,16 +34,25 @@ ECMASCRIPT_WHITESPACE = (
 )
 # `key:` at the start of a line. A `#` heading, a list item or a quote is prose.
 _KEY_LINE = re.compile(
-    r"""(?:(?:"[^"]*"|'[^']*')[ \t]*|[^\s#\-?>|*&!%@`\[\]{}"',].*?):(?:["""
+    r"(?:[&!]\S*[ \t]+)*"
+    r"""(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*"""
+    r"""|(?:[^\s#\-?>|*&!%@`\[\]{}"',]|[-?](?=\S)).*?):(?:["""
     + re.escape(ECMASCRIPT_WHITESPACE)
-    + r"""]|$)|\{"""
+    + r"""]|$)|\{|\?[ \t]"""
+)
+# `tags:[a]` is not YAML, but it is meant as a key and must not become body text.
+_BARE_KEY_LINE = re.compile(
+    r"""(?:"[^"]*"|'[^']*'|[^\s\d:"'#>|*&!%@`\[\]{},?\-][^\s:]*)[ \t]*:(?!//)"""
 )
 # `key: |` or `- >-`: the deeper lines below are text, whatever they say.
 _BLOCK_SCALAR = re.compile(
     r"[:\-][ \t]+(?:[&!]\S*[ \t]+){0,2}[|>][-+0-9]{0,2}(?:[ \t]+#.*)?$"
 )
 _COMMENT = re.compile(r"#[^\r\n]*")
-_CONTENT = re.compile(r"(?m)^[ \t]*[^#\s]")
+_OWN_COMMENT = re.compile(r"(?<=\n)[ \t]*#[^\r\n]*")
+_FIRST_COMMENT = re.compile(r"[ \t]+#[^\r\n]*")
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n|$)")
+_LABEL = re.compile(r"""\s*(?:"[^"]*"|'[^']*')\s*(?=,|$)|[^,]+""")
 _BLOCK_INDICATOR = re.compile(r"[|>][-+0-9]*[ \t]*")
 # YAML takes no longer key in front of a colon.
 _MAX_KEY = 1000
@@ -65,12 +78,12 @@ def header_end_line(lines: Iterable[str]) -> int | None:
     """0-based line that closes the header, or None when the page has none.
 
     A header opens on the first line with ``---``, closes at the next ``---`` or
-    ``...`` that is not inside a block scalar, and holds at least one ``key:``
-    line. Anything else, such as prose between two rules, is body.
+    ``...`` that is not inside a block scalar, and holds a ``key:`` line or
+    comments alone. Anything else, such as prose between two rules, is body.
     """
     # The indentation of the line that opened a block scalar.
     scalar: int | None = None
-    has_key = has_content = False
+    has_key = has_content = has_comment = False
     for index, line in enumerate(lines):
         text = line.strip(ECMASCRIPT_WHITESPACE)
         if index == 0:
@@ -81,14 +94,17 @@ def header_end_line(lines: Iterable[str]) -> int | None:
             continue
         scalar = None
         if text in {"---", "..."}:
-            return index if has_key else None
+            is_header = has_key or (has_comment and not has_content)
+            return index if is_header else None
         if text.startswith("#"):
+            has_comment = True
             continue
         if _BLOCK_SCALAR.search(text):
             scalar = _indent(line)
         if not has_key:
             # A mapping may be indented as a whole, which its first line shows.
-            has_key = _KEY_LINE.match(line if has_content else text) is not None
+            key_line = line if has_content else text
+            has_key = bool(_KEY_LINE.match(key_line) or _BARE_KEY_LINE.match(key_line))
             has_content = True
     return None
 
@@ -114,9 +130,12 @@ def header_span(markdown: str) -> tuple[int, int, int] | None:
 class HeaderItem:
     """One entry of a list value, as text and as written."""
 
+    # None for null, and for a value that takes several lines.
     text: str | None
     start: int
     end: int
+    # A list or a mapping, other than `a: b` in one line.
+    nested: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,11 +156,15 @@ class HeaderEntry:
     # The entries of a list value; None when the value is not a list.
     items: tuple[HeaderItem, ...] | None = None
     block: bool = False
+    # An unquoted or broken value as written.
+    raw: str | None = None
+    # The value is not YAML and was read as text.
+    broken: bool = False
 
 
 @dataclass(frozen=True)
 class HeaderProblem:
-    """Why a header has no values: its 1-based page row, a code and a detail."""
+    """What is not YAML in a header: its 1-based page row, a code and a detail."""
 
     row: int
     code: str
@@ -153,9 +176,21 @@ class Header:
     entries: tuple[HeaderEntry, ...] = ()
     problem: HeaderProblem | None = None
     flow: bool = False
+    # A value has an anchor, so that another key can repeat it.
+    anchored: bool = False
+    # The header with the characters of broken values replaced, so that YAML
+    # can read it; every offset is the same.
+    yaml: str = ""
 
     def get(self, key: str) -> HeaderEntry | None:
-        return next((entry for entry in self.entries if entry.key == key), None)
+        """The entry of a key; the last one counts when it is written twice."""
+        found = (entry for entry in reversed(self.entries) if entry.key == key)
+        return next(found, None)
+
+    @property
+    def unreadable(self) -> bool:
+        """Nothing could be read, not even key by key."""
+        return self.problem is not None and not self.entries
 
     @property
     def values(self) -> dict[str, Any]:
@@ -173,6 +208,7 @@ class _Node:
     entries: tuple[tuple[_Node, _Node], ...] = ()
     block: bool = False
     is_mapping: bool = False
+    plain: bool = False
 
 
 class _HeaderError(ValueError):
@@ -184,8 +220,17 @@ class _HeaderError(ValueError):
 @lru_cache(maxsize=256)
 def read_header(text: str) -> Header:
     """Read one header. The same text always gives the same (shared) result."""
+    header = _read(text, text)
+    if header.problem is None or header.entries:
+        return header
+    masked = _mask(text)
+    recovered = _read(masked, text)
+    return replace(recovered, problem=header.problem) if recovered.entries else header
+
+
+def _read(readable: str, text: str) -> Header:
     try:
-        return _Reader(text).read()
+        return _Reader(readable, text).read()
     except _HeaderError as exc:
         problem = HeaderProblem(_row(text, exc.index), exc.code, exc.detail)
     except yaml.MarkedYAMLError as exc:
@@ -201,6 +246,70 @@ def read_header(text: str) -> Header:
     return Header(problem=problem)
 
 
+def _mask(text: str) -> str:
+    """The text with every value that is not YAML by itself made plain text."""
+    lines = [match for match in _LINE.finditer(text) if match[0]]
+    content = [
+        line
+        for line in lines
+        if (words := line[0].strip(ECMASCRIPT_WHITESPACE)) and words[0] != "#"
+    ]
+    indent = _indent(content[0][0]) if content else 0
+    masked = list(text)
+    # Where each key starts, where its colon is (0 for `? key`) and its line.
+    keys: list[tuple[int, int, int]] = []
+    stray = False
+    for row, line in enumerate(content):
+        start = line.start() + _indent(line[0])
+        rest = line[0].rstrip("\r\n")[_indent(line[0]) :]
+        if _indent(line[0]) > indent or (keys and re.match(r"[-:](?:\s|$)", rest)):
+            if stray:
+                masked[start] = "#"
+            continue
+        stray = False
+        key = _KEY_LINE.match(rest)
+        if re.match(r"\?(?:\s|$)", rest):
+            keys.append((start, 0, row))
+        elif key and _indent(line[0]) == indent and rest[0] != "{":
+            colon = start + key.end() - (key[0][-1] != ":") - 1
+            keys.append((start, colon, row))
+        else:
+            masked[start] = "#"  # belongs to no key
+            stray = True
+    anchors: dict[str, _Node] = {}
+    for index, (start, colon, row) in enumerate(keys):
+        last_key = index + 1 == len(keys)
+        end = len(text) if last_key else keys[index + 1][0] - indent
+        try:
+            reader = _Reader("".join(masked[start - indent : end]), anchors=anchors)
+            if len(reader.read().entries) == 1:
+                continue
+        except (yaml.YAMLError, _HeaderError):
+            pass
+        if not colon:
+            for line in content[row : None if last_key else keys[index + 1][2]]:
+                masked[line.start() + _indent(line[0])] = "#"
+            continue
+        value = "".join(masked[colon + 1 : end])
+        while (last := value.rstrip().rfind("\n")) >= 0:
+            # Comments and stray lines below the value are not part of it.
+            if not value[last:].lstrip().startswith("#"):
+                break
+            value = value[:last]
+        value = value.rstrip()
+        blanks = len(value) - len(value.lstrip())
+        masked[colon + 1 : colon + 1 + len(value)] = " " * blanks + "x" * (
+            len(value) - blanks
+        )
+    return "".join(masked)
+
+
+def _loader(text: str) -> type:
+    # The C loader also counts no offset for a byte order mark.
+    is_special = text.startswith(_BOM) or _SURROGATE_ESCAPE.search(text)
+    return yaml.SafeLoader if is_special else _LOADER
+
+
 def _row(text: str, index: int) -> int:
     return len(_NEWLINE.findall(text, 0, index)) + 2
 
@@ -212,16 +321,23 @@ class _Reader:
     lose where an alias was written, so values are built from its events.
     """
 
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.events = yaml.parse(text, Loader=_LOADER)
-        self.anchors: dict[str, _Node] = {}
+    def __init__(
+        self,
+        readable: str,
+        text: str | None = None,
+        anchors: dict[str, _Node] | None = None,
+    ) -> None:
+        self.readable = readable
+        self.text = readable if text is None else text
+        self.events = yaml.parse(readable, Loader=_loader(readable))
+        self.anchors = {} if anchors is None else anchors
+        self.repeated: HeaderProblem | None = None
 
     def read(self) -> Header:
         document = self._next()
         while not isinstance(document, yaml.DocumentStartEvent):
             if isinstance(document, yaml.StreamEndEvent):
-                raise _HeaderError("invalid", "expected key: value lines", 0)
+                return Header(yaml=self.readable)  # nothing but comments
             document = self._next()
         root = self._node(self._next(), 0)
         if not isinstance(self._next(), yaml.DocumentEndEvent) or not isinstance(
@@ -233,7 +349,9 @@ class _Reader:
         if root.size > _MAX_NODES:
             raise _HeaderError("invalid", "too many values", 0)
         entries = tuple(
-            HeaderEntry(
+            self._broken(key, value)
+            if self._is_broken(value)
+            else HeaderEntry(
                 key=_key(self.text, key),
                 name=_key_name(self.text, key),
                 value=value.value,
@@ -244,10 +362,34 @@ class _Reader:
                 value_end=value.end,
                 items=value.items,
                 block=value.block,
+                raw=self.text[value.start : value.end] if value.plain else None,
             )
             for key, value in root.entries
         )
-        return Header(entries, flow=not root.block)
+        return Header(
+            entries, self.repeated, not root.block, bool(self.anchors), self.readable
+        )
+
+    def _is_broken(self, value: _Node) -> bool:
+        written = slice(value.start, value.end)
+        return self.text[written] != self.readable[written]
+
+    def _broken(self, key: _Node, value: _Node) -> HeaderEntry:
+        written = _NEWLINE.split(self.text[value.start : value.end])
+        lines = [line.strip(ECMASCRIPT_WHITESPACE) for line in written]
+        raw = "\n".join(line for line in lines if not line.startswith("#"))
+        return HeaderEntry(
+            key=_key(self.text, key),
+            name=_key_name(self.text, key),
+            value=_unquoted(raw),
+            text=_unquoted(raw.partition("\n")[0]),
+            start=key.start,
+            key_end=key.end,
+            value_start=value.start,
+            value_end=value.end,
+            raw=raw,
+            broken=True,
+        )
 
     def _next(self) -> yaml.Event:
         return next(self.events)
@@ -273,7 +415,17 @@ class _Reader:
             if event.style in {"|", ">"}:
                 # The mark of a block scalar is past its trailing blank lines.
                 end = start + len(self.text[start:end].rstrip())
-            node = _Node(_core_value(event), event.value, start, end, 1)
+            try:
+                # Two escapes of one character become that character.
+                pairs = event.value.encode("utf-16-le", "surrogatepass")
+                event.value = pairs.decode("utf-16-le")
+            except UnicodeDecodeError:
+                raise _HeaderError(
+                    "invalid", "incomplete Unicode escape", start
+                ) from None
+            plain = not event.style and event.tag is None
+            value = _core_value(event)
+            node = _Node(value, event.value, start, end, 1, plain=plain)
         elif isinstance(event, yaml.SequenceStartEvent):
             node = self._sequence(event, depth)
         else:
@@ -293,9 +445,17 @@ class _Reader:
             start,
             nodes[-1].end if block and nodes else part.end_mark.index,
             1 + self._size(nodes, start),
-            items=tuple(HeaderItem(n.text, n.start, n.end) for n in nodes),
+            items=tuple(self._item(node) for node in nodes),
             block=block,
         )
+
+    def _item(self, node: _Node) -> HeaderItem:
+        text = None if node.plain and node.value is None else node.text
+        written = self.text[node.start : node.end]
+        nested = isinstance(node.value, dict | list)
+        if nested and written[0] not in "[{*" and "\n" not in written:
+            text, nested = written, False  # `a: b`
+        return HeaderItem(text, node.start, node.end, nested)
 
     def _mapping(self, event: yaml.MappingStartEvent, depth: int) -> _Node:
         entries: list[tuple[_Node, _Node]] = []
@@ -305,7 +465,11 @@ class _Reader:
             value = self._node(self._next(), depth + 1)
             name = _key(self.text, key)
             if name in values:
-                raise _HeaderError("duplicate", name, key.start)
+                if depth or event.flow_style:
+                    raise _HeaderError("duplicate", name, key.start)
+                if self.repeated is None:
+                    row = _row(self.text, key.start)
+                    self.repeated = HeaderProblem(row, "duplicate", name)
             values[name] = value.value
             entries.append((key, value))
         start, block = event.start_mark.index, not event.flow_style
@@ -340,6 +504,23 @@ def _key_name(text: str, node: _Node) -> str:
     if node.text is not None and "\n" not in name and len(name) <= _MAX_KEY:
         return name
     return "? " + re.sub(r"\n[ \t]*(?=\S)", "\n  ", name) + "\n"
+
+
+def _unquoted(text: str) -> str:
+    """Text in one pair of quotes without them."""
+    inner = text[1:-1]
+    quoted = len(text) > 1 and text[0] == text[-1] and text[0] in "\"'"
+    return inner if quoted and text[0] not in inner else text
+
+
+def split_labels(raw: str) -> list[str]:
+    """The entries of an unquoted `a, b`, or of a list that is not YAML."""
+    if raw.startswith("-"):
+        parts = [line[1:] for line in raw.split("\n") if line.startswith("-")]
+    else:
+        parts = _LABEL.findall(raw.removeprefix("[").removesuffix("]"))
+    labels = [part.strip() for part in parts]
+    return [_unquoted(label) for label in labels if not _NULL.fullmatch(label)]
 
 
 def _core_value(event: yaml.ScalarEvent) -> Any:
@@ -385,6 +566,7 @@ class _Comment:
 @lru_cache(maxsize=16)
 def _marks(text: str) -> tuple[tuple[_Comment, ...], tuple[int, ...]]:
     """The comments, and the offset after each colon that ends a key."""
+    readable = read_header(text).yaml or text
     found: list[_Comment] = []
     colons: list[int] = []
     at = 0
@@ -396,20 +578,29 @@ def _marks(text: str) -> tuple[tuple[_Comment, ...], tuple[int, ...]]:
         alone = start == 0 or text[start - 1] == "\n"
         found.append(_Comment(start, text[start : match.end()].rstrip(), alone))
 
-    for token in yaml.scan(text, Loader=_LOADER):
+    for token in yaml.scan(readable, Loader=_loader(readable)):
         start = token.start_mark.index
         # Between two tokens there are only blanks and comments.
-        for match in _COMMENT.finditer(text, at, max(at, start)):
+        for match in _COMMENT.finditer(readable, at, max(at, start)):
             note(match, at)
         if isinstance(token, yaml.ValueToken):
             colons.append(token.end_mark.index)
         elif isinstance(token, yaml.ScalarToken) and token.style in {"|", ">"}:
-            header = _BLOCK_INDICATOR.match(text, start)
-            if header and (comment := _COMMENT.match(text, header.end())):
+            header = _BLOCK_INDICATOR.match(readable, start)
+            if header and (comment := _COMMENT.match(readable, header.end())):
                 note(comment, start)
         at = max(at, token.end_mark.index)
-    for match in _COMMENT.finditer(text, at):
+    for match in _COMMENT.finditer(readable, at):
         note(match, at)
+    for entry in read_header(text).entries:
+        if entry.broken:
+            # YAML saw no comments in a value that is not YAML.
+            after = text.index(":", entry.key_end) + 1
+            if first := _FIRST_COMMENT.match(text, after):
+                found.append(_Comment(after, first[0].rstrip(), False))
+            for own in _OWN_COMMENT.finditer(text, after, entry.value_end):
+                found.append(_Comment(own.start(), own[0].rstrip(), True))
+    found.sort(key=lambda item: item.start)
     return tuple(found), tuple(colons)
 
 
@@ -447,7 +638,7 @@ def plain_header(text: str) -> str | None:
     """
     source = text.replace("\r\n", "\n")
     header = read_header(source)
-    if header.problem is not None:
+    if header.unreadable:
         return None
     plain = _one_key_per_line(source, header)
     if plain == source:
@@ -506,9 +697,8 @@ def header_comments(text: str) -> list[str]:
 
 def _says(text: str, without: Iterable[str] = ()) -> tuple[Any, ...] | None:
     """The keys in order with their values, and the comments, as comparable text."""
-    # A header can be left with comments alone while its first key is added.
-    header = read_header(text) if _CONTENT.search(text) else Header()
-    if header.problem is not None:
+    header = read_header(text)
+    if header.unreadable:
         return None
     return (
         [
@@ -524,8 +714,8 @@ def edit_header(markdown: str, changes: Mapping[str, str | list[str]]) -> str | 
     """Give keys new values; every other key and all comments stay.
 
     Only the edited keys are written anew, in a header that has one key per
-    line. Returns None when that is impossible: the header is unreadable, or
-    another value repeats the edited one through an alias.
+    line. Returns None when that is impossible: nothing in the header is
+    readable, or another value repeats the edited one through an alias.
     """
     if not changes:
         return markdown
@@ -540,7 +730,7 @@ def edit_header(markdown: str, changes: Mapping[str, str | list[str]]) -> str | 
     text = plain_header(source)
     if text is None:
         return None
-    before = read_header(text) if text else Header()
+    before = read_header(text)
     added = ""
     written: list[tuple[int, int, str]] = []
     for key, value in changes.items():
@@ -559,10 +749,15 @@ def edit_header(markdown: str, changes: Mapping[str, str | list[str]]) -> str | 
     after = read_header(text)
     for key, value in changes.items():
         entry = after.get(key)
-        if entry is None or value != (
-            entry.value
-            if isinstance(value, str)
-            else [item.text for item in entry.items or ()]
+        if (
+            entry is None
+            or entry.broken
+            or value
+            != (
+                entry.value
+                if isinstance(value, str)
+                else [item.text for item in entry.items or ()]
+            )
         ):
             return None
     text = text.replace("\n", newline)

@@ -394,7 +394,7 @@ class BodyPreparer:
             changed = edit_header(body, changes)
             if changed is not None:
                 body = changed
-            elif parsed.header.problem is None:
+            elif not parsed.header.unreadable:
                 # The header is the source: what it could not take did not
                 # happen. (An unreadable header has its own finding.)
                 unapplied = ", ".join(changes)

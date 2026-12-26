@@ -136,7 +136,7 @@ from backend.utils.block_identity import heal_block_map
 from backend.utils.block_map import compute_blocks
 from backend.utils.content_hash import content_hash as calculate_content_hash
 from backend.utils.markdown_parser import RawLine, split_raw_lines
-from backend.utils.page_frontmatter import parse_page_frontmatter
+from backend.utils.page_frontmatter import entry_text, parse_page_frontmatter
 
 # v2 adds the "k" (kind) discriminator, so an outline cursor can never be
 # replayed as a section or structure-map cursor. The bump invalidates cursors
@@ -1087,8 +1087,15 @@ def read_concept(payload: dict, ctx: ToolCallContext) -> ReadConceptOutput:
         # The header is the document's own; dtxWiki's facts are other fields.
         parsed = parse_page_frontmatter(content)
         problem = parsed.header.problem
-        frontmatter = None if problem else parsed.header.values
+        frontmatter = None if parsed.header.unreadable else parsed.header.values
         if frontmatter is not None:
+            # The page's own fields are text and lists of text: `007` is "007".
+            for key in ("title", "type", "slug", "description"):
+                if text := entry_text(parsed.header.get(key)):
+                    frontmatter[key] = text
+            for key, labels in (("tags", parsed.tags), ("aliases", parsed.aliases)):
+                if labels is not None:
+                    frontmatter[key] = labels
             metadata = metadata_for(page, version)
             for key, value in (
                 ("type", metadata.page_type),

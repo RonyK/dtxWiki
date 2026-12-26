@@ -4351,10 +4351,10 @@ export function PageEditor({
     setHeader(nextHeader);
     markDraftMutation();
     // While its YAML is unreadable, a header is compared with what it said before.
-    const previous = headerFields(header).problem ? readableHeaderRef.current : header;
+    const previous = headerFields(header).unreadable ? readableHeaderRef.current : header;
     const fields = headerFields(nextHeader);
-    readableHeaderRef.current = fields.problem ? previous : "";
-    if (fields.problem) return;
+    readableHeaderRef.current = fields.unreadable ? previous : "";
+    if (fields.unreadable) return;
     const before = headerFields(previous);
     const changed = (key: "title" | "type" | "tags" | "aliases") => JSON.stringify(fields[key]) !== JSON.stringify(before[key]);
     // A type that cannot be used, such as a number, leaves the page's type alone.
@@ -8010,7 +8010,9 @@ function titleRefused(draft: DraftSnapshot) {
 }
 
 function serializeDraftBody(draft: DraftSnapshot) {
-  return `${draftHeader(draft)}${draft.body}`;
+  const header = draftHeader(draft);
+  // A page can end at its closing delimiter; a body cannot follow on it.
+  return `${header}${header && !header.endsWith("\n") ? "\n" : ""}${draft.body}`;
 }
 
 function draftSaveFingerprint(draft: DraftSnapshot) {

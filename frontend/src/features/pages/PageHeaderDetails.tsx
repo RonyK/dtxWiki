@@ -16,15 +16,18 @@ export function PageProperties({ body }: { body: string }) {
     const { header } = parsePageDocument(body);
     return { problem: headerFields(header).problem, properties: headerProperties(header) };
   }, [body]);
-  if (problem) return <p className="reader-properties-problem">{t("properties.unreadable", { line: problem.line })}</p>;
-  if (properties.length === 0) return null;
+  const warning = problem ? <p className="reader-properties-problem">{t("properties.unreadable", { line: problem.line })}</p> : null;
+  if (properties.length === 0) return warning;
   return (
+    <>
+    {warning}
     <details className="reader-properties">
       <summary>
         <strong>{t("properties.title")}</strong> {t("properties.count", { count: properties.length })}
       </summary>
       <PropertyFields fields={properties.map((entry) => [entry.key, entry.display])} />
     </details>
+    </>
   );
 }
 

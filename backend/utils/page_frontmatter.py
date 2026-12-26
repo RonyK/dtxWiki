@@ -10,6 +10,7 @@ from backend.utils.frontmatter_header import (
     header_end_line,
     header_span,
     read_header,
+    split_labels,
 )
 from backend.utils.markdown_fence import fence_opener, is_fence_closer
 from backend.utils.markdown_parser import COMMONMARK
@@ -75,7 +76,7 @@ def validate_frontmatter_input(markdown: str) -> None:
     """Validate authored metadata before the forgiving read parser deduplicates.
 
     Reads keep supporting historical metadata. Only write boundaries call this.
-    A header that cannot be read is kept as written and reported by lint.
+    What is not YAML in it is kept as written and reported by lint.
     """
     from backend.domain.input_policy import (
         InputPolicyError,
@@ -84,17 +85,18 @@ def validate_frontmatter_input(markdown: str) -> None:
     )
 
     header = _header_of(markdown)
-    title = _entry_text(header.get("title"))
+    title = entry_text(header.get("title"))
     if title:
         validate_title(title)
     page_type = _type_text(header.get("type"))
     if page_type is not None:
         normalize_page_type(page_type)
     for field, limit in (("tags", TAG_MAX_LENGTH), ("aliases", ALIAS_MAX_LENGTH)):
-        values = _entry_labels(header.get(field))
-        if values is None:
+        entry = header.get(field)
+        values = _entry_labels(entry)
+        if entry is None or values is None:
             continue
-        if None in values:
+        if any(item.nested for item in entry.items or ()):
             raise InputPolicyError(f"{field} entries must be scalar values")
         validate_labels(values, field=field, max_length=limit)
 
@@ -150,9 +152,9 @@ def is_page_type(value: str | None, *types: str) -> bool:
 
 
 def frontmatter_problem(markdown: str) -> HeaderProblem | None:
-    """Why a header has no values.
+    """What in a header is not YAML.
 
-    Saving keeps such a header as written; this only explains it to the author.
+    Saving keeps it as written; this only explains it to the author.
     """
     return _header_of(markdown).problem
 
@@ -162,7 +164,7 @@ def _header_of(markdown: str) -> Header:
     return Header() if span is None else read_header(markdown[span[0] : span[1]])
 
 
-def _entry_text(entry: HeaderEntry | None) -> str | None:
+def entry_text(entry: HeaderEntry | None) -> str | None:
     """A scalar's own characters: ``title: 2024`` is the title "2024"."""
     if entry is None or entry.text is None or entry.value is None:
         return None
@@ -193,15 +195,17 @@ def _type_text(entry: HeaderEntry | None) -> str | None:
     return None if not text or "\n" in text else text
 
 
-def _entry_labels(entry: HeaderEntry | None) -> list[str | None] | None:
-    """The entries of a list field; one scalar is a list with one entry."""
+def _entry_labels(entry: HeaderEntry | None) -> list[str] | None:
+    """The entries of a list field as text; `a, b` without quotes is two."""
     if entry is None:
         return None
     if entry.items is not None:
-        return [item.text for item in entry.items]
+        return [item.text for item in entry.items if item.text is not None]
     if entry.value is None or entry.text == "":
         return []
-    return [entry.text]
+    if entry.raw is not None and (entry.broken or "," in entry.raw):
+        return split_labels(entry.raw)
+    return [entry.text] if entry.text is not None else []
 
 
 def render_frontmatter(fields: dict[str, object]) -> str:
@@ -256,10 +260,10 @@ def parse_page_frontmatter(markdown: str) -> PageFrontmatter:
         body=body.removeprefix("\n"),
         has_frontmatter=True,
         page_type=page_type,
-        tags=None if tags is None else _dedupe_tags(filter(None, tags)),
-        aliases=None if aliases is None else _dedupe_aliases(filter(None, aliases)),
-        title=_entry_text(header.get("title")),
-        description=_entry_text(header.get("description")),
+        tags=None if tags is None else _dedupe_tags(tags),
+        aliases=None if aliases is None else _dedupe_aliases(aliases),
+        title=entry_text(header.get("title")),
+        description=entry_text(header.get("description")),
         type_ignored=header.get("type") is not None and page_type is None,
         header=header,
     )

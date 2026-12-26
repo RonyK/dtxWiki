@@ -46,7 +46,10 @@ def _split(markdown: str) -> _Document:
     # An edit gives a header in an unusual form one key per line. Compare all
     # sides in that form, or every key would look changed.
     plain = plain_header(text)
-    if plain is not None:
+    named = {entry.key for entry in header.entries}
+    # A key written twice, or repeated by another, cannot be merged by key.
+    by_key = len(named) == len(header.entries) and not header.anchored
+    if plain is not None and by_key:
         text, header = plain, read_header(plain)
         starts = [
             max(text.rfind("\n", 0, entry.start), text.rfind("\r", 0, entry.start)) + 1
@@ -57,6 +60,12 @@ def _split(markdown: str) -> _Document:
             entry.key: text[first:last]
             for entry, first, last in zip(header.entries, starts, ends[1:], strict=True)
         }
+        # Nor can a line that belongs to no key.
+        if header.problem and any(
+            key is not None and len(read_header(lines).entries) != 1
+            for key, lines in keys.items()
+        ):
+            keys = None
     closing = markdown[end:body]
     # A page can end at its closing delimiter; a body cannot follow on it.
     if not closing.endswith(("\n", "\r")):

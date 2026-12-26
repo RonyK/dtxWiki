@@ -33,7 +33,7 @@ export function PagePropertiesEditor({ children, ...props }: HeaderEditorProps &
 }) {
   const { t } = useTranslation("pages");
   const [mode, setMode] = useState<"fields" | "yaml">("fields");
-  const broken = headerFields(props.header).problem !== null;
+  const broken = headerFields(props.header).unreadable;
   // Fixing the YAML does not take its editor away while it is in use.
   if (broken && mode !== "yaml") setMode("yaml");
   return (
@@ -185,7 +185,7 @@ function PropertyRow({ disabled, entry, header, onChange }: HeaderEditorProps & 
           error={t("editor.headerEditFailed")}
           hideLabel
           label={entry.key}
-          value={entry.text ?? ""}
+          value={entry.broken ? String(entry.display) : entry.text ?? ""}
         />
       )}
       <button

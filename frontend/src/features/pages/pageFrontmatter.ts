@@ -1,4 +1,4 @@
-import { isAlias, isCollection, isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Node } from "yaml";
+import { isAlias, isCollection, isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Node, type Scalar, type YAMLMap } from "yaml";
 
 /**
  * The YAML header of a page: where it is, what it says and one edit of it.
@@ -60,6 +60,10 @@ export type HeaderEntry = {
   keyEnd: number;
   valueStart: number;
   valueEnd: number;
+  /** An unquoted or broken value as written. */
+  raw: string | null;
+  /** The value is not YAML and was read as text. */
+  broken: boolean;
 };
 
 export type HeaderProblem = { line: number; duplicate: string | null };
@@ -69,18 +73,22 @@ export type PageHeader = {
   problem: HeaderProblem | null;
   /** Written as one `{key: value}` mapping instead of one key per line. */
   flow: boolean;
+  /** The header as YAML can read it; every offset is the same. */
+  yaml: string;
 };
 
 export type HeaderValue = string | string[];
 
-const KEY_LINE = /^(?:(?:(?:"[^"]*"|'[^']*')[ \t]*|[^\s#\-?>|*&!%@`[\]{}"',].*?):(?:\s|$)|\{)/;
+const KEY_LINE = /^(?:(?:[&!]\S*[ \t]+)*(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*|(?:[^\s#\-?>|*&!%@`[\]{}"',]|[-?](?=\S)).*?):(?:\s|$)|\{|\?[ \t])/;
+// `tags:[a]` is not YAML, but it is meant as a key and must not become body text.
+const BARE_KEY_LINE = /^(?:"[^"]*"|'[^']*'|[^\s\d:"'#>|*&!%@`[\]{},?-][^\s:]*)[ \t]*:(?!\/\/)/;
 /** `key: |` or `- >-`: the deeper lines below are text, whatever they say. */
 const BLOCK_SCALAR = /[:-][ \t]+(?:[&!]\S*[ \t]+){0,2}[|>][-+0-9]{0,2}(?:[ \t]+#.*)?$/;
 /** YAML takes no longer key in front of a colon. */
 const MAX_KEY = 1000;
 const PLAIN = /^\p{L}(?:[\p{L}\p{N}_ /.-]*[\p{L}\p{N}_/.-])?$/u;
 const RESERVED = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n"]);
-const EMPTY_HEADER: PageHeader = { entries: [], problem: null, flow: false };
+const EMPTY_HEADER: PageHeader = { entries: [], problem: null, flow: false, yaml: "" };
 
 function isDelimiter(line: string) {
   return /^(?:---|\.\.\.)[ \t\r]*$/.test(line);
@@ -96,6 +104,7 @@ function headerSpan(markdown: string): [start: number, end: number, body: number
   if (start === 0 || markdown.slice(0, start).trim() !== "---") return null;
   let hasKey = false;
   let hasContent = false;
+  let hasComment = false;
   // The indentation of the line that opened a block scalar.
   let scalar: number | null = null;
   for (let at = start; at <= markdown.length;) {
@@ -105,11 +114,13 @@ function headerSpan(markdown: string): [start: number, end: number, body: number
     const text = line.trim();
     if (text && (scalar === null || indentOf(line) <= scalar)) {
       scalar = null;
-      if (text === "---" || text === "...") return hasKey ? [start, at, next] : null;
-      if (!text.startsWith("#")) {
+      if (text === "---" || text === "...") return hasKey || (hasComment && !hasContent) ? [start, at, next] : null;
+      if (text.startsWith("#")) hasComment = true;
+      else {
         if (BLOCK_SCALAR.test(text)) scalar = indentOf(line);
         // A mapping may be indented as a whole, which its first line shows.
-        hasKey ||= KEY_LINE.test(hasContent ? line : text);
+        const keyLine = hasContent ? line : text;
+        hasKey ||= KEY_LINE.test(keyLine) || BARE_KEY_LINE.test(keyLine);
         hasContent = true;
       }
     }
@@ -132,39 +143,70 @@ export function headerWithText(text: string): string {
   return yaml.trim() ? `---\n${yaml}\n---\n` : "";
 }
 
+/** The last headers read: one edit reads the same text several times. */
+const readHeaders = new Map<string, PageHeader>();
+
+/** Read one header. A value that is not YAML costs only itself: it reads as the text it is. */
 export function readHeader(text: string): PageHeader {
-  if (!text.trim()) return EMPTY_HEADER;
+  const known = readHeaders.get(text);
+  if (known) return known;
+  let header = readYaml(text, text);
+  if (header.problem && header.entries.length === 0) {
+    const recovered = readYaml(maskBroken(text), text);
+    if (recovered.entries.length > 0) header = { ...recovered, problem: header.problem };
+  }
+  if (readHeaders.size >= 8) readHeaders.clear();
+  readHeaders.set(text, header);
+  return header;
+}
+
+function parseYaml(text: string) {
+  return parseDocument(text, {
+    version: "1.2", schema: "core", merge: false, prettyErrors: false, keepSourceTokens: true, uniqueKeys: false, logLevel: "silent",
+  });
+}
+
+/** The first key a nested mapping holds twice. 1 and "1" are one name wherever these values are read as JSON. */
+function repeatedKey(map: YAMLMap): Node | null {
+  const names = map.items.map((pair) => isScalar(pair.key) ? scalarText(pair.key) : null);
+  const index = names.findIndex((name, at) => name !== null && names.indexOf(name) < at);
+  return index < 0 ? null : map.items[index].key as Node;
+}
+
+/** `readable` is `text` with the characters of broken values replaced; every offset is the same. */
+function readYaml(readable: string, text: string): PageHeader {
   const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
   const failed = (offset: number, duplicate: string | null = null): PageHeader =>
-    ({ entries: [], problem: { line: lineAt(offset), duplicate }, flow: false });
-  const document = parseDocument(text, { version: "1.2", schema: "core", merge: false, prettyErrors: false, keepSourceTokens: true, logLevel: "silent" });
+    ({ entries: [], problem: { line: lineAt(offset), duplicate }, flow: false, yaml: text });
+  const document = parseYaml(readable);
   const error = document.errors[0];
   if (error) {
-    const duplicate = error.code === "DUPLICATE_KEY" ? /^[^:\n]*/.exec(text.slice(error.pos[0]))?.[0].trim() ?? null : null;
     // A bracket or quote left open is noticed later than it is written: name the key it is under.
     const open = /^Flow |closing/.test(error.message) && isMap(document.contents)
       ? document.contents.items.map((pair) => (pair.key as Node | null)?.range?.[0] ?? 0).filter((start) => start < error.pos[0]).pop()
       : undefined;
-    return failed(open ?? error.pos[0], duplicate);
+    return failed(open ?? error.pos[0]);
   }
   const root = document.contents;
+  if (root === null) return { ...EMPTY_HEADER, yaml: readable };
   if (!isMap(root)) return failed(0);
-  // 1 and "1" are one name wherever these values are read as JSON.
   let repeated: Node | null = null;
   visit(document, { Map: (_, map) => {
-    const names = map.items.map((pair) => isScalar(pair.key) ? scalarText(pair.key) : null);
-    const index = names.findIndex((name, at) => name !== null && names.indexOf(name) < at);
-    if (index >= 0) repeated ??= map.items[index].key as Node;
+    if (map !== root || root.flow) repeated ??= repeatedKey(map);
   } });
   if (repeated) return failed((repeated as Node).range?.[0] ?? 0, scalarText(repeated));
-  let values: Map<unknown, unknown>;
+  const twice = root.flow ? null : repeatedKey(root);
+  let values: unknown[];
   try {
-    values = document.toJS({ mapAsMap: true }) as Map<unknown, unknown>;
     JSON.stringify(document.toJS());
+    const byKey = document.toJS({ mapAsMap: true }) as Map<unknown, unknown>;
+    // `01` and `1` are one number, but two names.
+    values = byKey.size !== root.items.length
+      ? root.items.map((pair) => (pair.value as Node | null)?.toJS(document, { mapAsMap: true }) ?? null)
+      : [...byKey.values()];
   } catch {
     return failed(0);
   }
-  const jsValues = [...values.values()];
   const entries = root.items.map((pair, index): HeaderEntry => {
     const key = pair.key as Node;
     const [scalarStart, keyEnd] = key.range ?? [0, 0];
@@ -189,11 +231,24 @@ export function readHeader(text: string): PageHeader {
       if (isMap(at)) return { fields: at.items.map((field) => [String(displayOf(field.key)), displayOf(field.value)]) };
       return isScalar(at) ? scalarText(at) : "";
     };
-    const target = resolved(node);
-    return {
+    const written = text.slice(start, end);
+    const common = {
       key: isScalar(key) ? scalarText(key) : text.slice(keyStart, keyEnd),
       name: keyName(text.slice(keyStart, keyEnd), isScalar(key) ? scalarText(key) : null),
-      value: plainValue(jsValues[index]),
+      start: keyStart,
+      keyEnd: colon < 0 ? keyEnd : colon + 1,
+      valueStart: start,
+      valueEnd: end,
+    };
+    if (written !== readable.slice(start, end)) {
+      const raw = written.split("\n").map((line) => line.trim()).filter((line) => !line.startsWith("#")).join("\n");
+      return { ...common, value: unquoted(raw), display: unquoted(raw), text: unquoted(raw.split("\n")[0]), items: null, block: false, raw, broken: true };
+    }
+    const target = resolved(node);
+    const plain = isScalar(node) && node.type === "PLAIN" && !node.tag;
+    return {
+      ...common,
+      value: plainValue(values[index]),
       display: displayOf(target),
       text: isScalar(target) ? scalarText(target) : null,
       items: isSeq(target)
@@ -201,19 +256,98 @@ export function readHeader(text: string): PageHeader {
           const child = item as Node;
           const scalar = resolved(child);
           const [first, last] = child.range ?? [0, 0];
+          const source = text.slice(first, last).trimEnd();
           // A tag, an anchor or a second line belongs to the old place.
-          const own = isAlias(child) || (isScalar(child) && !child.tag && !child.anchor && !text.slice(first, last).includes("\n"));
-          return { text: isScalar(scalar) ? scalarText(scalar) : null, start: first, end: last, own };
+          const own = isAlias(child) || (!(child as { tag?: string }).tag && !(child as { anchor?: string }).anchor && !source.includes("\n"));
+          const isNull = isScalar(scalar) && scalar.value === null && scalar.type === "PLAIN" && !scalar.tag;
+          // `a: b` in one line is its text.
+          const label = isScalar(scalar) ? scalarText(scalar) : isAlias(child) || /^[[{]|\n/.test(source) ? null : source;
+          return { text: isNull ? null : label, start: first, end: isScalar(child) ? last : first + source.length, own };
         })
         : null,
       block,
-      start: keyStart,
-      keyEnd: colon < 0 ? keyEnd : colon + 1,
-      valueStart: start,
-      valueEnd: end,
+      raw: plain ? written : null,
+      broken: false,
     };
   });
-  return { entries, problem: null, flow: Boolean(root.flow) };
+  const problem = twice ? { line: lineAt(twice.range?.[0] ?? 0), duplicate: scalarText(twice as Scalar) } : null;
+  return { entries, problem, flow: Boolean(root.flow), yaml: readable };
+}
+
+/** The text with every value that is not YAML by itself made plain text. */
+function maskBroken(text: string): string {
+  const masked = text.split("");
+  const lines: Array<[start: number, line: string]> = [];
+  for (let at = 0; at < text.length;) {
+    const next = lineEnd(text, at);
+    const line = text.slice(at, next);
+    if (line.trim() && !line.trim().startsWith("#")) lines.push([at, line]);
+    at = next;
+  }
+  const indent = lines.length > 0 ? indentOf(lines[0][1]) : 0;
+  // Where each key starts, and where its colon is (0 for `? key`) and its line.
+  const keys: Array<[start: number, colon: number, row: number]> = [];
+  let stray = false;
+  for (const [row, [at, line]] of lines.entries()) {
+    const own = indentOf(line);
+    const start = at + own;
+    const rest = line.slice(own).replace(/\n$/, "");
+    if (own > indent || (keys.length > 0 && /^[-:](?:\s|$)/.test(rest))) {
+      if (stray) masked[start] = "#";
+      continue;
+    }
+    stray = false;
+    const key = own === indent && !rest.startsWith("{") ? KEY_LINE.exec(rest)?.[0] : undefined;
+    if (/^\?(?:\s|$)/.test(rest)) keys.push([start, 0, row]);
+    else if (key) keys.push([start, start + key.length - (key.endsWith(":") ? 1 : 2), row]);
+    else {
+      masked[start] = "#"; // belongs to no key
+      stray = true;
+    }
+  }
+  const anchors = new Set<string>();
+  keys.forEach(([start, colon, row], index) => {
+    const end = index + 1 < keys.length ? keys[index + 1][0] - indent : text.length;
+    if (isReadable(masked.slice(start - indent, end).join(""), anchors)) return;
+    if (colon === 0) {
+      for (const [at, line] of lines.slice(row, keys[index + 1]?.[2])) masked[at + indentOf(line)] = "#";
+      return;
+    }
+    let value = masked.slice(colon + 1, end).join("").trimEnd();
+    // Comments and stray lines below the value are not part of it.
+    for (let last = value.lastIndexOf("\n"); last >= 0 && value.slice(last).trim().startsWith("#"); last = value.lastIndexOf("\n")) {
+      value = value.slice(0, last).trimEnd();
+    }
+    const blanks = indentOf(value);
+    for (let at = 0; at < value.length; at += 1) masked[colon + 1 + at] = at < blanks ? " " : "x";
+  });
+  return masked.join("");
+}
+
+/** Whether one key and its value are YAML, given the anchors of the keys above. */
+function isReadable(block: string, anchors: Set<string>): boolean {
+  const document = parseYaml(block);
+  if (document.errors.length > 0 || !isMap(document.contents) || document.contents.items.length !== 1) return false;
+  let readable = true;
+  visit(document, { Node: (_, node) => {
+    if (isMap(node) && repeatedKey(node)) readable = false;
+    if (isAlias(node)) readable &&= anchors.has(node.source);
+    else if (node.anchor) anchors.add(node.anchor);
+  } });
+  return readable;
+}
+
+/** Text in one pair of quotes without them. */
+function unquoted(text: string): string {
+  return /^"[^"]*"$|^'[^']*'$/.test(text) ? text.slice(1, -1) : text;
+}
+
+/** The entries of an unquoted `a, b`, or of a list that is not YAML. */
+function splitLabels(raw: string): string[] {
+  const parts = raw.startsWith("-")
+    ? raw.split("\n").filter((line) => line.startsWith("-")).map((line) => line.slice(1))
+    : raw.replace(/^\[/, "").replace(/\]$/, "").match(/\s*(?:"[^"]*"|'[^']*')\s*(?=,|$)|[^,]+/g) ?? [];
+  return parts.map((part) => part.trim()).filter((part) => !/^(?:~|null|Null|NULL|)$/.test(part)).map(unquoted);
 }
 
 function keyName(written: string, text: string | null): string {
@@ -234,6 +368,11 @@ function plainValue(value: unknown): unknown {
   return Array.isArray(value) ? value.map(plainValue) : value;
 }
 
+/** The entry of a key; the last one counts when it is written twice. */
+function entryOf(entries: HeaderEntry[], key: string): HeaderEntry | undefined {
+  return entries.filter((entry) => entry.key === key).at(-1);
+}
+
 function entryText(entry: HeaderEntry | undefined): string | null {
   return entry && entry.value !== null ? entry.text?.trim() || null : null;
 }
@@ -246,6 +385,7 @@ function entryType(entry: HeaderEntry | undefined): string | null {
 function entryLabels(entry: HeaderEntry | undefined): string[] | null {
   if (!entry) return null;
   if (entry.items) return entry.items.flatMap((item) => item.text ?? []);
+  if (entry.raw !== null && (entry.broken || entry.raw.includes(","))) return splitLabels(entry.raw);
   const text = entryText(entry);
   return text === null ? [] : [text];
 }
@@ -253,14 +393,16 @@ function entryLabels(entry: HeaderEntry | undefined): string[] | null {
 /** What a header states for the page's own fields, read as the server does; null where it says nothing. */
 export function headerFields(header: string) {
   const { entries, problem } = readHeader(headerText(header));
-  const find = (key: string) => entries.find((entry) => entry.key === key);
+  const find = (key: string) => entryOf(entries, key);
   const tags = entryLabels(find("tags"));
   const aliases = entryLabels(find("aliases"));
   return {
+    /** The first thing that is not YAML; the other values are read all the same. */
     problem,
+    unreadable: problem !== null && entries.length === 0,
     title: entryText(find("title")),
     type: entryType(find("type")),
-    tags: tags && dedupe(tags.map((tag) => tag.trim()), (tag) => tag),
+    tags: tags && dedupe(tags.map((tag) => tag.trim().replace(/^#+/, "")), (tag) => tag),
     aliases: aliases && dedupe(
       aliases.map((alias) => [...alias.trim().replace(/\s+/g, " ")].slice(0, 80).join("")),
       (alias) => alias.toLowerCase(),
@@ -271,7 +413,9 @@ export function headerFields(header: string) {
 
 /** The header's keys that have no input of their own, in the author's order. */
 export function headerProperties(header: string): HeaderEntry[] {
-  return readHeader(headerText(header)).entries.filter((entry) => !FIELD_KEYS.includes(entry.key));
+  const { entries } = readHeader(headerText(header));
+  const last = new Map(entries.map((entry) => [entry.key, entry]));
+  return entries.filter((entry) => !FIELD_KEYS.includes(entry.key) && last.get(entry.key) === entry);
 }
 
 /** Whether a new property can take this name. */
@@ -313,7 +457,7 @@ export function parsePageDocument(markdown: string, fallback: Partial<PageMetada
 export function headerWithFields(header: string, metadata: PageMetadata, title: string): string {
   const fields = headerFields(header);
   // An unreadable header is saved as typed, never half-rewritten.
-  if (fields.problem) return header;
+  if (fields.unreadable) return header;
   const changes: Record<string, HeaderValue> = {};
   const name = title.trim();
   // An input writes its key itself; here only a key the header lacks is added.
@@ -334,7 +478,7 @@ function sameList(left: string[], right: string[]) {
 
 /**
  * Give keys new values (null removes a key). Every other key and all comments
- * stay. Returns null when that is impossible: the header is unreadable, or
+ * stay. Returns null when that is impossible: nothing in it is readable, or
  * another value repeats the edited one through an alias.
  */
 export function editHeader(header: string, changes: Record<string, HeaderValue | null>, place: "top" | "end" = "top"): string | null {
@@ -380,8 +524,7 @@ export function setHeaderYaml(header: string, key: string, yaml: string): string
 
 /** Set one key to text the author typed: `3` is written as is, `a: b` as a string. */
 export function setHeaderText(header: string, key: string, text: string): string | null {
-  const find = (from: string) => readHeader(headerText(from)).entries.find((entry) => entry.key === key);
-  if (typeof find(header)?.value !== "string" && !text.includes("\n")) {
+  if (typeof entryOf(readHeader(headerText(header)).entries, key)?.value !== "string" && !text.includes("\n")) {
     const plain = writeHeader(header, [{
       key,
       write: (source, entry) => scalarLines(source, entry, key, text),
@@ -396,10 +539,10 @@ export function setHeaderText(header: string, key: string, text: string): string
 export function entryYaml(header: string, entry: HeaderEntry): string {
   // In `{a: 1, b: 2}` the line of a value holds other keys too.
   const text = plainText(headerText(header));
-  const { keyEnd, valueEnd } = readHeader(text).entries.find((item) => item.key === entry.key) ?? entry;
+  const { keyEnd, valueEnd } = entryOf(readHeader(text).entries, entry.key) ?? entry;
   const [first, ...rest] = text.slice(keyEnd, typedEnd(text, valueEnd)).replace(/\n$/, "").split("\n");
-  const indents = rest.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length);
-  const indent = Math.min(valueIndent(first.trim()), ...indents);
+  const indent = rest.filter((line) => line.trim())
+    .reduce((least, line) => Math.min(least, line.length - line.trimStart().length), valueIndent(first.trim()));
   const lines = rest.map((line) => line.slice(Math.min(indent, line.length - line.trimStart().length)));
   return (first.trim() ? [first.trim(), ...lines] : lines).join("\n");
 }
@@ -427,19 +570,25 @@ function commentsIn(text: string): HeaderComment[] {
   let at = 0;
   let blanks = "";
   let lineStart = 0;
-  for (const token of new Lexer().lex(text)) {
+  for (const token of new Lexer().lex(readHeader(text).yaml)) {
     // The lexer marks documents and scalars with characters that are not in the text.
     if (token === "\u0002" || token === "\u0018" || token === "\u001f") continue;
     if (token.startsWith("#") && (at === 0 || /\s/.test(text[at - 1]))) {
       const start = at - blanks.length;
-      comments.push({ start, text: blanks + token.trimEnd(), alone: start === lineStart });
+      comments.push({ start, text: blanks + text.slice(at, at + token.length).trimEnd(), alone: start === lineStart });
     }
     at += token.length;
     blanks = /^[ \t]+$/.test(token) ? token : "";
     const newline = token.lastIndexOf("\n");
     if (newline >= 0) lineStart = at - token.length + newline + 1;
   }
-  return comments;
+  for (const entry of readHeader(text).entries.filter((item) => item.broken)) {
+    // YAML saw no comments in a value that is not YAML.
+    for (const own of text.slice(entry.keyEnd, entry.valueEnd).matchAll(/(?<=\n)[ \t]*#.*|^[ \t]+#.*/g)) {
+      comments.push({ start: entry.keyEnd + own.index, text: own[0].trimEnd(), alone: own.index > 0 });
+    }
+  }
+  return comments.sort((left, right) => left.start - right.start);
 }
 
 /** The end of what the author can type for a value: indented comments below it are part of it. */
@@ -541,14 +690,20 @@ function writeHeader(header: string, changes: HeaderChange[], place: "top" | "en
   if (changes.length === 0) return header;
   const source = headerText(header);
   const before = readHeader(source);
-  if (before.problem) return null;
+  if (before.problem && before.entries.length === 0) return null;
   let text = plainText(source);
   const comments = commentsIn(source).map((item) => item.text.trim());
   const { entries } = readHeader(text);
   let added = "";
   const written: Array<[start: number, end: number, lines: string]> = [];
   for (const change of changes) {
-    const entry = entries.find((item) => item.key === change.key);
+    const entry = entryOf(entries, change.key);
+    if (change.matches(undefined)) {
+      // A key written twice is removed twice, or the other value would come back.
+      for (const other of entries.filter((item) => item.key === change.key && item !== entry)) {
+        written.push([lineStartOf(text, other.start), lineEnd(text, other.valueEnd), change.write(text, other)]);
+      }
+    }
     const lines = change.write(text, entry);
     if (!entry) {
       added += lines;
@@ -571,8 +726,10 @@ function writeHeader(header: string, changes: HeaderChange[], place: "top" | "en
   const after = readHeader(edited);
   const named = new Set(changes.map((change) => change.key));
   const kept = (entries: HeaderEntry[]) => JSON.stringify(entries.filter((entry) => !named.has(entry.key)).map((entry) => [entry.key, said(entry)]));
-  if (after.problem || kept(after.entries) !== kept(before.entries)) return null;
-  if (!changes.every((change) => change.matches(after.entries.find((entry) => entry.key === change.key)))) return null;
+  // An edit writes YAML; what was broken elsewhere stays as it is.
+  if ((after.problem && !before.problem) || kept(after.entries) !== kept(before.entries)) return null;
+  const ends = changes.map((change) => [change, entryOf(after.entries, change.key)] as const);
+  if (!ends.every(([change, entry]) => !entry?.broken && change.matches(entry))) return null;
   const left = commentsIn(edited).map((item) => item.text.trim());
   for (const comment of comments) {
     const index = left.indexOf(comment);

@@ -343,7 +343,8 @@ class ReadConceptOutput(BaseModel):
         default=None,
         description=(
             "Every value of a Context page's YAML header as its author wrote it, "
-            "including keys dtxWiki does not know. type, title, tags and aliases "
+            "including keys dtxWiki does not know. title, type, slug, "
+            "description, tags and aliases are text. type, title, tags and aliases "
             "are filled in from the page when its header lacks them. The values are "
             "the document's own claims; version_status and stable_url hold dtxWiki's "
             "facts."
@@ -351,7 +352,10 @@ class ReadConceptOutput(BaseModel):
     )
     frontmatter_problem: str | None = Field(
         default=None,
-        description="Why the header could not be read; frontmatter is then null.",
+        description=(
+            "What in the header is not YAML; that value is given as the text it "
+            "is. frontmatter is null when nothing could be read."
+        ),
     )
     neighbors: ConceptNeighbors | None = None
     as_of: datetime | None = None

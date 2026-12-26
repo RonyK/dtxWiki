@@ -9,7 +9,6 @@ import {
   headerProperties,
   headerText,
   headerWithFields,
-  headerWithText,
   parsePageDocument,
   readHeader,
   setHeaderText,
@@ -108,11 +107,14 @@ describe("page header", () => {
     expect(editHeader("---\ntype: &k M\nx: *k\n---\n", { type: "P" })).toBeNull();
   });
 
-  it("reports the line of broken YAML and saves it as typed", () => {
-    const header = headerWithText("type: M\nx: [1\ny: 2");
-    expect(headerFields(header).problem).toMatchObject({ line: 2 });
+  it("reads and edits every other key when a value is not YAML", () => {
+    const header = "---\ntitle: Release: notes\nowner: @kim\ntags: red, blue # c\ntype: guide\n---\n";
+    expect(headerFields(header)).toMatchObject({ problem: { line: 1 }, tags: ["red", "blue"], title: "Release: notes", type: "guide" });
+    expect(editHeader(header, { tags: ["red", "x"] })).toBe(header.replace("red, blue # c", "# c\n  - red\n  - x"));
+    expect(editHeader(header, { title: "Release: 2" })).toBe(header.replace("Release: notes", '"Release: 2"'));
     expect(headerFields("---\na: 1\na: 2\n---\n").problem).toEqual({ duplicate: "a", line: 2 });
-    expect(headerWithFields(header, { aliases: [], tags: ["t"], type: "P" }, "T")).toBe(header);
+    const flow = "---\n{x: [1\n---\n";
+    expect(headerWithFields(flow, { aliases: [], tags: ["t"], type: "P" }, "T")).toBe(flow);
   });
 
   it("leaves prose between thematic breaks and an unusable type alone", () => {
