@@ -178,7 +178,6 @@ export function GraphView({
   const forcedColors = useMediaQuery("(forced-colors: active)");
   const tokens = useLocalGraphTokens(graphRegionRef, forcedColors);
   const nodeVisuals = useMemo(() => ({ tokens, forcedColors }), [tokens, forcedColors]);
-  const staticVisuals = useMemo<StaticDiagramVisuals>(() => ({ tokens, forcedColors }), [tokens, forcedColors]);
   const expansionAvailability = payload.capabilities?.expand === false
     ? "unsupported"
     : payload.query.seeds.length >= 8
@@ -273,7 +272,13 @@ export function GraphView({
     };
   }, [applyHistoryVisibility, canvasScopeKey, currentNode, filters, historical, historyCatalog, hoveredEventId, payload, scene, showFuture, t, timeline, visibleCursor]);
   // Static relationships stay current even while the canvas replays history.
-  const canDrawStatic = useDiagramRenderer(staticOpen ? "mermaid" : null) !== null;
+  const staticRenderer = useDiagramRenderer(staticOpen ? "mermaid" : null);
+  const canDrawStatic = staticRenderer !== null;
+  const staticTheme = forcedColors ? null : staticRenderer?.theme;
+  const staticVisuals = useMemo<StaticDiagramVisuals>(
+    () => ({ tokens, paper: staticTheme ?? undefined, forcedColors }),
+    [tokens, forcedColors, staticTheme],
+  );
   const staticScene = useMemo(() => localizedGraphScene(
     filterGraphScene(staticPayload, filters), t), [filters, staticPayload, t]);
   const staticDiagram = useMemo(
@@ -741,7 +746,7 @@ export function GraphView({
   }
 
   function exportFilteredScene() {
-    const blob = new Blob([graphSceneToMermaid(scene, staticVisuals, { iconSlot: false }).source], {
+    const blob = new Blob([graphSceneToMermaid(scene, nodeVisuals, { iconSlot: false }).source], {
       type: "text/plain;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.schemas.common import RESTResponseBase
 
@@ -11,7 +11,10 @@ class WebPluginView(BaseModel):
     version: str
     author: str
     license: str
+    # Empty for a plugin that only brings themes.
     languages: list[str]
+    # The names of the themes it brings.
+    themes: list[str]
     built_in: bool
     always_on: bool
 
@@ -46,8 +49,19 @@ class AdminPluginUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DiagramThemeView(BaseModel):
+    id: str
+    name: str
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class WorkspacePluginView(WebPluginView):
     enabled: bool
+    # The theme its diagrams are drawn in; null is its own look.
+    theme_id: str | None
+    # The installed themes this plugin can use, whichever plugin brings them.
+    available_themes: list[DiagramThemeView]
 
 
 class WorkspacePluginsData(BaseModel):
@@ -63,6 +77,17 @@ class WorkspacePluginsResponse(RESTResponseBase):
 
 
 class WorkspacePluginUpdateRequest(BaseModel):
-    enabled: bool
+    """What is left out stays as it is; a null `theme_id` is the default theme."""
+
+    enabled: bool = Field(
+        default=False, json_schema_extra=lambda schema: schema.pop("default")
+    )
+    theme_id: str | None = None
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> "WorkspacePluginUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("enabled or theme_id is required")
+        return self

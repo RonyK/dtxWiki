@@ -20,6 +20,7 @@ const RENDERERS = Object.entries(PLUGINS).map(([name, { manifest }]): DiagramRen
   languages: manifest.contributes[0].languages,
   module_url: name,
   renderer_id: manifest.contributes[0].rendererId,
+  theme: null,
 }));
 
 export async function loadDiagramModule(_id: string, name: string): Promise<DiagramModule> {

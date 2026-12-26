@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { LOCAL_URL_PATTERN } from "./cssSafety";
 
@@ -7,14 +7,21 @@ let diagramMountSequence = 0;
 // element whenever it rewrites the host's innerHTML; that one is moved again.
 const mountedSvgs = new WeakSet<Element>();
 
+/** The paper of a themed diagram, for the element around it; undefined keeps the usual one. */
+export function diagramPaper(surface: string | undefined) {
+  return surface ? { "--chart-surface": surface } as CSSProperties : undefined;
+}
+
 /** Puts sanitised SVG markup on the page, with ids of this copy's own. */
 export function DiagramSvg({
   className,
   onDoubleClick,
+  style,
   svg,
 }: {
   className: string;
   onDoubleClick?: () => void;
+  style?: CSSProperties;
   svg: string;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -36,6 +43,7 @@ export function DiagramSvg({
       dangerouslySetInnerHTML={html}
       onDoubleClick={onDoubleClick}
       ref={hostRef}
+      style={style}
     />
   );
 }

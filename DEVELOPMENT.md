@@ -699,6 +699,37 @@ make frontend-dev
 }
 ```
 
+다이어그램 테마도 같은 zip으로 설치합니다. `contributes`에 테마 항목을 넣으며, 테마만
+담은 zip에는 `plugin.json`만 있으면 됩니다. `plugins`는 테마를 쓸 플러그인의 ID이고, 비우거나
+생략하면 모든 다이어그램 플러그인에서 고를 수 있습니다. 색은 모두 `#rrggbb`이고 `series`는
+8개입니다. 렌더러는 고른 테마의 색을 `render`의 `env.theme`으로 받으며, 기본 테마이면 `null`입니다.
+
+```json
+{
+  "manifest": 1,
+  "id": "acme.colours",
+  "version": "1.0.0",
+  "name": "Acme colours",
+  "contributes": [
+    {
+      "point": "dtxwiki.diagram.theme",
+      "contract": 1,
+      "themeId": "clay",
+      "name": "Clay",
+      "plugins": ["dtxwiki.mermaid"],
+      "colors": {
+        "surface": "#fffaf3", "ink": "#2b1a0f", "line": "#7a4b2a", "border": "#9a6238",
+        "node": "#f7e3cf", "nodeAlt": "#efd0b1",
+        "cluster": "#fdf2e6", "clusterBorder": "#d0a27a",
+        "note": "#e6f0d8", "noteBorder": "#7c9450", "noteInk": "#27330f",
+        "series": ["#b4532a", "#2f7f79", "#d79a1e", "#6b4fa0",
+                   "#4c8f3a", "#c2456b", "#3a6fb0", "#7a7a2a"]
+      }
+    }
+  ]
+}
+```
+
 `dtxwiki.`로 시작하는 ID는 기본 제공 플러그인용이고, 한 언어는 한 플러그인만 그릴 수
 있습니다. zip은 32 MiB, 압축을 푼 크기는 128 MiB, 파일은 2,000개까지입니다.
 

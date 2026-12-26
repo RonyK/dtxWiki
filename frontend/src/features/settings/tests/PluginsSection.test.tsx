@@ -16,7 +16,7 @@ vi.mock("../../auth/IdentityVerificationPanel", () => ({
 
 const mermaid: api.WebPlugin = {
   id: "dtxwiki.mermaid", name: "Mermaid", version: "1.0.0", author: "dtxWiki", license: "",
-  languages: ["mermaid"], built_in: true, always_on: true,
+  languages: ["mermaid"], themes: [], built_in: true, always_on: true,
 };
 const nomnoml: api.WebPlugin = {
   ...mermaid, id: "acme.nomnoml", name: "Nomnoml", languages: ["nomnoml"], built_in: false, always_on: false,
@@ -24,27 +24,35 @@ const nomnoml: api.WebPlugin = {
 
 describe("plugin settings", () => {
   const reload = vi.fn();
+  const night = { id: "acme.colours/night", name: "Night" };
+  const here = (plugin: api.WebPlugin, enabled: boolean, theme_id: string | null = null): api.WorkspacePlugin =>
+    ({ ...plugin, enabled, theme_id, available_themes: [night] });
   const show = (section: React.ReactNode) => render(
     <DiagramRenderersContext.Provider value={{ list: [], reload }}>{section}</DiagramRenderersContext.Provider>,
   );
   beforeEach(() => vi.resetAllMocks());
 
-  it("lets a workspace switch only what the server does not keep on", async () => {
+  it("lets a workspace switch what the server does not keep on, and choose themes", async () => {
     vi.mocked(api.listWorkspacePlugins).mockResolvedValue([
-      { ...mermaid, enabled: true }, { ...nomnoml, enabled: false },
+      here(mermaid, true), here(nomnoml, false),
     ]);
-    vi.mocked(api.setWorkspacePlugin).mockResolvedValue([
-      { ...mermaid, enabled: true }, { ...nomnoml, enabled: true },
-    ]);
+    vi.mocked(api.updateWorkspacePlugin)
+      .mockResolvedValueOnce([here(mermaid, true), here(nomnoml, true)])
+      .mockResolvedValueOnce([here(mermaid, true, night.id), here(nomnoml, true)]);
     show(<WorkspacePluginsSection labelledBy="title" workspaceId="ws" />);
 
     const [toggle, ...others] = await screen.findAllByRole("switch");
     expect(others).toEqual([]);
     await userEvent.click(toggle);
-    expect(api.setWorkspacePlugin).toHaveBeenCalledWith("ws", "acme.nomnoml", true);
+    expect(api.updateWorkspacePlugin).toHaveBeenCalledWith("ws", "acme.nomnoml", { enabled: true });
     expect(toggle).toBeChecked();
+    const theme = screen.getByRole("combobox", { name: "Mermaid theme" });
+    expect(theme).toHaveDisplayValue("Default theme");
+    await userEvent.selectOptions(theme, "Night");
+    expect(api.updateWorkspacePlugin).toHaveBeenLastCalledWith("ws", "dtxwiki.mermaid", { theme_id: night.id });
+    expect(theme).toHaveDisplayValue("Night");
     // The diagrams of this tab's other pages follow.
-    expect(reload).toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("installs the chosen zip once the administrator is verified", async () => {

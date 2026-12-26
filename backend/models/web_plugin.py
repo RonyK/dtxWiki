@@ -27,7 +27,7 @@ class WebPluginRecord(UuidPrimaryKeyMixin, CreatedAtMixin, Base):
 
 
 class WorkspaceWebPlugin(Base):
-    """A workspace's own choice; it has no effect while the plugin is always on."""
+    """What a workspace chose for one plugin."""
 
     __tablename__ = "workspace_web_plugin"
 
@@ -41,4 +41,7 @@ class WorkspaceWebPlugin(Base):
         primary_key=True,
     )
     plugin_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # It has no effect while the plugin is always on.
     enabled: Mapped[bool] = mapped_column()
+    # "<plugin id>/<theme id>" of the theme it draws in; null is the default.
+    theme_id: Mapped[str | None] = mapped_column(Text)
