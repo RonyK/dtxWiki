@@ -44,9 +44,10 @@
   former list. The editor suggests the types used in the workspace.
   Type filters ignore letter case, and a keyword search filtered by type no
   longer fails when it matches a claim.
-- A Context page keeps its whole YAML header as its author wrote it: a save
-  changes only the values that were edited, so comments, order, quoting and
-  keys dtxWiki does not know stay. dtxWiki no longer writes `slug`, `icon` or
+- A Context page keeps its whole YAML header. A save writes only the edited
+  keys anew, so comments, order and keys dtxWiki does not know stay. An edited
+  list gets one item per line, and the first edit gives a header written as
+  one `{key: value}` mapping one key per line. dtxWiki no longer writes `slug`, `icon` or
   empty lists into the header. A header that is not valid YAML is saved as
   written with a warning. Any block between `---` lines at the top of a page
   that holds a `key:` line is a header, also when dtxWiki knows none of its
@@ -59,8 +60,8 @@
   `frontmatter_problem`. `version_status` and the page address are no longer
   repeated inside `frontmatter`.
 - Migration `07e771bac1ce` follows `a73ab6a2ef86` and removes the database
-  rule on page types. Back up the database first: a downgrade stops once a page uses a type
-  outside the former list.
+  rule on page types. Back up the database first: a downgrade stops once a
+  page or any of its versions uses a type outside the former list.
 - Review approval can be undone only while no other version descends from
   its published version.
 - The MCP tool contract adds the Ask warnings `llm_composer_retryable`,

@@ -884,8 +884,8 @@ describe("PageEditor", () => {
       expect(createBody.body_md).not.toMatch(/^(slug|icon):/m);
       expect(createBody.body_md).not.toContain("\ncover:");
       expect(createBody.body_md).toContain("type: decision");
-      expect(createBody.body_md).toContain("tags: [Migration, Infra]");
-      expect(createBody.body_md).toContain("aliases: [Launch Plan]");
+      expect(createBody.body_md).toContain("tags:\n  - Migration\n  - Infra");
+      expect(createBody.body_md).toContain("aliases:\n  - Launch Plan");
     });
     expect(fetchMock.mock.calls.map((call) => call[0])).toContain(
       `${BASE}/api/v1/workspaces/11111111-1111-4111-8111-111111111111/library/items?limit=100`,

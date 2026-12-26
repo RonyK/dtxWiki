@@ -221,11 +221,11 @@ def test_context_edit_patch_fixes_final_body_and_replays_matching_receipt(
                     new_text="title: Patched title",
                 ),
                 ReplaceTextOperation(
-                    op="replace_text", old_text="tags: [staged]", new_text="tags: []"
+                    op="replace_text", old_text="tags:\n  - staged", new_text="tags: []"
                 ),
                 ReplaceTextOperation(
                     op="replace_text",
-                    old_text="aliases: [Staged alias]",
+                    old_text="aliases:\n  - Staged alias",
                     new_text="aliases: []",
                 ),
             ],

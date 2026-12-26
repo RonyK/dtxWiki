@@ -1,5 +1,8 @@
 """Reading page metadata from the YAML header and editing it in place."""
 
+import json
+from pathlib import Path
+
 from backend.utils.frontmatter_header import edit_header, header_span
 from backend.utils.page_frontmatter import parse_page_frontmatter, public_page_body
 
@@ -75,43 +78,11 @@ class TestParse:
 
 
 class TestEdit:
-    def test_an_edit_changes_only_the_value_it_names(self) -> None:
-        source = (
-            "---\n"
-            "# owner note\n"
-            "title: >-  # folded\n"
-            "  Gross\n"
-            "  margin\n"
-            "# about the list\n"
-            "tags: # why\n"
-            "  - a # first\n"
-            "  # second\n"
-            "  - 'it''s'\n"
-            "담당팀: {이름: 플랫폼}\n"
-            "note: |\n"
-            "  ---\n"
-            "  kept\n"
-            "---\n"
-            "Body.\n"
-        )
-        parsed = parse_page_frontmatter(source)
-        assert (parsed.title, parsed.tags) == ("Gross margin", ["a", "it's"])
-        assert parsed.header.values["note"] == "---\nkept\n"
-
-        edited = edit_header(
-            source, {"title": "새 제목", "tags": ["a", "b: c"], "type": "Metric"}
-        )
-
-        assert edited == source.replace(
-            "title: >-  # folded\n  Gross\n  margin\n", "title: 새 제목  # folded\n"
-        ).replace("  - 'it''s'\n", '  - "b: c"\n').replace(
-            "---\n# owner", "---\ntype: Metric\n# owner", 1
-        )
-
-    def test_a_value_another_key_refers_to_is_not_edited(self) -> None:
-        source = "---\ntype: &k M\nx: *k\n---\n"
-        assert parse_page_frontmatter(source).header.values["x"] == "M"
-        assert edit_header(source, {"type": "P"}) is None
+    def test_an_edit_keeps_every_other_key_and_all_comments(self) -> None:
+        # The browser writes the same results: pageFrontmatter.test.ts.
+        cases = json.loads(Path("shared/fixtures/header_edits.json").read_text())
+        for case in cases:
+            assert edit_header(case["document"], case["changes"]) == case["expected"]
 
     def test_prose_between_rules_is_body_but_never_public(self) -> None:
         prose = "---\nA sentence.\n---\nBody.\n"

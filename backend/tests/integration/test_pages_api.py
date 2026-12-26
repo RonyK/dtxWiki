@@ -1485,8 +1485,8 @@ def test_pages_api_create_list_read_update(page_service):
     assert created["aliases"] == ["Launch Plan", "Release Brief"]
     assert created["body_md"].startswith("---\n")
     assert "type: decision" in created["body_md"]
-    assert "tags: [release, decision]" in created["body_md"]
-    assert "aliases: [Launch Plan, Release Brief]" in created["body_md"]
+    assert "tags:\n  - release\n  - decision" in created["body_md"]
+    assert "aliases:\n  - Launch Plan\n  - Release Brief" in created["body_md"]
     assert created["body_md"].endswith("# Hello")
 
     list_response = client.get(pages_url(page_service))
@@ -1575,7 +1575,7 @@ def test_pages_api_create_list_read_update(page_service):
     assert updated["body_md"].startswith("---\n")
     assert "type: guide" in updated["body_md"]
     assert "tags:" not in updated["body_md"]
-    assert "aliases: [Updated Alias]" in updated["body_md"]
+    assert "aliases:\n  - Updated Alias" in updated["body_md"]
     assert updated["body_md"].endswith("# Hello v2")
     assert updated["page_type"] == "guide"
     assert updated["tags"] == []
@@ -2146,7 +2146,7 @@ def test_pages_api_metadata_only_update_writes_frontmatter_version(page_service)
     assert data["page_type"] == "decision"
     assert data["tags"] == ["policy", "release"]
     assert "type: decision" in data["body_md"]
-    assert "tags: [policy, release]" in data["body_md"]
+    assert "tags:\n  - policy\n  - release" in data["body_md"]
 
 
 def test_pages_api_partial_metadata_update_preserves_existing_tags(page_service):
@@ -2177,7 +2177,7 @@ def test_pages_api_partial_metadata_update_preserves_existing_tags(page_service)
     data = updated.json()["data"]
     assert data["page_type"] == "decision"
     assert data["tags"] == ["keep-me"]
-    assert "tags: [keep-me]" in data["body_md"]
+    assert "tags:\n  - keep-me" in data["body_md"]
 
 
 def test_pages_api_update_without_metadata_syncs_existing_non_default_frontmatter(
@@ -2210,7 +2210,7 @@ def test_pages_api_update_without_metadata_syncs_existing_non_default_frontmatte
     assert data["page_type"] == "decision"
     assert data["tags"] == ["release"]
     assert "type: decision" in data["body_md"]
-    assert "tags: [release]" in data["body_md"]
+    assert "tags:\n  - release" in data["body_md"]
     assert "# Rewritten without frontmatter" in data["body_md"]
 
 
@@ -2675,7 +2675,7 @@ def test_pages_api_empty_baseline_reports_metadata_only_first_version(page_servi
 
     assert response.status_code == 200
     diff = response.json()["data"]
-    assert "+tags: [first]" in diff["lines"]
+    assert "+  - first" in diff["lines"]
     assert diff["deletions"] == 0
     assert diff["metadata_changes"] == [
         "title",

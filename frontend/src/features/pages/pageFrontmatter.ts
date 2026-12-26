@@ -1,12 +1,13 @@
-import { isAlias, isCollection, isMap, isScalar, isSeq, parseDocument, visit, type Node } from "yaml";
+import { isAlias, isCollection, isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Node } from "yaml";
 
 /**
  * The YAML header of a page: where it is, what it says and one edit of it.
  *
  * The header is the author's text and the one place its values live. An edit
- * replaces only the value it names, so comments, order, quoting and keys
- * dtxWiki does not know stay as written. The rules match `frontmatter_header.py`;
- * the server decides what is stored.
+ * writes the named keys anew and leaves the lines of every other key, all
+ * comments and the key order alone; a header in an unusual form first gets one
+ * key per line. The rules match `frontmatter_header.py`, and `header_edits.json`
+ * holds both to the same results; the server decides what is stored.
  */
 
 /** Any one-line text; the author's own word for the kind of document. */
@@ -42,20 +43,23 @@ export type HeaderDisplay = string | { items: HeaderDisplay[] } | { fields: Arra
 
 export type HeaderEntry = {
   key: string;
+  /**
+   * What stands before the colon in plain form: `key`, or `? key` and a new
+   * line for a key that is a list or too long for one line.
+   */
+  name: string;
   value: unknown;
   display: HeaderDisplay;
   /** The characters of a scalar value; null for a list or a mapping. */
   text: string | null;
   /** The entries of a list value; null when the value is not a list. */
-  items: Array<{ text: string | null; start: number; end: number }> | null;
+  items: Array<{ text: string | null; start: number; end: number; own: boolean }> | null;
   block: boolean;
   start: number;
   /** Just after the colon that ends the key. */
   keyEnd: number;
   valueStart: number;
   valueEnd: number;
-  /** The end of the entry's last line, including its line break. */
-  end: number;
 };
 
 export type HeaderProblem = { line: number; duplicate: string | null };
@@ -72,6 +76,8 @@ export type HeaderValue = string | string[];
 const KEY_LINE = /^(?:(?:(?:"[^"]*"|'[^']*')[ \t]*|[^\s#\-?>|*&!%@`[\]{}"',].*?):(?:\s|$)|\{)/;
 /** `key: |` or `- >-`: the deeper lines below are text, whatever they say. */
 const BLOCK_SCALAR = /[:-][ \t]+(?:[&!]\S*[ \t]+){0,2}[|>][-+0-9]{0,2}(?:[ \t]+#.*)?$/;
+/** YAML takes no longer key in front of a colon. */
+const MAX_KEY = 1000;
 const PLAIN = /^\p{L}(?:[\p{L}\p{N}_ /.-]*[\p{L}\p{N}_/.-])?$/u;
 const RESERVED = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n"]);
 const EMPTY_HEADER: PageHeader = { entries: [], problem: null, flow: false };
@@ -131,7 +137,7 @@ export function readHeader(text: string): PageHeader {
   const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
   const failed = (offset: number, duplicate: string | null = null): PageHeader =>
     ({ entries: [], problem: { line: lineAt(offset), duplicate }, flow: false });
-  const document = parseDocument(text, { version: "1.2", schema: "core", merge: false, prettyErrors: false, logLevel: "silent" });
+  const document = parseDocument(text, { version: "1.2", schema: "core", merge: false, prettyErrors: false, keepSourceTokens: true, logLevel: "silent" });
   const error = document.errors[0];
   if (error) {
     const duplicate = error.code === "DUPLICATE_KEY" ? /^[^:\n]*/.exec(text.slice(error.pos[0]))?.[0].trim() ?? null : null;
@@ -161,19 +167,21 @@ export function readHeader(text: string): PageHeader {
   const jsValues = [...values.values()];
   const entries = root.items.map((pair, index): HeaderEntry => {
     const key = pair.key as Node;
-    const [keyStart, keyEnd] = key.range ?? [0, 0];
+    const [scalarStart, keyEnd] = key.range ?? [0, 0];
+    const marked = (token: { type: string }) => token.type === "anchor" || token.type === "tag";
+    const keyStart = pair.srcToken?.start.find(marked)?.offset ?? scalarStart;
     const node = pair.value as Node | null;
     const [from, to] = node?.range ?? [keyEnd, keyEnd];
     // An anchor or a tag belongs to the value but not to its range.
-    const colon = text.indexOf(":", keyEnd);
-    const written = colon < 0 ? from : colon + 1 + (/^[ \t]*/.exec(text.slice(colon + 1))?.[0].length ?? 0);
+    const marks = pair.srcToken?.sep ?? [];
+    const colon = marks.find((token) => token.type === "map-value-ind")?.offset ?? -1;
+    const valueAt = marks.find(marked)?.offset ?? from;
     // An empty value stands right after its colon, before any comment.
-    const empty = colon >= 0 && from === to && !/[&!]/.test(text[written] ?? "");
-    const start = empty ? colon + 1 : /[&!]/.test(text[written] ?? "") && written < from ? written : from;
+    const empty = from === to && valueAt === from;
+    const start = empty ? (colon < 0 ? keyEnd : colon + 1) : valueAt;
     const block = isCollection(node) ? !node.flow : false;
     const trimmed = block || (isScalar(node) && node.type?.startsWith("BLOCK"));
     const end = empty ? start : trimmed ? start + text.slice(start, to).trimEnd().length : to;
-    const newline = text.indexOf("\n", end);
     const resolved = (item: unknown) => isAlias(item) ? item.resolve(document) : item;
     const displayOf = (item: unknown): HeaderDisplay => {
       const at = resolved(item);
@@ -184,6 +192,7 @@ export function readHeader(text: string): PageHeader {
     const target = resolved(node);
     return {
       key: isScalar(key) ? scalarText(key) : text.slice(keyStart, keyEnd),
+      name: keyName(text.slice(keyStart, keyEnd), isScalar(key) ? scalarText(key) : null),
       value: plainValue(jsValues[index]),
       display: displayOf(target),
       text: isScalar(target) ? scalarText(target) : null,
@@ -191,7 +200,10 @@ export function readHeader(text: string): PageHeader {
         ? target.items.map((item) => {
           const child = item as Node;
           const scalar = resolved(child);
-          return { text: isScalar(scalar) ? scalarText(scalar) : null, start: child.range?.[0] ?? 0, end: child.range?.[1] ?? 0 };
+          const [first, last] = child.range ?? [0, 0];
+          // A tag, an anchor or a second line belongs to the old place.
+          const own = isAlias(child) || (isScalar(child) && !child.tag && !child.anchor && !text.slice(first, last).includes("\n"));
+          return { text: isScalar(scalar) ? scalarText(scalar) : null, start: first, end: last, own };
         })
         : null,
       block,
@@ -199,10 +211,17 @@ export function readHeader(text: string): PageHeader {
       keyEnd: colon < 0 ? keyEnd : colon + 1,
       valueStart: start,
       valueEnd: end,
-      end: newline < 0 ? text.length : newline + 1,
     };
   });
   return { entries, problem: null, flow: Boolean(root.flow) };
+}
+
+function keyName(written: string, text: string | null): string {
+  written ||= "\"\"";
+  // An anchor or a tag has to stay on its key.
+  const name = written.includes("\n") && text !== null && !/^[&!]/.test(written) ? JSON.stringify(text) : written;
+  if (text !== null && !name.includes("\n") && [...name].length <= MAX_KEY) return name;
+  return `? ${name.replace(/\n[ \t]*(?=\S)/g, "\n  ")}\n`;
 }
 
 /** A scalar's own characters: `2024` is the text "2024", not a number. */
@@ -314,43 +333,44 @@ function sameList(left: string[], right: string[]) {
 }
 
 /**
- * Give keys new values (null removes a key) and leave the rest as written.
- * Returns null when that is impossible without changing something else.
+ * Give keys new values (null removes a key). Every other key and all comments
+ * stay. Returns null when that is impossible: the header is unreadable, or
+ * another value repeats the edited one through an alias.
  */
 export function editHeader(header: string, changes: Record<string, HeaderValue | null>, place: "top" | "end" = "top"): string | null {
-  // One `{key: value}` mapping has no place for a value of several lines.
-  const { flow } = readHeader(headerText(header));
   return writeHeader(header, Object.entries(changes).map(([key, value]) => ({
     key,
-    write: (entry, text) => entry ? replacement(text, entry, value, flow) : value === null ? null : `${renderKey(key)}: ${renderValue(value, flow)}\n`,
-    matches: (entry) => value === null
-      ? !entry
+    write: (text, entry) => entryLines(text, entry, key, value),
+    matches: (entry) => !entry || value === null
+      ? !entry && value === null
       : typeof value === "string"
-        ? entry?.value === value
-        : sameList(entry?.items?.map((item) => item.text ?? "") ?? [], value),
+        ? entry.value === value
+        : sameList(entry.items?.map((item) => item.text ?? "") ?? [], value),
   })), place);
 }
 
-/** Set one key to YAML the author typed; null when the result cannot be read. */
+/** Set one key to YAML the author typed, comments included; null when the result cannot be read. */
 export function setHeaderYaml(header: string, key: string, yaml: string): string | null {
   const value = yaml.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
-  const old = readHeader(headerText(header)).entries.find((entry) => entry.key === key);
-  // The comment on the key's own line stays, wherever the value starts.
-  const comment = old ? /^[ \t]*(?:[|>][-+0-9]*[ \t]+)?(#[^\n]*)/.exec(headerText(header).slice(old.keyEnd))?.[1] : undefined;
-  const annotated = (text: string) => comment ? text.replace(/^.*/, (line) => `${line} ${comment}`) : text;
-  const inline = annotated(` ${value.replace(/\n(?=.)/g, "\n  ")}`);
-  const below = annotated(`\n${value.replace(/^(?=.)/gm, "  ")}`);
-  const nested = value.includes("\n") && !/^[[{|>"']/.test(value);
+  const lead = " ".repeat(valueIndent(value));
+  const inline = ` ${value.replace(/\n(?=.)/g, `\n${lead}`)}\n`;
+  const below = `\n${value.replace(/^(?=.)/gm, lead)}\n`;
+  const nested = value.includes("\n") && !/^(?:[&!]\S* +)*[[{|>"'#]/.test(value);
   for (const written of nested ? [below, inline] : [inline, below]) {
     const result = writeHeader(header, [{
       key,
-      write: (entry) => entry
-        ? [entry.keyEnd, entry.valueEnd, written]
-        : `${renderKey(key)}:${written}\n`,
+      typed: true,
+      write: (text, entry) => {
+        // The box does not show a comment inside `? key`.
+        const above = entry ? entryComments(text, entry).filter((item) => item.start < entry.keyEnd) : [];
+        return above.map(ownLine).join("") + keyLine(entry, key, written);
+      },
       matches: (entry) => {
         // An anchor defined by another key can only be read in place.
-        const alone = readHeader(`x:${written}\n`);
-        return entry !== undefined && (alone.problem !== null || said(entry) === said(alone.entries[0]));
+        const alone = readHeader(`x:${written}`);
+        // Blank lines after the value belong to a `|+` block too.
+        const trimmed = (item: HeaderEntry) => said(item).replace(/(?:\\n)+"/g, '"');
+        return entry !== undefined && (alone.problem !== null || trimmed(entry) === trimmed(alone.entries[0]));
       },
     }], "end");
     if (result !== null) return result;
@@ -361,22 +381,32 @@ export function setHeaderYaml(header: string, key: string, yaml: string): string
 /** Set one key to text the author typed: `3` is written as is, `a: b` as a string. */
 export function setHeaderText(header: string, key: string, text: string): string | null {
   const find = (from: string) => readHeader(headerText(from)).entries.find((entry) => entry.key === key);
-  if (typeof find(header)?.value !== "string") {
-    const plain = text.includes("\n") ? null : setHeaderYaml(header, key, text);
-    if (plain !== null && find(plain)?.text === text) return plain;
+  if (typeof find(header)?.value !== "string" && !text.includes("\n")) {
+    const plain = writeHeader(header, [{
+      key,
+      write: (source, entry) => scalarLines(source, entry, key, text),
+      matches: (entry) => entry?.text === text,
+    }], "end");
+    if (plain !== null) return plain;
   }
   return editHeader(header, { [key]: text }, "end");
 }
 
-/** The YAML of one value, without the indentation it has inside the header. */
+/** The YAML of one value and its comments, without the indentation it has inside the header. */
 export function entryYaml(header: string, entry: HeaderEntry): string {
-  const text = headerText(header);
-  const lineStart = text.lastIndexOf("\n", entry.valueStart - 1) + 1;
-  const lead = text.slice(lineStart, entry.valueStart);
-  const indent = entry.block && !lead.trim() ? lead.length : 0;
-  const lines = text.slice(entry.valueStart, entry.valueEnd).split("\n");
-  const inner = indent || Math.min(...lines.slice(1).filter((line) => line.trim()).map((line) => line.length - line.trimStart().length), 2);
-  return lines.map((line, index) => index === 0 ? line : line.slice(Math.min(inner, line.length - line.trimStart().length))).join("\n");
+  // In `{a: 1, b: 2}` the line of a value holds other keys too.
+  const text = plainText(headerText(header));
+  const { keyEnd, valueEnd } = readHeader(text).entries.find((item) => item.key === entry.key) ?? entry;
+  const [first, ...rest] = text.slice(keyEnd, typedEnd(text, valueEnd)).replace(/\n$/, "").split("\n");
+  const indents = rest.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length);
+  const indent = Math.min(valueIndent(first.trim()), ...indents);
+  const lines = rest.map((line) => line.slice(Math.min(indent, line.length - line.trimStart().length)));
+  return (first.trim() ? [first.trim(), ...lines] : lines).join("\n");
+}
+
+/** How far a value stands inside its key. `|2` counts its own indentation. */
+function valueIndent(value: string) {
+  return /^(?:[&!]\S* +)*[|>][-+]?[1-9]/.test(value) ? 0 : 2;
 }
 
 /** What a value says, told apart where numbers or JSON would not: 1 and "1", .nan and null. */
@@ -384,121 +414,240 @@ function said(entry: HeaderEntry): string {
   return JSON.stringify([entry.value, entry.display]);
 }
 
+type HeaderComment = {
+  start: number;
+  /** With the blanks before the `#`. */
+  text: string;
+  /** Nothing else stands on its line. */
+  alone: boolean;
+};
+
+function commentsIn(text: string): HeaderComment[] {
+  const comments: HeaderComment[] = [];
+  let at = 0;
+  let blanks = "";
+  let lineStart = 0;
+  for (const token of new Lexer().lex(text)) {
+    // The lexer marks documents and scalars with characters that are not in the text.
+    if (token === "\u0002" || token === "\u0018" || token === "\u001f") continue;
+    if (token.startsWith("#") && (at === 0 || /\s/.test(text[at - 1]))) {
+      const start = at - blanks.length;
+      comments.push({ start, text: blanks + token.trimEnd(), alone: start === lineStart });
+    }
+    at += token.length;
+    blanks = /^[ \t]+$/.test(token) ? token : "";
+    const newline = token.lastIndexOf("\n");
+    if (newline >= 0) lineStart = at - token.length + newline + 1;
+  }
+  return comments;
+}
+
+/** The end of what the author can type for a value: indented comments below it are part of it. */
+function typedEnd(text: string, valueEnd: number) {
+  const end = lineEnd(text, valueEnd);
+  return end + (/^(?:(?:[ \t]*\n)*[ \t]+#.*(?:\n|$))*/.exec(text.slice(end))?.[0].length ?? 0);
+}
+
+function ownLine(comment: HeaderComment) {
+  return `${comment.text.trim()}\n`;
+}
+
+function tailOf(comment: HeaderComment) {
+  return comment.text.startsWith("#") ? ` ${comment.text}` : comment.text;
+}
+
+/** The comment that stays beside the key, and those on lines of their own. */
+function beside(comments: HeaderComment[]): [tail: string, above: HeaderComment[]] {
+  const first = comments.find((item) => !item.alone);
+  return [first ? tailOf(first) : "", comments.filter((item) => item !== first)];
+}
+
+function lineEnd(text: string, index: number) {
+  const newline = text.indexOf("\n", index);
+  return newline < 0 ? text.length : newline + 1;
+}
+
+function lineStartOf(text: string, index: number) {
+  return text.lastIndexOf("\n", index - 1) + 1;
+}
+
+function entryComments(text: string, entry: HeaderEntry, withKey = false) {
+  const end = lineEnd(text, entry.valueEnd);
+  return commentsIn(text).filter((item) =>
+    item.start >= entry.start && item.start < end
+    // A list as a key can hold comments, which stay in it.
+    && (withKey || !entry.name.includes(item.text.trim())));
+}
+
+/**
+ * The same header with every key as `key: value` at the start of a line. One
+ * `{key: value}` mapping, a mapping indented as a whole and `? key` are
+ * rewritten; any other header is returned as it is.
+ */
+function plainText(text: string): string {
+  const { entries, flow } = readHeader(text);
+  if (flow) return withoutBraces(text, entries);
+  if (entries.length === 0) return text;
+  const indent = /^ */.exec(text.slice(lineStartOf(text, entries[0].start)))?.[0].length ?? 0;
+  if (indent > 0) return plainText(text.replace(new RegExp(`^ {1,${indent}}`, "gm"), ""));
+  const comments = commentsIn(text);
+  let plain = "";
+  let at = 0;
+  for (const entry of entries) {
+    const start = lineStartOf(text, entry.start);
+    if (text.slice(start, entry.start).trim() !== "?" || entry.name.endsWith("\n")) continue;
+    plain += text.slice(at, start);
+    plain += comments.filter((item) => item.start >= start && item.start < entry.keyEnd).map(ownLine).join("");
+    plain += `${entry.name}:`;
+    at = entry.keyEnd;
+    if (entry.block && !text.slice(at, entry.valueStart).includes("\n")) {
+      // `: - a` holds its list on the line of the colon.
+      plain += `\n${" ".repeat(entry.valueStart - lineStartOf(text, entry.valueStart))}`;
+      at = entry.valueStart;
+    }
+  }
+  return plain + text.slice(at);
+}
+
+function withoutBraces(text: string, entries: HeaderEntry[]): string {
+  const comments = commentsIn(text);
+  let plain = "";
+  const linesUntil = (end: number) => {
+    while (comments.length > 0 && comments[0].start < end) plain += ownLine(comments.shift()!);
+  };
+  entries.forEach((entry, index) => {
+    linesUntil(entry.valueStart);
+    const value = text.slice(entry.valueStart, entry.valueEnd).replace(/\n[ \t]*(?=\S)/g, "\n  ");
+    plain += `${entry.name}:${value && ` ${value}`}`;
+    while (comments.length > 0 && comments[0].start < entry.valueEnd) comments.shift();
+    const end = Math.min(lineEnd(text, entry.valueEnd), entries[index + 1]?.start ?? text.length);
+    if (comments.length > 0 && comments[0].start < end) plain += tailOf(comments.shift()!);
+    plain += "\n";
+  });
+  linesUntil(text.length);
+  return plain;
+}
+
 type HeaderChange = {
   key: string;
-  /** Text to add for a new key, or the range and text to replace. */
-  write: (entry: HeaderEntry | undefined, text: string) => string | [number, number, string] | null;
+  /** The new lines of the key. */
+  write: (text: string, entry: HeaderEntry | undefined) => string;
   matches: (entry: HeaderEntry | undefined) => boolean;
+  /** The author typed everything after the colon, comments included. */
+  typed?: boolean;
 };
 
 function writeHeader(header: string, changes: HeaderChange[], place: "top" | "end"): string | null {
   if (changes.length === 0) return header;
-  const span = headerSpan(header);
-  const text = span ? header.slice(span[0], span[1]) : "";
-  const before = readHeader(text);
+  const source = headerText(header);
+  const before = readHeader(source);
   if (before.problem) return null;
-  const replacements: Array<[number, number, string]> = [];
+  let text = plainText(source);
+  const comments = commentsIn(source).map((item) => item.text.trim());
+  const { entries } = readHeader(text);
   let added = "";
+  const written: Array<[start: number, end: number, lines: string]> = [];
   for (const change of changes) {
-    const written = change.write(before.entries.find((entry) => entry.key === change.key), text);
-    if (typeof written === "string") added += written;
-    else if (written) replacements.push(written);
+    const entry = entries.find((item) => item.key === change.key);
+    const lines = change.write(text, entry);
+    if (!entry) {
+      added += lines;
+      continue;
+    }
+    let end = lineEnd(text, entry.valueEnd);
+    if (change.typed) {
+      end = typedEnd(text, entry.valueEnd);
+      const replaced = commentsIn(text).filter((item) => item.start >= entry.keyEnd && item.start < end);
+      for (const item of replaced) comments.splice(comments.indexOf(item.text.trim()), 1);
+    }
+    // Blank lines after a removed key could join the text of the key above.
+    if (change.matches(undefined)) end += /^(?:[ \t]*\n)*/.exec(text.slice(end))?.[0].length ?? 0;
+    written.push([lineStartOf(text, entry.start), end, lines]);
   }
-  let edited = text;
-  for (const [start, end, value] of replacements.sort((left, right) => right[0] - left[0])) {
-    edited = edited.slice(0, start) + value + edited.slice(end);
+  for (const [start, end, lines] of written.sort((left, right) => right[0] - left[0])) {
+    text = text.slice(0, start) + lines + text.slice(end);
   }
-  if (added && before.flow) {
-    const brace = edited.indexOf("{") + 1;
-    const fields = added.trimEnd().replace(/\n/g, ", ");
-    edited = `${edited.slice(0, brace)}${fields}${before.entries.length > 0 ? ", " : ""}${edited.slice(brace)}`;
-  } else {
-    // A mapping indented as a whole takes its new keys at the same depth.
-    const first = before.entries[0]?.start ?? 0;
-    const lead = text.slice(text.lastIndexOf("\n", first - 1) + 1, first);
-    if (lead) added = added.replace(/^(?=.)/gm, lead);
-    edited = place === "top" ? added + edited : edited + added;
-  }
+  const edited = place === "top" ? added + text : text + added;
   const after = readHeader(edited);
   const named = new Set(changes.map((change) => change.key));
   const kept = (entries: HeaderEntry[]) => JSON.stringify(entries.filter((entry) => !named.has(entry.key)).map((entry) => [entry.key, said(entry)]));
   if (after.problem || kept(after.entries) !== kept(before.entries)) return null;
   if (!changes.every((change) => change.matches(after.entries.find((entry) => entry.key === change.key)))) return null;
-  if (!edited.trim()) return "";
-  const result = span ? header.slice(0, span[0]) + edited + header.slice(span[1]) : `---\n${edited}---\n`;
-  const written = headerSpan(result);
-  return written && result.slice(written[0], written[1]) === edited ? result : null;
-}
-
-function replacement(text: string, entry: HeaderEntry, value: HeaderValue | null, flow: boolean): [number, number, string] | null {
-  if (value === null) return [entry.start, entry.end, ""];
-  let written: string;
-  if (typeof value === "string") {
-    const old = text.slice(entry.valueStart, entry.valueEnd);
-    // A value the author quoted stays quoted, and a block scalar keeps its comment.
-    written = /^["']/.test(old) && !value.includes("\n") ? JSON.stringify(value) : renderScalar(value, flow);
-    const comment = /^[|>][-+0-9]*([ \t]+#[^\n]*)/.exec(old)?.[1] ?? "";
-    written = written.replace(/^.*/, (line) => line + comment);
-  } else if (entry.block && entry.items?.length) {
-    return blockList(text, entry, value);
-  } else if (hasInnerComment(text, entry)) {
-    return null;
-  } else {
-    const kept = new Map((entry.items ?? []).map((item) => [item.text, text.slice(item.start, item.end)]));
-    written = `[${value.map((item) => {
-      const own = kept.get(item);
-      return own && !own.includes("\n") ? own : renderScalar(item, true);
-    }).join(", ")}]`;
+  const left = commentsIn(edited).map((item) => item.text.trim());
+  for (const comment of comments) {
+    const index = left.indexOf(comment);
+    if (index < 0) return null;
+    left.splice(index, 1);
   }
-  return [entry.valueStart, entry.valueEnd, text[entry.valueStart - 1] === ":" ? ` ${written}` : written];
+  if (!edited.trim()) return "";
+  const span = headerSpan(header);
+  const result = span ? header.slice(0, span[0]) + edited + header.slice(span[1]) : `---\n${edited}---\n`;
+  const taken = headerSpan(result);
+  return taken && result.slice(taken[0], taken[1]) === edited ? result : null;
 }
 
-/** One entry per line: an entry that stays keeps its lines, and the comment lines between entries stay whichever entries go. */
-function blockList(text: string, entry: HeaderEntry, value: string[]): [number, number, string] {
-  const items = entry.items ?? [];
-  const starts = items.map((item) => text.lastIndexOf("\n", item.start - 1) + 1);
-  const newline = text.indexOf("\n", entry.valueEnd);
-  const stop = newline < 0 ? text.length : newline;
-  const indent = /^[ \t]*/.exec(text.slice(starts[0]))?.[0] ?? "";
-  const kept = new Map<string | null, string>();
-  let comments = "";
+function keyLine(entry: HeaderEntry | undefined, key: string, rest: string) {
+  return `${entry?.name ?? renderKey(key)}:${rest}`;
+}
+
+/** One key with this scalar and the comments that stood in the old value. */
+function scalarLines(text: string, entry: HeaderEntry | undefined, key: string, scalar: string): string {
+  const [tail, above] = beside(entry ? entryComments(text, entry) : []);
+  return above.map(ownLine).join("") + keyLine(entry, key, ` ${scalar.replace(/^.*/, (line) => line + tail)}\n`);
+}
+
+/** One key with its new value and the comments that stood in the old one. */
+function entryLines(text: string, entry: HeaderEntry | undefined, key: string, value: HeaderValue | null): string {
+  const comments = entry ? entryComments(text, entry, value === null) : [];
+  if (value === null) return comments.map(ownLine).join("");
+  if (typeof value === "string") {
+    // A value the author quoted stays quoted.
+    const quoted = entry && /["']/.test(text[entry.valueStart] ?? "") && !value.includes("\n");
+    return scalarLines(text, entry, key, quoted ? JSON.stringify(value) : renderScalar(value));
+  }
+  // The entries of an alias stand in another key.
+  const items = (entry?.items ?? []).filter((item) => entry && item.start >= entry.valueStart && item.start < entry.valueEnd);
+  const listEnd = !entry ? 0 : entry.block ? lineEnd(text, entry.valueEnd) : entry.valueEnd;
+  const first = items[0]?.start ?? listEnd;
+  const inList = (item: HeaderComment) => item.start >= first && item.start < listEnd;
+  const [tail, above] = beside(comments.filter((item) => !inList(item)));
+  const own = comments.filter(inList);
+  if (value.length === 0) return `${[...above, ...own].map(ownLine).join("")}${keyLine(entry, key, ` []${tail}\n`)}`;
+  const indent = entry?.block && items.length > 0 ? /^ */.exec(text.slice(lineStartOf(text, first)))?.[0] ?? "" : "  ";
+  const wanted = new Set(value);
+  const kept = new Map<string, string>();
+  let waiting = "";
   items.forEach((item, index) => {
-    const end = starts[index + 1] ?? stop;
-    const lineEnd = text.indexOf("\n", item.end);
-    const split = lineEnd < 0 ? end : Math.min(lineEnd + 1, end);
-    const after = text.slice(split, end).replace(/\n+$/, "");
-    if (item.text !== null && value.includes(item.text) && !kept.has(item.text)) {
-      const line = text.slice(starts[index], split).replace(/\n+$/, "");
-      const own = line.trimStart().startsWith("- ") ? line : `${indent}- ${renderScalar(item.text)}`;
-      kept.set(item.text, comments + own + (after && `\n${after}`));
-      comments = "";
-    } else if (after) comments += `${after}\n`;
+    const following = items[index + 1]?.start ?? listEnd;
+    const itemLine = lineEnd(text, item.end);
+    let tails = "";
+    let onLines = "";
+    let below = "";
+    while (own.length > 0 && own[0].start < following) {
+      const note = own.shift()!;
+      if (note.start < item.end || note.start >= itemLine) below += indent + ownLine(note);
+      else {
+        tails += tailOf(note);
+        onLines += indent + ownLine(note);
+      }
+    }
+    if (item.text !== null && wanted.has(item.text) && !kept.has(item.text)) {
+      kept.set(item.text, `${waiting}${indent}- ${item.own ? text.slice(item.start, item.end) : renderScalar(item.text)}${tails}\n${below}`);
+      waiting = "";
+    } else waiting += onLines + below;
   });
-  const lines = value.map((item) => kept.get(item) ?? `${indent}- ${renderScalar(item)}`);
-  if (lines.length === 0) lines.push(`${indent || "  "}[]`);
-  if (comments) lines.push(comments.trimEnd());
-  return [starts[0], stop, lines.join("\n")];
+  const lines = value.map((item) => kept.get(item) ?? `${indent}- ${renderScalar(item)}\n`).join("");
+  return `${keyLine(entry, key, `${tail}\n`)}${above.map((item) => indent + ownLine(item)).join("")}${lines}${waiting}`;
 }
 
-/** A comment between the entries of a list written in brackets. */
-function hasInnerComment(text: string, entry: HeaderEntry) {
-  const items = entry.items ?? [];
-  return items.length > 0 && [...items, null].some((item, index) =>
-    text.slice(items[index - 1]?.end ?? entry.valueStart, item?.start ?? entry.valueEnd).includes("#"));
-}
-
-function renderScalar(value: string, flow = false): string {
+function renderScalar(value: string): string {
   // Several lines of text stay lines instead of one escaped string.
-  if (!flow && /^\S.*\n(?:.*\n)*.*\S$/.test(value) && !/[^\P{C}\n]/u.test(value)) return `|-\n${value.replace(/^(?=.)/gm, "  ")}`;
+  if (/^\S.*\n(?:.*\n)*.*\S$/.test(value) && !/[^\P{C}\n]/u.test(value)) return `|-\n${value.replace(/^(?=.)/gm, "  ")}`;
   return PLAIN.test(value) && !RESERVED.has(value.toLowerCase()) ? value : JSON.stringify(value);
 }
 
 function renderKey(key: string): string {
   return /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(key) && !RESERVED.has(key.toLowerCase()) ? key : JSON.stringify(key);
-}
-
-function renderValue(value: HeaderValue, flow: boolean): string {
-  return typeof value === "string" ? renderScalar(value, flow) : `[${value.map((item) => renderScalar(item, true)).join(", ")}]`;
 }
 
 function dedupe(values: string[], keyOf: (value: string) => string) {

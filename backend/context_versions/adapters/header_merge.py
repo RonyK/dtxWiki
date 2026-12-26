@@ -8,7 +8,12 @@ from typing import Any
 
 from backend.context_versions.domain import TextConflict, TextMergeResult
 from backend.context_versions.ports import TextMerger
-from backend.utils.frontmatter_header import header_span, read_header
+from backend.utils.frontmatter_header import (
+    header_comments,
+    header_span,
+    plain_header,
+    read_header,
+)
 
 # Their values merge as page metadata, which the prepared header then states.
 _PAGE_METADATA_KEYS = {"title", "type", "tags", "aliases"}
@@ -24,7 +29,7 @@ class _Document:
     closing: str = ""
     # Each key's own lines, with the comments that follow it; the comments
     # above the first key are under None. The whole is None when the header
-    # cannot be taken apart (unreadable, or written on one line).
+    # cannot be read.
     keys: dict[str | None, str] | None = None
     values: dict[str, Any] = field(default_factory=dict)
 
@@ -38,16 +43,19 @@ def _split(markdown: str) -> _Document:
     header = read_header(text)
     keys = None
     opening = markdown[:start]
-    if header.problem is None and not header.flow:
+    # An edit gives a header in an unusual form one key per line. Compare all
+    # sides in that form, or every key would look changed.
+    plain = plain_header(text)
+    if plain is not None:
+        text, header = plain, read_header(plain)
         starts = [
             max(text.rfind("\n", 0, entry.start), text.rfind("\r", 0, entry.start)) + 1
             for entry in header.entries
         ]
-        keys = {None: text[: starts[0]]} | {
+        ends = [*starts, len(text)]
+        keys = {None: text[: ends[0]]} | {
             entry.key: text[first:last]
-            for entry, first, last in zip(
-                header.entries, starts, [*starts[1:], len(text)], strict=True
-            )
+            for entry, first, last in zip(header.entries, starts, ends[1:], strict=True)
         }
     closing = markdown[end:body]
     # A page can end at its closing delimiter; a body cannot follow on it.
@@ -143,7 +151,17 @@ def _merge_keys(
             chosen = right
         else:
             chosen = left if prefer_ours else right
-            if key not in _PAGE_METADATA_KEYS:
+            # Page metadata settles these values, but not their comments.
+            notes = header_comments(left or ""), header_comments(right or "")
+            is_list = isinstance(mine.values.get(key), list) or isinstance(
+                other.values.get(key), list
+            )
+            if (
+                key not in _PAGE_METADATA_KEYS
+                or notes[0] != notes[1]
+                # Which entry a comment speaks of can have changed.
+                or (is_list and notes[0])
+            ):
                 end = offset + len(chosen or "")
                 conflicts.append(
                     TextConflict(left or "", right or "", offset, end, offset, end)

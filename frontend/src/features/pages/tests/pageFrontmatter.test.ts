@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,9 +7,11 @@ import {
   entryYaml,
   headerFields,
   headerProperties,
+  headerText,
   headerWithFields,
   headerWithText,
   parsePageDocument,
+  readHeader,
   setHeaderText,
   setHeaderYaml,
 } from "../pageFrontmatter";
@@ -49,16 +53,48 @@ describe("page header", () => {
     ]);
   });
 
-  it("changes only the value an edit names", () => {
+  it("writes the same header as the server", () => {
+    const cases: Array<{ document: string; changes: Record<string, string | string[]>; expected: string }> =
+      JSON.parse(readFileSync("../shared/fixtures/header_edits.json", "utf-8"));
+    for (const { document, changes, expected } of cases) {
+      expect(editHeader(parsePageDocument(document).header, changes)).toBe(parsePageDocument(expected).header);
+    }
+  });
+
+  it("takes every edit in every form of header and keeps the rest and the comments", () => {
+    for (const yaml of [
+      "type: d\ntags: [a, b] # keep\nowner: Kim\nid: 007\n",
+      "{type: d, tags: [a, b], owner: Kim, # keep\n  id: 007}\n",
+      "  type: d\n  tags:\n  - a # keep\n  - b\n  owner: Kim\n  id: 007\n",
+      "type: d\ntags: [ # keep\n  a, b\n]\n? owner\n\n: Kim\nid: 007\n",
+      "type: d\ntags: [a, b]\nowner: &unused >- # keep\n  Kim\nid: 007\n",
+    ]) {
+      const header = `---\n${yaml}---\n`;
+      const edits: Array<[key: string, said: unknown, edited: string | null]> = [
+        ["type", "Metric", editHeader(header, { type: "Metric" })],
+        ["tags", ["a", "c"], editHeader(header, { tags: ["a", "c"] })],
+        ["tags", [], editHeader(header, { tags: [] })],
+        ["description", "one\ntwo", editHeader(header, { description: "one\ntwo" })],
+        ["owner", undefined, editHeader(header, { owner: null })],
+        ["owner", "Lee", setHeaderText(header, "owner", "Lee")],
+      ];
+      for (const [key, said, edited] of edits) {
+        const { entries } = readHeader(headerText(edited ?? ""));
+        expect(entries.find((entry) => entry.key === key)?.value, yaml).toEqual(said);
+        expect(entries.find((entry) => entry.key === "id")?.text, yaml).toBe("007");
+        expect(edited, yaml).toContain("# keep");
+      }
+    }
+  });
+
+  it("edits one property as YAML", () => {
     const { header } = parsePageDocument(AUTHORED);
-    expect(editHeader(header, { title: "새 제목", tags: ["a", "b: c"], 담당팀: null })).toBe(header
-      .replace("title: >-\n  Gross\n  margin", "title: 새 제목")
-      .replace("  - 'it''s'", '  - "b: c"')
-      .replace("담당팀: {이름: 플랫폼}\n", ""));
-    expect(editHeader("---\ntype: # kind\n---\n", { type: "Metric" })).toBe("---\ntype: Metric # kind\n---\n");
     const sources = headerProperties(header)[2];
     expect(entryYaml(header, sources)).toBe("- id: plan\n  title: 'a: b'");
     expect(setHeaderYaml(header, "sources", entryYaml(header, sources))).toBe(header);
+    // The box holds the comments too, so each keystroke replaces the last one.
+    const typed = ["[a] # n", "[a] # no", "[a]"].reduce((text, yaml) => setHeaderYaml(text, "x", yaml) ?? "failed", "---\nx: [a] # key\n---\n");
+    expect(typed).toBe("---\nx: [a]\n---\n");
   });
 
   it("writes typed text as the author would, and refuses what cannot be read back", () => {
