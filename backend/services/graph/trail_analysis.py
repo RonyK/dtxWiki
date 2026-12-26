@@ -26,7 +26,6 @@ from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
     actor_can_read_sensitive_agent_pages,
 )
-from backend.repositories.context_page_repo import page_type_in
 from backend.repositories.page_links import active_page_link_edge_condition
 from backend.services.actor_visible_read import agent_page_requires_sensitive_access
 from backend.services.context_visibility import visible_context_version_id
@@ -490,7 +489,7 @@ def _produce_folder_overview_tasks(session: Session, workspace_id: UUID) -> int:
             .where(
                 WorkspaceTreeNode.workspace_id == workspace_id,
                 WorkspaceTreeNode.visibility_status == "visible",
-                page_type_in(ContextPage.page_type, ["overview"]),
+                func.lower(ContextPage.page_type) == "overview",
                 ContextPage.lifecycle_status != "archived",
             )
         ).all()

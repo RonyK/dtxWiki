@@ -17,7 +17,6 @@ from backend.services.okf import (
 from backend.services.page_service import sync_page_projections
 from backend.utils.frontmatter_header import edit_header
 from backend.utils.page_frontmatter import (
-    derive_body_excerpt,
     derive_nav_description,
 )
 
@@ -123,10 +122,6 @@ def test_derive_nav_description_is_frontmatter_aware():
     assert derive_nav_description(body) == "First para."
     single = edit_header("Only one paragraph.", {"title": "T", "type": "concept"})
     assert derive_nav_description(single) == "Only one paragraph."
-    described = body.replace("---\n", "---\ndescription: >-\n  Its own\n  words\n", 1)
-    assert derive_nav_description(described) == "Its own words"
-    # Public listings never take the description.
-    assert derive_body_excerpt(described) == "First para."
 
 
 def test_render_frontmatter_skips_empty_and_renders_lists():

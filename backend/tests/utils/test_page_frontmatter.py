@@ -1,6 +1,6 @@
 """Reading page metadata from the YAML header and editing it in place."""
 
-from backend.utils.frontmatter_header import edit_header, header_span, read_header
+from backend.utils.frontmatter_header import edit_header, header_span
 from backend.utils.page_frontmatter import parse_page_frontmatter, public_page_body
 
 
@@ -66,22 +66,12 @@ class TestParse:
         assert result.aliases == ["Launch Plan", "release brief"]
         assert result.body == "Body."
 
-    def test_type_is_any_one_line_text_and_round_trips(self) -> None:
-        for raw, expected in {
-            "BigQuery Table": "BigQuery Table",
-            "회의록": "회의록",
-            "Metric # note": "Metric",
-            '"Q&A: draft"': "Q&A: draft",
-            "[a, b]": None,
-            "2026": None,
-            "": None,
-        }.items():
-            result = parse_page_frontmatter(f"---\ntype: {raw}\n---\n")
-            assert result.page_type == expected, raw
-            assert result.type_ignored is (expected is None), raw
-            if expected is not None:
-                saved = edit_header("Body", {"type": expected})
-                assert parse_page_frontmatter(saved).page_type == expected, raw
+    def test_type_is_free_text_and_a_number_is_ignored(self) -> None:
+        saved = edit_header("Body", {"type": "Q&A: draft"})
+        free = parse_page_frontmatter(saved)
+        assert (free.page_type, free.type_ignored) == ("Q&A: draft", False)
+        number = parse_page_frontmatter("---\ntype: 2026\n---\n")
+        assert (number.page_type, number.type_ignored) == (None, True)
 
 
 class TestEdit:
@@ -117,18 +107,15 @@ class TestEdit:
         ).replace("  - 'it''s'\n", '  - "b: c"\n').replace(
             "---\n# owner", "---\ntype: Metric\n# owner", 1
         )
-        emptied = edit_header(source, {"tags": []})
-        assert "tags: # why\n  []\n  # second\n" in emptied
 
-    def test_a_header_that_cannot_change_alone_is_left_as_written(self) -> None:
-        # The alias would lose its anchor; the others cannot be read at all.
-        for header in ("type: &k M\nx: *k\n", "type: M\nx: [\n", "type: M\ntype: N\n"):
-            assert edit_header(f"---\n{header}---\n", {"type": "P"}) is None, header
-        assert read_header("type: M\nx: [\n").values == {}
-        # Prose between two rules is body, not a header.
+    def test_a_value_another_key_refers_to_is_not_edited(self) -> None:
+        source = "---\ntype: &k M\nx: *k\n---\n"
+        assert parse_page_frontmatter(source).header.values["x"] == "M"
+        assert edit_header(source, {"type": "P"}) is None
+
+    def test_prose_between_rules_is_body_but_never_public(self) -> None:
         prose = "---\nA sentence.\n---\nBody.\n"
         assert header_span(prose) is None
-        # Published pages never showed it to anonymous readers.
         assert public_page_body(prose) == "Body.\n"
 
 

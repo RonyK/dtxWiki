@@ -19,7 +19,6 @@ from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.models.lint import LintFinding, LintRun
 from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
-from backend.repositories.context_page_repo import page_type_in
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.schemas.context_write import WriteDraftRequest
 from backend.schemas.page import ALIAS_MAX_LENGTH
@@ -674,7 +673,7 @@ def _folder_has_overview(session: Session, workspace_id: UUID, folder_id: UUID) 
                 WorkspaceTreeNode.workspace_id == workspace_id,
                 WorkspaceTreeNode.parent_id == folder_id,
                 WorkspaceTreeNode.visibility_status == "visible",
-                page_type_in(ContextPage.page_type, ["overview"]),
+                func.lower(ContextPage.page_type) == "overview",
                 ContextPage.lifecycle_status != "archived",
             )
             .limit(1)

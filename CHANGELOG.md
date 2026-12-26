@@ -42,6 +42,8 @@
   type into the frontmatter. Existing pages keep their type. REST and MCP
   `page_type` fields accept and return any text; clients must not assume the
   former list. The editor suggests the types used in the workspace.
+  Type filters ignore letter case, and a keyword search filtered by type no
+  longer fails when it matches a claim.
 - A Context page keeps its whole YAML header as its author wrote it: a save
   changes only the values that were edited, so comments, order, quoting and
   keys dtxWiki does not know stay. dtxWiki no longer writes `slug`, `icon` or

@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from backend.models.context import ContextPage, ContextPageVersion, PageNameIndex
 from backend.policy.auth import ActorContext
-from backend.repositories.context_page_repo import page_type_in
 from backend.services.read_errors import PageNameOccupiedError, ReadServiceError
 
 NAME_KIND_PRIORITY = {"slug": 0, "title": 1, "alias": 2}
@@ -77,7 +76,6 @@ def visible_page_name_matches(
     name_norm: str | None = None,
     page_ids: set[UUID] | None = None,
     name_kinds: set[str] | None = None,
-    context_types: list[str] | None = None,
     statuses: list[str] | None = None,
     include_unpublished: bool = False,
 ) -> list[VisiblePageNameMatch]:
@@ -118,8 +116,6 @@ def visible_page_name_matches(
         statement = statement.where(PageNameIndex.page_id.in_(page_ids))
     if name_kinds:
         statement = statement.where(PageNameIndex.name_kind.in_(name_kinds))
-    if context_types:
-        statement = statement.where(page_type_in(ContextPage.page_type, context_types))
     if statuses:
         statement = statement.where(ContextPage.lifecycle_status.in_(statuses))
 

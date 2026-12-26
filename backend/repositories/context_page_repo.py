@@ -39,6 +39,7 @@ from backend.utils.content_hash import content_hash as calculate_content_hash
 from backend.utils.page_frontmatter import (
     DEFAULT_PAGE_TYPE,
     derive_nav_description,
+    is_page_type,
     validate_page_markdown_input,
 )
 from backend.utils.uuid import parse_uuid_or_none
@@ -90,16 +91,19 @@ def current_page_versions_statement(
     )
 
 
-def page_type_in(column, types):
-    """SQL form of ``is_page_type``: letter case does not matter.
+def page_type_spellings(
+    session: Session, *, workspace_id: UUID, page_type: str
+) -> list[str]:
+    """The stored types ``is_page_type`` accepts, for a list filtered in SQL.
 
-    SQLite's lower() folds ASCII only, so the exact spelling is matched too.
+    Databases fold letter case differently, so Python decides.
     """
-    values = list(types)
-    return or_(
-        column.in_(values),
-        func.lower(column).in_([value.lower() for value in values]),
+    stored = session.scalars(
+        select_in_workspace(ContextPage, workspace_id=workspace_id)
+        .with_only_columns(ContextPage.page_type)
+        .distinct()
     )
+    return [value for value in stored if is_page_type(value, page_type)]
 
 
 def list_page_types(
