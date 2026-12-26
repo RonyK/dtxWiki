@@ -30,25 +30,26 @@ export function WorkspaceDiagrams({
   const selected = useRef(selectedId);
 
   const reload = useCallback((changed = false) => {
+    // A change can finish saving after the reader moved to another workspace,
+    // and one made for the whole server applies there too.
+    const workspaceId = changed ? selected.current : selectedId;
     if (
       !signedIn
-      || !selectedId
-      // A change saved in the workspace that was just left.
-      || selected.current !== selectedId
-      || (!changed && reading.current?.workspaceId === selectedId)
+      || !workspaceId
+      || (!changed && reading.current?.workspaceId === workspaceId)
     ) {
       return;
     }
-    const request = { workspaceId: selectedId };
+    const request = { workspaceId };
     reading.current = request;
     if (changed) {
       // Were this read to fail, the next fence shown would ask again.
       setLoaded(null);
     }
-    readWorkspaceDiagrams(selectedId)
+    readWorkspaceDiagrams(workspaceId)
       .then((list) => {
         if (reading.current === request) {
-          setLoaded({ workspaceId: selectedId, list });
+          setLoaded({ workspaceId, list });
         }
       })
       // Diagrams show their source; the next fence shown asks again.
