@@ -324,7 +324,7 @@ export function headerWithFields(header: string, metadata: PageMetadata, title: 
   return editHeader(header, changes) ?? header;
 }
 
-function hasKey(header: string, key: string) {
+export function hasKey(header: string, key: string) {
   return readHeader(headerText(header)).entries.some((entry) => entry.key === key);
 }
 

@@ -243,6 +243,7 @@ import {
   DEFAULT_PAGE_TYPE,
   type PageType,
   editHeader,
+  hasKey,
   headerFields,
   headerWithFields,
   parsePageDocument,
@@ -579,6 +580,7 @@ export function PageEditor({
   // The header is the saved text; the values beside it are what its inputs show.
   const [header, setHeader] = useState("");
   const [pageType, setPageType] = useState<PageType>(DEFAULT_PAGE_TYPE);
+  const readableHeaderRef = useRef("");
   const [tags, setTags] = useState<string[]>([]);
   const [aliases, setAliases] = useState<string[]>([]);
   // Aliases run with truncateItems={false}, so an over-long entry is rejected
@@ -1782,6 +1784,7 @@ export function PageEditor({
   /** Shows a server draft's content in the editor (does not mark it saved). */
   const showEditorContent = useCallback((draft: DraftSnapshot) => {
     setHeader(draft.header);
+    readableHeaderRef.current = "";
     setPageType(draft.pageType);
     setTags(draft.tags);
     setAliases(draft.aliases);
@@ -4315,6 +4318,7 @@ export function PageEditor({
 
   function resetPageMetadata() {
     setHeader("");
+    readableHeaderRef.current = "";
     setPageType(DEFAULT_PAGE_TYPE);
     setTags([]);
     setAliases([]);
@@ -4342,16 +4346,23 @@ export function PageEditor({
     if (nextType !== pageType && editHeaderField("type", nextType)) setPageType(nextType);
   }
 
-  /** Takes a header edited as a whole: a value it no longer states is gone. */
+  /** Takes a header edited as a whole: only what the edit changed there changes here. */
   function updateHeader(nextHeader: string) {
     setHeader(nextHeader);
     markDraftMutation();
+    // While its YAML is unreadable, a header is compared with what it said before.
+    const previous = headerFields(header).problem ? readableHeaderRef.current : header;
     const fields = headerFields(nextHeader);
+    readableHeaderRef.current = fields.problem ? previous : "";
     if (fields.problem) return;
-    setPageType(fields.type ?? DEFAULT_PAGE_TYPE);
-    setTags(fields.tags ?? []);
-    setAliases(fields.aliases ?? []);
-    if (fields.title && fields.title !== title.trim()) setTitle(fields.title);
+    const before = headerFields(previous);
+    const changed = (key: "title" | "type" | "tags" | "aliases") => JSON.stringify(fields[key]) !== JSON.stringify(before[key]);
+    // A type that cannot be used, such as a number, leaves the page's type alone.
+    if (fields.type && changed("type")) setPageType(fields.type);
+    else if (hasKey(previous, "type") && !hasKey(nextHeader, "type")) setPageType(DEFAULT_PAGE_TYPE);
+    if (changed("tags")) setTags(fields.tags ?? []);
+    if (changed("aliases")) setAliases(fields.aliases ?? []);
+    if (changed("title") && fields.title) setTitle(fields.title);
   }
 
   function updateSlug(nextSlug: string) {

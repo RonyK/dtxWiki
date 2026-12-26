@@ -13,6 +13,7 @@ from backend.services.citation import document_references
 from backend.services.domain_read import DomainReadService
 from backend.services.page_service import PageConflictError
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
+from backend.utils.frontmatter_header import edit_header
 
 
 def test_shared_drafts_merge_independently_and_keep_closed_commits(
@@ -262,6 +263,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     edited = behind.body_md.replace("Middle from left.", "Middle moved.") + (
         "\nKept while bringing in.\n"
     )
+    edited = edit_header(edited, {"type": "Runbook"})
     seen = page_service.preview_context_merge(
         initial.id,
         behind.version_id,
@@ -313,6 +315,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     assert stale_bring.value.error_code == "stale_base_version"
     brought = bring(behind, seen, result_body_md=edited)
     assert "Kept while bringing in." in brought.body_md
+    assert "type: Runbook\n" in brought.body_md
     assert "Middle moved." in brought.body_md
     assert moved in brought.parent_version_ids
     editor = ActorContext(

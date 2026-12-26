@@ -2258,7 +2258,7 @@ describe("PageEditor", () => {
           aliases: ["API Alias, stable"],
           body_md: [
             "---",
-            "type: decision",
+            "type: 2026",
             'tags: ["stale-tag"]',
             'aliases: ["stale alias"]',
             "---",
@@ -2288,12 +2288,15 @@ describe("PageEditor", () => {
     await typist().click(pageProperties().getByRole("button", { name: "Advanced settings" }));
     expect(screen.getByText("API Alias, stable")).toBeInTheDocument();
     await setEditorTitle(getTitleEditor(), "Changed title");
+    // A type that cannot be used leaves the page's own type alone.
+    fireEvent.change(pageProperties().getByLabelText("Description"), { target: { value: "New" } });
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     await waitFor(() => {
       const request = writeCalls(fetchMock).find((call) => String(call[0]).endsWith("/autosave"));
       expect(request).toBeDefined();
       expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
         aliases: ["API Alias, stable"], tags: ["Server Tag, stable", "R&D"],
+        page_type: "guide",
         destination_node_id: null,
       });
     });
