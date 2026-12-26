@@ -158,7 +158,9 @@ def get_workspace(
                 "data": detail.model_copy(
                     update={
                         "role": _access.role,
-                        "diagrams": diagram_renderers(static_root),
+                        "diagrams": diagram_renderers(
+                            session, static_root, workspace_id
+                        ),
                     }
                 )
             }

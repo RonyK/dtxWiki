@@ -674,6 +674,34 @@ make frontend-dev
 알리고 파일을 `/ext/_web/`에서 제공하므로, 다이어그램을 보려면 `make backend-dev`도
 실행 중이어야 합니다. 목록이 없으면 다이어그램 자리에 원문 코드가 표시됩니다.
 
+별도로 배포하는 플러그인은 `plugin.json`과 빌드한 ES module을 담은 zip 하나입니다.
+서버 관리자가 설정 화면에서 올리며, zip의 최상위나 최상위 폴더 하나에 `plugin.json`이
+있어야 합니다. 진입 모듈의 default export는 `frontend/src/features/pages/diagrams/types.ts`의
+`DiagramModule`입니다. 추가 파일은 상대 경로로 import합니다.
+
+```json
+{
+  "manifest": 1,
+  "id": "acme.nomnoml",
+  "version": "1.0.0",
+  "name": "Nomnoml",
+  "author": "Acme",
+  "license": "MIT",
+  "contributes": [
+    {
+      "point": "dtxwiki.diagram.renderer",
+      "contract": 1,
+      "rendererId": "acme.nomnoml",
+      "languages": ["nomnoml"],
+      "entry": "index.js"
+    }
+  ]
+}
+```
+
+`dtxwiki.`로 시작하는 ID는 기본 제공 플러그인용이고, 한 언어는 한 플러그인만 그릴 수
+있습니다. zip은 32 MiB, 압축을 푼 크기는 128 MiB, 파일은 2,000개까지입니다.
+
 반면 `.venv/bin/dtxwiki --no-open`으로 여는 packaged server는
 `backend/static`의 bundled frontend를 serve합니다. Frontend source를 바꾼 뒤
 packaged server 화면에서도 확인하려면 bundle을 다시 생성해야 합니다.

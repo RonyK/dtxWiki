@@ -38,6 +38,7 @@ export function SettingsSectionPicker({
   showUsers,
   showLabs,
   showWorkspaceLlm,
+  showPlugins,
   tokenCount,
 }: {
   activeSection: SettingsSection;
@@ -63,6 +64,7 @@ export function SettingsSectionPicker({
         showUsers,
         showLabs,
         showWorkspaceLlm,
+        showPlugins,
         tokenCount,
       }),
     [
@@ -73,6 +75,7 @@ export function SettingsSectionPicker({
       showUsers,
       showLabs,
       showWorkspaceLlm,
+      showPlugins,
       tokenCount,
     ],
   );

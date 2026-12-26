@@ -357,6 +357,22 @@ remembered 갱신은 `auth.session.renewed` audit event 로 Activity 에 남습�
 
 ## Identity & Recovery 설정
 
+### 다이어그램 플러그인 설치
+
+서버 관리자는 **설정 > 시스템 > 플러그인**에서 다이어그램 플러그인의 zip 파일을 올려
+설치합니다. 서버 재시작이나 앱 재배포는 필요 없습니다. 파일은
+`<data_dir>/plugins/<id>/<version>-<고유값>/`에 풀리고, DB에는 설치 기록과 켜짐 상태를 저장합니다.
+
+- 같은 ID의 zip을 다시 올리면 업데이트됩니다. 바로 전 버전의 파일은 열려 있는 탭을 위해
+  다음 업데이트까지 남습니다.
+- 설치한 플러그인은 꺼진 상태로 시작하며, 워크스페이스 소유자가 **설정 > 워크스페이스 >
+  플러그인**에서 켭니다. 서버 관리자가 "항상 켜짐"으로 두면 모든 워크스페이스에서 켜집니다.
+- 기본 제공 플러그인(Mermaid, PlantUML)은 항상 켜짐으로 시작하고 제거할 수 없습니다.
+- 플러그인의 코드는 페이지를 연 사람의 브라우저에서 그 사람의 로그인 권한으로 실행됩니다.
+  믿을 수 있는 플러그인만 설치하세요.
+
+이 화면은 Python 플러그인을 이름과 버전만 표시합니다. 설치는 아래 절차를 따릅니다.
+
 ### 별도 로그인 플러그인과 OIDC provider
 
 공개 core는 비밀번호 로그인과 외부 로그인 SPI를 제공합니다. Google이나 사내 SSO
@@ -605,6 +621,7 @@ Settings → Deployment의 `Identity & Recovery`는 provider·발신자·canonic
 ## 백업과 복구 점검
 
 SQLite DB만 복사하면 충분하지 않습니다. DB, 업로드/Library 파일, Context의 `repositories/`,
+설치한 플러그인의 `plugins/`,
 session secret, OAuth signing key와 LLM 자격 증명 키링을 한 세트로 보관해야 합니다.
 내부 CA를 쓰면 Caddy `pki` 디렉터리도 포함합니다. Docker의 `--tls internal` 스택은
 `caddy_data` volume도 같은 방식으로 보관합니다.
@@ -616,7 +633,7 @@ sudo dtxwiki backup --dry-run
 sudo dtxwiki backup
 ```
 
-명령은 production env와 설치 형태를 판별하고 `<data_dir>/backups/`에 DB·Library·Git·secret
+명령은 production env와 설치 형태를 판별하고 `<data_dir>/backups/`에 DB·Library·Git·플러그인·secret
 checkpoint를 만듭니다. 실행 중인 systemd 관리 서비스만 잠시 멈추며, 성공·실패·잠금 거부
 모두 runtime 잠금을 해제한 뒤 명령이 중지한 서비스만 다시 시작합니다. 원래 중지된 worker는
 켜지지 않습니다. 서비스 복귀에 실패하면 백업 완료 여부·경로와 수동 시작 명령을 출력하고

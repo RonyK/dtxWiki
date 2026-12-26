@@ -290,6 +290,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Plugins */
+        get: operations["admin_list_plugins_api_v1_admin_plugins_get"];
+        put?: never;
+        /**
+         * Admin Install Plugin
+         * @description Install a plugin from its zip, or replace the version that is installed.
+         */
+        post: operations["admin_install_plugin_api_v1_admin_plugins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/plugins/{plugin_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Admin Remove Plugin
+         * @description Remove an installed plugin and its files; built-in ones cannot be.
+         */
+        delete: operations["admin_remove_plugin_api_v1_admin_plugins__plugin_id__delete"];
+        options?: never;
+        head?: never;
+        /** Admin Update Plugin */
+        patch: operations["admin_update_plugin_api_v1_admin_plugins__plugin_id__patch"];
+        trace?: never;
+    };
     "/api/v1/admin/user-deletion-policy": {
         parameters: {
             query?: never;
@@ -3191,6 +3233,40 @@ export interface paths {
         patch: operations["update_workspace_member_role_api_v1_workspaces__workspace_id__members__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Plugins */
+        get: operations["list_workspace_plugins_api_v1_workspaces__workspace_id__plugins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugins/{plugin_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Workspace Plugin */
+        patch: operations["update_workspace_plugin_api_v1_workspaces__workspace_id__plugins__plugin_id__patch"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/reviews": {
         parameters: {
             query?: never;
@@ -4444,6 +4520,23 @@ export interface components {
             data: components["schemas"]["AdminPasswordResetData"];
             envelope?: components["schemas"]["RESTResultEnvelope"];
         };
+        /** AdminPluginUpdateRequest */
+        AdminPluginUpdateRequest: {
+            /** Always On */
+            always_on: boolean;
+        };
+        /** AdminPluginsData */
+        AdminPluginsData: {
+            /** Plugins */
+            plugins: components["schemas"]["WebPluginView"][];
+            /** Server Plugins */
+            server_plugins: components["schemas"]["ServerPluginView"][];
+        };
+        /** AdminPluginsResponse */
+        AdminPluginsResponse: {
+            data: components["schemas"]["AdminPluginsData"];
+            envelope?: components["schemas"]["RESTResultEnvelope"];
+        };
         /** AdminUserData */
         AdminUserData: {
             /** Deletion Failure Count */
@@ -5391,6 +5484,11 @@ export interface components {
         };
         /** Body_add_library_item_version_api_v1_workspaces__workspace_id__library_items__item_id__versions_post */
         Body_add_library_item_version_api_v1_workspaces__workspace_id__library_items__item_id__versions_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_admin_install_plugin_api_v1_admin_plugins_post */
+        Body_admin_install_plugin_api_v1_admin_plugins_post: {
             /** File */
             file: string;
         };
@@ -12791,6 +12889,16 @@ export interface components {
              */
             slot: "server-name";
         };
+        /**
+         * ServerPluginView
+         * @description A Python plugin this server was started with (DTXWIKI_PLUGINS).
+         */
+        ServerPluginView: {
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+        };
         /** SetPasswordRequest */
         SetPasswordRequest: {
             /** New Password */
@@ -13625,6 +13733,28 @@ export interface components {
             version_no: number;
             /** Version Status */
             version_status: string;
+        };
+        /**
+         * WebPluginView
+         * @description A plugin that runs in the browser, as the settings pages list it.
+         */
+        WebPluginView: {
+            /** Always On */
+            always_on: boolean;
+            /** Author */
+            author: string;
+            /** Built In */
+            built_in: boolean;
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** License */
+            license: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
         };
         /** WikilinkTarget */
         WikilinkTarget: {
@@ -14617,6 +14747,42 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** WorkspacePluginUpdateRequest */
+        WorkspacePluginUpdateRequest: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** WorkspacePluginView */
+        WorkspacePluginView: {
+            /** Always On */
+            always_on: boolean;
+            /** Author */
+            author: string;
+            /** Built In */
+            built_in: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** License */
+            license: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+        };
+        /** WorkspacePluginsData */
+        WorkspacePluginsData: {
+            /** Plugins */
+            plugins: components["schemas"]["WorkspacePluginView"][];
+        };
+        /** WorkspacePluginsResponse */
+        WorkspacePluginsResponse: {
+            data: components["schemas"]["WorkspacePluginsData"];
+            envelope?: components["schemas"]["RESTResultEnvelope"];
+        };
         /** WorkspaceSummary */
         WorkspaceSummary: {
             /** Default Language */
@@ -15401,6 +15567,305 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    admin_list_plugins_api_v1_admin_plugins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPluginsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    admin_install_plugin_api_v1_admin_plugins_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_admin_install_plugin_api_v1_admin_plugins_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPluginsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    admin_remove_plugin_api_v1_admin_plugins__plugin_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPluginsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    admin_update_plugin_api_v1_admin_plugins__plugin_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPluginUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPluginsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28704,6 +29169,145 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceMemberMutationResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    list_workspace_plugins_api_v1_workspaces__workspace_id__plugins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RESTErrorBody"];
+                };
+            };
+        };
+    };
+    update_workspace_plugin_api_v1_workspaces__workspace_id__plugins__plugin_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspacePluginUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginsResponse"];
                 };
             };
             /** @description Unauthorized */

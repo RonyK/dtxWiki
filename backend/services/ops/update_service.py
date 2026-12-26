@@ -125,7 +125,10 @@ def run_backup(
         )
     if dry_run:
         backups_root = (data_dir or data_dir_paths.data_dir()) / "backups"
-        echo("DRY RUN — create a verified DB + Library + Git + secrets backup:")
+        echo(
+            "DRY RUN — create a verified backup of "
+            "DB + Library + Git + plugins + secrets:"
+        )
         if install.services:
             echo("  - stop only currently running managed services")
         echo("  - take the exclusive runtime lock and create the checkpoint")

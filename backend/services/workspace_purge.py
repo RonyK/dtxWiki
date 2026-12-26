@@ -83,6 +83,7 @@ GLOBAL_TABLES = frozenset(
         "users",
         "user_identities",
         "user_llm_connection",
+        "web_plugin",
         "workspace",
     }
 )

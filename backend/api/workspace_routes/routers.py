@@ -11,6 +11,7 @@ from backend.api.workspace_routes import (
     jobs,
     library,
     lint_coverage,
+    plugins,
     reviews,
     search,
     settings,
@@ -22,6 +23,7 @@ from backend.api.workspace_routes import (
 ROUTERS = (
     workspaces.router,
     settings.router,
+    plugins.router,
     tree.router,
     library.router,
     agent_pages.router,

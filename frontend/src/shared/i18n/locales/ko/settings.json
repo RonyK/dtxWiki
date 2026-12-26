@@ -106,6 +106,14 @@
     "workspaceLlm": {
       "label": "공용 LLM 연결",
       "description": "이 워크스페이스가 비용을 부담하는 LLM 서비스입니다. 소유자가 관리하며 키는 워크스페이스에 속합니다."
+    },
+    "plugins": {
+      "label": "플러그인",
+      "description": "이 워크스페이스의 다이어그램을 그리는 플러그인을 켜고 끕니다."
+    },
+    "serverPlugins": {
+      "label": "플러그인",
+      "description": "서버의 모든 워크스페이스에서 쓸 플러그인을 설치합니다."
     }
   },
   "crossLinks": {
@@ -2309,5 +2317,29 @@
     "endpointCustom": "직접 입력한 주소",
     "endpointUrlHint": "dtxWiki 서버가 이 주소로 요청과 키를 보냅니다. http와 https를 쓸 수 있습니다.",
     "policySummary": "이 워크스페이스의 공용 LLM 연결에 사용할 엔드포인트 주소를 정합니다."
+  },
+  "plugins": {
+    "loading": "플러그인을 불러오는 중…",
+    "loadFailed": "플러그인을 불러오지 못했습니다.",
+    "saveFailed": "변경 사항을 저장하지 못했습니다.",
+    "ownerOnly": "워크스페이스 관리자만 플러그인을 켜고 끌 수 있습니다.",
+    "serverAdminOnly": "서버 관리자만 플러그인을 설치할 수 있습니다.",
+    "trustHint": "플러그인의 코드는 그 플러그인을 쓰는 페이지를 연 사람의 브라우저에서, 그 사람의 로그인 권한으로 실행됩니다. 믿을 수 있는 플러그인만 설치하세요.",
+    "install": "zip 파일로 설치",
+    "builtIn": "기본 제공",
+    "languages": "코드 블록 언어: {{languages}}",
+    "on": "켜짐",
+    "off": "꺼짐",
+    "useHere": "이 워크스페이스에서 {{name}} 사용",
+    "alwaysOn": "항상 켜짐",
+    "alwaysOnFor": "모든 워크스페이스에서 {{name}} 항상 켜기",
+    "remove": "제거",
+    "removeNamed": "{{name}} 제거",
+    "removeTitle": "{{name}} 플러그인을 제거할까요?",
+    "removeHint": "모든 워크스페이스에서 해당 코드 블록이 원문으로 표시됩니다. 페이지 내용은 바뀌지 않습니다.",
+    "python": {
+      "title": "서버 플러그인 (Python)",
+      "hint": "서버에서 실행됩니다. pip와 DTXWIKI_PLUGINS로 추가하거나 제거한 뒤 서버를 다시 시작하세요."
+    }
   }
 }

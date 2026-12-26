@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api.admin import router as admin_router
+from backend.api.admin_plugins import router as admin_plugins_router
 from backend.api.agent_bundles import router as agent_bundles_router
 from backend.api.ask_stream import router as ask_stream_router
 from backend.api.auth import router as auth_router
@@ -77,7 +78,11 @@ from backend.catalog.mcp_apps import get_mcp_app_catalog_repository
 from backend.domain.input_policy import InputPolicyError
 from backend.services.auth.provider_registry import ProviderRegistry
 from backend.services.context_version_storage import ContextStorageServiceError
-from backend.services.web_plugins import PACKAGES_DIRECTORY, WEB_PLUGIN_PATH
+from backend.services.web_plugins import (
+    PACKAGES_DIRECTORY,
+    WEB_PLUGIN_PATH,
+    installed_packages_root,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +406,7 @@ def create_app(
     include_shared_router(app, auth_verification_router, prefix="/api/v1")
     include_shared_router(app, capabilities_router, prefix="/api/v1")
     include_shared_router(app, admin_router, prefix="/api/v1")
+    include_shared_router(app, admin_plugins_router, prefix="/api/v1")
     include_shared_router(app, users_router, prefix="/api/v1")
     include_shared_router(app, llm_connections_router, prefix="/api/v1")
     include_shared_router(app, inbox_router, prefix="/api/v1")
@@ -512,14 +518,15 @@ class ImmutableStaticFiles(StaticFiles):
 
 
 class WebPluginFiles(ImmutableStaticFiles):
+    """The built-in packages and the installed; a new build has a new folder."""
+
+    def __init__(self, built_in: Path, installed: Path) -> None:
+        super().__init__(directory=str(built_in), check_dir=False)
+        self.all_directories = [str(built_in), str(installed)]
+
     async def check_config(self) -> None:
-        # The dev server may build the packages after this process starts.
-        if not Path(self.directory).is_dir():
-            raise HTTPException(
-                status_code=404,
-                detail={"error_code": "not_found", "message": "route not found"},
-            )
-        await super().check_config()
+        # Either folder may appear after this process starts.
+        return
 
 
 def mount_web_plugins(app: FastAPI) -> None:
@@ -531,8 +538,7 @@ def mount_web_plugins(app: FastAPI) -> None:
     app.mount(
         WEB_PLUGIN_PATH,
         WebPluginFiles(
-            directory=str(app.state.static_root / PACKAGES_DIRECTORY),
-            check_dir=False,
+            app.state.static_root / PACKAGES_DIRECTORY, installed_packages_root()
         ),
         name="web-plugins",
     )

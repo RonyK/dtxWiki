@@ -320,7 +320,13 @@
     "invalid_email_conflict_decision": "Enter a reason of up to 1,000 characters.",
     "ask_turn_not_yours": "Only the person who asked can change this question.",
     "ask_session_changed": "This Ask has new turns. Read them, then ask again.",
-    "ask_turn_not_completed": "Only a completed answer can be saved."
+    "ask_turn_not_completed": "Only a completed answer can be saved.",
+    "plugin_always_on": "The server administrator keeps this plugin on.",
+    "plugin_id_reserved": "This plugin's id is reserved for dtxWiki's own plugins.",
+    "plugin_language_taken": "Another plugin already draws one of this plugin's code block languages.",
+    "plugin_not_found": "This plugin is no longer installed.",
+    "plugin_package_invalid": "This file is not a plugin that can be installed.",
+    "plugin_package_too_large": "The plugin file is too large."
   },
   "preview": {
     "badge": "Preview",

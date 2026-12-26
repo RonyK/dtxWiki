@@ -2446,9 +2446,7 @@ def test_uvicorn_server_url_formats_ipv6_authority():
     assert _http_server_url("::1", 21080) == "http://[::1]:21080"
 
 
-def test_uvicorn_server_enter_failure_closes_bound_socket(monkeypatch):
-    import time
-
+def test_uvicorn_server_enter_failure_closes_bound_socket():
     class _FakeServer:
         started = False
         should_exit = False
@@ -2486,10 +2484,6 @@ def test_uvicorn_server_enter_failure_closes_bound_socket(monkeypatch):
     server.host = "127.0.0.1"
     server.port = 21080
     server.url = _http_server_url(server.host, server.port)
-    # The second tick is still inside the deadline. If the dead-thread check is
-    # lost, the third tick forces the old generic timeout instead.
-    ticks = iter((0.0, 0.1, 11.0))
-    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
 
     with pytest.raises(RuntimeError, match="uvicorn exited before starting") as raised:
         server.__enter__()

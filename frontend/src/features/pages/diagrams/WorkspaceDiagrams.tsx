@@ -27,17 +27,29 @@ export function WorkspaceDiagrams({
   } | null>(null);
   // The latest request; an earlier one that answers late is dropped.
   const reading = useRef<{ workspaceId: string } | null>(null);
+  const selected = useRef(selectedId);
 
-  const reload = useCallback(() => {
-    if (!signedIn || !selectedId || reading.current?.workspaceId === selectedId) {
+  const reload = useCallback((changed = false) => {
+    // A change can finish saving after the reader moved to another workspace,
+    // and one made for the whole server applies there too.
+    const workspaceId = changed ? selected.current : selectedId;
+    if (
+      !signedIn
+      || !workspaceId
+      || (!changed && reading.current?.workspaceId === workspaceId)
+    ) {
       return;
     }
-    const request = { workspaceId: selectedId };
+    const request = { workspaceId };
     reading.current = request;
-    readWorkspaceDiagrams(selectedId)
+    if (changed) {
+      // Were this read to fail, the next fence shown would ask again.
+      setLoaded(null);
+    }
+    readWorkspaceDiagrams(workspaceId)
       .then((list) => {
         if (reading.current === request) {
-          setLoaded({ workspaceId: selectedId, list });
+          setLoaded({ workspaceId, list });
         }
       })
       // Diagrams show their source; the next fence shown asks again.
@@ -50,8 +62,9 @@ export function WorkspaceDiagrams({
   }, [selectedId, signedIn]);
 
   useEffect(() => {
+    selected.current = selectedId;
     reload();
-  }, [reload]);
+  }, [reload, selectedId]);
 
   const value = useMemo<DiagramRenderers>(() => ({
     list: loaded?.workspaceId === selectedId ? loaded.list : null,

@@ -320,7 +320,13 @@
     "invalid_email_conflict_decision": "사유를 1,000자 이내로 입력하세요.",
     "ask_turn_not_yours": "질문한 사람만 이 질문을 변경할 수 있습니다.",
     "ask_session_changed": "이 질문 화면에 새 턴이 있습니다. 확인한 뒤 다시 질문해 주세요.",
-    "ask_turn_not_completed": "완료된 답변만 저장할 수 있습니다."
+    "ask_turn_not_completed": "완료된 답변만 저장할 수 있습니다.",
+    "plugin_always_on": "서버 관리자가 항상 켜 둔 플러그인입니다.",
+    "plugin_id_reserved": "dtxWiki 기본 플러그인만 쓸 수 있는 ID입니다.",
+    "plugin_language_taken": "이 플러그인의 코드 블록 언어를 이미 다른 플러그인이 그리고 있습니다.",
+    "plugin_not_found": "더 이상 설치되어 있지 않은 플러그인입니다.",
+    "plugin_package_invalid": "설치할 수 있는 플러그인 파일이 아닙니다.",
+    "plugin_package_too_large": "플러그인 파일이 너무 큽니다."
   },
   "preview": {
     "badge": "미리보기",

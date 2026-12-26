@@ -52,6 +52,10 @@ USER_FILES_DIRNAME = "files"
 LIBRARY_CHECKPOINT_DIRNAME = "library"
 LIBRARY_CHECKPOINT_PREFIX = f"{USER_FILES_DIRNAME}/{LIBRARY_CHECKPOINT_DIRNAME}"
 REPOSITORY_CHECKPOINT_PREFIX = f"{USER_FILES_DIRNAME}/repositories"
+# Installed web plugins. The database names their versions, so both are captured
+# and restored together; a checkpoint without this folder had none installed.
+PLUGINS_DIRNAME = "plugins"
+PLUGINS_CHECKPOINT_PREFIX = f"{USER_FILES_DIRNAME}/{PLUGINS_DIRNAME}"
 
 # Bounds protect backup/restore from an accidentally selected filesystem root,
 # a corrupt manifest, and pathological directory trees. They intentionally
@@ -197,7 +201,7 @@ def create_backup(
     data_dir: Path | None = None,
     env_file: Path | None = None,
 ) -> Path:
-    """Snapshot DB + Library + Context repositories + secrets together.
+    """Snapshot DB + Library + Context repositories + plugins + secrets together.
 
     A SQLite snapshot always includes the configured Library root, even when it
     is empty. This keeps source blobs and their database provenance in one
@@ -248,6 +252,15 @@ def create_backup(
                 repositories_root, backup_dir
             )
             files.extend(repository_entries)
+            plugins_root = base / PLUGINS_DIRNAME
+            if _path_exists(plugins_root):
+                files.extend(
+                    _copy_tree_snapshot(
+                        plugins_root,
+                        backup_dir / PLUGINS_CHECKPOINT_PREFIX,
+                        manifest_prefix=PLUGINS_CHECKPOINT_PREFIX,
+                    )
+                )
 
         if settings.oauth_jwt_private_key_path:
             jwt_src = Path(settings.oauth_jwt_private_key_path)
@@ -343,7 +356,7 @@ def restore_backup(
 ) -> dict:
     """Restore a verified checkpoint from a backup dir (or manifest path).
 
-    Full checkpoints stage the SQLite file, Library tree and Context repositories
+    Full checkpoints stage the SQLite file, the Library, repository and plugin trees
     beside their live targets, then cut over with recoverable rename operations.
     A failed cutover rolls every already-moved target back before returning.
     Schema-v1 backups retain their historical restore behavior.
@@ -378,6 +391,7 @@ def restore_backup(
             db_target=_absolute_path(db_path),
             library_target=library_root,
             repository_target=base / "repositories",
+            plugins_target=base / PLUGINS_DIRNAME,
         )
     elif db_path is not None and db_backup.exists():
         _restore_sqlite(db_backup, db_path, repository_target=base / "repositories")
@@ -1407,19 +1421,22 @@ def _restore_full_checkpoint(
     db_target: Path,
     library_target: Path,
     repository_target: Path,
+    plugins_target: Path,
 ) -> None:
-    """Stage and recoverably cut over DB + Library + Git together."""
+    """Stage and recoverably cut over DB + Library + Git + plugins together."""
 
     _validate_restore_target(db_target, expect_directory=False)
     _validate_restore_target(library_target, expect_directory=True)
     _validate_restore_target(repository_target, expect_directory=True)
+    _validate_restore_target(plugins_target, expect_directory=True)
     if (
         _paths_overlap(db_target, library_target)
         or _paths_overlap(db_target, repository_target)
         or _paths_overlap(library_target, repository_target)
+        or _paths_overlap(library_target, plugins_target)
     ):
         raise BackupIntegrityError(
-            "SQLite, Library and Git restore targets must not overlap"
+            "SQLite, Library, Git and plugin restore targets must not overlap"
         )
 
     token = uuid4().hex
@@ -1429,6 +1446,9 @@ def _restore_full_checkpoint(
     )
     staged_repositories = (
         repository_target.parent / f".{repository_target.name}.restore-new-{token}"
+    )
+    staged_plugins = (
+        plugins_target.parent / f".{plugins_target.name}.restore-new-{token}"
     )
     db_target.parent.mkdir(parents=True, exist_ok=True)
     library_target.parent.mkdir(parents=True, exist_ok=True)
@@ -1481,11 +1501,26 @@ def _restore_full_checkpoint(
                 repository_target, staged_repositories, token
             )
 
+        plugins_swap = _removal_swap(plugins_target, token)
+        plugins_source = backup_dir / PLUGINS_CHECKPOINT_PREFIX
+        if _path_exists(plugins_source):
+            copied_plugins = _copy_tree_snapshot(
+                plugins_source,
+                staged_plugins,
+                manifest_prefix=PLUGINS_CHECKPOINT_PREFIX,
+            )
+            recorded = {entry["name"]: entry for entry in manifest["files"]}
+            if any(recorded.get(entry["name"]) != entry for entry in copied_plugins):
+                raise BackupIntegrityError("staged plugin files mismatch")
+            _apply_tree_target_identity(staged_plugins, plugins_target)
+            plugins_swap = _replacement_swap(plugins_target, staged_plugins, token)
+
         swaps = [
             _removal_swap(db_target.with_name(db_target.name + "-wal"), token),
             _removal_swap(db_target.with_name(db_target.name + "-shm"), token),
             _replacement_swap(library_target, staged_library, token),
             repository_swap,
+            plugins_swap,
             _replacement_swap(db_target, staged_db, token),
         ]
         _commit_restore_swaps(swaps)
@@ -1496,6 +1531,8 @@ def _restore_full_checkpoint(
             _remove_path(staged_library)
         if _path_exists(staged_repositories):
             _remove_path(staged_repositories)
+        if _path_exists(staged_plugins):
+            _remove_path(staged_plugins)
         raise
 
 

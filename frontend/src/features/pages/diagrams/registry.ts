@@ -10,8 +10,11 @@ export type DiagramRendererConfig = components["schemas"]["DiagramRendererView"]
 export type DiagramRenderers = {
   /** null until the list has arrived: fences show their source meanwhile. */
   list: readonly DiagramRendererConfig[] | null;
-  /** Asks for a list that has not arrived. */
-  reload: () => void;
+  /**
+   * Asks for a list that has not arrived. One `changed` on the server is asked
+   * for again, whatever a request already on its way answers.
+   */
+  reload: (changed?: boolean) => void;
 };
 
 /** The renderers of the workspace whose content is on screen. */

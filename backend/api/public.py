@@ -115,7 +115,9 @@ def read_public_workspace_llms_txt(
     return Response(content=content, media_type="text/markdown")
 
 
-def get_page_service(request: Request, workspace_slug: str) -> PageService:
+def get_page_service(
+    request: Request, workspace_slug: str
+) -> tuple[PageService, UUID]:
     """Resolve the public workspace before opening its data-plane session."""
     container = get_container_from_app(request)
     services = container.get_services()
@@ -126,13 +128,14 @@ def get_page_service(request: Request, workspace_slug: str) -> PageService:
         )
     if workspace_id is None:
         raise PageNotFoundError("workspace not found")
-    return PageService(
+    page_service = PageService(
         container.db.session_for(workspace_id),
         context_version_writer=services.context_version_writer,
         job_queue=services.job_queue,
         body_preparer=services.body_preparer,
         lint_registry=services.lint_registry,
     )
+    return page_service, workspace_id
 
 
 @router.get(
@@ -150,7 +153,7 @@ def read_public_page(
     slug: str = Path(min_length=1, max_length=64, pattern=PAGE_SLUG_PATTERN),
 ):
     try:
-        page_service = get_page_service(request, workspace_slug)
+        page_service, workspace_id = get_page_service(request, workspace_slug)
         page = page_service.read_public_page(
             workspace_slug=workspace_slug,
             slug=slug,
@@ -164,9 +167,10 @@ def read_public_page(
         )
     if page.exposure_scope == UNLISTED_WEB:
         _apply_unlisted_headers(response)
-    return {
-        "data": page.model_copy(update={"diagrams": diagram_renderers(static_root)})
-    }
+    container = get_container_from_app(request)
+    with container.db.control_session_factory()() as session:
+        diagrams = diagram_renderers(session, static_root, workspace_id)
+    return {"data": page.model_copy(update={"diagrams": diagrams})}
 
 
 @router.head(
