@@ -43,9 +43,14 @@ export function listWorkspacePlugins(workspaceId: string) {
   return workspacePlugins(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/plugins`);
 }
 
-export function setWorkspacePlugin(workspaceId: string, pluginId: string, enabled: boolean) {
+/** Saves what `change` names and leaves the rest. */
+export function updateWorkspacePlugin(
+  workspaceId: string,
+  pluginId: string,
+  change: { enabled: boolean } | { theme_id: string | null },
+) {
   return workspacePlugins(
     `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/plugins/${encodeURIComponent(pluginId)}`,
-    { method: "PATCH", body: JSON.stringify({ enabled }) },
+    { method: "PATCH", body: JSON.stringify(change) },
   );
 }

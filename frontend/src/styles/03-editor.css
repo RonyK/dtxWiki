@@ -6403,8 +6403,8 @@ body[data-focus-mode="true"] .editor-command-actions [aria-label="Keyboard short
   margin: 12px 0;
 }
 
-/* The light paper every diagram is drawn on, whatever the page theme: engines
-   and diagram authors fix colours that assume one. */
+/* The light paper a diagram is drawn on, whatever the page theme: engines and
+   diagram authors fix colours that assume one. A diagram theme brings its own. */
 :root {
   --chart-surface: #ffffff;
 }
@@ -7293,13 +7293,12 @@ button.graph-seed-pill:focus-visible { outline: 2px solid var(--context); outlin
 .graph-frame .graph-legend { margin: 0; padding-top: 10px; border-width: 1px 0 0; border-radius: 0; }
 /* The static diagram spans the graph view, inset like the legend rows, on
    the graph surface its cards and labels are coloured for. */
-.graph-static-fallback > .diagram-figure { margin: 0 12px 12px; }
+.graph-static-fallback > .diagram-figure { --chart-surface: var(--graph-surface); margin: 0 12px 12px; }
 .graph-static-description { margin: 0 12px 12px; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
 .graph-static-coverage { margin: 0 12px 12px; font-size: 12px; }
 .graph-static-coverage .status-banner { margin: 0; align-items: start; }
 .graph-static-coverage p { margin: 6px 0 0; }
 .graph-static-coverage ul { margin: 6px 0 0; padding-left: 18px; }
-.graph-static-fallback > .diagram-figure .diagram-figure-viewport { background: var(--graph-surface); }
 /* In fullscreen the frame, not the in-page .graph-view, has the width every
    graph-view container rule inside it (Details sheet or panel, list gutters,
    phone controls) must follow: the frame becomes that container. */

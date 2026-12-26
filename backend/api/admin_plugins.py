@@ -65,6 +65,7 @@ def web_plugin_fields(plugin: WebPlugin) -> dict:
         "author": manifest["author"],
         "license": manifest["license"],
         "languages": plugin.languages,
+        "themes": [theme.name for theme in plugin.themes],
         "built_in": plugin.built_in,
         "always_on": plugin.always_on,
     }

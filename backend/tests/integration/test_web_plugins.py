@@ -5,14 +5,18 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from backend.app.data_dir import data_dir
 from backend.app.main import create_app
 from backend.app.settings import Settings
+from backend.models.user import User
+from backend.policy.rbac import grant_workspace_membership
 from backend.services.admin.server_admin_service import grant_server_admin
 from backend.services.admin.user_admin_service import UserAdminService
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.web_plugins import WebPluginError, install_web_plugin
+from backend.tests.integration.test_public_pages import _make_page
 
 ADMIN = "/api/v1/admin/plugins"
 
@@ -59,7 +63,7 @@ def _static_root(tmp_path):
     return tmp_path
 
 
-def test_admin_installs_a_plugin_and_each_workspace_turns_it_on(page_service, tmp_path):
+def _admin_client(page_service, tmp_path) -> TestClient:
     factory = page_service.session_factory
     app = create_app(
         settings=Settings(
@@ -81,6 +85,11 @@ def test_admin_installs_a_plugin_and_each_workspace_turns_it_on(page_service, tm
         json={"email": "operator@example.com", "password": "admin-password"},
     )
     assert login.status_code == 200, login.text
+    return client
+
+
+def test_admin_installs_a_plugin_and_each_workspace_turns_it_on(page_service, tmp_path):
+    client = _admin_client(page_service, tmp_path)
     [workspace] = client.get("/api/v1/workspaces").json()["data"]["workspaces"]
     workspace_url = f"/api/v1/workspaces/{workspace['id']}"
 
@@ -109,7 +118,7 @@ def test_admin_installs_a_plugin_and_each_workspace_turns_it_on(page_service, tm
     assert choose("acme.nomnoml", True).status_code == 200
     first = drawn()["nomnoml"]
     # A public page's reader has no session.
-    visitor = TestClient(app)
+    visitor = TestClient(client.app)
     served = visitor.get(first)
     assert served.text == "one"
     assert "javascript" in served.headers["content-type"]
@@ -135,6 +144,59 @@ def test_admin_installs_a_plugin_and_each_workspace_turns_it_on(page_service, tm
     assert client.delete(f"{ADMIN}/acme.nomnoml").status_code == 200
     assert drawn() == {}
     assert list((data_dir() / "plugins").iterdir()) == []
+
+
+def test_workspace_theme_colours_its_pages_and_the_public_ones(page_service, tmp_path):
+    client = _admin_client(page_service, tmp_path)
+    page = _make_page(page_service, "drawn", published=True, public=True)
+    with page_service.session_factory.begin() as session:
+        owner = session.scalar(select(User).where(User.email == "operator@example.com"))
+        grant_workspace_membership(
+            session, user_id=owner.id, workspace_id=page.workspace_id, role="owner"
+        )
+    workspace_url = f"/api/v1/workspaces/{page.workspace_id}"
+    names = "surface ink line border node nodeAlt cluster clusterBorder note"
+    night = dict.fromkeys([*names.split(), "noteBorder", "noteInk"], "#101820")
+    night["series"] = ["#f2aa4c"] * 8
+
+    def install(theme_id: str):
+        manifest = _manifest("acme.colours", "")
+        manifest["contributes"] = [
+            {
+                "point": "dtxwiki.diagram.theme",
+                "contract": 1,
+                "themeId": theme_id,
+                "name": "Night",
+                "plugins": ["dtxwiki.mermaid"],
+                "colors": night,
+            }
+        ]
+        package = _zip(manifest, files={"LICENSE": "CC0"})
+        installed = client.post(ADMIN, files={"file": ("colours.zip", package)})
+        assert installed.status_code == 200, installed.text
+
+    def themes():
+        member = client.get(workspace_url).json()["data"]
+        reader = TestClient(client.app).get("/api/v1/public/w/default/pages/drawn")
+        return [
+            item["theme"]
+            for shown in (member, reader.json()["data"])
+            for item in shown["diagrams"]
+        ]
+
+    install("night")
+    assert themes() == [None, None]
+    chosen = client.patch(
+        f"{workspace_url}/plugins/dtxwiki.mermaid",
+        json={"theme_id": "acme.colours/night"},
+    )
+    assert chosen.status_code == 200, chosen.text
+    assert themes() == [night, night]
+
+    # A version without the theme ends the choice: a later one with it is new.
+    install("day")
+    install("night")
+    assert themes() == [None, None]
 
 
 def test_install_refuses_a_package_it_cannot_use(session_factory, tmp_path):

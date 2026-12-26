@@ -7467,6 +7467,39 @@ export interface components {
             envelope?: components["schemas"]["RESTResultEnvelope"];
         };
         /**
+         * DiagramColours
+         * @description The colours a theme gives a diagram renderer.
+         *
+         *     One shape from `plugin.json` to the renderer, so the names are the
+         *     manifest's.
+         */
+        DiagramColours: {
+            /** Border */
+            border: string;
+            /** Cluster */
+            cluster: string;
+            /** Clusterborder */
+            clusterBorder: string;
+            /** Ink */
+            ink: string;
+            /** Line */
+            line: string;
+            /** Node */
+            node: string;
+            /** Nodealt */
+            nodeAlt: string;
+            /** Note */
+            note: string;
+            /** Noteborder */
+            noteBorder: string;
+            /** Noteink */
+            noteInk: string;
+            /** Series */
+            series: string[];
+            /** Surface */
+            surface: string;
+        };
+        /**
          * DiagramRendererView
          * @description What a page needs to draw one renderer's fences.
          *
@@ -7484,6 +7517,14 @@ export interface components {
             module_url: string;
             /** Renderer Id */
             renderer_id: string;
+            theme: components["schemas"]["DiagramColours"] | null;
+        };
+        /** DiagramThemeView */
+        DiagramThemeView: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** DiscardContextEditRequest */
         DiscardContextEditRequest: {
@@ -13753,6 +13794,8 @@ export interface components {
             license: string;
             /** Name */
             name: string;
+            /** Themes */
+            themes: string[];
             /** Version */
             version: string;
         };
@@ -14747,10 +14790,15 @@ export interface components {
             /** Role */
             role: string;
         };
-        /** WorkspacePluginUpdateRequest */
+        /**
+         * WorkspacePluginUpdateRequest
+         * @description What is left out stays as it is; a null `theme_id` is the default theme.
+         */
         WorkspacePluginUpdateRequest: {
             /** Enabled */
-            enabled: boolean;
+            enabled?: boolean;
+            /** Theme Id */
+            theme_id?: string | null;
         };
         /** WorkspacePluginView */
         WorkspacePluginView: {
@@ -14758,6 +14806,8 @@ export interface components {
             always_on: boolean;
             /** Author */
             author: string;
+            /** Available Themes */
+            available_themes: components["schemas"]["DiagramThemeView"][];
             /** Built In */
             built_in: boolean;
             /** Enabled */
@@ -14770,6 +14820,10 @@ export interface components {
             license: string;
             /** Name */
             name: string;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Themes */
+            themes: string[];
             /** Version */
             version: string;
         };

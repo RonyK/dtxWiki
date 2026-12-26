@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -49,6 +49,30 @@ class WorkspaceSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+_Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
+class DiagramColours(BaseModel):
+    """The colours a theme gives a diagram renderer.
+
+    One shape from `plugin.json` to the renderer, so the names are the
+    manifest's.
+    """
+
+    surface: _Colour
+    ink: _Colour
+    line: _Colour
+    border: _Colour
+    node: _Colour
+    nodeAlt: _Colour
+    cluster: _Colour
+    clusterBorder: _Colour
+    note: _Colour
+    noteBorder: _Colour
+    noteInk: _Colour
+    series: Annotated[list[_Colour], Field(min_length=8, max_length=8)]
+
+
 class DiagramRendererView(BaseModel):
     """What a page needs to draw one renderer's fences.
 
@@ -63,6 +87,8 @@ class DiagramRendererView(BaseModel):
     # Fence languages, lower case.
     languages: list[str]
     module_url: str
+    # The workspace's theme; null is the renderer's own look.
+    theme: DiagramColours | None
 
     model_config = ConfigDict(extra="forbid")
 

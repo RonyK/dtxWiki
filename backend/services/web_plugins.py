@@ -1,10 +1,12 @@
 """Web plugins: what draws a workspace's diagrams, and how one is installed.
 
-A web plugin is a package of static files: `plugin.json` and the ES module it
-names. The browser imports the module from `/ext/_web/`; the server never runs
-any of it. The built-in ones ship with the web UI. The server administrator
-installs others from a zip, which is unpacked into the data folder; the
-database holds what was installed and where it is on.
+A web plugin is a package of static files: `plugin.json` and the ES modules it
+names. The browser imports a module from `/ext/_web/`; the server never runs
+any of it. A plugin can also bring themes, the colours diagrams are drawn in;
+one that brings nothing else has no module. The built-in ones ship with the web
+UI. The server administrator installs others from a zip, which is unpacked into
+the data folder; the database holds what was installed and what each workspace
+chose.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.app.data_dir import data_dir
 from backend.models.web_plugin import WebPluginRecord, WorkspaceWebPlugin
 from backend.policy.auth import ActorContext
-from backend.schemas.read import DiagramRendererView
+from backend.schemas.read import DiagramColours, DiagramRendererView
 from backend.services.audit_service import AuditService
 from backend.utils.file_lock import RuntimeLockHeldError, acquire_path
 
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 WEB_PLUGIN_PATH = "/ext/_web"
 DIAGRAM_RENDERER_POINT = "dtxwiki.diagram.renderer"
+DIAGRAM_THEME_POINT = "dtxwiki.diagram.theme"
 BUILT_IN_ID_PREFIX = "dtxwiki."
 
 # Written by the frontend build (frontend/diagramPlugins.ts). The packages sit
@@ -57,6 +60,7 @@ _COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
 # An author's name and the plugin's, as in `acme.nomnoml`. It names a folder.
 _ID = r"^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$"
+_THEME_ID = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 _VERSION = r"^[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$"
 # No separator or other character that a file system would read its own way.
 _FILE_NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]')
@@ -82,6 +86,16 @@ class DiagramRendererContribution(BaseModel):
     entry: Annotated[str, Field(pattern=r"^[A-Za-z0-9_./-]+\.m?js$", max_length=200)]
 
 
+class DiagramThemeContribution(BaseModel):
+    point: Literal["dtxwiki.diagram.theme"]
+    contract: Literal[1]
+    themeId: Annotated[str, Field(pattern=_THEME_ID, max_length=60)]
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    # The plugins it is made for; with none named, every one.
+    plugins: Annotated[list[_PluginId], Field(max_length=20)] = []
+    colors: DiagramColours
+
+
 class WebPluginManifest(BaseModel):
     """`plugin.json`; fields this version does not know are left alone."""
 
@@ -92,8 +106,42 @@ class WebPluginManifest(BaseModel):
     author: Annotated[str, Field(max_length=120)] = ""
     license: Annotated[str, Field(max_length=120)] = ""
     contributes: Annotated[
-        list[DiagramRendererContribution], Field(min_length=1, max_length=20)
+        list[
+            Annotated[
+                DiagramRendererContribution | DiagramThemeContribution,
+                Field(discriminator="point"),
+            ]
+        ],
+        Field(min_length=1, max_length=20),
     ]
+
+    @property
+    def renderers(self) -> list[DiagramRendererContribution]:
+        return [
+            item
+            for item in self.contributes
+            if isinstance(item, DiagramRendererContribution)
+        ]
+
+    @property
+    def themes(self) -> list[DiagramThemeContribution]:
+        return [
+            item
+            for item in self.contributes
+            if isinstance(item, DiagramThemeContribution)
+        ]
+
+
+@dataclass(frozen=True)
+class DiagramTheme:
+    # "<plugin id>/<theme id>", so two plugins can use the same theme id.
+    theme_id: str
+    name: str
+    plugins: list[str]
+    colours: dict[str, Any]
+
+    def suits(self, plugin_id: str) -> bool:
+        return not self.plugins or plugin_id in self.plugins
 
 
 @dataclass(frozen=True)
@@ -110,15 +158,37 @@ class WebPlugin:
 
     @property
     def renderers(self) -> list[dict[str, Any]]:
-        return [
-            contribution
-            for contribution in self.manifest["contributes"]
-            if contribution["point"] == DIAGRAM_RENDERER_POINT
-        ]
+        return self._contributions(DIAGRAM_RENDERER_POINT)
 
     @property
     def languages(self) -> list[str]:
         return [name for item in self.renderers for name in item["languages"]]
+
+    @property
+    def themes(self) -> list[DiagramTheme]:
+        return [
+            DiagramTheme(
+                theme_id=f"{self.plugin_id}/{item['themeId']}",
+                name=item["name"],
+                plugins=item["plugins"],
+                colours=item["colors"],
+            )
+            for item in self._contributions(DIAGRAM_THEME_POINT)
+        ]
+
+    def _contributions(self, point: str) -> list[dict[str, Any]]:
+        return [item for item in self.manifest["contributes"] if item["point"] == point]
+
+
+@dataclass(frozen=True)
+class WorkspacePlugin:
+    """A plugin that draws diagrams, as one workspace uses it."""
+
+    plugin: WebPlugin
+    enabled: bool
+    themes: list[DiagramTheme]
+    # One of `themes`; None is the plugin's own look.
+    theme: DiagramTheme | None
 
 
 def installed_packages_root() -> Path:
@@ -161,26 +231,45 @@ def web_plugins(session: Session, static_root: Path) -> list[WebPlugin]:
 
 def workspace_web_plugins(
     session: Session, static_root: Path, workspace_id: UUID
-) -> list[tuple[WebPlugin, bool]]:
-    """Every plugin, with whether it is on in this workspace.
+) -> list[WorkspacePlugin]:
+    """Every plugin that draws diagrams, as this workspace has it.
 
     Until the workspace chooses, a built-in one is on and an installed one off.
+    A chosen theme that is gone leaves the plugin its own look.
     """
     choices = {
-        row.plugin_id: row.enabled
+        row.plugin_id: row
         for row in session.scalars(
             select(WorkspaceWebPlugin).where(
                 WorkspaceWebPlugin.workspace_id == workspace_id
             )
         )
     }
-    return [
-        (
-            plugin,
-            plugin.always_on or choices.get(plugin.plugin_id, plugin.built_in),
+    plugins = web_plugins(session, static_root)
+    all_themes = [theme for plugin in plugins for theme in plugin.themes]
+    listed = []
+    for plugin in plugins:
+        if not plugin.renderers:
+            continue
+        choice = choices.get(plugin.plugin_id)
+        themes = [theme for theme in all_themes if theme.suits(plugin.plugin_id)]
+        listed.append(
+            WorkspacePlugin(
+                plugin=plugin,
+                enabled=plugin.always_on
+                or (plugin.built_in if choice is None else choice.enabled),
+                themes=themes,
+                theme=next(
+                    (
+                        theme
+                        for theme in themes
+                        if choice is not None and theme.theme_id == choice.theme_id
+                    ),
+                    None,
+                ),
+            )
         )
-        for plugin in web_plugins(session, static_root)
-    ]
+    return listed
 
 
 def diagram_renderers(
@@ -190,38 +279,58 @@ def diagram_renderers(
     return [
         DiagramRendererView(
             renderer_id=renderer["rendererId"],
-            label=plugin.manifest["name"],
+            label=item.plugin.manifest["name"],
             contract=renderer["contract"],
             languages=renderer["languages"],
-            module_url=f"{plugin.base_url}/{renderer['entry']}",
+            module_url=f"{item.plugin.base_url}/{renderer['entry']}",
+            theme=item.theme and DiagramColours(**item.theme.colours),
         )
-        for plugin, enabled in workspace_web_plugins(session, static_root, workspace_id)
-        if enabled
-        for renderer in plugin.renderers
+        for item in workspace_web_plugins(session, static_root, workspace_id)
+        if item.enabled
+        for renderer in item.plugin.renderers
     ]
 
 
-def set_workspace_choice(
+def update_workspace_choice(
     session_factory: sessionmaker[Session],
     static_root: Path,
     workspace_id: UUID,
     plugin_id: str,
+    changes: dict[str, Any],
     *,
-    enabled: bool,
     actor: ActorContext,
 ) -> None:
+    """Save `enabled`, `theme_id` or both; what `changes` leaves out stays."""
     with _changes_lock(), session_factory.begin() as session:
-        if _require(session, static_root, plugin_id).always_on:
+        for item in workspace_web_plugins(session, static_root, workspace_id):
+            if item.plugin.plugin_id == plugin_id:
+                break
+        else:
+            raise _not_found()
+        if "enabled" in changes and item.plugin.always_on:
             raise WebPluginError(
                 "plugin_always_on",
                 "the server administrator keeps this plugin on",
                 status_code=409,
             )
-        session.merge(
-            WorkspaceWebPlugin(
-                workspace_id=workspace_id, plugin_id=plugin_id, enabled=enabled
+        theme_id = changes.get("theme_id")
+        if theme_id is not None and theme_id not in {
+            theme.theme_id for theme in item.themes
+        }:
+            raise WebPluginError(
+                "plugin_theme_not_found", "theme not found", status_code=404
             )
-        )
+        choice = session.get(WorkspaceWebPlugin, (workspace_id, plugin_id))
+        if choice is None:
+            # The same as having no row: see workspace_web_plugins.
+            choice = WorkspaceWebPlugin(
+                workspace_id=workspace_id,
+                plugin_id=plugin_id,
+                enabled=item.plugin.built_in,
+            )
+            session.add(choice)
+        for name, value in changes.items():
+            setattr(choice, name, value)
         AuditService().emit(
             session=session,
             workspace_id=workspace_id,
@@ -230,7 +339,7 @@ def set_workspace_choice(
             action="web_plugin.workspace_choice_updated",
             target_kind="workspace",
             target_id=workspace_id,
-            payload={"plugin_id": plugin_id, "enabled": enabled},
+            payload={"plugin_id": plugin_id, **changes},
         )
 
 
@@ -277,6 +386,7 @@ def install_web_plugin(
                 record.folder = folder
                 record.manifest = manifest.model_dump()
                 session.flush()
+                _forget_themes(session, manifest.id, kept=manifest.themes)
                 _audit(session, admin_id, "installed", record)
         finally:
             _remove_unused_packages(session_factory)
@@ -297,8 +407,24 @@ def remove_web_plugin(
                     WorkspaceWebPlugin.plugin_id == plugin_id
                 )
             )
+            _forget_themes(session, plugin_id, kept=[])
             session.delete(record)
         _remove_unused_packages(session_factory)
+
+
+def _forget_themes(
+    session: Session, plugin_id: str, *, kept: list[DiagramThemeContribution]
+) -> None:
+    """Return the workspaces that chose a theme the plugin lost to the default."""
+    targets = {f"{plugin_id}/{theme.themeId}": theme.plugins for theme in kept}
+    for choice in session.scalars(
+        select(WorkspaceWebPlugin).where(
+            WorkspaceWebPlugin.theme_id.startswith(f"{plugin_id}/")
+        )
+    ):
+        plugins = targets.get(choice.theme_id)
+        if plugins is None or (plugins and choice.plugin_id not in plugins):
+            choice.theme_id = None
 
 
 @contextmanager
@@ -452,15 +578,17 @@ def _read_manifest(
         error = exc.errors(include_url=False, include_input=False)[0]
         where = ".".join(str(part) for part in error["loc"]) or "content"
         raise _invalid(f"{MANIFEST_FILE}: {where}: {error['msg']}") from exc
-    languages = [name for item in manifest.contributes for name in item.languages]
-    renderer_ids = [item.rendererId for item in manifest.contributes]
-    if len(set(languages)) < len(languages) or len(set(renderer_ids)) < len(
-        renderer_ids
-    ):
-        raise _invalid(f"{MANIFEST_FILE} names a language or a rendererId twice")
-    for contribution in manifest.contributes:
-        if contribution.entry not in files:
-            raise _invalid(f"the zip has no {contribution.entry}")
+    renderers = manifest.renderers
+    for field, names in {
+        "language": [name for item in renderers for name in item.languages],
+        "rendererId": [item.rendererId for item in renderers],
+        "themeId": [item.themeId for item in manifest.themes],
+    }.items():
+        if len(set(names)) < len(names):
+            raise _invalid(f"{MANIFEST_FILE} names a {field} twice")
+    for renderer in renderers:
+        if renderer.entry not in files:
+            raise _invalid(f"the zip has no {renderer.entry}")
     return manifest
 
 
@@ -474,8 +602,8 @@ def _check_conflicts(
             f"names that start with {BUILT_IN_ID_PREFIX} belong to dtxWiki",
             status_code=409,
         )
-    languages = {name for item in manifest.contributes for name in item.languages}
-    renderer_ids = {item.rendererId for item in manifest.contributes}
+    languages = {name for item in manifest.renderers for name in item.languages}
+    renderer_ids = {item.rendererId for item in manifest.renderers}
     for plugin in web_plugins(session, static_root):
         if plugin.plugin_id == manifest.id:
             continue

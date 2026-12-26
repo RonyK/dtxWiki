@@ -221,12 +221,18 @@
   them on or off under Settings > Workspace > Plugins, and a server admin can
   keep one on in every workspace. A plugin's code runs in the browser of
   everyone who opens a page that uses it, so install only plugins you trust.
+- A plugin zip can bring diagram themes, with or without a renderer. Workspace
+  owners choose a theme for each plugin on the same page, and every view of
+  the workspace draws in it, shared pages and the graph's static diagram
+  included. The default theme is the look diagrams had before.
 - Installed files are in the data directory's `plugins/`. `dtxwiki backup`
   includes them for SQLite installs; PostgreSQL operators back the directory
   up with the database.
 - DB schema: migration `a73ab6a2ef86` follows `4e7b7717f77a` and adds
   `web_plugin` and `workspace_web_plugin`. Downgrading forgets the installed
   plugins and leaves their files.
+  Migration `b2574b6ec240` follows it and adds `workspace_web_plugin.theme_id`;
+  downgrading returns every workspace to the default theme.
 
 ### Mermaid diagrams
 

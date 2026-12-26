@@ -10,7 +10,7 @@ import {
   listWorkspacePlugins,
   removePlugin,
   setPluginAlwaysOn,
-  setWorkspacePlugin,
+  updateWorkspacePlugin,
   type WebPlugin,
   type WorkspacePlugin,
 } from "../../shared/api/plugins";
@@ -22,7 +22,7 @@ import { IdentityVerificationPanel } from "../auth/IdentityVerificationPanel";
 import { DiagramRenderersContext } from "../pages/diagrams/registry";
 import { SettingsLoadingRow } from "./SettingsPaneParts";
 
-/** Which plugins draw this workspace's diagrams; its owner turns them on. */
+/** Which plugins draw this workspace's diagrams, and in which theme; its owner decides. */
 export function WorkspacePluginsSection({ labelledBy, workspaceId }: {
   labelledBy: string;
   workspaceId: string;
@@ -38,6 +38,26 @@ export function WorkspacePluginsSection({ labelledBy, workspaceId }: {
         <ul className="plugin-list">
           {plugins.map((plugin: WorkspacePlugin) => (
             <PluginCard key={plugin.id} plugin={plugin}>
+              {plugin.available_themes.length ? (
+                <label className="plugin-theme">
+                  {t("plugins.theme")}
+                  <select
+                    aria-label={t("plugins.themeFor", { name: plugin.name })}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const themeId = event.target.value || null;
+                      void run(() =>
+                        updateWorkspacePlugin(workspaceId, plugin.id, { theme_id: themeId }));
+                    }}
+                    value={plugin.theme_id ?? ""}
+                  >
+                    <option value="">{t("plugins.defaultTheme")}</option>
+                    {plugin.available_themes.map((theme) => (
+                      <option key={theme.id} value={theme.id}>{theme.name}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               {plugin.always_on ? (
                 <StatusPill compact label={t("plugins.alwaysOn")} status="always_on" tone="ok" />
               ) : (
@@ -46,7 +66,7 @@ export function WorkspacePluginsSection({ labelledBy, workspaceId }: {
                   disabled={busy}
                   label={t("plugins.useHere", { name: plugin.name })}
                   onChange={(enabled) =>
-                    void run(() => setWorkspacePlugin(workspaceId, plugin.id, enabled))}
+                    void run(() => updateWorkspacePlugin(workspaceId, plugin.id, { enabled }))}
                 >
                   {t(plugin.enabled ? "plugins.on" : "plugins.off")}
                 </Switch>
@@ -107,14 +127,16 @@ export function ServerPluginsSection({ labelledBy }: { labelledBy: string }) {
           <ul className="plugin-list">
             {data.plugins.map((plugin) => (
               <PluginCard key={plugin.id} plugin={plugin}>
-                <Switch
-                  checked={plugin.always_on}
-                  disabled={busy}
-                  label={t("plugins.alwaysOnFor", { name: plugin.name })}
-                  onChange={(alwaysOn) => void run(() => setPluginAlwaysOn(plugin.id, alwaysOn))}
-                >
-                  {t("plugins.alwaysOn")}
-                </Switch>
+                {plugin.languages.length ? (
+                  <Switch
+                    checked={plugin.always_on}
+                    disabled={busy}
+                    label={t("plugins.alwaysOnFor", { name: plugin.name })}
+                    onChange={(alwaysOn) => void run(() => setPluginAlwaysOn(plugin.id, alwaysOn))}
+                  >
+                    {t("plugins.alwaysOn")}
+                  </Switch>
+                ) : null}
                 {plugin.built_in ? null : (
                   <button
                     aria-label={t("plugins.removeNamed", { name: plugin.name })}
@@ -158,7 +180,8 @@ export function ServerPluginsSection({ labelledBy }: { labelledBy: string }) {
           title={t("plugins.removeTitle", { name: removing.name })}
           tone="danger"
         >
-          <p>{t("plugins.removeHint")}</p>
+          {removing.languages.length ? <p>{t("plugins.removeHint")}</p> : null}
+          {removing.themes.length ? <p>{t("plugins.removeThemesHint")}</p> : null}
         </ConfirmDialog>
       ) : null}
     </section>
@@ -179,9 +202,16 @@ function PluginCard({ children, plugin }: { children: ReactNode; plugin: WebPlug
             plugin.license,
           ].filter(Boolean).join(" · ")}
         </p>
-        <p className="meta-line">
-          {t("plugins.languages", { languages: plugin.languages.join(", ") })}
-        </p>
+        {plugin.languages.length ? (
+          <p className="meta-line">
+            {t("plugins.languages", { languages: plugin.languages.join(", ") })}
+          </p>
+        ) : null}
+        {plugin.themes.length ? (
+          <p className="meta-line">
+            {t("plugins.themes", { themes: plugin.themes.join(", ") })}
+          </p>
+        ) : null}
       </div>
       <div className="plugin-card-actions">{children}</div>
     </li>
@@ -225,7 +255,7 @@ function usePlugins<T>(load: () => Promise<T>) {
         setRetry(() => () => run(change));
       } else {
         setFailure(caught);
-        if (errorCode(caught) === "plugin_not_found") {
+        if (["plugin_not_found", "plugin_theme_not_found"].includes(errorCode(caught) ?? "")) {
           // Another administrator removed it; the list on screen is old.
           await load().then(setData, () => undefined);
         }

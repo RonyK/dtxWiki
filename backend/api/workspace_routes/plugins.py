@@ -1,4 +1,7 @@
-"""Which web plugins a workspace has on. Installing is the server's business."""
+"""Which web plugins a workspace has on, and the theme each one draws in.
+
+Installing is the server's business.
+"""
 
 from pathlib import Path
 from uuid import UUID
@@ -16,6 +19,7 @@ from backend.api.rest_responses import REST_ERROR_RESPONSES
 from backend.api.workspace_routes.common import create_workspace_router
 from backend.schemas.common import RESTErrorBody
 from backend.schemas.web_plugins import (
+    DiagramThemeView,
     WorkspacePluginsData,
     WorkspacePluginsResponse,
     WorkspacePluginUpdateRequest,
@@ -23,7 +27,7 @@ from backend.schemas.web_plugins import (
 )
 from backend.services.web_plugins import (
     WebPluginError,
-    set_workspace_choice,
+    update_workspace_choice,
     workspace_web_plugins,
 )
 
@@ -34,10 +38,16 @@ def _listed(session: Session, static_root: Path, workspace_id: UUID) -> dict:
     return {
         "data": WorkspacePluginsData(
             plugins=[
-                WorkspacePluginView(**web_plugin_fields(plugin), enabled=enabled)
-                for plugin, enabled in workspace_web_plugins(
-                    session, static_root, workspace_id
+                WorkspacePluginView(
+                    **web_plugin_fields(item.plugin),
+                    enabled=item.enabled,
+                    theme_id=item.theme and item.theme.theme_id,
+                    available_themes=[
+                        DiagramThemeView(id=theme.theme_id, name=theme.name)
+                        for theme in item.themes
+                    ],
                 )
+                for item in workspace_web_plugins(session, static_root, workspace_id)
             ]
         )
     }
@@ -73,12 +83,12 @@ def update_workspace_plugin(
     static_root: StaticRootDep,
 ):
     try:
-        set_workspace_choice(
+        update_workspace_choice(
             session_factory,
             static_root,
             workspace_id,
             plugin_id,
-            enabled=request_body.enabled,
+            request_body.model_dump(exclude_unset=True),
             actor=actor,
         )
     except WebPluginError as exc:

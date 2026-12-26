@@ -9863,6 +9863,92 @@
         "title": "DeploymentUpdateStatusResponse",
         "type": "object"
       },
+      "DiagramColours": {
+        "description": "The colours a theme gives a diagram renderer.\n\nOne shape from `plugin.json` to the renderer, so the names are the\nmanifest's.",
+        "properties": {
+          "border": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Border",
+            "type": "string"
+          },
+          "cluster": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Cluster",
+            "type": "string"
+          },
+          "clusterBorder": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Clusterborder",
+            "type": "string"
+          },
+          "ink": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Ink",
+            "type": "string"
+          },
+          "line": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Line",
+            "type": "string"
+          },
+          "node": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Node",
+            "type": "string"
+          },
+          "nodeAlt": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Nodealt",
+            "type": "string"
+          },
+          "note": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Note",
+            "type": "string"
+          },
+          "noteBorder": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Noteborder",
+            "type": "string"
+          },
+          "noteInk": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Noteink",
+            "type": "string"
+          },
+          "series": {
+            "items": {
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "title": "Series",
+            "type": "array"
+          },
+          "surface": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Surface",
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface",
+          "ink",
+          "line",
+          "border",
+          "node",
+          "nodeAlt",
+          "cluster",
+          "clusterBorder",
+          "note",
+          "noteBorder",
+          "noteInk",
+          "series"
+        ],
+        "title": "DiagramColours",
+        "type": "object"
+      },
       "DiagramRendererView": {
         "additionalProperties": false,
         "description": "What a page needs to draw one renderer's fences.\n\nAnonymous readers of a public page receive it too: it names no installer\nand no plugin that is off.",
@@ -9889,6 +9975,16 @@
           "renderer_id": {
             "title": "Renderer Id",
             "type": "string"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagramColours"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9896,9 +9992,29 @@
           "label",
           "contract",
           "languages",
-          "module_url"
+          "module_url",
+          "theme"
         ],
         "title": "DiagramRendererView",
+        "type": "object"
+      },
+      "DiagramThemeView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DiagramThemeView",
         "type": "object"
       },
       "DiscardContextEditRequest": {
@@ -27888,6 +28004,13 @@
             "title": "Name",
             "type": "string"
           },
+          "themes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -27900,6 +28023,7 @@
           "author",
           "license",
           "languages",
+          "themes",
           "built_in",
           "always_on"
         ],
@@ -30411,15 +30535,24 @@
       },
       "WorkspacePluginUpdateRequest": {
         "additionalProperties": false,
+        "description": "What is left out stays as it is; a null `theme_id` is the default theme.",
         "properties": {
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
           }
         },
-        "required": [
-          "enabled"
-        ],
         "title": "WorkspacePluginUpdateRequest",
         "type": "object"
       },
@@ -30433,6 +30566,13 @@
           "author": {
             "title": "Author",
             "type": "string"
+          },
+          "available_themes": {
+            "items": {
+              "$ref": "#/components/schemas/DiagramThemeView"
+            },
+            "title": "Available Themes",
+            "type": "array"
           },
           "built_in": {
             "title": "Built In",
@@ -30461,6 +30601,24 @@
             "title": "Name",
             "type": "string"
           },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "themes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -30473,9 +30631,12 @@
           "author",
           "license",
           "languages",
+          "themes",
           "built_in",
           "always_on",
-          "enabled"
+          "enabled",
+          "theme_id",
+          "available_themes"
         ],
         "title": "WorkspacePluginView",
         "type": "object"

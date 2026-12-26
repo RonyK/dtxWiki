@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { CodeBlockWrapper } from "../../../shared/components/CodeBlockWrapper";
 import { Dialog } from "../../../shared/components/Dialog";
 import { notifyMarkdownGeometryChange } from "../markdownGeometry";
-import { DiagramSvg } from "./DiagramSvg";
+import { diagramPaper, DiagramSvg } from "./DiagramSvg";
 import { DiagramZoomViewer } from "./DiagramZoomViewer";
 import { LiveDiagramPreviewContext } from "./liveDiagramPreview";
 import {
@@ -21,6 +21,7 @@ import {
   DiagramRenderSuperseded,
   requestDiagramRender,
 } from "./scheduler";
+import type { DiagramColours } from "./types";
 
 export type DiagramSourceAnchorAttributes = {
   "data-source-line"?: number | string;
@@ -29,10 +30,10 @@ export type DiagramSourceAnchorAttributes = {
 };
 
 // `pending`: the live preview keeps showing the last result, marked, until the
-// newer source has rendered.
+// newer source has rendered. A result keeps the paper it was drawn for.
 type DiagramState =
   | { status: "rendering" }
-  | { status: "rendered"; svg: string; pending: boolean }
+  | { status: "rendered"; svg: string; surface: string | undefined; pending: boolean }
   | { status: "error"; source: string; pending: boolean };
 
 type DiagramFigureProps = {
@@ -56,15 +57,18 @@ export function DiagramFigure({
   const { t } = useTranslation("pages");
   const livePreview = useContext(LiveDiagramPreviewContext);
   const { label, module_url: moduleUrl, renderer_id: rendererId } = renderer;
+  // Compared by its colours: every answer of the server is a new object.
+  const theme = JSON.stringify(renderer.theme);
+  const surface = renderer.theme?.surface;
   const figureRef = useRef<HTMLElement | null>(null);
   // The latest decorator, without re-rendering the diagram when only its
   // identity changes: a decorator's inputs are reflected in `source`.
   const decorateSvgRef = useRef(decorateSvg);
   const [state, setState] = useState<DiagramState>(() => {
-    const svg = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, source)) : undefined;
+    const svg = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, theme, source)) : undefined;
     return svg === undefined
       ? { status: "rendering" }
-      : { status: "rendered", svg: decorated(svg, decorateSvg, label), pending: false };
+      : { status: "rendered", svg: decorated(svg, decorateSvg, label), surface, pending: false };
   });
   const [zoomOpen, setZoomOpen] = useState(false);
   const titleId = useId();
@@ -83,12 +87,15 @@ export function DiagramFigure({
       setState({
         status: "rendered",
         svg: decorated(svg, decorateSvgRef.current, label),
+        surface,
         pending: false,
       });
     // Only the live preview reuses results: it mounts a figure again whenever
     // a block is added above it. A reader renders afresh, so a diagram that
     // draws the date or a random value shows it as of now.
-    const cached = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, source)) : undefined;
+    const cached = livePreview
+      ? cachedDiagramSvg(resultKey(moduleUrl, theme, source))
+      : undefined;
     if (cached !== undefined) {
       show(cached);
       return;
@@ -107,12 +114,11 @@ export function DiagramFigure({
       });
       const svg = sanitize(await plugin.render(source, {
         placeWidth: diagramContentWidth(figureRef.current),
-        theme: null,
-        options: {},
+        theme: JSON.parse(theme) as DiagramColours | null,
         sanitize,
       }));
       if (livePreview && plugin.cacheable) {
-        cacheDiagramSvg(resultKey(moduleUrl, source), svg);
+        cacheDiagramSvg(resultKey(moduleUrl, theme, source), svg);
       }
       return svg;
     };
@@ -144,7 +150,7 @@ export function DiagramFigure({
         cancelDiagramRender(owner);
       }
     };
-  }, [label, livePreview, moduleUrl, owner, rendererId, source]);
+  }, [label, livePreview, moduleUrl, owner, rendererId, source, surface, theme]);
 
   // Every committed result can change the figure's height, also when it
   // replaces another result.
@@ -166,6 +172,7 @@ export function DiagramFigure({
           aria-busy={state.pending || undefined}
           className="diagram-figure diagram-figure-rendered"
           ref={figureRef}
+          style={diagramPaper(state.surface)}
         >
           <div className="diagram-figure-toolbar">
             {pendingMark}
@@ -202,6 +209,7 @@ export function DiagramFigure({
             </h2>
             <DiagramZoomViewer
               label={label}
+              surface={state.surface}
               svg={state.svg}
               onClose={() => setZoomOpen(false)}
             />
@@ -251,8 +259,8 @@ export function DiagramFigure({
   );
 }
 
-function resultKey(moduleUrl: string, source: string) {
-  return `${moduleUrl}\u0000${source}`;
+function resultKey(moduleUrl: string, theme: string, source: string) {
+  return `${moduleUrl}\u0000${theme}\u0000${source}`;
 }
 
 function decorated(

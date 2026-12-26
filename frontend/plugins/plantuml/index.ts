@@ -1,6 +1,7 @@
 import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDocument";
-import type { DiagramModule } from "../../src/features/pages/diagrams/types";
+import type { DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
 import { loadPlantUmlEngine } from "./engine";
+import { themedSource } from "./theme";
 
 const plantUmlPlugin: DiagramModule = {
   contract: 1,
@@ -13,7 +14,39 @@ export default plantUmlPlugin;
 // A syntax error comes back as a successful SVG that draws the error and its
 // line. onError means the engine could not draw at all: an unsupported diagram
 // type, a diagram above its size limit, or a companion file that failed.
-async function renderPlantUml(source: string) {
+async function renderPlantUml(source: string, { theme }: RenderEnv) {
+  if (theme) {
+    // A selector nothing has: only the drawing of an error shows it, because
+    // that repeats the source. It would count the theme's lines too.
+    // Not randomUUID: a page served over plain HTTP does not have it.
+    const marker = `dtx${crypto.getRandomValues(new Uint32Array(4)).join("x")}`;
+    const root = await drawPlantUml(themedSource(source, theme, marker));
+    const texts = Array.from(root.querySelectorAll("text"));
+    if (
+      !texts.some((text) => text.textContent?.includes(marker))
+      && takesTheme(texts, [theme.ink, theme.noteInk])
+    ) {
+      return serializeSvg(root);
+    }
+  }
+  const root = await drawPlantUml(source);
+  if (theme) {
+    // The colours it has now are for the usual paper.
+    (root as SVGSVGElement).style.setProperty("background", "#ffffff");
+  }
+  return serializeSvg(root);
+}
+
+// Some drawings keep the engine's own colours (salt, formulas, "not supported"
+// notices) or an author's `!theme`. None of their text is in the theme's ink,
+// and it might not be readable on the theme's paper.
+function takesTheme(texts: Element[], inks: string[]) {
+  const wanted = inks.map((ink) => ink.toLowerCase());
+  return texts.length === 0
+    || texts.some((text) => wanted.includes(text.getAttribute("fill")?.toLowerCase() ?? ""));
+}
+
+async function drawPlantUml(source: string) {
   const { renderToString } = await loadPlantUmlEngine();
   const svg = await new Promise<string>((resolve, reject) => {
     renderToString(
@@ -27,7 +60,7 @@ async function renderPlantUml(source: string) {
   });
   const root = parseSvg(svg, "PlantUML");
   dropDataAttributes(root);
-  return serializeSvg(root);
+  return root;
 }
 
 // The engine marks elements with its own source positions and entity names;

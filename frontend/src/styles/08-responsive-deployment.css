@@ -1274,6 +1274,18 @@
   align-items: center;
 }
 
+.plugin-theme {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.plugin-theme select {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .admin-job-list {
   display: grid;
   gap: 10px;
