@@ -699,10 +699,14 @@ make frontend-dev
 }
 ```
 
-다이어그램 테마도 같은 zip으로 설치합니다. `contributes`에 테마 항목을 넣으며, 테마만
-담은 zip에는 `plugin.json`만 있으면 됩니다. `plugins`는 테마를 쓸 플러그인의 ID이고, 비우거나
-생략하면 모든 다이어그램 플러그인에서 고를 수 있습니다. 색은 모두 `#rrggbb`이고 `series`는
-8개입니다. 렌더러는 고른 테마의 색을 `render`의 `env.theme`으로 받으며, 기본 테마이면 `null`입니다.
+테마를 지원하는 렌더러는 위 렌더러 항목에 `"themes": true`를 적습니다. 적지 않으면 테마를 지원하지
+않는 플러그인으로 보고, 관리 화면에 테마 선택이 나오지 않으며 테마를 추가할 수도 없습니다.
+
+테마는 플러그인 하나에 속합니다. `contributes`에 테마 항목을 넣고 `plugin`에 그 플러그인의
+ID를 적습니다. 자기 테마를 플러그인의 zip에 함께 담을 수도 있고, 다른 플러그인의 테마만 담은
+zip을 따로 만들 수도 있습니다. 테마만 담은 zip에는 `plugin.json`만 있으면 되고, 테마가 여러
+개여도 모두 같은 플러그인용이어야 합니다. 색은 모두 `#rrggbb`이고 `series`는
+8개입니다. 렌더러는 고른 테마의 색을 `render`의 `env.theme`으로 받으며, 원래 색상이면 `null`입니다.
 
 ```json
 {
@@ -716,7 +720,7 @@ make frontend-dev
       "contract": 1,
       "themeId": "clay",
       "name": "Clay",
-      "plugins": ["dtxwiki.mermaid"],
+      "plugin": "dtxwiki.mermaid",
       "colors": {
         "surface": "#fffaf3", "ink": "#2b1a0f", "line": "#7a4b2a", "border": "#9a6238",
         "node": "#f7e3cf", "nodeAlt": "#efd0b1",

@@ -11,11 +11,14 @@ const plantUmlPlugin: DiagramModule = {
 
 export default plantUmlPlugin;
 
+// The author's theme sets only some of the colours, so ours do not go with it.
+const AUTHOR_THEME = /^\s*!theme\b/im;
+
 // A syntax error comes back as a successful SVG that draws the error and its
 // line. onError means the engine could not draw at all: an unsupported diagram
 // type, a diagram above its size limit, or a companion file that failed.
 async function renderPlantUml(source: string, { theme }: RenderEnv) {
-  if (theme) {
+  if (theme && !AUTHOR_THEME.test(source)) {
     // A selector nothing has: only the drawing of an error shows it, because
     // that repeats the source. It would count the theme's lines too.
     // Not randomUUID: a page served over plain HTTP does not have it.
@@ -38,8 +41,7 @@ async function renderPlantUml(source: string, { theme }: RenderEnv) {
 }
 
 // Some drawings keep the engine's own colours (salt, formulas, "not supported"
-// notices) or an author's `!theme`. None of their text is in the theme's ink,
-// and it might not be readable on the theme's paper.
+// notices). None of their text is in the theme's ink, and it might not be readable on the theme's paper.
 function takesTheme(texts: Element[], inks: string[]) {
   const wanted = inks.map((ink) => ink.toLowerCase());
   return texts.length === 0

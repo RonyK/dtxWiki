@@ -16,25 +16,29 @@ export type ActionMenuItem = {
   onSelect: () => Promise<void> | void;
   disabled?: boolean;
   tone?: "default" | "danger";
+  /** Makes the item one of a choice, and says whether it is the chosen one. */
+  selected?: boolean;
 };
 
 type ActionMenuProps = {
   label: string;
   items: ActionMenuItem[];
   disabled?: boolean;
+  /** What the button shows in place of the three dots. */
+  children?: ReactNode;
 };
 
 function enabledMenuItems(container: HTMLElement | null) {
   if (!container) return [];
   return Array.from(
     container.querySelectorAll<HTMLButtonElement>(
-      '[role="menuitem"]:not([disabled])',
+      '[role^="menuitem"]:not([disabled])',
     ),
   );
 }
 
 /** Accessible, reusable menu-button for secondary row/card actions. */
-export function ActionMenu({ label, items, disabled = false }: ActionMenuProps) {
+export function ActionMenu({ children, label, items, disabled = false }: ActionMenuProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -122,7 +126,7 @@ export function ActionMenu({ label, items, disabled = false }: ActionMenuProps) 
         title={label}
         type="button"
       >
-        <MoreHorizontal size={18} aria-hidden="true" />
+        {children ?? <MoreHorizontal size={18} aria-hidden="true" />}
       </button>
       {open ? (
         <div
@@ -136,6 +140,7 @@ export function ActionMenu({ label, items, disabled = false }: ActionMenuProps) 
         >
           {items.map((item) => (
             <button
+              aria-checked={item.selected}
               className={`action-menu__item${item.tone === "danger" ? " is-danger" : ""}`}
               disabled={item.disabled}
               key={item.key}
@@ -143,7 +148,7 @@ export function ActionMenu({ label, items, disabled = false }: ActionMenuProps) 
                 close(true);
                 void item.onSelect();
               }}
-              role="menuitem"
+              role={item.selected === undefined ? "menuitem" : "menuitemradio"}
               type="button"
             >
               {item.icon}

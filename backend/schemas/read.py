@@ -87,7 +87,7 @@ class DiagramRendererView(BaseModel):
     # Fence languages, lower case.
     languages: list[str]
     module_url: str
-    # The workspace's theme; null is the renderer's own look.
+    # The workspace's theme or the server's; null is the renderer's own look.
     theme: DiagramColours | None
 
     model_config = ConfigDict(extra="forbid")

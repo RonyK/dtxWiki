@@ -8,7 +8,7 @@ server starts with.
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.api.auth import (
@@ -24,8 +24,9 @@ from backend.schemas.web_plugins import (
     AdminPluginsData,
     AdminPluginsResponse,
     AdminPluginUpdateRequest,
+    AdminPluginView,
+    DiagramThemeView,
     ServerPluginView,
-    WebPluginView,
 )
 from backend.services.auth.session_service import (
     AuthenticatedUser,
@@ -33,11 +34,13 @@ from backend.services.auth.session_service import (
 )
 from backend.services.web_plugins import (
     MAX_PACKAGE_BYTES,
+    DiagramTheme,
     WebPlugin,
     WebPluginError,
     install_web_plugin,
+    remove_added_theme,
     remove_web_plugin,
-    set_always_on,
+    update_web_plugin,
     web_plugins,
 )
 
@@ -65,10 +68,17 @@ def web_plugin_fields(plugin: WebPlugin) -> dict:
         "author": manifest["author"],
         "license": manifest["license"],
         "languages": plugin.languages,
-        "themes": [theme.name for theme in plugin.themes],
+        "takes_themes": plugin.takes_themes,
         "built_in": plugin.built_in,
         "always_on": plugin.always_on,
     }
+
+
+def theme_views(themes: list[DiagramTheme]) -> list[DiagramThemeView]:
+    return [
+        DiagramThemeView(id=item.theme_id, name=item.name, colours=item.colours)
+        for item in themes
+    ]
 
 
 def web_plugin_error_response(exc: WebPluginError):
@@ -84,7 +94,15 @@ def _listed(
         plugins = web_plugins(session, static_root)
     return {
         "data": AdminPluginsData(
-            plugins=[WebPluginView(**web_plugin_fields(plugin)) for plugin in plugins],
+            plugins=[
+                AdminPluginView(
+                    **web_plugin_fields(plugin),
+                    themes=theme_views(plugin.themes),
+                    theme_for=next((theme.plugin_id for theme in plugin.themes), None),
+                    theme_id=plugin.theme_id,
+                )
+                for plugin in plugins
+            ],
             server_plugins=[
                 ServerPluginView(name=plugin.name, version=plugin.version)
                 for plugin in request.app.state.plugin_registry.plugins
@@ -117,11 +135,19 @@ def admin_install_plugin(
     static_root: StaticRootDep,
     admin: RecentAdminDep,
     file: Annotated[UploadFile, File()],
+    theme_for: Annotated[str | None, Form()] = None,
 ):
-    """Install a plugin from its zip, or replace the version that is installed."""
+    """Install a plugin from its zip, or replace the version that is installed.
+
+    With `theme_for`, the zip has to hold themes for that plugin.
+    """
     try:
         install_web_plugin(
-            session_factory, static_root, file.file, admin_id=admin.user_id
+            session_factory,
+            static_root,
+            file.file,
+            admin_id=admin.user_id,
+            theme_for=theme_for,
         )
     except WebPluginError as exc:
         return web_plugin_error_response(exc)
@@ -140,11 +166,11 @@ def admin_update_plugin(
     admin: RecentAdminDep,
 ):
     try:
-        set_always_on(
+        update_web_plugin(
             session_factory,
             static_root,
             plugin_id,
-            always_on=request_body.always_on,
+            request_body.model_dump(exclude_unset=True),
             admin_id=admin.user_id,
         )
     except WebPluginError as exc:
@@ -161,10 +187,19 @@ def admin_remove_plugin(
     session_factory: SessionFactoryDep,
     static_root: StaticRootDep,
     admin: RecentAdminDep,
+    theme_id: str | None = None,
 ):
-    """Remove an installed plugin and its files; built-in ones cannot be."""
+    """Remove an installed plugin and its files; built-in ones cannot be.
+
+    With `theme_id`, only that theme of a package of themes.
+    """
     try:
-        remove_web_plugin(session_factory, plugin_id, admin_id=admin.user_id)
+        if theme_id is None:
+            remove_web_plugin(session_factory, plugin_id, admin_id=admin.user_id)
+        else:
+            remove_added_theme(
+                session_factory, plugin_id, theme_id, admin_id=admin.user_id
+            )
     except WebPluginError as exc:
         return web_plugin_error_response(exc)
     return _listed(session_factory, static_root, request)

@@ -8,7 +8,11 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from backend.api.admin_plugins import web_plugin_error_response, web_plugin_fields
+from backend.api.admin_plugins import (
+    theme_views,
+    web_plugin_error_response,
+    web_plugin_fields,
+)
 from backend.api.deps import (
     RestActorDep,
     SessionFactoryDep,
@@ -19,7 +23,6 @@ from backend.api.rest_responses import REST_ERROR_RESPONSES
 from backend.api.workspace_routes.common import create_workspace_router
 from backend.schemas.common import RESTErrorBody
 from backend.schemas.web_plugins import (
-    DiagramThemeView,
     WorkspacePluginsData,
     WorkspacePluginsResponse,
     WorkspacePluginUpdateRequest,
@@ -41,11 +44,9 @@ def _listed(session: Session, static_root: Path, workspace_id: UUID) -> dict:
                 WorkspacePluginView(
                     **web_plugin_fields(item.plugin),
                     enabled=item.enabled,
-                    theme_id=item.theme and item.theme.theme_id,
-                    available_themes=[
-                        DiagramThemeView(id=theme.theme_id, name=theme.name)
-                        for theme in item.themes
-                    ],
+                    themes=theme_views(item.themes),
+                    theme_id=item.theme_id,
+                    server_theme_id=item.plugin.theme_id,
                 )
                 for item in workspace_web_plugins(session, static_root, workspace_id)
             ]

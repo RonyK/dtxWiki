@@ -2,11 +2,11 @@
 
 A web plugin is a package of static files: `plugin.json` and the ES modules it
 names. The browser imports a module from `/ext/_web/`; the server never runs
-any of it. A plugin can also bring themes, the colours diagrams are drawn in;
-one that brings nothing else has no module. The built-in ones ship with the web
-UI. The server administrator installs others from a zip, which is unpacked into
-the data folder; the database holds what was installed and what each workspace
-chose.
+any of it. A theme is the colours one plugin draws in. It comes with that plugin
+or in a package of its own, which has no module. The built-in plugins ship with
+the web UI. The server administrator installs others from a zip, which is
+unpacked into the data folder; the database holds what was installed and what
+the server and each workspace chose.
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ WEB_PLUGIN_PATH = "/ext/_web"
 DIAGRAM_RENDERER_POINT = "dtxwiki.diagram.renderer"
 DIAGRAM_THEME_POINT = "dtxwiki.diagram.theme"
 BUILT_IN_ID_PREFIX = "dtxwiki."
+# What a workspace chooses for a plugin's own look. A theme's id has a slash.
+OWN_LOOK = "default"
 
 # Written by the frontend build (frontend/diagramPlugins.ts). The packages sit
 # under assets/, so the deploy script keeps those of earlier builds for tabs
@@ -84,6 +86,8 @@ class DiagramRendererContribution(BaseModel):
     rendererId: _PluginId
     languages: Annotated[list[_Language], Field(min_length=1, max_length=20)]
     entry: Annotated[str, Field(pattern=r"^[A-Za-z0-9_./-]+\.m?js$", max_length=200)]
+    # Whether it draws in the colours of a theme.
+    themes: bool = False
 
 
 class DiagramThemeContribution(BaseModel):
@@ -91,8 +95,8 @@ class DiagramThemeContribution(BaseModel):
     contract: Literal[1]
     themeId: Annotated[str, Field(pattern=_THEME_ID, max_length=60)]
     name: Annotated[str, Field(min_length=1, max_length=80)]
-    # The plugins it is made for; with none named, every one.
-    plugins: Annotated[list[_PluginId], Field(max_length=20)] = []
+    # The one plugin it is for.
+    plugin: _PluginId
     colors: DiagramColours
 
 
@@ -131,17 +135,23 @@ class WebPluginManifest(BaseModel):
             if isinstance(item, DiagramThemeContribution)
         ]
 
+    @property
+    def takes_themes(self) -> bool:
+        return any(item.themes for item in self.renderers)
+
+    @property
+    def theme_for(self) -> str | None:
+        """The plugin its themes are for; `_read_manifest` allows only one."""
+        return next((theme.plugin for theme in self.themes), None)
+
 
 @dataclass(frozen=True)
 class DiagramTheme:
     # "<plugin id>/<theme id>", so two plugins can use the same theme id.
     theme_id: str
     name: str
-    plugins: list[str]
+    plugin_id: str
     colours: dict[str, Any]
-
-    def suits(self, plugin_id: str) -> bool:
-        return not self.plugins or plugin_id in self.plugins
 
 
 @dataclass(frozen=True)
@@ -151,6 +161,8 @@ class WebPlugin:
     base_url: str
     built_in: bool
     always_on: bool
+    # The theme of the workspaces that chose none; None is its own look.
+    theme_id: str | None
 
     @property
     def plugin_id(self) -> str:
@@ -165,12 +177,16 @@ class WebPlugin:
         return [name for item in self.renderers for name in item["languages"]]
 
     @property
+    def takes_themes(self) -> bool:
+        return any(item.get("themes") for item in self.renderers)
+
+    @property
     def themes(self) -> list[DiagramTheme]:
         return [
             DiagramTheme(
                 theme_id=f"{self.plugin_id}/{item['themeId']}",
                 name=item["name"],
-                plugins=item["plugins"],
+                plugin_id=item["plugin"],
                 colours=item["colors"],
             )
             for item in self._contributions(DIAGRAM_THEME_POINT)
@@ -187,8 +203,14 @@ class WorkspacePlugin:
     plugin: WebPlugin
     enabled: bool
     themes: list[DiagramTheme]
-    # One of `themes`; None is the plugin's own look.
-    theme: DiagramTheme | None
+    # The workspace's choice: one of `themes`, OWN_LOOK, or None for the server's.
+    theme_id: str | None
+
+    @property
+    def theme(self) -> DiagramTheme | None:
+        """What it draws in; None is the plugin's own look."""
+        theme_id = self.theme_id or self.plugin.theme_id
+        return next((item for item in self.themes if item.theme_id == theme_id), None)
 
 
 def installed_packages_root() -> Path:
@@ -215,6 +237,7 @@ def web_plugins(session: Session, static_root: Path) -> list[WebPlugin]:
                 base_url=f"{WEB_PLUGIN_PATH}/{package['digest']}",
                 built_in=True,
                 always_on=record is None or record.always_on,
+                theme_id=record and record.theme_id,
             )
         )
     return built_in + [
@@ -223,6 +246,7 @@ def web_plugins(session: Session, static_root: Path) -> list[WebPlugin]:
             base_url=f"{WEB_PLUGIN_PATH}/{record.plugin_id}/{record.folder}",
             built_in=False,
             always_on=record.always_on,
+            theme_id=record.theme_id,
         )
         for record in records.values()
         if record.manifest is not None
@@ -234,8 +258,8 @@ def workspace_web_plugins(
 ) -> list[WorkspacePlugin]:
     """Every plugin that draws diagrams, as this workspace has it.
 
-    Until the workspace chooses, a built-in one is on and an installed one off.
-    A chosen theme that is gone leaves the plugin its own look.
+    Until the workspace chooses, a built-in one is on and an installed one off,
+    in the theme the server administrator chose.
     """
     choices = {
         row.plugin_id: row
@@ -252,21 +276,15 @@ def workspace_web_plugins(
         if not plugin.renderers:
             continue
         choice = choices.get(plugin.plugin_id)
-        themes = [theme for theme in all_themes if theme.suits(plugin.plugin_id)]
         listed.append(
             WorkspacePlugin(
                 plugin=plugin,
                 enabled=plugin.always_on
                 or (plugin.built_in if choice is None else choice.enabled),
-                themes=themes,
-                theme=next(
-                    (
-                        theme
-                        for theme in themes
-                        if choice is not None and theme.theme_id == choice.theme_id
-                    ),
-                    None,
-                ),
+                themes=[
+                    theme for theme in all_themes if theme.plugin_id == plugin.plugin_id
+                ],
+                theme_id=choice and choice.theme_id,
             )
         )
     return listed
@@ -313,13 +331,8 @@ def update_workspace_choice(
                 "the server administrator keeps this plugin on",
                 status_code=409,
             )
-        theme_id = changes.get("theme_id")
-        if theme_id is not None and theme_id not in {
-            theme.theme_id for theme in item.themes
-        }:
-            raise WebPluginError(
-                "plugin_theme_not_found", "theme not found", status_code=404
-            )
+        if changes.get("theme_id") != OWN_LOOK:
+            _require_theme(item.themes, changes.get("theme_id"))
         choice = session.get(WorkspaceWebPlugin, (workspace_id, plugin_id))
         if choice is None:
             # The same as having no row: see workspace_web_plugins.
@@ -343,21 +356,35 @@ def update_workspace_choice(
         )
 
 
-def set_always_on(
+def update_web_plugin(
     session_factory: sessionmaker[Session],
     static_root: Path,
     plugin_id: str,
+    changes: dict[str, Any],
     *,
-    always_on: bool,
     admin_id: UUID,
 ) -> None:
+    """Save `always_on`, `theme_id` or both; what `changes` leaves out stays."""
     with _changes_lock(), session_factory.begin() as session:
-        _require(session, static_root, plugin_id)
+        plugins = {item.plugin_id: item for item in web_plugins(session, static_root)}
+        if plugin_id not in plugins:
+            raise _not_found()
+        _require_theme(
+            [
+                theme
+                for plugin in plugins.values()
+                for theme in plugin.themes
+                if theme.plugin_id == plugin_id
+            ],
+            changes.get("theme_id"),
+        )
         record = _record(session, plugin_id)
         if record is None:
-            record = WebPluginRecord(plugin_id=plugin_id)
+            # A built-in one; the same as having no row: see web_plugins.
+            record = WebPluginRecord(plugin_id=plugin_id, always_on=True)
             session.add(record)
-        record.always_on = always_on
+        for name, value in changes.items():
+            setattr(record, name, value)
         session.flush()
         _audit(session, admin_id, "updated", record)
 
@@ -368,16 +395,18 @@ def install_web_plugin(
     package: BinaryIO,
     *,
     admin_id: UUID,
+    theme_for: str | None = None,
 ) -> None:
     """Unpack a zip into a new folder and make it the plugin's current one.
 
+    With `theme_for`, only a package of themes for that plugin will do.
     Nothing uses the folder until the commit, so an install that fails leaves
     the plugin as it was.
     """
     with _changes_lock():
         try:
             with session_factory.begin() as session:
-                manifest, folder = _unpack(session, static_root, package)
+                manifest, folder = _unpack(session, static_root, package, theme_for)
                 record = _record(session, manifest.id)
                 if record is None:
                     record = WebPluginRecord(plugin_id=manifest.id, always_on=False)
@@ -388,6 +417,10 @@ def install_web_plugin(
                 session.flush()
                 _forget_themes(session, manifest.id, kept=manifest.themes)
                 _audit(session, admin_id, "installed", record)
+                if not manifest.takes_themes:
+                    _remove_theme_packages(session, manifest.id, admin_id)
+                if not manifest.renderers:
+                    _forget_choices(session, manifest.id)
         finally:
             _remove_unused_packages(session_factory)
 
@@ -395,36 +428,84 @@ def install_web_plugin(
 def remove_web_plugin(
     session_factory: sessionmaker[Session], plugin_id: str, *, admin_id: UUID
 ) -> None:
-    """Forget an installed plugin and every workspace's choice of it."""
+    """Forget an installed plugin, its themes and what workspaces chose for it."""
     with _changes_lock():
         with session_factory.begin() as session:
             record = _record(session, plugin_id)
             if record is None or record.manifest is None:
                 raise _not_found()
-            _audit(session, admin_id, "removed", record)
-            session.execute(
-                delete(WorkspaceWebPlugin).where(
-                    WorkspaceWebPlugin.plugin_id == plugin_id
-                )
-            )
-            _forget_themes(session, plugin_id, kept=[])
-            session.delete(record)
+            _forget_choices(session, plugin_id)
+            _remove_theme_packages(session, plugin_id, admin_id)
+            _remove_package(session, record, admin_id)
+        _remove_unused_packages(session_factory)
+
+
+def remove_added_theme(
+    session_factory: sessionmaker[Session],
+    plugin_id: str,
+    theme_id: str,
+    *,
+    admin_id: UUID,
+) -> None:
+    """Remove one theme of a package of themes, and the package with its last."""
+    with _changes_lock():
+        with session_factory.begin() as session:
+            record = _record(session, plugin_id)
+            if record is None or record.manifest is None:
+                raise _not_found()
+            manifest = WebPluginManifest.model_validate(record.manifest)
+            kept = [
+                item
+                for item in manifest.themes
+                if f"{plugin_id}/{item.themeId}" != theme_id
+            ]
+            if manifest.renderers or len(kept) == len(manifest.themes):
+                raise _theme_not_found()
+            if kept:
+                manifest.contributes = kept
+                record.manifest = manifest.model_dump()
+                _forget_themes(session, plugin_id, kept=kept)
+                _audit(session, admin_id, "theme_removed", record)
+            else:
+                _remove_package(session, record, admin_id)
         _remove_unused_packages(session_factory)
 
 
 def _forget_themes(
     session: Session, plugin_id: str, *, kept: list[DiagramThemeContribution]
 ) -> None:
-    """Return the workspaces that chose a theme the plugin lost to the default."""
-    targets = {f"{plugin_id}/{theme.themeId}": theme.plugins for theme in kept}
-    for choice in session.scalars(
-        select(WorkspaceWebPlugin).where(
-            WorkspaceWebPlugin.theme_id.startswith(f"{plugin_id}/")
-        )
-    ):
-        plugins = targets.get(choice.theme_id)
-        if plugins is None or (plugins and choice.plugin_id not in plugins):
-            choice.theme_id = None
+    """End the server's and the workspaces' choices of a theme the package lost."""
+    targets = {f"{plugin_id}/{theme.themeId}": theme.plugin for theme in kept}
+    for model in (WebPluginRecord, WorkspaceWebPlugin):
+        for choice in session.scalars(
+            select(model).where(model.theme_id.startswith(f"{plugin_id}/"))
+        ):
+            if targets.get(choice.theme_id) != choice.plugin_id:
+                choice.theme_id = None
+
+
+def _remove_package(session: Session, record: WebPluginRecord, admin_id: UUID) -> None:
+    _forget_themes(session, record.plugin_id, kept=[])
+    _audit(session, admin_id, "removed", record)
+    session.delete(record)
+
+
+def _forget_choices(session: Session, plugin_id: str) -> None:
+    """Forget what workspaces chose for a plugin that no longer draws."""
+    session.execute(
+        delete(WorkspaceWebPlugin).where(WorkspaceWebPlugin.plugin_id == plugin_id)
+    )
+
+
+def _remove_theme_packages(session: Session, plugin_id: str, admin_id: UUID) -> None:
+    """Remove the packages of themes for a plugin that takes none any more."""
+    for record in session.scalars(
+        select(WebPluginRecord).where(WebPluginRecord.plugin_id != plugin_id)
+    ).all():
+        if record.manifest and any(
+            item.get("plugin") == plugin_id for item in record.manifest["contributes"]
+        ):
+            _remove_package(session, record, admin_id)
 
 
 @contextmanager
@@ -487,6 +568,7 @@ def _audit(
             "plugin_id": record.plugin_id,
             "version": record.manifest and record.manifest["version"],
             "always_on": record.always_on,
+            "theme_id": record.theme_id,
         },
     )
 
@@ -505,11 +587,13 @@ def _record(session: Session, plugin_id: str) -> WebPluginRecord | None:
     )
 
 
-def _require(session: Session, static_root: Path, plugin_id: str) -> WebPlugin:
-    for plugin in web_plugins(session, static_root):
-        if plugin.plugin_id == plugin_id:
-            return plugin
-    raise _not_found()
+def _require_theme(themes: list[DiagramTheme], theme_id: str | None) -> None:
+    if theme_id is not None and theme_id not in {item.theme_id for item in themes}:
+        raise _theme_not_found()
+
+
+def _theme_not_found() -> WebPluginError:
+    return WebPluginError("plugin_theme_not_found", "theme not found", status_code=404)
 
 
 def _not_found() -> WebPluginError:
@@ -589,13 +673,24 @@ def _read_manifest(
     for renderer in renderers:
         if renderer.entry not in files:
             raise _invalid(f"the zip has no {renderer.entry}")
+    targets = {theme.plugin for theme in manifest.themes}
+    if len(targets) > 1 or (renderers and targets - {manifest.id}):
+        raise _invalid("the themes of one package are for one plugin")
+    if renderers and targets and not manifest.takes_themes:
+        raise _invalid("it brings themes, but its renderer does not take any")
     return manifest
 
 
 def _check_conflicts(
-    session: Session, static_root: Path, manifest: WebPluginManifest
+    session: Session,
+    static_root: Path,
+    manifest: WebPluginManifest,
+    theme_for: str | None,
 ) -> None:
-    """One plugin draws a language, so no workspace has to choose between two."""
+    """One plugin draws a language, so no workspace has to choose between two.
+
+    Themes need the plugin they are for.
+    """
     if manifest.id.startswith(BUILT_IN_ID_PREFIX):
         raise WebPluginError(
             "plugin_id_reserved",
@@ -604,7 +699,29 @@ def _check_conflicts(
         )
     languages = {name for item in manifest.renderers for name in item.languages}
     renderer_ids = {item.rendererId for item in manifest.renderers}
-    for plugin in web_plugins(session, static_root):
+    plugins = web_plugins(session, static_root)
+    themed = {
+        plugin.plugin_id: plugin.manifest["name"]
+        for plugin in plugins
+        if plugin.takes_themes and plugin.plugin_id != manifest.id
+    }
+    if not manifest.renderers and manifest.theme_for not in themed:
+        raise WebPluginError(
+            "plugin_theme_target_missing",
+            f"{manifest.theme_for} is not installed or takes no themes",
+            status_code=409,
+        )
+    if theme_for is not None and (
+        manifest.renderers or manifest.theme_for != theme_for
+    ):
+        raise WebPluginError(
+            "plugin_theme_other_target",
+            "it is a plugin"
+            if manifest.renderers
+            else f"it is for {themed[manifest.theme_for]}",
+            status_code=409,
+        )
+    for plugin in plugins:
         if plugin.plugin_id == manifest.id:
             continue
         taken_ids = {item["rendererId"] for item in plugin.renderers}
@@ -617,14 +734,14 @@ def _check_conflicts(
 
 
 def _unpack(
-    session: Session, static_root: Path, package: BinaryIO
+    session: Session, static_root: Path, package: BinaryIO, theme_for: str | None
 ) -> tuple[WebPluginManifest, str]:
     """Check a zip and write its files to a new folder below the plugin's id."""
     try:
         with zipfile.ZipFile(package) as archive:
             files = _package_files(archive)
             manifest = _read_manifest(archive, files)
-            _check_conflicts(session, static_root, manifest)
+            _check_conflicts(session, static_root, manifest, theme_for)
             folder = f"{manifest.version}-{uuid4().hex}"
             for path, info in files.items():
                 file = installed_packages_root() / manifest.id / folder / path

@@ -11,7 +11,8 @@
       "contract": 1,
       "rendererId": "dtxwiki.plantuml",
       "languages": ["plantuml"],
-      "entry": "index.js"
+      "entry": "index.js",
+      "themes": true
     }
   ]
 }

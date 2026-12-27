@@ -1236,54 +1236,327 @@
   gap: 14px;
 }
 
-.plugin-list {
-  display: grid;
+.plugin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.plugin-count {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+/* A table with a header when it is wide enough, and stacked rows below that. */
+.plugin-table {
+  container: plugin-table / inline-size;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.plugin-table ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.plugin-card {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  align-items: center;
-  justify-content: space-between;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  padding: 14px;
+.plugin-table-head {
+  display: none;
 }
 
-.plugin-card-main {
+.plugin-row {
   display: grid;
-  gap: 5px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 11px 14px;
+}
+
+.plugin-row + .plugin-row {
+  border-top: 1px solid var(--border);
+}
+
+.plugin-name {
+  display: grid;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.plugin-card-main .meta-line {
-  margin: 0;
+.plugin-name span,
+.plugin-version,
+.plugin-theme-source {
+  color: var(--ink-soft);
+  font-size: 12.5px;
 }
 
-.plugin-card-actions {
+.plugin-languages {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
-.plugin-theme {
+.plugin-table--server .plugin-languages,
+.plugin-table--server .plugin-version {
+  grid-row: 2;
+}
+
+.plugin-table--server .plugin-version {
+  grid-column: 2 / -1;
+  justify-self: end;
+}
+
+.plugin-table--workspace .plugin-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.plugin-table--workspace .plugin-use {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.plugin-table--workspace .plugin-languages,
+.plugin-theme-menu {
+  grid-column: 1 / -1;
+}
+
+.plugin-details,
+.plugin-themes {
+  grid-column: 1 / -1;
+}
+
+.plugin-details {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.plugin-details > div {
+  display: flex;
+  gap: 6px;
   min-width: 0;
 }
 
-.plugin-theme select {
+.plugin-details dt {
+  color: var(--ink-muted);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.plugin-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.plugin-themes {
+  display: grid;
+  gap: 14px;
   min-width: 0;
-  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  padding: 12px;
+}
+
+.plugin-themes p {
+  margin: 0;
+  word-break: keep-all;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.plugin-themes strong {
+  font-size: 13px;
+}
+
+.plugin-no-themes {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.plugin-default-theme {
+  display: grid;
+  gap: 6px;
+}
+
+.plugin-added-themes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.plugin-added-themes > ul,
+.plugin-added-themes > p {
+  grid-column: 1 / -1;
+}
+
+.plugin-theme-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 10px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 6px 0;
+}
+
+.plugin-theme-row:last-child {
+  padding-bottom: 0;
+}
+
+.plugin-theme-row > .icon-button {
+  grid-column: 3;
+  grid-row: 1 / 3;
+}
+
+.plugin-theme-source {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.plugin-row > .action-menu .action-menu__trigger {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.plugin-theme-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plugin-swatch {
+  display: inline-flex;
+  flex: none;
+  width: 56px;
+  height: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.plugin-swatch.is-none {
+  border-style: dashed;
+  background: linear-gradient(
+    to top right, transparent calc(50% - 1px), var(--border-strong) 50%, transparent calc(50% + 1px)
+  );
+}
+
+.plugin-swatch i {
+  flex: 1;
+}
+
+.plugin-theme-menu .action-menu,
+.plugin-theme-menu .action-menu__trigger {
+  width: 100%;
+}
+
+.plugin-theme-menu .action-menu__trigger {
+  gap: 8px;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.plugin-theme-menu .action-menu__trigger > svg {
+  flex: none;
+  margin-left: auto;
+}
+
+.plugin-theme-menu .action-menu__panel {
+  width: 100%;
+  max-width: none;
+}
+
+.plugin-theme-menu .action-menu__item {
+  overflow-wrap: anywhere;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.plugin-theme-menu .action-menu__item[aria-checked="true"] {
+  background: var(--surface-subtle);
+  font-weight: 700;
+}
+
+@container plugin-table (min-width: 600px) {
+  .plugin-table--server > * {
+    --plugin-columns: minmax(0, 1fr) minmax(90px, 140px) 80px 80px 40px;
+  }
+
+  .plugin-table--workspace > * {
+    --plugin-columns: minmax(0, 1fr) minmax(80px, 110px) minmax(220px, 320px) 110px;
+  }
+
+  .plugin-table--python > * {
+    --plugin-columns: minmax(0, 1fr) 160px;
+  }
+
+  .plugin-table-head {
+    display: grid;
+    grid-template-columns: var(--plugin-columns);
+    gap: 0 12px;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    background: var(--surface-subtle);
+    padding: 8px 14px;
+    color: var(--ink-muted);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .plugin-table .plugin-row {
+    grid-template-columns: var(--plugin-columns);
+  }
+
+  .plugin-table .plugin-row > .plugin-languages,
+  .plugin-table .plugin-row > .plugin-version,
+  .plugin-table .plugin-row > .plugin-use,
+  .plugin-table .plugin-row > span.plugin-no-themes,
+  .plugin-table .plugin-row > .plugin-theme-menu {
+    grid-area: auto;
+    justify-self: stretch;
+  }
+
+  /* The header names the column. */
+  .plugin-switch-label {
+    display: none;
+  }
+
+  .plugin-theme-row {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 280px) auto;
+  }
+
+  .plugin-theme-row > .plugin-theme-source,
+  .plugin-theme-row > .icon-button {
+    grid-area: auto;
+  }
+
+  .plugin-default-theme {
+    grid-template-columns: max-content minmax(0, 260px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+  }
+
+  .plugin-default-theme > .plugin-theme-menu {
+    grid-column: auto;
+  }
 }
 
 .admin-job-list {
