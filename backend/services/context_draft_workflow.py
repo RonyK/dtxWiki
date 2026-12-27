@@ -44,6 +44,7 @@ from backend.services.read_errors import (
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.content_hash import content_hash
 from backend.utils.context_version_refs import context_version_ref
+from backend.utils.page_frontmatter import is_page_type, parse_page_frontmatter
 from backend.utils.uuid import parse_uuid_or_none
 
 
@@ -1224,7 +1225,13 @@ def merge_write_candidate(
             session,
             prepare(
                 edit_merge_candidate(
-                    session, page, candidate, body_md=body, page_metadata=metadata
+                    session,
+                    page,
+                    candidate,
+                    preview=preview,
+                    draft=version,
+                    body_md=body,
+                    page_metadata=metadata,
                 )
             ),
             self_origins=self_origins,
@@ -1260,7 +1267,9 @@ def direct_publication_risk(
         lint_registry=lint_registry,
     )
     signals["lint_error"] = "lint_error" in gate.vetoes
-    signals["decision_page_type"] = candidate.metadata.page_type == "decision"
+    signals["decision_page_type"] = is_page_type(
+        candidate.metadata.page_type, "decision"
+    )
     return risk_resolver.resolve(
         workspace=workspace,
         event="direct_page_write_audit",
@@ -1405,8 +1414,9 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
             {
                 "review_required": True,
                 "manual_citation": reference_change,
-                "decision_page_type": metadata_for(page, version).page_type
-                == "decision",
+                "decision_page_type": is_page_type(
+                    metadata_for(page, version).page_type, "decision"
+                ),
                 **gate.force_signals(),
             }
         )
@@ -1522,11 +1532,28 @@ def materialize_publication(
     return target
 
 
-def edit_merge_candidate(session, page, candidate, *, body_md=None, page_metadata=None):
+def edit_merge_candidate(
+    session, page, candidate, *, preview, draft, body_md=None, page_metadata=None
+):
     """Apply a reviewer's explicit result edit before preparation and hashing."""
     from backend.schemas.page import PageMetadataPatch
 
     metadata = candidate.metadata
+    if body_md is not None:
+        # A value edited in the body's header is an edit of that value. A value
+        # that a body to start from already had is not: the merge decided it.
+        starts = {
+            candidate.body_md,
+            draft.body_md,
+            *(preview.conflict_bodies or {}).values(),
+        }
+        before = [parse_page_frontmatter(text) for text in starts]
+        after = parse_page_frontmatter(body_md)
+        for name in ("title", "page_type", "tags", "aliases"):
+            value = getattr(after, name)
+            if value is not None and all(value != getattr(b, name) for b in before):
+                value = tuple(value) if isinstance(value, list) else value
+                metadata = replace(metadata, **{name: value})
     if page_metadata is not None:
         edit = PageMetadataPatch.model_validate(page_metadata)
         # Placement is the one field whose null is a value (Context / Inbox):
