@@ -301,7 +301,9 @@ def diagram_renderers(
             contract=renderer["contract"],
             languages=renderer["languages"],
             module_url=f"{item.plugin.base_url}/{renderer['entry']}",
-            theme=item.theme and DiagramColours(**item.theme.colours),
+            theme=DiagramColours(**item.theme.colours)
+            if item.theme and renderer.get("themes")
+            else None,
         )
         for item in workspace_web_plugins(session, static_root, workspace_id)
         if item.enabled

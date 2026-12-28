@@ -33,9 +33,10 @@ async function renderPlantUml(source: string, { theme }: RenderEnv) {
     }
   }
   const root = await drawPlantUml(source);
-  if (theme) {
-    // The colours it has now are for the usual paper.
-    (root as SVGSVGElement).style.setProperty("background", "#ffffff");
+  const { style } = root as SVGSVGElement;
+  if (theme && !style.backgroundColor) {
+    // The colours it has now are for the usual paper, unless it brings its own.
+    style.setProperty("background", "#ffffff");
   }
   return serializeSvg(root);
 }

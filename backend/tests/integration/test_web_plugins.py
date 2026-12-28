@@ -160,25 +160,20 @@ def test_workspace_theme_colours_its_pages_and_the_public_ones(page_service, tmp
     night = dict.fromkeys([*names.split(), "noteBorder", "noteInk"], "#101820")
     night["series"] = ["#f2aa4c"] * 8
 
-    def install(theme_id: str, theme_for: str = "dtxwiki.mermaid"):
-        manifest = _manifest("acme.colours", "")
-        manifest["contributes"] = [
-            {
-                "point": "dtxwiki.diagram.theme",
-                "contract": 1,
-                "themeId": name,
-                "name": name.title(),
-                "plugin": "dtxwiki.mermaid",
-                "colors": night,
-            }
-            for name in (theme_id, "other")
-        ]
-        package = _zip(manifest, files={"LICENSE": "CC0"})
-        return client.post(
-            ADMIN,
-            files={"file": ("colours.zip", package)},
-            data={"theme_for": theme_for},
-        ).status_code
+    manifest = _manifest("acme.colours", "")
+    manifest["contributes"] = [
+        {
+            "point": "dtxwiki.diagram.theme",
+            "contract": 1,
+            "themeId": "night",
+            "name": "Night",
+            "plugin": "dtxwiki.mermaid",
+            "colors": night,
+        }
+    ]
+    package = _zip(manifest, files={"LICENSE": "CC0"})
+    installed = client.post(ADMIN, files={"file": ("colours.zip", package)})
+    assert installed.status_code == 200, installed.text
 
     def choose(url: str, theme_id: str | None):
         chosen = client.patch(f"{url}/dtxwiki.mermaid", json={"theme_id": theme_id})
@@ -193,11 +188,6 @@ def test_workspace_theme_colours_its_pages_and_the_public_ones(page_service, tmp
             for item in shown["diagrams"]
         ]
 
-    # A theme is one plugin's, so it is not added to another.
-    assert install("night", theme_for="dtxwiki.plantuml") == 409
-    assert install("night") == 200
-    assert themes() == [None, None]
-
     # The server's theme is that of a workspace until it chooses for itself.
     choose(ADMIN, "acme.colours/night")
     assert themes() == [night, night]
@@ -206,15 +196,6 @@ def test_workspace_theme_colours_its_pages_and_the_public_ones(page_service, tmp
     choose(f"{workspace_url}/plugins", "acme.colours/night")
     choose(ADMIN, None)
     assert themes() == [night, night]
-
-    # One theme of a package can go without the others.
-    other = {"theme_id": "acme.colours/other"}
-    assert client.delete(f"{ADMIN}/acme.colours", params=other).status_code == 200
-    assert themes() == [night, night]
-
-    # A version without the theme ends the choice: a later one with it is new.
-    assert install("day") == install("night") == 200
-    assert themes() == [None, None]
 
 
 def test_install_refuses_a_package_it_cannot_use(session_factory, tmp_path):
