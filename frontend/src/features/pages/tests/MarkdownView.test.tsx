@@ -18,7 +18,14 @@ vi.mock("mermaid", () => ({ default: mermaidMock }));
 
 const plantUmlMock = vi.hoisted(() => {
   const renderToString = vi.fn();
-  return { renderToString, load: vi.fn(async () => ({ renderToString })) };
+  // The plugin draws a neutral diagram before each one; tests see only their own.
+  const engine = {
+    renderToString: (lines: string[], onSuccess: (svg: string) => void, ...rest: unknown[]) =>
+      lines.join("\n") === "@startuml\nA -> B\n@enduml"
+        ? onSuccess("<svg/>")
+        : renderToString(lines, onSuccess, ...rest),
+  };
+  return { renderToString, load: vi.fn(async () => engine) };
 });
 
 vi.mock("../../../../plugins/plantuml/engine", () => ({ loadPlantUmlEngine: plantUmlMock.load }));
