@@ -10,7 +10,11 @@ export type DiagramColours = components["schemas"]["DiagramColours"];
 export type RenderEnv = {
   /** The figure's content width in px; 0 when it is not laid out. */
   placeWidth: number;
-  /** The workspace's theme for this renderer; null keeps the renderer's own look. */
+  /**
+   * The workspace's theme for this renderer; null keeps the renderer's own look.
+   * A drawing that cannot take it sets `background` on its `<svg>` element and
+   * is shown as it is without a theme.
+   */
   theme: DiagramColours | null;
   /**
    * The filter every result crosses before it is shown. A renderer that puts

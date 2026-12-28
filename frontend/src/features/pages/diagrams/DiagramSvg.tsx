@@ -12,6 +12,11 @@ export function diagramPaper(surface: string | undefined) {
   return surface ? { "--chart-surface": surface } as CSSProperties : undefined;
 }
 
+/** The theme's surface, unless the drawing says it did not take the theme. */
+export function drawnSurface(svg: string, surface: string | undefined) {
+  return /^[^>]*\sstyle="(?:[^"]*[;\s])?background:/.test(svg) ? undefined : surface;
+}
+
 /** Puts sanitised SVG markup on the page, with ids of this copy's own. */
 export function DiagramSvg({
   className,

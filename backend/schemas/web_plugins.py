@@ -65,7 +65,7 @@ class AdminPluginsResponse(RESTResponseBase):
 class _PartialUpdate(BaseModel):
     """What is left out stays as it is."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     @model_validator(mode="after")
     def _changes_something(self) -> Self:

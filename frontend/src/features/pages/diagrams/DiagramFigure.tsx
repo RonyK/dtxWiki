@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { CodeBlockWrapper } from "../../../shared/components/CodeBlockWrapper";
 import { Dialog } from "../../../shared/components/Dialog";
 import { notifyMarkdownGeometryChange } from "../markdownGeometry";
-import { diagramPaper, DiagramSvg } from "./DiagramSvg";
+import { DiagramSvg, diagramPaper, drawnSurface } from "./DiagramSvg";
 import { DiagramZoomViewer } from "./DiagramZoomViewer";
 import { LiveDiagramPreviewContext } from "./liveDiagramPreview";
 import {
@@ -68,7 +68,12 @@ export function DiagramFigure({
     const svg = livePreview ? cachedDiagramSvg(resultKey(moduleUrl, theme, source)) : undefined;
     return svg === undefined
       ? { status: "rendering" }
-      : { status: "rendered", svg: decorated(svg, decorateSvg, label), surface, pending: false };
+      : {
+        status: "rendered",
+        svg: decorated(svg, decorateSvg, label),
+        surface: drawnSurface(svg, surface),
+        pending: false,
+      };
   });
   const [zoomOpen, setZoomOpen] = useState(false);
   const titleId = useId();
@@ -87,7 +92,7 @@ export function DiagramFigure({
       setState({
         status: "rendered",
         svg: decorated(svg, decorateSvgRef.current, label),
-        surface,
+        surface: drawnSurface(svg, surface),
         pending: false,
       });
     // Only the live preview reuses results: it mounts a figure again whenever

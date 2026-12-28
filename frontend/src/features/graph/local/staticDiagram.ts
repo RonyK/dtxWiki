@@ -11,8 +11,6 @@ import { localNodeVisualKind } from "./nodeVisual";
 /** The static diagram reads the same tokens as the canvas and its legend. */
 export type StaticDiagramVisuals = {
   tokens: GraphVisualTokens;
-  /** A diagram theme's paper and text. Kinds keep their legend colours, and what is drawn on them too. */
-  paper?: Pick<GraphVisualTokens, "surface" | "ink">;
   forcedColors: boolean;
 };
 
@@ -138,7 +136,7 @@ export function decorateStaticDiagramSvg(
     if (!root) {
       return svg;
     }
-    root.style.setProperty("background-color", paper(visuals).surface);
+    root.style.setProperty("background-color", visuals.tokens.surface);
     decorateEdges(host, edges, visuals);
     for (const group of Array.from(host.querySelectorAll<SVGGElement>("svg g.node"))) {
       const index = /-flowchart-n(\d+)-/.exec(group.id)?.[1];
@@ -205,7 +203,7 @@ function decorateEdges(host: HTMLElement, edges: readonly StaticDiagramEdge[], v
     }
     if (endpoints.source === "open-diamond") {
       const start = size.nodeGap;
-      marker("source", `M${start} ${cy}L${start + size.diamondLength / 2} ${cy - size.diamondHalfWidth}L${start + size.diamondLength} ${cy}L${start + size.diamondLength / 2} ${cy + size.diamondHalfWidth}Z`, paper(visuals).surface);
+      marker("source", `M${start} ${cy}L${start + size.diamondLength / 2} ${cy - size.diamondHalfWidth}L${start + size.diamondLength} ${cy}L${start + size.diamondLength / 2} ${cy + size.diamondHalfWidth}Z`, visuals.tokens.surface);
     } else if (endpoints.source === "none") {
       path.setAttribute("marker-start", "none");
       path.style.setProperty("marker-start", "none");
@@ -271,17 +269,18 @@ function measureBlock(group: SVGGElement, text: SVGTextElement, rows: SVGTSpanEl
 
 function glyphElements(node: StaticDiagramNode, cx: number, cy: number, visuals: StaticDiagramVisuals) {
   const color = visuals.tokens.node[GRAPH_NODE_VISUALS[node.kind].color];
+  const surface = visuals.tokens.surface;
   if (node.seed) {
     // The legend's seed cue on a surface disc, so it reads on the filled card.
     return [
-      svgElement("circle", { cx, cy, r: GRAPH_CUE_SIZE / 2 }, { fill: visuals.tokens.surface }),
+      svgElement("circle", { cx, cy, r: GRAPH_CUE_SIZE / 2 }, { fill: surface }),
       svgElement("circle", { cx, cy, r: GRAPH_SEED_CUE.radius, "stroke-width": GRAPH_SEED_CUE.ringWidth },
         { fill: color, stroke: visuals.tokens.ink }),
     ];
   }
   const { body, forcedOutline } = graphNodeCueParts(node.kind, cx, cy);
   return [body, ...(visuals.forcedColors ? forcedOutline : [])]
-    .map((part) => cuePartElement(part, color, paper(visuals).surface));
+    .map((part) => cuePartElement(part, color, surface));
 }
 
 function cuePartElement(part: GraphCuePart, ink: string, surface: string) {
@@ -319,8 +318,8 @@ function svgElement(
  */
 function diagramCss(nodes: StaticDiagramNode[], visuals: StaticDiagramVisuals) {
   const seedClasses = [...new Set(nodes.filter((node) => node.seed).map((node) => `.${node.kind}Seed`))];
-  const ink = hexColor(paper(visuals).ink);
-  const surface = hexColor(paper(visuals).surface);
+  const ink = hexColor(visuals.tokens.ink);
+  const surface = hexColor(visuals.tokens.surface);
   return [
     seedClasses.length ? `${seedClasses.map((name) => `${name} .text-inner-tspan`).join(", ")} { font-weight: bold; }` : "",
     ink ? `.edgeLabel text { fill: ${ink} !important; }` : "",
@@ -328,20 +327,15 @@ function diagramCss(nodes: StaticDiagramNode[], visuals: StaticDiagramVisuals) {
   ].filter(Boolean).join(" ");
 }
 
-function paper({ paper: themed, tokens }: StaticDiagramVisuals) {
-  return themed ?? tokens;
-}
-
 function cardStyle(node: StaticDiagramNode, visuals: StaticDiagramVisuals) {
   const color = hexColor(visuals.tokens.node[GRAPH_NODE_VISUALS[node.kind].color]);
-  const seedInk = hexColor(visuals.tokens.surface);
-  const surface = hexColor(paper(visuals).surface);
-  const ink = hexColor(paper(visuals).ink);
-  if (!color || !seedInk || !surface || !ink) {
+  const surface = hexColor(visuals.tokens.surface);
+  const ink = hexColor(visuals.tokens.ink);
+  if (!color || !surface || !ink) {
     return null;
   }
   if (node.seed) {
-    return `fill:${color},stroke:${color},stroke-width:1.5px,color:${seedInk}`;
+    return `fill:${color},stroke:${color},stroke-width:1.5px,color:${surface}`;
   }
   return GRAPH_NODE_VISUALS[node.kind].shape === "ring"
     ? `fill:${surface},stroke:${color},stroke-width:2.5px,color:${ink}`

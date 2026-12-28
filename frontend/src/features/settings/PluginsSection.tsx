@@ -481,7 +481,7 @@ function usePlugins<T>(load: () => Promise<T>) {
         setRetry(() => () => run(change));
       } else {
         setFailure(caught);
-        if (["plugin_not_found", "plugin_theme_not_found"].includes(errorCode(caught) ?? "")) {
+        if (GONE_ERRORS.includes(errorCode(caught) ?? "")) {
           // Another administrator removed it; the list on screen is old.
           await load().then(setData, () => undefined);
           reloadDiagrams(true);
@@ -516,6 +516,8 @@ function usePlugins<T>(load: () => Promise<T>) {
   }
   return { busy, data, error, retry, run };
 }
+
+const GONE_ERRORS = ["plugin_not_found", "plugin_theme_not_found", "plugin_theme_target_missing"];
 
 function errorCode(caught: unknown) {
   return caught instanceof ApiError ? caught.body.error_code : null;

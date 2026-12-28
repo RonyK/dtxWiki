@@ -252,10 +252,10 @@
   everyone who opens a page that uses it, so install only plugins you trust.
 - A diagram plugin can support themes, as Mermaid and PlantUML do. A server
   admin adds themes to it from a zip and chooses the server default; a
-  workspace owner keeps that or chooses another. Every view of the workspace
-  draws in it, shared pages and the graph's static diagram included. Until a
-  theme is chosen, diagrams keep their original colors. Removing a plugin
-  removes the themes added to it.
+  workspace owner keeps that or chooses another. Every page of the workspace
+  draws in it, shared ones included. A diagram that sets colors itself, such
+  as with `style` or `skinparam`, keeps its original look, and so does the
+  graph's static diagram. Removing a plugin removes the themes added to it.
 - Installed files are in the data directory's `plugins/`. `dtxwiki backup`
   includes them for SQLite installs; PostgreSQL operators back the directory
   up with the database.

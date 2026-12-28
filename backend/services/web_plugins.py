@@ -209,8 +209,10 @@ class WorkspacePlugin:
     @property
     def theme(self) -> DiagramTheme | None:
         """What it draws in; None is the plugin's own look."""
-        theme_id = self.theme_id or self.plugin.theme_id
-        return next((item for item in self.themes if item.theme_id == theme_id), None)
+        if self.theme_id == OWN_LOOK:
+            return None
+        themes = {item.theme_id: item for item in self.themes}
+        return themes.get(self.theme_id) or themes.get(self.plugin.theme_id)
 
 
 def installed_packages_root() -> Path:
@@ -333,7 +335,7 @@ def update_workspace_choice(
                 "the server administrator keeps this plugin on",
                 status_code=409,
             )
-        if changes.get("theme_id") != OWN_LOOK:
+        if changes.get("theme_id") != OWN_LOOK or not item.plugin.takes_themes:
             _require_theme(item.themes, changes.get("theme_id"))
         choice = session.get(WorkspaceWebPlugin, (workspace_id, plugin_id))
         if choice is None:
@@ -369,7 +371,7 @@ def update_web_plugin(
     """Save `always_on`, `theme_id` or both; what `changes` leaves out stays."""
     with _changes_lock(), session_factory.begin() as session:
         plugins = {item.plugin_id: item for item in web_plugins(session, static_root)}
-        if plugin_id not in plugins:
+        if plugin_id not in plugins or not plugins[plugin_id].renderers:
             raise _not_found()
         _require_theme(
             [
@@ -418,11 +420,12 @@ def install_web_plugin(
                 record.manifest = manifest.model_dump()
                 session.flush()
                 _forget_themes(session, manifest.id, kept=manifest.themes)
-                _audit(session, admin_id, "installed", record)
                 if not manifest.takes_themes:
                     _remove_theme_packages(session, manifest.id, admin_id)
                 if not manifest.renderers:
+                    record.always_on = False
                     _forget_choices(session, manifest.id)
+                _audit(session, admin_id, "installed", record)
         finally:
             _remove_unused_packages(session_factory)
 

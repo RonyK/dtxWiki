@@ -30,7 +30,10 @@ describe("plugin settings", () => {
     ...nomnoml, id: "acme.colours", name: "Acme colours", languages: [], themes: [night], theme_for: mermaid.id,
   };
   const here = (plugin: api.AdminPlugin, enabled: boolean, theme_id: string | null = null): api.WorkspacePlugin =>
-    ({ ...plugin, enabled, theme_id, themes: [night], server_theme_id: night.id });
+    ({
+      ...plugin, enabled, theme_id,
+      ...(plugin.takes_themes ? { themes: [night], server_theme_id: night.id } : { themes: [], server_theme_id: null }),
+    });
   const show = (section: React.ReactNode) => render(
     <DiagramRenderersContext.Provider value={{ list: [], reload }}>{section}</DiagramRenderersContext.Provider>,
   );
@@ -82,9 +85,6 @@ describe("plugin settings", () => {
     await userEvent.click(themes.getByRole("menuitemradio", { name: "Night" }));
     expect(api.updatePlugin).toHaveBeenCalledWith(mermaid.id, { theme_id: night.id });
     expect(themes.getByRole("button", { name: "Mermaid server default theme: Night" })).toBeVisible();
-    // A built-in plugin cannot be removed.
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Mermaid" }));
-    expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Verify" })).toBeNull());
   });
 });

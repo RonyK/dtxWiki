@@ -1836,6 +1836,7 @@
       "AdminPluginUpdateRequest": {
         "additionalProperties": false,
         "description": "What is left out stays; a null `theme_id` is the plugin's own look.",
+        "minProperties": 1,
         "properties": {
           "always_on": {
             "title": "Always On",
@@ -30517,6 +30518,7 @@
       "WorkspacePluginUpdateRequest": {
         "additionalProperties": false,
         "description": "What is left out stays; a null `theme_id` is the server's choice.",
+        "minProperties": 1,
         "properties": {
           "enabled": {
             "title": "Enabled",

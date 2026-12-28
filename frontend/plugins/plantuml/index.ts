@@ -1,7 +1,7 @@
 import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDocument";
 import type { DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
 import { loadPlantUmlEngine } from "./engine";
-import { themedSource } from "./theme";
+import { takeTheme, themedSource } from "./theme";
 
 const plantUmlPlugin: DiagramModule = {
   contract: 1,
@@ -11,47 +11,47 @@ const plantUmlPlugin: DiagramModule = {
 
 export default plantUmlPlugin;
 
-// The author's theme sets only some of the colours, so ours do not go with it.
-const AUTHOR_THEME = /^\s*!theme\b/im;
-
 // A syntax error comes back as a successful SVG that draws the error and its
 // line. onError means the engine could not draw at all: an unsupported diagram
 // type, a diagram above its size limit, or a companion file that failed.
 async function renderPlantUml(source: string, { theme }: RenderEnv) {
-  if (theme && !AUTHOR_THEME.test(source)) {
-    // A selector nothing has: only the drawing of an error shows it, because
-    // that repeats the source. It would count the theme's lines too.
-    // Not randomUUID: a page served over plain HTTP does not have it.
-    const marker = `dtx${crypto.getRandomValues(new Uint32Array(4)).join("x")}`;
-    const root = await drawPlantUml(themedSource(source, theme, marker));
-    const texts = Array.from(root.querySelectorAll("text"));
-    if (
-      !texts.some((text) => text.textContent?.includes(marker))
-      && takesTheme(texts, [theme.ink, theme.noteInk])
-    ) {
+  if (theme) {
+    // An error is drawn in the engine's own colours, so it is drawn again
+    // below: it would count the style's lines too.
+    const root = await drawPlantUml(themedSource(source));
+    if (takeTheme(root, theme)) {
       return serializeSvg(root);
     }
   }
   const root = await drawPlantUml(source);
   const { style } = root as SVGSVGElement;
-  if (theme && !style.backgroundColor) {
+  if (theme) {
     // The colours it has now are for the usual paper, unless it brings its own.
-    style.setProperty("background", "#ffffff");
+    style.setProperty("background", style.backgroundColor || "#ffffff");
   }
   return serializeSvg(root);
 }
 
-// Some drawings keep the engine's own colours (salt, formulas, "not supported"
-// notices). None of their text is in the theme's ink, and it might not be readable on the theme's paper.
-function takesTheme(texts: Element[], inks: string[]) {
-  const wanted = inks.map((ink) => ink.toLowerCase());
-  return texts.length === 0
-    || texts.some((text) => wanted.includes(text.getAttribute("fill")?.toLowerCase() ?? ""));
-}
+// The engine takes an ambiguous source of eight lines or more for the type it
+// drew last, and a theme adds more lines than that: `A -> B` after a class
+// diagram became two classes. A sequence diagram drawn first prevents it.
+const NEUTRAL_SOURCE = "@startuml\nA -> B\n@enduml";
+let lastDrawing: Promise<unknown> = Promise.resolve();
 
 async function drawPlantUml(source: string) {
+  const drawing = lastDrawing.then(async () => {
+    await runEngine(NEUTRAL_SOURCE);
+    return runEngine(source);
+  });
+  lastDrawing = drawing.catch(() => undefined);
+  const root = parseSvg(await drawing, "PlantUML");
+  dropDataAttributes(root);
+  return root;
+}
+
+async function runEngine(source: string) {
   const { renderToString } = await loadPlantUmlEngine();
-  const svg = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     renderToString(
       // A fence's code ends with the line end that closes its last line.
       source.replace(/\r?\n$/, "").split(/\r?\n/),
@@ -61,9 +61,6 @@ async function drawPlantUml(source: string) {
       { dark: false },
     );
   });
-  const root = parseSvg(svg, "PlantUML");
-  dropDataAttributes(root);
-  return root;
 }
 
 // The engine marks elements with its own source positions and entity names;
