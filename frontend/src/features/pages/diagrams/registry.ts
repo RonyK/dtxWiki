@@ -23,7 +23,11 @@ export const DiagramRenderersContext = createContext<DiagramRenderers>({
   reload: () => {},
 });
 
-/** The renderer that draws `language`; null while unknown or when there is none. */
+/**
+ * The renderer that draws `language`; null while unknown or when there is none.
+ * It has no theme while the document runs another build than the server lists:
+ * that build may not take themes, and would draw dark text on dark paper.
+ */
 export function useDiagramRenderer(language: string | null) {
   const { list, reload } = useContext(DiagramRenderersContext);
   const waiting = language !== null && list === null;
@@ -33,10 +37,14 @@ export function useDiagramRenderer(language: string | null) {
       reload();
     }
   }, [reload, waiting]);
-  return list?.find((renderer) =>
-    renderer.contract === DIAGRAM_CONTRACT
+  const renderer = list?.find((item) =>
+    item.contract === DIAGRAM_CONTRACT
     && language !== null
-    && renderer.languages.includes(language)) ?? null;
+    && item.languages.includes(language)) ?? null;
+  return renderer && modules.has(renderer.renderer_id)
+    && requestedUrls.get(renderer.renderer_id) !== renderer.module_url
+    ? { ...renderer, theme: null }
+    : renderer;
 }
 
 const modules = new Map<string, Promise<DiagramModule>>();
