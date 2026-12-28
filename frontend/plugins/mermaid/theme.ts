@@ -91,8 +91,9 @@ export function mermaidThemeVariables(
     activationBorderColor: t.border,
     sequenceNumberColor: t.surface,
     pieTitleTextColor: t.ink,
-    // Slices are translucent and share one label colour.
-    pieSectionTextColor: inkOn(...t.series.map((colour) => tint(colour, 0.7))),
+    // Slices are translucent, so their labels sit on a light tint. A theme gets
+    // one for each slice (colourPieLabels).
+    pieSectionTextColor: t.ink,
     pieLegendTextColor: t.ink,
     pieStrokeColor: t.surface,
     pieOuterStrokeColor: t.surface,
@@ -219,6 +220,10 @@ export function mermaidThemeVariables(
 export function mermaidLabelCss(t: DiagramColours) {
   const fill = (selector: string, colour: string) =>
     `${selector} { fill: ${colour} !important; }`;
+  // For labels that may reach over another fill: the ink, outlined.
+  const outlined = (selector: string) =>
+    `${selector} { fill: ${t.ink} !important; paint-order: stroke; stroke: ${t.surface};`
+    + " stroke-width: 3px; stroke-linejoin: round; }";
   const [first] = t.series;
   const last = t.series[t.series.length - 1];
   const bar = (state: string) =>
@@ -230,14 +235,49 @@ export function mermaidLabelCss(t: DiagramColours) {
     ...t.series.map((colour) =>
       fill(`.treemapLeaf[fill="${colour}"] ~ text`,
         readableOn(t, [mixColours(colour, t.surface, 0.72)]))),
-    fill('.treemapLeaf[fill="transparent"] ~ text', t.ink),
+    // The 13th section has no colour either, and may lie in one that has.
+    outlined('.treemapLeaf[fill="transparent"] ~ text'),
+    outlined('.treemapSection[fill="transparent"] ~ text'),
+    // Bar values sit in their bar, or outside it when the chart asks for that,
+    // where another series may have its bar.
+    outlined('[class^="bar-plot"] [text-anchor="start"], [class^="bar-plot"] [dominant-baseline="auto"]'),
+    ...t.series.map((colour) => {
+      const inside = (anchor: string) => `[class^="bar-plot"] rect[fill="${colour}"] ~ text${anchor}`;
+      return fill(
+        `${inside('[text-anchor="end"]')}, ${inside('[dominant-baseline="hanging"]')}`,
+        readableOn(t, [colour]));
+    }),
     fill(".taskText.taskText", readableOn(t, [first])),
     // Active and done tasks keep their fill when they are critical too.
     fill('.taskText[class*="critText"]', readableOn(t, [last])),
     fill(bar("active"), readableOn(t, [mixColours(first, t.surface, 0.35)])),
     fill(bar("done"), readableOn(t, [t.nodeAlt])),
     fill(".taskTextOutsideLeft.clickable, .taskTextOutsideRight.clickable", t.ink),
+    // Markers across the chart, with their label below it.
+    fill(".vertText.vertText.vertText", t.ink),
+    `.vert.vert { stroke: ${t.line} !important; }`,
   ].join("\n");
+}
+
+/** Slices differ in colour, and only their order ties a label to its slice. */
+export function colourPieLabels(root: Element, t: DiagramColours) {
+  const labels = root.querySelectorAll<SVGElement>(".slice");
+  root.querySelectorAll<SVGElement>(".pieCircle").forEach((slice, index) => {
+    const colour = slice.getAttribute("fill");
+    const label = labels[index];
+    if (!colour || !label) {
+      return;
+    }
+    // A donut's slices have two radii, and its labels may sit in the hole.
+    const radii = [...(slice.getAttribute("d") ?? "").matchAll(/A([\d.]+)/g)]
+      .map((arc) => Number(arc[1]));
+    const hole = Math.min(...radii) < Math.max(...radii) ? Math.min(...radii) : 0;
+    const [x = 0, y = 0] = label.getAttribute("transform")?.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number) ?? [];
+    const opacity = Number.parseFloat(slice.style.opacity || "1");
+    label.style.fill = Math.hypot(x, y) < hole
+      ? t.ink
+      : readableOn(t, [mixColours(colour, t.surface, opacity)]);
+  });
 }
 
 /** The ink, or the surface where that reads better on the least readable fill. */

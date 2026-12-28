@@ -3,7 +3,7 @@ import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDoc
 import type { DiagramColours, DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
 import { hasOwnColours } from "./authorColours";
 import { resolveMermaidStylesheet } from "./stylesheet";
-import { DEFAULT_COLOURS, mermaidLabelCss, mermaidThemeVariables } from "./theme";
+import { colourPieLabels, DEFAULT_COLOURS, mermaidLabelCss, mermaidThemeVariables } from "./theme";
 
 const MERMAID_FONT_FAMILY =
   'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -24,6 +24,9 @@ const mermaidPlugin: DiagramModule = {
     const { ownPaper, svg } = await drawInTurn(source, env);
     const root = parseSvg(svg, "Mermaid");
     resolveMermaidStylesheet(root);
+    if (env.theme && !ownPaper) {
+      colourPieLabels(root, env.theme);
+    }
     carryMermaidLabels(root);
     normalizeMermaidSvgDimensions(root, env.sanitize);
     constrainMermaidSequenceNumbers(root);
