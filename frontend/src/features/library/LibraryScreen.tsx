@@ -867,19 +867,22 @@ function UploadStatusRegion({
   onRetry: (id: string, retryClock: number) => void;
 }) {
   const { t } = useTranslation("library");
-  const [now, setNow] = useState(() => Date.now());
+  // An object, so every tick starts the next one: a timer can fire so early
+  // that the clock still reads the same millisecond.
+  const [clock, setClock] = useState(() => ({ now: Date.now() }));
+  const { now } = clock;
   useEffect(() => {
     const nextAvailableAt = entries
       .map((entry) => entry.retryAvailableAt)
-      .filter((value): value is number => typeof value === "number" && value > now)
+      .filter((value): value is number => typeof value === "number" && value > clock.now)
       .sort((left, right) => left - right)[0];
     if (nextAvailableAt === undefined) return;
     const timer = window.setTimeout(
-      () => setNow(Date.now()),
+      () => setClock({ now: Date.now() }),
       Math.min(1_000, Math.max(1, nextAvailableAt - Date.now())),
     );
     return () => window.clearTimeout(timer);
-  }, [entries, now]);
+  }, [clock, entries]);
   if (entries.length === 0) return null;
   return (
     <section

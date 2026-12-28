@@ -6,7 +6,8 @@ import type { DiagramColours } from "../../src/features/pages/diagrams/types";
 //
 // A diagram keeps its own light paper surface whatever the page around it is:
 // Mermaid fixes some colours itself (C4 relations) and authors fix others
-// (`style`, `classDef`, `rect rgb()`), all of them chosen for a light page.
+// (`style`, `classDef`, `rect rgb()`), all of them chosen for a light page. Such
+// a diagram keeps the default colours under every theme (authorColours.ts).
 
 // Mermaid numbers its section colours up to 12; past the palette they repeat.
 const MERMAID_SCALE_SLOTS = 12;
@@ -49,11 +50,7 @@ export function mermaidThemeVariables(
   const tint = (colour: string, amount: number) => mixColours(colour, t.surface, amount);
   // The text colour that reads best on every one of `fills`, for labels drawn
   // on an opaque series fill.
-  const inkOn = (...fills: string[]) =>
-    Math.min(...fills.map((fill) => contrastRatio(t.ink, fill)))
-      >= Math.min(...fills.map((fill) => contrastRatio(t.surface, fill)))
-      ? t.ink
-      : t.surface;
+  const inkOn = (...fills: string[]) => readableOn(t, fills);
   const [first, second, third, fourth, fifth, sixth, seventh, last] = t.series;
   const variables: Record<string, unknown> = {
     ...font,
@@ -94,8 +91,8 @@ export function mermaidThemeVariables(
     activationBorderColor: t.border,
     sequenceNumberColor: t.surface,
     pieTitleTextColor: t.ink,
-    // Slices are translucent, so their labels sit on a light tint.
-    pieSectionTextColor: t.ink,
+    // Slices are translucent and share one label colour.
+    pieSectionTextColor: inkOn(...t.series.map((colour) => tint(colour, 0.7))),
     pieLegendTextColor: t.ink,
     pieStrokeColor: t.surface,
     pieOuterStrokeColor: t.surface,
@@ -208,11 +205,46 @@ export function mermaidThemeVariables(
     const colour = t.series[index % t.series.length];
     variables[`pie${index + 1}`] = colour;
     variables[`cScale${index}`] = colour;
-    // Treemap draws a section's label on another section's translucent fill,
-    // so section labels keep the ink, which reads on a hue and on its tint.
-    variables[`cScaleLabel${index}`] = t.ink;
+    // Treemap draws a section's label on another section's translucent fill, so
+    // the label has to read on a hue and on its tint.
+    variables[`cScaleLabel${index}`] = inkOn(colour, tint(colour, 0.6));
   }
   return variables;
+}
+
+/**
+ * Label colours no variable reaches: Mermaid fixes them, or gives one colour to
+ * labels on different fills.
+ */
+export function mermaidLabelCss(t: DiagramColours) {
+  const fill = (selector: string, colour: string) =>
+    `${selector} { fill: ${colour} !important; }`;
+  const [first] = t.series;
+  const last = t.series[t.series.length - 1];
+  const bar = (state: string) =>
+    `.taskText[class*="${state}Text"], .taskText[class*="${state}CritText"]`;
+  return [
+    fill(".noteLabel text", t.noteInk),
+    // Leaves are drawn in their section's colour over the section, and in none
+    // without one.
+    ...t.series.map((colour) =>
+      fill(`.treemapLeaf[fill="${colour}"] ~ text`,
+        readableOn(t, [mixColours(colour, t.surface, 0.72)]))),
+    fill('.treemapLeaf[fill="transparent"] ~ text', t.ink),
+    fill(".taskText.taskText", readableOn(t, [first])),
+    // Active and done tasks keep their fill when they are critical too.
+    fill('.taskText[class*="critText"]', readableOn(t, [last])),
+    fill(bar("active"), readableOn(t, [mixColours(first, t.surface, 0.35)])),
+    fill(bar("done"), readableOn(t, [t.nodeAlt])),
+    fill(".taskTextOutsideLeft.clickable, .taskTextOutsideRight.clickable", t.ink),
+  ].join("\n");
+}
+
+/** The ink, or the surface where that reads better on the least readable fill. */
+function readableOn(t: DiagramColours, fills: string[]) {
+  const worst = (colour: string) =>
+    Math.min(...fills.map((fill) => contrastRatio(colour, fill)));
+  return worst(t.ink) >= worst(t.surface) ? t.ink : t.surface;
 }
 
 function channels(colour: string) {

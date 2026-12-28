@@ -326,6 +326,9 @@
     "plugin_language_taken": "Another plugin already draws one of this plugin's code block languages.",
     "plugin_not_found": "This plugin is no longer installed.",
     "plugin_package_invalid": "This file is not a plugin that can be installed.",
+    "plugin_theme_not_found": "This theme is no longer there.",
+    "plugin_theme_other_target": "This file does not hold themes for this plugin.",
+    "plugin_theme_target_missing": "No installed plugin can use these themes.",
     "plugin_package_too_large": "The plugin file is too large."
   },
   "preview": {

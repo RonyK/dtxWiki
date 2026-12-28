@@ -1835,16 +1835,115 @@
       },
       "AdminPluginUpdateRequest": {
         "additionalProperties": false,
+        "description": "What is left out stays; a null `theme_id` is the plugin's own look.",
+        "minProperties": 1,
         "properties": {
           "always_on": {
             "title": "Always On",
             "type": "boolean"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          }
+        },
+        "title": "AdminPluginUpdateRequest",
+        "type": "object"
+      },
+      "AdminPluginView": {
+        "additionalProperties": false,
+        "properties": {
+          "always_on": {
+            "title": "Always On",
+            "type": "boolean"
+          },
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "built_in": {
+            "title": "Built In",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "takes_themes": {
+            "title": "Takes Themes",
+            "type": "boolean"
+          },
+          "theme_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme For"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/DiagramThemeView"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
-          "always_on"
+          "id",
+          "name",
+          "version",
+          "author",
+          "license",
+          "languages",
+          "takes_themes",
+          "built_in",
+          "always_on",
+          "themes",
+          "theme_for",
+          "theme_id"
         ],
-        "title": "AdminPluginUpdateRequest",
+        "title": "AdminPluginView",
         "type": "object"
       },
       "AdminPluginsData": {
@@ -1852,7 +1951,7 @@
         "properties": {
           "plugins": {
             "items": {
-              "$ref": "#/components/schemas/WebPluginView"
+              "$ref": "#/components/schemas/AdminPluginView"
             },
             "title": "Plugins",
             "type": "array"
@@ -4515,6 +4614,17 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
+          },
+          "theme_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme For"
           }
         },
         "required": [
@@ -9812,6 +9922,92 @@
         "title": "DeploymentUpdateStatusResponse",
         "type": "object"
       },
+      "DiagramColours": {
+        "description": "The colours a theme gives a diagram renderer.\n\nOne shape from `plugin.json` to the renderer, so the names are the\nmanifest's.",
+        "properties": {
+          "border": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Border",
+            "type": "string"
+          },
+          "cluster": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Cluster",
+            "type": "string"
+          },
+          "clusterBorder": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Clusterborder",
+            "type": "string"
+          },
+          "ink": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Ink",
+            "type": "string"
+          },
+          "line": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Line",
+            "type": "string"
+          },
+          "node": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Node",
+            "type": "string"
+          },
+          "nodeAlt": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Nodealt",
+            "type": "string"
+          },
+          "note": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Note",
+            "type": "string"
+          },
+          "noteBorder": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Noteborder",
+            "type": "string"
+          },
+          "noteInk": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Noteink",
+            "type": "string"
+          },
+          "series": {
+            "items": {
+              "pattern": "^#[0-9a-fA-F]{6}$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "title": "Series",
+            "type": "array"
+          },
+          "surface": {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Surface",
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface",
+          "ink",
+          "line",
+          "border",
+          "node",
+          "nodeAlt",
+          "cluster",
+          "clusterBorder",
+          "note",
+          "noteBorder",
+          "noteInk",
+          "series"
+        ],
+        "title": "DiagramColours",
+        "type": "object"
+      },
       "DiagramRendererView": {
         "additionalProperties": false,
         "description": "What a page needs to draw one renderer's fences.\n\nAnonymous readers of a public page receive it too: it names no installer\nand no plugin that is off.",
@@ -9838,6 +10034,16 @@
           "renderer_id": {
             "title": "Renderer Id",
             "type": "string"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagramColours"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9845,9 +10051,33 @@
           "label",
           "contract",
           "languages",
-          "module_url"
+          "module_url",
+          "theme"
         ],
         "title": "DiagramRendererView",
+        "type": "object"
+      },
+      "DiagramThemeView": {
+        "additionalProperties": false,
+        "properties": {
+          "colours": {
+            "$ref": "#/components/schemas/DiagramColours"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "colours"
+        ],
+        "title": "DiagramThemeView",
         "type": "object"
       },
       "DiscardContextEditRequest": {
@@ -27782,59 +28012,6 @@
         "title": "VersionInfo",
         "type": "object"
       },
-      "WebPluginView": {
-        "additionalProperties": false,
-        "description": "A plugin that runs in the browser, as the settings pages list it.",
-        "properties": {
-          "always_on": {
-            "title": "Always On",
-            "type": "boolean"
-          },
-          "author": {
-            "title": "Author",
-            "type": "string"
-          },
-          "built_in": {
-            "title": "Built In",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "languages": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Languages",
-            "type": "array"
-          },
-          "license": {
-            "title": "License",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "version",
-          "author",
-          "license",
-          "languages",
-          "built_in",
-          "always_on"
-        ],
-        "title": "WebPluginView",
-        "type": "object"
-      },
       "WikilinkTarget": {
         "additionalProperties": false,
         "properties": {
@@ -30340,15 +30517,25 @@
       },
       "WorkspacePluginUpdateRequest": {
         "additionalProperties": false,
+        "description": "What is left out stays; a null `theme_id` is the server's choice.",
+        "minProperties": 1,
         "properties": {
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
           }
         },
-        "required": [
-          "enabled"
-        ],
         "title": "WorkspacePluginUpdateRequest",
         "type": "object"
       },
@@ -30390,6 +30577,39 @@
             "title": "Name",
             "type": "string"
           },
+          "server_theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Theme Id"
+          },
+          "takes_themes": {
+            "title": "Takes Themes",
+            "type": "boolean"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/DiagramThemeView"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "string"
@@ -30402,9 +30622,13 @@
           "author",
           "license",
           "languages",
+          "takes_themes",
           "built_in",
           "always_on",
-          "enabled"
+          "enabled",
+          "themes",
+          "theme_id",
+          "server_theme_id"
         ],
         "title": "WorkspacePluginView",
         "type": "object"
@@ -31899,7 +32123,7 @@
         ]
       },
       "post": {
-        "description": "Install a plugin from its zip, or replace the version that is installed.",
+        "description": "Install a plugin from its zip, or replace the version that is installed.\n\nWith `theme_for`, the zip has to hold themes for that plugin.",
         "operationId": "admin_install_plugin_api_v1_admin_plugins_post",
         "requestBody": {
           "content": {
@@ -31997,7 +32221,7 @@
     },
     "/api/v1/admin/plugins/{plugin_id}": {
       "delete": {
-        "description": "Remove an installed plugin and its files; built-in ones cannot be.",
+        "description": "Remove an installed plugin and its files; built-in ones cannot be.\n\nWith `theme_id`, only that theme of a package of themes.",
         "operationId": "admin_remove_plugin_api_v1_admin_plugins__plugin_id__delete",
         "parameters": [
           {
@@ -32007,6 +32231,22 @@
             "schema": {
               "title": "Plugin Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "theme_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Theme Id"
             }
           }
         ],

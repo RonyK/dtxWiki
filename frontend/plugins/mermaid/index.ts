@@ -1,8 +1,9 @@
 import { hasUnsafeCss } from "../../src/features/pages/diagrams/cssSafety";
 import { parseSvg, serializeSvg } from "../../src/features/pages/diagrams/svgDocument";
-import type { DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
+import type { DiagramColours, DiagramModule, RenderEnv } from "../../src/features/pages/diagrams/types";
+import { hasOwnColours } from "./authorColours";
 import { resolveMermaidStylesheet } from "./stylesheet";
-import { DEFAULT_COLOURS, mermaidThemeVariables } from "./theme";
+import { DEFAULT_COLOURS, mermaidLabelCss, mermaidThemeVariables } from "./theme";
 
 const MERMAID_FONT_FAMILY =
   'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -14,26 +15,38 @@ const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const SVG_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 let mermaidDiagramSequence = 0;
+// The colours are global to Mermaid, so one diagram is drawn at a time.
+let lastDrawing: Promise<unknown> = Promise.resolve();
 
 const mermaidPlugin: DiagramModule = {
   contract: 1,
   async render(source, env) {
-    const root = parseSvg(await drawMermaidDiagram(source, env), "Mermaid");
+    const { ownPaper, svg } = await drawInTurn(source, env);
+    const root = parseSvg(svg, "Mermaid");
     resolveMermaidStylesheet(root);
     carryMermaidLabels(root);
     normalizeMermaidSvgDimensions(root, env.sanitize);
     constrainMermaidSequenceNumbers(root);
+    if (ownPaper) {
+      (root as SVGSVGElement).style.setProperty("background", DEFAULT_COLOURS.surface);
+    }
     return serializeSvg(root);
   },
 };
 
 export default mermaidPlugin;
 
+function drawInTurn(source: string, env: RenderEnv) {
+  const drawing = lastDrawing.then(() => drawMermaidDiagram(source, env));
+  lastDrawing = drawing.catch(() => undefined);
+  return drawing;
+}
+
 async function drawMermaidDiagram(source: string, { placeWidth: width, theme }: RenderEnv) {
   mermaidDiagramSequence += 1;
   const diagramId = `dtxwiki-mermaid-${mermaidDiagramSequence}`;
   const mermaid = (await import("mermaid")).default;
-  mermaid.initialize({
+  const setColours = (colours: DiagramColours) => mermaid.initialize({
     flowchart: {
       htmlLabels: false,
       nodeSpacing: 32,
@@ -49,12 +62,13 @@ async function drawMermaidDiagram(source: string, { placeWidth: width, theme }: 
     securityLevel: "strict",
     startOnLoad: false,
     theme: "base",
-    themeCSS: "",
-    themeVariables: mermaidThemeVariables(theme ?? DEFAULT_COLOURS, {
+    themeCSS: colours === DEFAULT_COLOURS ? "" : mermaidLabelCss(colours),
+    themeVariables: mermaidThemeVariables(colours, {
       fontFamily: MERMAID_FONT_FAMILY,
       fontSize: MERMAID_FONT_SIZE,
     }),
   });
+  setColours(theme ?? DEFAULT_COLOURS);
   // Validate syntax WITHOUT touching the DOM before rendering. mermaid.render()
   // is the only thing that appends a temporary measuring node to <body>; on a
   // syntax error it renders a "Syntax error" bomb SVG into that node and can
@@ -65,6 +79,10 @@ async function drawMermaidDiagram(source: string, { placeWidth: width, theme }: 
   const parsed = await mermaid.parse(source, { suppressErrors: true });
   if (!parsed) {
     throw new Error("Invalid Mermaid diagram");
+  }
+  const ownPaper = theme && hasOwnColours(source, parsed);
+  if (ownPaper) {
+    setColours(DEFAULT_COLOURS);
   }
   // Render into a container we own. Mermaid declares the xlink namespace only
   // on that path, and C4 writes `xlink:href`: without the declaration the
@@ -81,8 +99,8 @@ async function drawMermaidDiagram(source: string, { placeWidth: width, theme }: 
     `position:fixed;top:0;left:0;width:${layoutWidth};visibility:hidden;pointer-events:none`;
   document.body.append(container);
   try {
-    const result = await mermaid.render(diagramId, source, container);
-    return wellFormedMermaidSvg(result.svg);
+    const { svg } = await mermaid.render(diagramId, source, container);
+    return { ownPaper, svg: wellFormedMermaidSvg(svg) };
   } finally {
     // Defense-in-depth for the rare case where parse() passes but render()
     // still throws after appending its temporary node (id `d${diagramId}`,

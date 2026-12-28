@@ -1,11 +1,18 @@
-"""Which web plugins a workspace has on. Installing is the server's business."""
+"""Which web plugins a workspace has on, and the theme each one draws in.
+
+Installing is the server's business.
+"""
 
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from backend.api.admin_plugins import web_plugin_error_response, web_plugin_fields
+from backend.api.admin_plugins import (
+    theme_views,
+    web_plugin_error_response,
+    web_plugin_fields,
+)
 from backend.api.deps import (
     RestActorDep,
     SessionFactoryDep,
@@ -23,7 +30,7 @@ from backend.schemas.web_plugins import (
 )
 from backend.services.web_plugins import (
     WebPluginError,
-    set_workspace_choice,
+    update_workspace_choice,
     workspace_web_plugins,
 )
 
@@ -34,10 +41,14 @@ def _listed(session: Session, static_root: Path, workspace_id: UUID) -> dict:
     return {
         "data": WorkspacePluginsData(
             plugins=[
-                WorkspacePluginView(**web_plugin_fields(plugin), enabled=enabled)
-                for plugin, enabled in workspace_web_plugins(
-                    session, static_root, workspace_id
+                WorkspacePluginView(
+                    **web_plugin_fields(item.plugin),
+                    enabled=item.enabled,
+                    themes=theme_views(item.themes),
+                    theme_id=item.theme_id,
+                    server_theme_id=item.plugin.theme_id,
                 )
+                for item in workspace_web_plugins(session, static_root, workspace_id)
             ]
         )
     }
@@ -73,12 +84,12 @@ def update_workspace_plugin(
     static_root: StaticRootDep,
 ):
     try:
-        set_workspace_choice(
+        update_workspace_choice(
             session_factory,
             static_root,
             workspace_id,
             plugin_id,
-            enabled=request_body.enabled,
+            request_body.model_dump(exclude_unset=True),
             actor=actor,
         )
     except WebPluginError as exc:

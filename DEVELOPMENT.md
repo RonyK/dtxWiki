@@ -699,6 +699,43 @@ make frontend-dev
 }
 ```
 
+테마를 지원하는 렌더러는 위 렌더러 항목에 `"themes": true`를 적습니다. 적은 렌더러만 테마 색을
+받습니다. 적은 렌더러가 하나도 없으면 테마를 지원하지 않는 플러그인으로 보고, 관리 화면에 테마
+선택이 나오지 않으며 테마를 추가할 수도 없습니다.
+
+테마는 플러그인 하나에 속합니다. `contributes`에 테마 항목을 넣고 `plugin`에 그 플러그인의
+ID를 적습니다. 자기 테마를 플러그인의 zip에 함께 담을 수도 있고, 다른 플러그인의 테마만 담은
+zip을 따로 만들 수도 있습니다. 테마만 담은 zip에는 `plugin.json`만 있으면 되고, 테마가 여러
+개여도 모두 같은 플러그인용이어야 합니다. 색은 모두 `#rrggbb`이고 `series`는
+8개입니다. 렌더러는 고른 테마의 색을 `render`의 `env.theme`으로 받으며, 원래 색상이면 `null`입니다.
+테마 색으로 그릴 수 없는 그림은 `<svg>`에 `background`를 지정하면 테마가 없을 때처럼 표시됩니다.
+
+```json
+{
+  "manifest": 1,
+  "id": "acme.colours",
+  "version": "1.0.0",
+  "name": "Acme colours",
+  "contributes": [
+    {
+      "point": "dtxwiki.diagram.theme",
+      "contract": 1,
+      "themeId": "clay",
+      "name": "Clay",
+      "plugin": "dtxwiki.mermaid",
+      "colors": {
+        "surface": "#fffaf3", "ink": "#2b1a0f", "line": "#7a4b2a", "border": "#9a6238",
+        "node": "#f7e3cf", "nodeAlt": "#efd0b1",
+        "cluster": "#fdf2e6", "clusterBorder": "#d0a27a",
+        "note": "#e6f0d8", "noteBorder": "#7c9450", "noteInk": "#27330f",
+        "series": ["#b4532a", "#2f7f79", "#d79a1e", "#6b4fa0",
+                   "#4c8f3a", "#c2456b", "#3a6fb0", "#7a7a2a"]
+      }
+    }
+  ]
+}
+```
+
 `dtxwiki.`로 시작하는 ID는 기본 제공 플러그인용이고, 한 언어는 한 플러그인만 그릴 수
 있습니다. zip은 32 MiB, 압축을 푼 크기는 128 MiB, 파일은 2,000개까지입니다.
 

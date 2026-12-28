@@ -303,6 +303,8 @@ export interface paths {
         /**
          * Admin Install Plugin
          * @description Install a plugin from its zip, or replace the version that is installed.
+         *
+         *     With `theme_for`, the zip has to hold themes for that plugin.
          */
         post: operations["admin_install_plugin_api_v1_admin_plugins_post"];
         delete?: never;
@@ -324,6 +326,8 @@ export interface paths {
         /**
          * Admin Remove Plugin
          * @description Remove an installed plugin and its files; built-in ones cannot be.
+         *
+         *     With `theme_id`, only that theme of a package of themes.
          */
         delete: operations["admin_remove_plugin_api_v1_admin_plugins__plugin_id__delete"];
         options?: never;
@@ -4520,15 +4524,47 @@ export interface components {
             data: components["schemas"]["AdminPasswordResetData"];
             envelope?: components["schemas"]["RESTResultEnvelope"];
         };
-        /** AdminPluginUpdateRequest */
+        /**
+         * AdminPluginUpdateRequest
+         * @description What is left out stays; a null `theme_id` is the plugin's own look.
+         */
         AdminPluginUpdateRequest: {
             /** Always On */
+            always_on?: boolean;
+            /** Theme Id */
+            theme_id?: string | null;
+        };
+        /** AdminPluginView */
+        AdminPluginView: {
+            /** Always On */
             always_on: boolean;
+            /** Author */
+            author: string;
+            /** Built In */
+            built_in: boolean;
+            /** Id */
+            id: string;
+            /** Languages */
+            languages: string[];
+            /** License */
+            license: string;
+            /** Name */
+            name: string;
+            /** Takes Themes */
+            takes_themes: boolean;
+            /** Theme For */
+            theme_for: string | null;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Themes */
+            themes: components["schemas"]["DiagramThemeView"][];
+            /** Version */
+            version: string;
         };
         /** AdminPluginsData */
         AdminPluginsData: {
             /** Plugins */
-            plugins: components["schemas"]["WebPluginView"][];
+            plugins: components["schemas"]["AdminPluginView"][];
             /** Server Plugins */
             server_plugins: components["schemas"]["ServerPluginView"][];
         };
@@ -5491,6 +5527,8 @@ export interface components {
         Body_admin_install_plugin_api_v1_admin_plugins_post: {
             /** File */
             file: string;
+            /** Theme For */
+            theme_for?: string | null;
         };
         /** Body_create_library_item_api_v1_workspaces__workspace_id__library_items_post */
         Body_create_library_item_api_v1_workspaces__workspace_id__library_items_post: {
@@ -7465,6 +7503,39 @@ export interface components {
             envelope?: components["schemas"]["RESTResultEnvelope"];
         };
         /**
+         * DiagramColours
+         * @description The colours a theme gives a diagram renderer.
+         *
+         *     One shape from `plugin.json` to the renderer, so the names are the
+         *     manifest's.
+         */
+        DiagramColours: {
+            /** Border */
+            border: string;
+            /** Cluster */
+            cluster: string;
+            /** Clusterborder */
+            clusterBorder: string;
+            /** Ink */
+            ink: string;
+            /** Line */
+            line: string;
+            /** Node */
+            node: string;
+            /** Nodealt */
+            nodeAlt: string;
+            /** Note */
+            note: string;
+            /** Noteborder */
+            noteBorder: string;
+            /** Noteink */
+            noteInk: string;
+            /** Series */
+            series: string[];
+            /** Surface */
+            surface: string;
+        };
+        /**
          * DiagramRendererView
          * @description What a page needs to draw one renderer's fences.
          *
@@ -7482,6 +7553,15 @@ export interface components {
             module_url: string;
             /** Renderer Id */
             renderer_id: string;
+            theme: components["schemas"]["DiagramColours"] | null;
+        };
+        /** DiagramThemeView */
+        DiagramThemeView: {
+            colours: components["schemas"]["DiagramColours"];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** DiscardContextEditRequest */
         DiscardContextEditRequest: {
@@ -13734,28 +13814,6 @@ export interface components {
             /** Version Status */
             version_status: string;
         };
-        /**
-         * WebPluginView
-         * @description A plugin that runs in the browser, as the settings pages list it.
-         */
-        WebPluginView: {
-            /** Always On */
-            always_on: boolean;
-            /** Author */
-            author: string;
-            /** Built In */
-            built_in: boolean;
-            /** Id */
-            id: string;
-            /** Languages */
-            languages: string[];
-            /** License */
-            license: string;
-            /** Name */
-            name: string;
-            /** Version */
-            version: string;
-        };
         /** WikilinkTarget */
         WikilinkTarget: {
             /** Current Slug */
@@ -14747,10 +14805,15 @@ export interface components {
             /** Role */
             role: string;
         };
-        /** WorkspacePluginUpdateRequest */
+        /**
+         * WorkspacePluginUpdateRequest
+         * @description What is left out stays; a null `theme_id` is the server's choice.
+         */
         WorkspacePluginUpdateRequest: {
             /** Enabled */
-            enabled: boolean;
+            enabled?: boolean;
+            /** Theme Id */
+            theme_id?: string | null;
         };
         /** WorkspacePluginView */
         WorkspacePluginView: {
@@ -14770,6 +14833,14 @@ export interface components {
             license: string;
             /** Name */
             name: string;
+            /** Server Theme Id */
+            server_theme_id: string | null;
+            /** Takes Themes */
+            takes_themes: boolean;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Themes */
+            themes: components["schemas"]["DiagramThemeView"][];
             /** Version */
             version: string;
         };
@@ -15730,7 +15801,9 @@ export interface operations {
     };
     admin_remove_plugin_api_v1_admin_plugins__plugin_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                theme_id?: string | null;
+            };
             header?: never;
             path: {
                 plugin_id: string;

@@ -11,7 +11,8 @@
       "contract": 1,
       "rendererId": "dtxwiki.mermaid",
       "languages": ["mermaid"],
-      "entry": "index.js"
+      "entry": "index.js",
+      "themes": true
     }
   ]
 }

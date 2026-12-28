@@ -326,6 +326,9 @@
     "plugin_language_taken": "이 플러그인의 코드 블록 언어를 이미 다른 플러그인이 그리고 있습니다.",
     "plugin_not_found": "더 이상 설치되어 있지 않은 플러그인입니다.",
     "plugin_package_invalid": "설치할 수 있는 플러그인 파일이 아닙니다.",
+    "plugin_theme_not_found": "더 이상 없는 테마입니다.",
+    "plugin_theme_other_target": "이 플러그인의 테마 파일이 아닙니다.",
+    "plugin_theme_target_missing": "이 테마를 쓸 수 있는 플러그인이 설치되어 있지 않습니다.",
     "plugin_package_too_large": "플러그인 파일이 너무 큽니다."
   },
   "preview": {
