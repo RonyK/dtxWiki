@@ -49,7 +49,11 @@ from backend.services.retrieval.outline_location import (
     public_heading_path,
 )
 from backend.services.vector_store import VectorStore
-from backend.utils.page_frontmatter import is_page_type
+from backend.utils.page_frontmatter import (
+    derive_body_excerpt,
+    is_page_type,
+    parse_page_frontmatter,
+)
 
 logger = logging.getLogger("dtxwiki.retrieval.semantic")
 
@@ -273,11 +277,18 @@ class SemanticRetriever:
             ):
                 return None
             body_md = version.body_md
+        is_properties = chunk.ordinal < 0
         location = (
-            heading_location_for_offset(body_md, chunk.char_start)
-            if body_md is not None
+            # Chunk offsets count a line break as one character.
+            heading_location_for_offset(body_md.replace("\r\n", "\n"), chunk.char_start)
+            if body_md is not None and not is_properties
             else None
         )
+        # Matched on its properties, a page is still introduced by its text.
+        snippet_text = chunk.chunk_text
+        if is_properties:
+            body = parse_page_frontmatter(body_md or "").body
+            snippet_text = derive_body_excerpt(body_md) or body.strip() or snippet_text
         result = RankedResult(
             # Public search identity is the document. The chunk remains in
             # source_ref/heading_path as provenance, so multiple matching
@@ -285,7 +296,7 @@ class SemanticRetriever:
             id=result_id,
             type=result_kind.value,
             title=title,
-            snippet=" ".join(chunk.chunk_text.split())[:_SNIPPET_CHARS],
+            snippet=" ".join(snippet_text.split())[:_SNIPPET_CHARS],
             score=similarity,
             citation_available=citation_available,
             stable_url=stable_url,

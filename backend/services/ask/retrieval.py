@@ -13,6 +13,7 @@ from backend.models.ask import (
     AskTurn,
 )
 from backend.models.chunk import ContentChunk
+from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
@@ -29,6 +30,7 @@ from backend.services.ask.types import (
     _workspace_answer_language,
 )
 from backend.services.ask.visibility import ask_evidence_visible
+from backend.services.indexing.doc_source import context_page_properties
 from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,
@@ -42,6 +44,9 @@ from backend.utils.uuid import parse_uuid_or_none
 
 # Rows read at a time while looking for the history.
 _HISTORY_BATCH = 20
+# How much of a page's properties the model is shown: one value, and all.
+_PROPERTY_CHARS = 300
+_PROPERTIES_CHARS = 1000
 
 
 def _stable_unique(values: list[str]) -> list[str]:
@@ -289,6 +294,7 @@ class AskRetriever:
                 [*search_warnings, *library_payload.warnings]
             )
         pack: list[str] = []
+        properties: list[str] = []
         context_refs: dict[UUID, UUID | None] = {}
         artifact_ids: list[UUID] = []
         trace: list[dict[str, str]] = []
@@ -312,6 +318,11 @@ class AskRetriever:
             else:
                 continue
             pack.append(f"{len(pack) + 1}. {result.title}: {result.snippet}")
+            properties.append(
+                self._author_properties(session, workspace_id, result)
+                if result.type == "context_page"
+                else ""
+            )
             evidence_trace = {
                 "id": str(evidence_id),
                 "type": result.type,
@@ -330,6 +341,7 @@ class AskRetriever:
         return RetrievedEvidence(
             language=_workspace_answer_language(session, workspace_id),
             pack=tuple(pack),
+            properties=tuple(properties),
             context_ids=tuple(context_refs),
             artifact_ids=tuple(artifact_ids),
             evidence=AskEvidence(
@@ -343,6 +355,39 @@ class AskRetriever:
             warnings=tuple(search_warnings),
             found=bool(results),
         )
+
+    @staticmethod
+    def _author_properties(
+        session: Session, workspace_id: UUID, result: RankedResult
+    ) -> str:
+        """The properties of the very version the evidence cites."""
+        version = get_in_workspace(
+            session,
+            ContextPageVersion,
+            workspace_id=workspace_id,
+            resource_id=result.version_id,
+        )
+        page = version and get_in_workspace(
+            session,
+            ContextPage,
+            workspace_id=workspace_id,
+            resource_id=version.page_id,
+        )
+        if page is None:
+            return ""
+        stated = [
+            f"{key}: {text[:_PROPERTY_CHARS]}{'…' * (len(text) > _PROPERTY_CHARS)}"
+            for key, text in context_page_properties(page, version).items()
+        ]
+        # Short ones first: a long text must not crowd out `status: deprecated`.
+        kept: set[str] = set()
+        size = 0
+        for item in sorted(stated, key=len):
+            size += len(item) + 2
+            if size > _PROPERTIES_CHARS:
+                break
+            kept.add(item)
+        return "; ".join(item for item in stated if item in kept)
 
     @staticmethod
     def _result_document_id(result: RankedResult) -> UUID | None:

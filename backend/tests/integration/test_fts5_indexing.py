@@ -66,6 +66,8 @@ def test_context_write_projects_contextual_header_and_stripped_body(
         slug="fts-context-header",
         title="Quasar Operations",
         body_md=(
+            "---\ntype: Runbook\nowner: '@김하은'\nversion: 007\n"
+            "review: {by: Lee, due: [2027-01-01]}\n---\n"
             "# Quasar Operations\n\n"
             "The quasar rollout procedure is the routing summary.\n\n"
             "Second paragraph."
@@ -85,9 +87,23 @@ def test_context_write_projects_contextual_header_and_stripped_body(
             ),
             {"page_id": str(payload.id)},
         ).mappings().one()
+        hits = KeywordRetriever().retrieve(
+            session=session,
+            workspace_id=payload.workspace_id,
+            query="김하은",
+            scope="context_page",
+            filters=SearchFilters(),
+            limit=5,
+            actor=None,
+        )
 
     assert "Title: Quasar Operations" in row["context_header"]
     assert "Aliases: QSR Runbook" in row["context_header"]
+    assert [hit.id for hit in hits] == [payload.id]
+    assert row["context_header"].endswith(
+        "\n- Runbook; owner: @김하은; version: 007; "
+        "review: {by: Lee, due: [2027-01-01]}"
+    )
     assert "Path:" not in row["context_header"]
     assert "Summary: The quasar rollout procedure" in row["context_header"]
     assert "Heading: Quasar Operations" in row["context_header"]

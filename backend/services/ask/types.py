@@ -139,6 +139,8 @@ class RetrievedEvidence:
     language: str
     # Numbered pack lines, proven sources only.
     pack: tuple[str, ...]
+    # What each item's author states about it, for the model; "" without any.
+    properties: tuple[str, ...]
     context_ids: tuple[UUID, ...]
     artifact_ids: tuple[UUID, ...]
     evidence: AskEvidence

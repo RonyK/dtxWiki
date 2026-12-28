@@ -453,6 +453,7 @@ def test_semantic_retriever_finds_relevant_concept(session_factory):
             wsid,
             "alpha",
             "Alpha",
+            "---\nowner: Kim\n---\n"
             "# Alpha\n\nquantum entanglement physics superposition topic",
         )
         beta = _publish(
@@ -468,8 +469,11 @@ def test_semantic_retriever_finds_relevant_concept(session_factory):
         results = _retrieve(
             semantic, session, wsid, "quantum entanglement physics", _actor()
         )
-    assert results
-    assert results[0].id == alpha.id
+        owned = _retrieve(semantic, session, wsid, "owner Kim", _actor())[0]
+    assert (owned.id, owned.heading_path) == (alpha.id, None)
+    assert owned.snippet == "quantum entanglement physics superposition topic"
+    # One hit for a page, however many of its chunks match.
+    assert [result.id for result in results] == [alpha.id, beta.id]
     assert results[0].entity_ref["kind"] == "context_page"
     assert results[0].entity_ref["id"] == str(alpha.id)
     assert results[0].stable_url == f"/p/{wsid}/{alpha.id}"

@@ -25,8 +25,14 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryItem
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import select_in_workspace
-from backend.services.chunking import chunk_markdown, embedding_input
+from backend.services.chunking import (
+    Chunk,
+    chunk_markdown,
+    chunk_page,
+    embedding_input,
+)
 from backend.services.entity_ref import EntityKind
+from backend.services.indexing.doc_source import context_page_properties
 from backend.services.library_canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
@@ -264,9 +270,7 @@ class DbNativeIndexer:
             return
         self._index_scope(
             session,
-            workspace_id=page.workspace_id,
-            document_kind="context_page",
-            document_id=page.id,
+            page=page,
             content_scope="published",
             version_id=page.current_published_version_id,
             title=page.title,
@@ -287,9 +291,7 @@ class DbNativeIndexer:
         for draft in drafts:
             self._index_scope(
                 session,
-                workspace_id=page.workspace_id,
-                document_kind="context_page",
-                document_id=page.id,
+                page=page,
                 content_scope="draft",
                 version_id=draft.id,
                 title=(draft.page_metadata or {}).get("title", page.title),
@@ -299,19 +301,17 @@ class DbNativeIndexer:
         self,
         session: Session,
         *,
-        workspace_id: UUID,
-        document_kind: str,
-        document_id: UUID,
+        page: ContextPage,
         content_scope: str,
         version_id: UUID | None,
         title: str,
     ) -> None:
         self._clear_scope(
             session,
-            document_kind,
-            document_id,
+            "context_page",
+            page.id,
             content_scope,
-            workspace_id=workspace_id,
+            workspace_id=page.workspace_id,
             version_id=version_id if content_scope == "draft" else None,
         )
         if version_id is None:
@@ -321,13 +321,16 @@ class DbNativeIndexer:
             return
         self._write_chunks(
             session,
-            workspace_id=workspace_id,
-            document_kind=document_kind,
-            document_id=document_id,
+            workspace_id=page.workspace_id,
+            document_kind="context_page",
+            document_id=page.id,
             content_scope=content_scope,
             source_version_id=version_id,
-            title=title,
-            body=version.body_md,
+            chunks=chunk_page(
+                version.body_md,
+                title=title,
+                properties=context_page_properties(page, version),
+            ),
             source_content_hash=version.content_hash,
         )
 
@@ -381,8 +384,7 @@ class DbNativeIndexer:
             document_id=item.id,
             content_scope="published",
             source_version_id=version.id,
-            title=item.title or item.uri,
-            body=body,
+            chunks=chunk_markdown(body, title=item.title or item.uri),
             source_content_hash=(
                 effective.content_sha256
                 if effective is not None and effective.overlay is not None
@@ -430,11 +432,9 @@ class DbNativeIndexer:
         document_id: UUID,
         content_scope: str,
         source_version_id: UUID | None,
-        title: str,
-        body: str,
+        chunks: list[Chunk],
         source_content_hash: str | None,
     ) -> None:
-        chunks = chunk_markdown(body, title=title)
         if not chunks:
             return
         response = self.embedder.embed(
