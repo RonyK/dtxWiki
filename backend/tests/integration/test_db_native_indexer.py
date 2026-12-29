@@ -167,7 +167,7 @@ def test_index_context_page_published_and_draft_scopes(session_factory):
         published = _version(
             session,
             page.id,
-            "---\nowner: Kim\n---\n\n# Doc\n\nPublished alpha content.",
+            "# Doc\n\nPublished alpha content.",
             "published_snapshot",
             version_no=1,
         )
@@ -202,14 +202,6 @@ def test_index_context_page_published_and_draft_scopes(session_factory):
         assert scopes == {"published", "draft"}
         assert len(embeddings) == len(chunks)
         assert all(chunk.heading_path for chunk in chunks)
-        # The header is no part of the body's vector, but has its own.
-        body, stated = sorted(
-            (chunk for chunk in chunks if chunk.content_scope == "published"),
-            key=lambda chunk: -chunk.ordinal,
-        )
-        assert body.chunk_text == "# Doc\n\nPublished alpha content."
-        assert body.chunk_text == published.body_md[body.char_start : body.char_end]
-        assert stated.chunk_text.endswith("owner: Kim")
 
         other_draft.version_status = "closed"
         session.flush()

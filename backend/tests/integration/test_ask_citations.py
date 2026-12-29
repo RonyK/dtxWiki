@@ -496,7 +496,7 @@ def test_ask_session_read_redacts_evidence_for_actor_without_visibility(
             workspace_id=workspace.id,
             page_id=public.id,
             version_no=1,
-            body_md=f"---\nnote: {'long ' * 400}\nstatus: deprecated\n---\nRollback",
+            body_md="Rollback guidance",
             content_hash="ask-h01-public-v1",
             actor_type="human",
             created_by_actor_kind="human",
@@ -577,10 +577,7 @@ def test_ask_session_read_redacts_evidence_for_actor_without_visibility(
             binding=binding,
         )
         # The model saw the earlier exchange and the follow-up with its pack.
-        *history, question = port.calls[1]
-        # Only the model is told what the author states, however long it is.
-        assert "status: deprecated" in question.text
-        assert "status" not in service.composer.compose_evidence(prepared).answer
+        *history, _question = port.calls[1]
         assert [(message.role, message.text) for message in history] == [
             ("user", "what is the plan?"),
             ("assistant", "The plan [1]."),

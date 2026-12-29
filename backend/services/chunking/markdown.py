@@ -115,7 +115,7 @@ def chunk_page(
         )
         for chunk in chunk_markdown(body, title=title)
     ]
-    if properties.keys() <= {"type"}:
+    if not properties:
         return chunks
     stated = "\n".join(f"{key}: {value}" for key, value in properties.items())
     windows = _windows(stated, DEFAULT_TARGET_CHARS, DEFAULT_OVERLAP_CHARS)
