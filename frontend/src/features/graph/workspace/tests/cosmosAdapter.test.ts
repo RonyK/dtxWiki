@@ -2560,8 +2560,8 @@ describe("Cosmos Map native lifecycle and semantic ownership", () => {
     expect(graph.setZoomTransformByPointPositions).not.toHaveBeenCalled();
     adapter.pin("a", true, { x: 888, y: 999 });
     resolve(communityResult(input));
-    await new Promise(done => setTimeout(done, 10));
-    expect(graph.setZoomTransformByPointPositions).toHaveBeenLastCalledWith(Float32Array.from([888, 999]), 0, 2, 0, false);
+    await vi.waitFor(() => expect(graph.setZoomTransformByPointPositions)
+      .toHaveBeenLastCalledWith(Float32Array.from([888, 999]), 0, 2, 0, false));
     const reveals = graph.setZoomTransformByPointPositions.mock.calls.filter(([positions]) => positions.length === 2);
     expect(reveals).toHaveLength(1);
     adapter.resumeLayout(); adapter.replaceColumns({ ...input, nodeLabels: ["Renamed", "Beta", "Gamma"] });
