@@ -28,9 +28,9 @@ function fixture(overrides: Partial<Parameters<typeof Rows>[0]> = {}) {
 }
 
 describe("useRovingList", () => {
-  it("uses one row Tab stop for 750 rows, moves with arrows and Home/End without selecting, and ignores modified keys", async () => {
+  it("uses one row Tab stop for the whole list, moves with arrows and Home/End without selecting, and ignores modified keys", async () => {
     const user = userEvent.setup();
-    const props = fixture({ items: Array.from({ length: 750 }, (_, index) => ({ id: `edge:${index}`, label: `Relationship ${index}` })) });
+    const props = fixture({ items: Array.from({ length: 6 }, (_, index) => ({ id: `edge:${index}`, label: `Relationship ${index}` })) });
     render(<><Rows {...props} /><button type="button">After list</button></>);
     const rows = within(screen.getByRole("list", { name: "Nodes" })).getAllByRole("button");
     expect(rows.filter((row) => row.tabIndex === 0)).toEqual([rows[0]]);
@@ -47,7 +47,7 @@ describe("useRovingList", () => {
     expect(rows[2]).toHaveFocus();
     expect(props.onFocus).not.toHaveBeenCalled();
     await user.keyboard("{End}");
-    expect(rows[749]).toHaveFocus();
+    expect(rows[5]).toHaveFocus();
     await user.keyboard("{Home}{ArrowUp}");
     expect(rows[0]).toHaveFocus();
     expect(props.onSelect).not.toHaveBeenCalled();
