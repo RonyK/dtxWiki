@@ -38,7 +38,6 @@ from backend.models.media import (
     StoredBlobRow,
     WorkspaceMediaWriteIntent,
 )
-from backend.models.upload import UploadAsset
 from backend.models.workspace import Workspace
 
 NOW = datetime(2026, 8, 6, 2, 0, tzinfo=UTC)
@@ -224,38 +223,6 @@ def test_unused_tombstone_releases_one_charge_and_enqueues_gc(session_factory) -
         assert quota is not None and quota.charged_bytes == 68
         assert len(charges) == 2
         assert {charge.state for charge in charges} == {"charged", "released"}
-
-
-def test_sqlalchemy_adapter_persists_and_uniquely_resolves_legacy_anchor(
-    session_factory,
-) -> None:
-    with session_factory.begin() as session:
-        page, _, upload = _seed_candidate(session)
-        workspace_id = upload.workspace_id
-        actor = upload.actor
-        legacy_upload = UploadAsset(
-            workspace_id=workspace_id,
-            filename=f"{'a' * 64}.png",
-            mime="image/png",
-            byte_count=68,
-            sha256="a" * 64,
-            marker_uuid=uuid4(),
-            page_id_hint=page.id,
-            created_by_actor_kind=actor.kind,
-            created_by_actor_id=actor.id,
-        )
-        session.add(legacy_upload)
-        session.flush()
-        repository = SqlAlchemyContextMediaRepository(session)
-        candidate = replace(upload, legacy_upload_asset_id=legacy_upload.id)
-        asset = RegisterMediaAsset().execute(repository, candidate, now=NOW)
-        anchored = repository.get_asset_by_legacy_upload(workspace_id, legacy_upload.id)
-        assert anchored == asset
-
-        duplicate = replace(candidate, asset_id=uuid4())
-        with pytest.raises(ValueError):
-            RegisterMediaAsset().execute(repository, duplicate, now=NOW)
-        _assert_unregistered(session, duplicate)
 
 
 def test_usage_lock_rejects_missing_or_deleting_intent(session_factory) -> None:

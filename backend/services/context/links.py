@@ -1140,7 +1140,6 @@ def decide(
     locator: Locator,
     resolution: Resolution,
     *,
-    context_workspace_id: UUID | None = None,
     source_is_published: bool = False,
 ) -> LinkDecision:
     if resolution.state == "ignored":
@@ -1413,7 +1412,6 @@ def decide_link(
             decision = decide(
                 view_locator,
                 resolution,
-                context_workspace_id=ctx.workspace_id,
                 source_is_published=ctx.source_is_published,
             )
             if decision.action == "fix" and not _is_context_edit_route(view_locator):
@@ -1440,7 +1438,6 @@ def decide_link(
         decide(
             locator,
             resolution,
-            context_workspace_id=ctx.workspace_id,
             source_is_published=ctx.source_is_published,
         ),
     )
@@ -1660,8 +1657,3 @@ def normalize_index_refs_with_report(
     hidden and missing targets have the same diagnostic.
     """
     return _rewrite_links_with_report(body, ctx, index_refs_only=True)
-
-
-def rewrite_links(body: str, ctx: LinkContext) -> tuple[str, tuple[str, ...]]:
-    rewritten, fixes, _ = rewrite_links_with_report(body, ctx)
-    return rewritten, fixes

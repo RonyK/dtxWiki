@@ -154,7 +154,6 @@ def list_orphans(
     session: Session,
     *,
     workspace_id: UUID,
-    now: datetime | None = None,
     actor,
 ) -> tuple[OrphanCandidate, ...]:
     """All current orphans, regardless of age.
@@ -163,13 +162,9 @@ def list_orphans(
     see (and, via the existing delete-unused-media action, remove) an orphan
     immediately, even if it is not yet old enough for the automatic sweep to
     reclaim it. Only removal is age-gated -- see
-    ``ContextMediaOrphanSweepService``. ``now`` is accepted for parity with
-    the sweep's own explicit ``run_at`` (kept so a listing taken mid-sweep
-    and the sweep's own decisions read from the same clock), though nothing
-    in this query currently depends on it.
+    ``ContextMediaOrphanSweepService``.
     """
 
-    del now
     from backend.policy.trust_boundaries import actor_can_read_drafts
     from backend.repositories.context_visibility import (
         visible_context_page_expression,

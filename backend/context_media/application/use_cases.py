@@ -52,7 +52,6 @@ class RegisterMediaAsset:
             created_for_version_id=candidate.created_for_version_id,
             blob=candidate.blob,
             inspection_id=candidate.inspection_id,
-            legacy_upload_asset_id=candidate.legacy_upload_asset_id,
             original_filename=candidate.original_filename,
             canonical_media_type=candidate.canonical_media_type,
             logical_bytes=candidate.logical_bytes,
@@ -211,16 +210,6 @@ class ContextMediaService:
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock or (lambda: datetime.now(UTC))
-
-    def register_asset(
-        self, candidate: RegisterContextMediaAsset
-    ) -> ContextMediaAssetRecord:
-        with self._uow_factory(candidate.workspace_id) as uow:
-            result = RegisterMediaAsset().execute(
-                uow.repository, candidate, now=self._clock()
-            )
-            uow.commit()
-            return result
 
     def list_page_assets(
         self,

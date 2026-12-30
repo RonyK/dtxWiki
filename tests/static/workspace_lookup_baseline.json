@@ -17,8 +17,6 @@
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.drain_gc_candidate|where|ContextMediaAsset|5350b1b63182f365": 1,
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.drain_gc_candidate|where|ContextMediaGcCandidate|896367d8675d1831": 1,
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.drain_gc_candidate|where|ContextMediaUploadRequest|3a2c8c163df24bf1": 1,
-  "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.get_asset_by_legacy_upload|select|ContextMediaAsset|7cee9f3ee4e56fd8": 1,
-  "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.get_asset_by_legacy_upload|where|ContextMediaAsset|ce1d1839ae3ce61a": 1,
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.list_asset_version_usage|join|ContextPageVersion|3a0db4c62870a932": 1,
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.list_asset_version_usage|join|ContextPage|8193e3830876e419": 1,
   "backend/context_media/adapters/sqlalchemy.py|SqlAlchemyContextMediaRepository.list_workspace_usage|join|ContextPage|f0317c76589ea361": 1,

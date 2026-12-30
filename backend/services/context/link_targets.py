@@ -176,7 +176,7 @@ def markdown_link_targets(
         href: _classify_context_navigation(href, context.self_origins)
         for href in (occurrence.href for occurrence in occurrences)
     }
-    resolution_batch = _resolution_batch(session, list(locators.values()), context)
+    resolution_batch = _resolution_batch(list(locators.values()), context)
     navigation_batch = _navigation_batch(
         session,
         [occurrence.href for occurrence in occurrences],
@@ -372,7 +372,7 @@ def ask_context_link_targets(
         href: _classify_context_navigation(href, self_origins)
         for href in (occurrence.href for occurrence in occurrences)
     }
-    resolution_batch = _resolution_batch(session, list(locators.values()), context)
+    resolution_batch = _resolution_batch(list(locators.values()), context)
     navigation_batch = _navigation_batch(
         session,
         [occurrence.href for occurrence in occurrences],
@@ -1120,7 +1120,6 @@ def legacy_wikilink_targets(
         )
     )
     resolution_batch = _resolution_batch(
-        session,
         [classify(f"[[{link.target_slug}]]") for link in links],
         context,
     )
@@ -1141,7 +1140,7 @@ def legacy_wikilink_targets(
 
 
 def _resolution_batch(
-    session: Session, locators: list, context: LinkContext
+    locators: list, context: LinkContext
 ) -> LinkResolutionBatch | None:
     return LinkResolutionBatch(
         locators,

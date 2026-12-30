@@ -136,7 +136,6 @@ class ContextMediaUploadService:
         max_bytes: int,
         validated_image: ValidatedContextImage,
         policy_revision: str = CONTEXT_MEDIA_POLICY_REVISION,
-        legacy_upload_asset_id: UUID | None = None,
         start_from_version_id: UUID | None = None,
         require_open_draft: bool = False,
         on_registered: Callable[[Session], None] | None = None,
@@ -147,10 +146,6 @@ class ContextMediaUploadService:
         normalized_filename = _normalized_filename(original_filename)
         if not policy_revision or len(policy_revision) > 160:
             raise ValueError("Context media policy revision is invalid")
-        if legacy_upload_asset_id is not None and not isinstance(
-            legacy_upload_asset_id, UUID
-        ):
-            raise ValueError("legacy_upload_asset_id must be a UUID")
         if start_from_version_id is not None:
             if require_open_draft:
                 raise PageValidationError(
@@ -171,7 +166,6 @@ class ContextMediaUploadService:
             normalized_filename=normalized_filename,
             validated_image=validated_image,
             policy_revision=policy_revision,
-            legacy_upload_asset_id=legacy_upload_asset_id,
             start_from_version_id=start_from_version_id,
         )
 
@@ -194,7 +188,6 @@ class ContextMediaUploadService:
                 normalized_filename=normalized_filename,
                 policy_revision=policy_revision,
                 actor=actor,
-                legacy_upload_asset_id=legacy_upload_asset_id,
             )
             assert existing is not None
             assert_exact_destination(existing)
@@ -232,14 +225,6 @@ class ContextMediaUploadService:
         with session_factory.begin() as transaction:
             _lock_workspace_media_uploads(transaction, workspace_id)
             context_repository = self._context_media_repository_factory(transaction)
-            if legacy_upload_asset_id is not None:
-                self._logical_quota_factory(transaction).lock_workspace(workspace_id)
-                _assert_legacy_anchor(
-                    context_repository,
-                    workspace_id=workspace_id,
-                    asset_id=asset_id,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
-                )
             request = transaction.get(
                 ContextMediaUploadRequest,
                 {"workspace_id": workspace_id, "marker_uuid": asset_id},
@@ -345,13 +330,6 @@ class ContextMediaUploadService:
             # winner instead of both deciding that the marker is unbound.
             logical_quota.lock_workspace(workspace_id)
             context_repository = self._context_media_repository_factory(transaction)
-            if legacy_upload_asset_id is not None:
-                _assert_legacy_anchor(
-                    context_repository,
-                    workspace_id=workspace_id,
-                    asset_id=asset_id,
-                    legacy_upload_asset_id=legacy_upload_asset_id,
-                )
             request = transaction.get(
                 ContextMediaUploadRequest,
                 {"workspace_id": workspace_id, "marker_uuid": asset_id},
@@ -411,7 +389,6 @@ class ContextMediaUploadService:
                         logical_bytes=len(content),
                         policy_revision=policy_revision,
                         actor=actor,
-                        legacy_upload_asset_id=legacy_upload_asset_id,
                     ),
                     now=now,
                 )
@@ -621,7 +598,6 @@ def _assert_upload_replay(
     normalized_filename: str,
     policy_revision: str,
     actor: ActorIdentity,
-    legacy_upload_asset_id: UUID | None,
 ) -> None:
     owner_matches = (page_id, editing_version_id) == (
         request.page_id,
@@ -639,7 +615,7 @@ def _assert_upload_replay(
         or existing.logical_bytes != byte_size
         or existing.canonical_media_type != canonical_media_type
         or existing.original_filename != normalized_filename
-        or existing.legacy_upload_asset_id != legacy_upload_asset_id
+        or existing.legacy_upload_asset_id is not None
     )
     if non_policy_facts_changed:
         raise ValueError(_MARKER_CONFLICT)
@@ -732,8 +708,7 @@ def _assert_asset_install_binding(
         or asset.canonical_media_type != canonical_media_type
         or asset.original_filename != metadata["context_original_filename"]
         or asset.policy_revision != metadata["context_policy_revision"]
-        or (str(asset.legacy_upload_asset_id) if asset.legacy_upload_asset_id else None)
-        != metadata.get("context_legacy_upload_asset_id")
+        or asset.legacy_upload_asset_id is not None
     ):
         raise ValueError(_MARKER_CONFLICT)
     binding = _read_install_binding(session, asset.workspace_id, asset.asset_id)
@@ -813,22 +788,6 @@ def _assert_current_policy_does_not_replay_historical_install(
         raise ValueError("media_policy_changed")
 
 
-def _assert_legacy_anchor(
-    repository: ContextMediaRepository,
-    *,
-    workspace_id: UUID,
-    asset_id: UUID,
-    legacy_upload_asset_id: UUID,
-) -> None:
-    anchored = repository.get_asset_by_legacy_upload(
-        workspace_id,
-        legacy_upload_asset_id,
-        for_update=True,
-    )
-    if anchored is not None and anchored.asset_id != asset_id:
-        raise ValueError("legacy upload asset already has a different Context anchor")
-
-
 def _context_inspection_metadata(
     *,
     asset_id: UUID,
@@ -838,7 +797,6 @@ def _context_inspection_metadata(
     normalized_filename: str,
     validated_image: ValidatedContextImage,
     policy_revision: str,
-    legacy_upload_asset_id: UUID | None,
     start_from_version_id: UUID | None,
 ) -> dict[str, object]:
     metadata: dict[str, object] = {
@@ -858,8 +816,6 @@ def _context_inspection_metadata(
     if policy_revision != "context-mvp-v1":
         metadata["context_image_frame_count"] = validated_image.frame_count
         metadata["context_image_total_pixels"] = validated_image.total_pixels
-    if legacy_upload_asset_id is not None:
-        metadata["context_legacy_upload_asset_id"] = str(legacy_upload_asset_id)
     if start_from_version_id is not None:
         metadata["context_start_from_version_id"] = str(start_from_version_id)
     metadata["context_policy_revision"] = policy_revision

@@ -90,7 +90,6 @@ class ContextImageIngestCommand:
     actor_kind: str
     actor_id: str
     policy_revision: str
-    legacy_upload_asset_id: UUID | None = None
     start_from_version_id: UUID | None = None
     require_open_draft: bool = False
 
@@ -171,14 +170,6 @@ class ContextImageIngestService:
                 "validation_failed",
                 "Context media policy revision is invalid",
                 reason_code="policy_revision_invalid",
-            )
-        if command.legacy_upload_asset_id is not None and not isinstance(
-            command.legacy_upload_asset_id, UUID
-        ):
-            raise ContextImageIngestError(
-                "validation_failed",
-                "legacy_upload_asset_id must be a UUID",
-                reason_code="legacy_upload_asset_id_invalid",
             )
 
         canonical_media_type = (
@@ -298,7 +289,6 @@ class ContextImageIngestService:
                 max_bytes=CONTEXT_MEDIA_UPLOAD_POLICY.max_upload_bytes,
                 policy_revision=command.policy_revision,
                 validated_image=prepared.validated_image,
-                legacy_upload_asset_id=command.legacy_upload_asset_id,
                 start_from_version_id=command.start_from_version_id,
                 require_open_draft=command.require_open_draft,
                 on_registered=on_registered,

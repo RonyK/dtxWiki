@@ -53,11 +53,6 @@ def _require_text(value: object, name: str, *, maximum: int = 255) -> str:
     return value
 
 
-def _require_aware_utc(value: object, name: str) -> None:
-    if not isinstance(value, datetime) or value.tzinfo is None:
-        raise ValueError(f"{name} must be timezone-aware")
-
-
 class ContextMediaError(RuntimeError):
     error_code = "context_media_error"
 
@@ -200,7 +195,6 @@ class RegisterContextMediaAsset:
     logical_bytes: int
     policy_revision: str
     actor: ActorIdentity
-    legacy_upload_asset_id: UUID | None = None
 
     def __post_init__(self) -> None:
         ContextMediaAssetRecord(
@@ -210,7 +204,6 @@ class RegisterContextMediaAsset:
             created_for_version_id=self.created_for_version_id,
             blob=self.blob,
             inspection_id=self.inspection_id,
-            legacy_upload_asset_id=self.legacy_upload_asset_id,
             original_filename=self.original_filename,
             canonical_media_type=self.canonical_media_type,
             logical_bytes=self.logical_bytes,
@@ -444,17 +437,6 @@ def parse_logical_asset_reference(value: str) -> UUID:
     if value != logical_asset_reference(asset_id):
         raise InvalidLogicalReferenceError("logical reference must be canonical")
     return asset_id
-
-
-def extract_logical_asset_references(markdown: str) -> tuple[UUID, ...]:
-    if not isinstance(markdown, str):
-        raise InvalidLogicalReferenceError("Markdown body must be a string")
-    references: list[UUID] = []
-    destinations, _operational_comment = _markdown_media_destinations(markdown)
-    for destination in destinations:
-        if destination.casefold().startswith(LOGICAL_ASSET_REFERENCE_PREFIX):
-            references.append(parse_logical_asset_reference(destination))
-    return tuple(references)
 
 
 def validate_markdown_media_policy(markdown: str) -> tuple[UUID, ...]:

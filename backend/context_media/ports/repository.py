@@ -24,14 +24,6 @@ class ContextMediaRepository(Protocol):
         self, workspace_id: UUID, asset_id: UUID
     ) -> ContextMediaAssetRecord | None: ...
 
-    def get_asset_by_legacy_upload(
-        self,
-        workspace_id: UUID,
-        legacy_upload_asset_id: UUID,
-        *,
-        for_update: bool = False,
-    ) -> ContextMediaAssetRecord | None: ...
-
     def replace_version_usage(
         self,
         *,
@@ -106,21 +98,6 @@ class ContextMediaRepository(Protocol):
         asset_id: UUID,
         actor: ActorIdentity,
     ) -> ContentCapability | None: ...
-
-    def resolve_asset_content_capability(
-        self,
-        *,
-        workspace_id: UUID,
-        page_id: UUID,
-        asset_id: UUID,
-    ) -> ContentCapability | None:
-        # System-level blob-integrity check ONLY (e.g. legacy provenance
-        # reconciliation). Unlike resolve_version_content, this does not
-        # check that the asset is referenced by any version's usage and
-        # takes no actor -- it is not a visibility decision. Never call this
-        # from a REST/MCP read path or anything else deciding what a caller
-        # may see.
-        ...
 
 
 class ContextMediaUnitOfWork(Protocol):
