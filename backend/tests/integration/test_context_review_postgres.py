@@ -36,14 +36,10 @@ def _postgres_url() -> str | None:
     return value if value and value.startswith("postgresql") else None
 
 
-def test_review_item_entity_queries_do_not_use_sql_distinct():
-    affected_queries = (
-        PageService._context_reviews_for_version,
-        ReviewService._approval_supersession_context,
-        find_ghost_reviews,
-    )
-    for query_owner in affected_queries:
-        assert ".distinct()" not in inspect.getsource(query_owner)
+def test_ghost_review_query_does_not_use_sql_distinct():
+    # PostgreSQL has no equality operator for the json columns this selects, and
+    # no PostgreSQL scenario runs the query.
+    assert ".distinct()" not in inspect.getsource(find_ghost_reviews)
 
 
 @pytest.mark.xdist_group("postgres")
