@@ -9,7 +9,6 @@ review approval, and Context/MCP publication from drifting apart again.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
@@ -21,8 +20,7 @@ from backend.models.audit import AuditEvent
 from backend.models.base import utc_now
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
-from backend.models.review import ReviewItem
-from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
+from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.context.media_legacy_cutover import (
     require_no_visible_legacy_media,
 )
@@ -36,20 +34,9 @@ from backend.utils.context_version_refs import context_version_ref
 from backend.utils.page_frontmatter import parse_page_frontmatter
 from backend.utils.uuid import parse_uuid_or_none
 
-CONTEXT_HISTORY_STATUSES = (
-    "state_inconsistent",
-    "current_draft",
-    "published_snapshot",
-    "alternative_draft",
-    "discarded_draft",
-    "superseded_snapshot",
-    "superseded_draft",
-)
-
 UNARCHIVE_REASON = "page restored from archive"
 
 _PUBLISHED_STATUSES = frozenset({"published_snapshot", "superseded_snapshot"})
-_GRAPH_STATUSES = frozenset({"linear", "branched", "superseded", "discarded"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,11 +197,6 @@ def project_context_version(page, version, *, visible_version_id, expose_draft_s
     )
 
 
-# Context writes apply page metadata directly until the page is first
-# published, so each draft written before then also records the full values
-# it was written with. Publishing or restoring an earlier draft uses them.
-METADATA_SNAPSHOT_OPERATION = "metadata_snapshot"
-METADATA_SNAPSHOT_TARGET = "context_page_metadata"
 METADATA_SNAPSHOT_FIELDS = (
     "title",
     "page_type",
@@ -222,35 +204,6 @@ METADATA_SNAPSHOT_FIELDS = (
     "aliases",
     "placement_parent_node_id",
 )
-
-
-def live_draft_chain(session: Session, page: ContextPage) -> list[ContextPageVersion]:
-    """The linear drafts from the latest draft down to the published head.
-
-    Newest first, the published head itself excluded. Empty when the page has
-    no draft or the chain is broken; branched alternatives are never on it.
-    """
-
-    chain: list[ContextPageVersion] = []
-    version_id = page.latest_draft_version_id
-    while version_id is not None and version_id != page.current_published_version_id:
-        version = get_in_workspace(
-            session,
-            ContextPageVersion,
-            workspace_id=page.workspace_id,
-            resource_id=version_id,
-        )
-        if (
-            version is None
-            or version.page_id != page.id
-            or any(member.id == version.id for member in chain)
-            or version.version_status != "draft"
-            or version.graph_status != "linear"
-        ):
-            return []
-        chain.append(version)
-        version_id = version.parent_version_id
-    return chain if version_id == page.current_published_version_id else []
 
 
 def page_metadata_snapshot(page: ContextPage) -> dict[str, object]:
@@ -283,103 +236,6 @@ def apply_page_metadata_snapshot(
     placement = snapshot["placement_parent_node_id"]
     page.placement_parent_node_id = UUID(placement) if placement else None
     return changed
-
-
-def metadata_snapshot_records(
-    session: Session, page: ContextPage, version_ids: Iterable[UUID]
-) -> dict[UUID, tuple[dict[str, object], UUID]]:
-    """Recorded metadata and the change set of the selected snapshot operation.
-
-    A version written by a browser may have no own change_set_id. The snapshot
-    operation still identifies the ledger that can carry its metadata when an
-    earlier draft is first published.
-    """
-
-    refs = {context_version_ref(version_id): version_id for version_id in version_ids}
-    if not refs:
-        return {}
-    snapshots: dict[UUID, tuple[dict[str, object], UUID]] = {}
-    for diff_ref, summary, change_set_id in session.execute(
-        select_in_workspace(
-            ChangeOperation,
-            workspace_id=page.workspace_id,
-            criteria=[
-                ChangeOperation.target_type == METADATA_SNAPSHOT_TARGET,
-                ChangeOperation.target_id == page.id,
-                ChangeOperation.operation == METADATA_SNAPSHOT_OPERATION,
-                ChangeOperation.diff_ref.in_(refs),
-            ],
-        )
-        .with_only_columns(
-            ChangeOperation.diff_ref,
-            ChangeOperation.diff_summary,
-            ChangeOperation.change_set_id,
-        )
-        .order_by(ChangeOperation.created_at.asc(), ChangeOperation.id.asc())
-    ).all():
-        try:
-            value = json.loads(summary or "")
-        except ValueError:
-            continue
-        if isinstance(value, dict) and set(METADATA_SNAPSHOT_FIELDS) <= value.keys():
-            snapshots[refs[diff_ref]] = (value, change_set_id)
-    return snapshots
-
-
-def metadata_snapshots(
-    session: Session, page: ContextPage, version_ids: Iterable[UUID]
-) -> dict[UUID, dict[str, object]]:
-    """The recorded pre-publication metadata of each version that has one."""
-
-    return {
-        version_id: record[0]
-        for version_id, record in metadata_snapshot_records(
-            session, page, version_ids
-        ).items()
-    }
-
-
-def effective_metadata_snapshot_records(
-    session: Session, page: ContextPage, version_ids: Iterable[UUID]
-) -> dict[UUID, tuple[dict[str, object], UUID]]:
-    """Recorded metadata plus any edit staged on the same draft since.
-
-    Only drafts with a recorded snapshot appear: without one, a draft's
-    values cannot be told apart from the page's current ones. The selected
-    snapshot operation's change set is retained alongside the merged values.
-    """
-
-    from backend.services.context.page_service import page_metadata_patches_for_versions
-
-    snapshots = metadata_snapshot_records(session, page, version_ids)
-    patches = page_metadata_patches_for_versions(
-        session, page=page, version_ids=tuple(snapshots)
-    )
-    effective: dict[UUID, tuple[dict[str, object], UUID]] = {}
-    for version_id, (snapshot, change_set_id) in snapshots.items():
-        merged = dict(snapshot)
-        for field, value in patches.get(version_id, {}).items():
-            if field in METADATA_SNAPSHOT_FIELDS:
-                merged[field] = (
-                    str(value)
-                    if field == "placement_parent_node_id" and value is not None
-                    else value
-                )
-        effective[version_id] = (merged, change_set_id)
-    return effective
-
-
-def effective_metadata_snapshots(
-    session: Session, page: ContextPage, version_ids: Iterable[UUID]
-) -> dict[UUID, dict[str, object]]:
-    """The effective metadata values, without their source change sets."""
-
-    return {
-        version_id: record[0]
-        for version_id, record in effective_metadata_snapshot_records(
-            session, page, version_ids
-        ).items()
-    }
 
 
 def record_metadata_snapshot(
@@ -465,68 +321,6 @@ class ContextRejectionPlan:
         )
 
 
-def plan_context_rejection(
-    session: Session, page: ContextPage, version: ContextPageVersion
-) -> ContextRejectionPlan | None:
-    """Rejecting a draft also rejects the later drafts written on it.
-
-    The rejected draft and every draft above it on the live chain retire, and
-    the edit head returns to the draft below it, or to the published version
-    (or nothing) when it was the oldest. Earlier drafts and branched
-    alternatives are untouched. A version off the chain moves nothing: None.
-    """
-
-    if (
-        version.page_id != page.id
-        or version.version_status != "draft"
-        or version.graph_status != "linear"
-    ):
-        return None
-    chain = live_draft_chain(session, page)
-    chain_ids = [member.id for member in chain]
-    if version.id in chain_ids:
-        position = chain_ids.index(version.id)
-        rejected_ancestor_ids = _rejected_version_ids(
-            session, page, chain[position + 1 :]
-        )
-        # Older rejections left their drafts linear. Never reopen a review for
-        # those exact rejected bytes: retire them and return to what survives
-        # below them, while their original rejection decisions stay intact.
-        while (
-            position + 1 < len(chain)
-            and chain[position + 1].version_status == "draft"
-            and chain[position + 1].id in rejected_ancestor_ids
-        ):
-            position += 1
-        retired = tuple(chain[: position + 1])
-        destination = chain[position + 1] if position + 1 < len(chain) else None
-    elif page.latest_draft_version_id == version.id:
-        # A latest draft whose chain no longer reaches the published head.
-        retired, destination = (version,), None
-    else:
-        return None
-    never_published = page.current_published_version_id is None
-    return ContextRejectionPlan(
-        effect=(
-            "restore_previous_draft"
-            if destination is not None
-            else "hide_unpublished"
-            if never_published
-            else "restore_published"
-        ),
-        retired=retired,
-        destination=destination,
-        destination_metadata=(
-            effective_metadata_snapshots(session, page, [destination.id]).get(
-                destination.id
-            )
-            if destination is not None and never_published
-            else None
-        ),
-        never_published=never_published,
-    )
-
-
 def apply_context_rejection(
     session: Session, page: ContextPage, plan: ContextRejectionPlan
 ) -> tuple[ContextPageVersion | None, set[str]]:
@@ -572,153 +366,6 @@ def apply_context_rejection(
     session.add(page)
     session.flush()
     return resulting, restored_fields
-
-
-@dataclass(frozen=True)
-class RejectedDraftRestart:
-    """The head a rejected draft's bytes may restart on (None: no head)."""
-
-    parent_version_id: UUID | None
-    # The successful write retires this proven range, including legacy drafts
-    # that a historical rejection left linear. Resolving a restart stays pure.
-    retired_versions: tuple[ContextPageVersion, ...] = ()
-
-
-def rejected_draft_restart(
-    session: Session,
-    page: ContextPage,
-    version: ContextPageVersion,
-) -> RejectedDraftRestart | None:
-    """Where a new draft may continue from a rejected draft's bytes.
-
-    A rejection retires the rejected draft and the later drafts written on
-    it and returns the edit head to what lies below them. Any of those
-    drafts may restart from its bytes on that head while the head has not
-    moved since. A draft rejected before drafts were retired is still linear,
-    but likewise restarts on its surviving parent only while that parent is
-    still the page's head.
-    """
-
-    if (
-        version.workspace_id != page.workspace_id
-        or version.page_id != page.id
-        or version.version_status != "draft"
-        or version.graph_status not in {"linear", "discarded"}
-    ):
-        return None
-    legacy_linear = version.graph_status == "linear"
-    ancestors: list[ContextPageVersion] = []
-    cursor: ContextPageVersion | None = version
-    seen: set[UUID] = set()
-    while (
-        cursor is not None
-        and cursor.version_status == "draft"
-        and cursor.graph_status in {"linear", "discarded"}
-    ):
-        if (
-            cursor.workspace_id != page.workspace_id
-            or cursor.page_id != page.id
-            or cursor.id in seen
-        ):
-            return None
-        seen.add(cursor.id)
-        ancestors.append(cursor)
-        if cursor.parent_version_id is None:
-            cursor = None
-            break
-        cursor = get_in_workspace(
-            session,
-            ContextPageVersion,
-            workspace_id=page.workspace_id,
-            resource_id=cursor.parent_version_id,
-        )
-        if cursor is None:
-            return None
-    rejected_ids = _rejected_version_ids(session, page, ancestors)
-    if legacy_linear and version.id not in rejected_ids:
-        return None
-    retired_ids: set[UUID] = set()
-    for member in ancestors:
-        if member.graph_status != "discarded" and member.id not in rejected_ids:
-            cursor = member
-            break
-        retired_ids.add(member.id)
-    surviving_id = cursor.id if cursor is not None else None
-    head_id = page.latest_draft_version_id or page.current_published_version_id
-    if surviving_id != head_id or not retired_ids.intersection(rejected_ids):
-        return None
-    if cursor is not None:
-        # Pointer equality alone cannot bless an editing, branched, foreign or
-        # broken head. Reuse the publication topology gate before attaching a
-        # new submitted draft to it; no body or review state is changed here.
-        try:
-            assert_context_publish_candidate(
-                session,
-                page=page,
-                version=cursor,
-                require_latest_draft=page.latest_draft_version_id is not None,
-            )
-        except StaleContextDraftError:
-            return None
-    return RejectedDraftRestart(
-        parent_version_id=surviving_id,
-        retired_versions=tuple(
-            member for member in ancestors if member.id in retired_ids
-        ),
-    )
-
-
-def _rejected_version_ids(
-    session: Session, page: ContextPage, versions: list[ContextPageVersion]
-) -> set[UUID]:
-    """Exact page versions whose original review still records a rejection."""
-
-    versions = [
-        version
-        for version in versions
-        if version.workspace_id == page.workspace_id and version.page_id == page.id
-    ]
-    if not versions:
-        return set()
-    versions_by_change_set: dict[UUID, set[UUID]] = {}
-    refs = {context_version_ref(version.id): version.id for version in versions}
-    # Publication accepts both the version's producing ledger and later exact
-    # operations (metadata edits, no-op revisions) as its review sources.
-    for version in versions:
-        if version.change_set_id is not None:
-            versions_by_change_set.setdefault(version.change_set_id, set()).add(
-                version.id
-            )
-    for diff_ref, change_set_id in session.execute(
-        select_in_workspace(
-            ChangeOperation,
-            workspace_id=page.workspace_id,
-            criteria=[
-                ChangeOperation.target_type == "context_page",
-                ChangeOperation.target_id == page.id,
-                ChangeOperation.diff_ref.in_(refs),
-            ],
-        ).with_only_columns(ChangeOperation.diff_ref, ChangeOperation.change_set_id)
-    ).all():
-        versions_by_change_set.setdefault(change_set_id, set()).add(refs[diff_ref])
-    if not versions_by_change_set:
-        return set()
-    rejected_change_set_ids = session.scalars(
-        select_in_workspace(
-            ReviewItem,
-            workspace_id=page.workspace_id,
-            criteria=[
-                ReviewItem.change_set_id.in_(versions_by_change_set),
-                ReviewItem.review_type == "context_update",
-                ReviewItem.status == "rejected",
-            ],
-        ).with_only_columns(ReviewItem.change_set_id)
-    ).all()
-    return {
-        version_id
-        for change_set_id in rejected_change_set_ids
-        for version_id in versions_by_change_set[change_set_id]
-    }
 
 
 def assert_context_publish_candidate(
@@ -1552,7 +1199,6 @@ def _apply_context_publication(
     page,
     version,
     require_latest_draft,
-    allow_chain_ancestor=False,
     actor=None,
     self_origins=None,
 ):

@@ -19,8 +19,6 @@ from backend.repositories.workspace_scoped import select_in_workspace
 
 @dataclass(frozen=True)
 class CopiedContextReferences:
-    claim_count: int
-    citation_count: int
     anchors_preserved: bool
 
 
@@ -60,7 +58,7 @@ def inspect_context_version_references(
         )
         or any(c.target_location for c in citations)
     )
-    return CopiedContextReferences(len(claims), len(citations), anchors_preserved)
+    return CopiedContextReferences(anchors_preserved)
 
 
 def copy_context_version_references(
@@ -200,4 +198,4 @@ def copy_context_version_references(
         if not unchanged and citation.target_location:
             anchors_preserved = False
     session.flush()
-    return CopiedContextReferences(len(claims), len(citations), anchors_preserved)
+    return CopiedContextReferences(anchors_preserved)
