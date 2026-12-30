@@ -1,8 +1,7 @@
 """client_delegated_task domain service (design §17.3.1-c, M0).
 
 Sprint-3 ships the queue skeleton: creation with reconciliation-keyed dedup,
-the status transition guard, lease expiry, and the pending summary that the
-M1 completion-shaped fallback will serve. No consumer tool yet.
+the status transition guard, and lease expiry.
 """
 
 from __future__ import annotations
@@ -120,18 +119,6 @@ def expire_stale_leases(
         task.lease_expires_at = None
     session.flush()
     return len(stale)
-
-
-def pending_summary(session: Session, workspace_id: UUID) -> dict[str, int]:
-    """Per-task-type pending counts — the M1 completion-shaped fallback's
-    data source ('N maintenance tasks waiting')."""
-    rows = session.execute(
-        select(ClientDelegatedTask.task_type, func.count())
-        .where(ClientDelegatedTask.workspace_id == workspace_id)
-        .where(ClientDelegatedTask.status == "pending")
-        .group_by(ClientDelegatedTask.task_type)
-    ).all()
-    return {task_type: count for task_type, count in rows}
 
 
 def produce_folder_summary_tasks(session: Session, workspace_id: UUID) -> int:
