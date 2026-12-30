@@ -24,12 +24,19 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     workspace_id = actor.workspace_id
     with page_service.session_factory.begin() as session:
         workspace = session.get(Workspace, workspace_id)
-        policy = dict(workspace.review_policy)
-        policy["review_required"] = {
-            **policy["review_required"],
-            "always_for_ai_authored": False,
+        workspace.review_policy = {
+            **workspace.review_policy,
+            "review_required": {
+                **workspace.review_policy["review_required"],
+                "always_for_ai_authored": False,
+            },
         }
-        workspace.review_policy = policy
+
+    author = {
+        "actor_kind": "human",
+        "actor_id": str(actor.user_id),
+        "actor_provenance": "browser_session",
+    }
 
     def create(slug):
         return page_service.write_page(
@@ -40,9 +47,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
                 "# Merge tools\n\nFirst paragraph.\n\n"
                 "Middle paragraph.\n\nLast paragraph.\n"
             ),
-            actor_kind="human",
-            actor_id=str(actor.user_id),
-            actor_provenance="browser_session",
+            **author,
         )
 
     initial, reference = create("merge-tools"), create("merge-reference")
@@ -63,9 +68,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             title=draft.title,
             body_md=text,
             tags=tags,
-            actor_kind="human",
-            actor_id=str(actor.user_id),
-            actor_provenance="browser_session",
+            **author,
             version_id=draft.version_id,
             expected_editing_revision=draft.editing_revision,
             base_version_id=draft.version_id,
@@ -84,9 +87,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             workspace_id=workspace_id,
             reason="Prepare the newer head",
             publish_despite_findings=False,
-            actor_kind="human",
-            actor_id=str(actor.user_id),
-            actor_provenance="browser_session",
+            **author,
             expected_editing_revision=seen["editing_revision"],
             expected_published_version_id=seen["published_version_id"],
             result_hash=seen["result"]["result_hash"],
@@ -153,10 +154,7 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
 
     preview = call("preview_context_merge")
     assert preview["kind"] == "automatic_merge"
-    # Both choices are sent only for a conflict.
     assert "keep_both" not in preview and "latest" not in preview
-    # Naming a commit previews what bring-in would merge: the draft already
-    # contains the version it started from.
     started_from = call(
         "preview_context_merge", commit_version_id=str(initial.version_id)
     )
@@ -178,24 +176,18 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     assert brought["editing_revision"] == preview["editing_revision"] + 1
     assert replayed["editing_revision"] == brought["editing_revision"]
     assert replayed["replayed"] is True
-    # The draft now contains the published version: nothing to merge.
     again = call(
         "bring_in_context_version",
-        **{
-            "expected_editing_revision": brought["editing_revision"],
-            "idempotency_key": "merge-again",
-        },
+        expected_editing_revision=brought["editing_revision"],
+        idempotency_key="merge-again",
     )
     assert again["editing_revision"] == brought["editing_revision"]
-    # Another page's version is not in this page's history.
     call(
         "bring_in_context_version",
         expect_error="not_found",
-        **{
-            "expected_editing_revision": brought["editing_revision"],
-            "commit_version_id": str(reference.version_id),
-            "idempotency_key": "merge-foreign",
-        },
+        expected_editing_revision=brought["editing_revision"],
+        commit_version_id=str(reference.version_id),
+        idempotency_key="merge-foreign",
     )
     missing_citation = f"@cite{{/p/{workspace_id}/{uuid4()}}}"
     final_body = (
@@ -226,25 +218,17 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     )
     publish_arguments = {
         "expected_editing_revision": final_preview["editing_revision"],
-        "expected_published_version_id": final_preview["published_version_id"],
         "result_hash": final_preview["result"]["result_hash"],
         "result_body_md": final_body,
         "result_page_metadata": metadata,
         "reason": "Publish the reviewed result",
-        "idempotency_key": "merge-publish",
+        "idempotency_key": "merge-publish-headless",
     }
-    # Omitting the published version means "none expected": with a head it
-    # is stale, never a blind overwrite.
-    call(
-        "publish_context_edit",
-        expect_error="stale_base_version",
-        **{
-            key: value
-            for key, value in publish_arguments.items()
-            if key != "expected_published_version_id"
-        }
-        | {"idempotency_key": "merge-publish-headless"},
-    )
+    call("publish_context_edit", expect_error="stale_base_version", **publish_arguments)
+    publish_arguments["expected_published_version_id"] = final_preview[
+        "published_version_id"
+    ]
+    publish_arguments["idempotency_key"] = "merge-publish"
     published = call("publish_context_edit", **publish_arguments)
     recovered = call("get_operation_status", idempotency_key="merge-publish")
     assert recovered["status"] == "committed"
@@ -254,10 +238,9 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
     assert repeated["version_id"] == published["version_id"]
     stable_url = f"https://wiki.example.test{common['page_id']}"
     link_markdown = f"[Merge tools]({common['page_id']})"
-    assert published["stable_url"] == repeated["stable_url"] == stable_url
-    assert published["link_markdown"] == repeated["link_markdown"] == link_markdown
-    assert recovered["result"]["stable_url"] == stable_url
-    assert recovered["result"]["link_markdown"] == link_markdown
+    for result in (published, repeated, recovered["result"]):
+        assert result["stable_url"] == stable_url
+        assert result["link_markdown"] == link_markdown
     with page_service.session_factory() as session:
         stored = session.get(ContextPageVersion, UUID(published["version_id"]))
         assert stored.version_status == "published_snapshot"
@@ -271,26 +254,24 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
 
         references = read_document_references(session, version=stored)
         assert [item.target_id for item in references] == [reference.id]
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(ContextPageVersion)
-                .where(ContextPageVersion.page_id == initial.id)
-            )
-            == 4
+        count = (
+            select(func.count())
+            .select_from(ContextPageVersion)
+            .where(ContextPageVersion.page_id == initial.id)
         )
+        assert session.scalar(count) == 4
         previews = session.scalars(
             select(MCPToolCall).where(MCPToolCall.tool_name == "preview_context_merge")
         ).all()
         assert all(row.result_detail is None for row in previews)
-        preview_edges = session.scalars(
-            select(McpChatToolCallArtifact).where(
+        verbs = session.scalars(
+            select(McpChatToolCallArtifact.verb).where(
                 McpChatToolCallArtifact.mcp_tool_call_id.in_(
                     [row.id for row in previews]
                 )
             )
-        ).all()
-        assert {edge.verb for edge in preview_edges} == {"referenced"}
+        )
+        assert set(verbs) == {"referenced"}
         writes = session.scalars(
             select(MCPToolCall).where(
                 MCPToolCall.tool_name.in_(
@@ -303,7 +284,6 @@ def test_merge_tools_publish_and_recover_the_prepared_result(
             row.result_detail["version_id"] == published["version_id"] for row in writes
         )
         captured = json.dumps([row.input_summary for row in [*previews, *writes]])
-        # Bodies are kept as digests only, as for the other edit tools.
         assert "Prepared final result." not in captured
         assert "result_body_md_digest" in captured and "body_md_digest" in captured
 

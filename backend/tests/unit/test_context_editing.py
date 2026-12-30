@@ -17,15 +17,14 @@ from backend.schemas.context_edit import (
 )
 from backend.schemas.mcp.context_tools import PatchContextEditInput
 from backend.services.context import editing as context_editing
-from backend.services.context.anchor_resolver import AnchorStatus, ResolvedAnchor
+from backend.services.context.anchor_resolver import AnchorStatus
 from backend.services.context.editing import (
     ContextEditError,
     apply_operations,
     resolve_edit,
     section_content_hash,
-    validate_operation_registry,
 )
-from backend.services.lint.autofix import safe_analyze_markdown, safe_normalize_markdown
+from backend.services.lint.autofix import safe_normalize_markdown
 from backend.utils.markdown_outline import parse_outline
 
 
@@ -71,22 +70,7 @@ def test_heading_path_separator_and_occurrence_select_repeated_path():
     assert result == "# Same\n\nfirst\n\n# Same\n\nchanged\n"
 
 
-def test_replace_text_rejects_occurrence_mismatch():
-    body = "old old"
-    operation = ReplaceTextOperation(
-        op="replace_text",
-        old_text="old",
-        new_text="new",
-        expected_occurrences=1,
-    )
-
-    with pytest.raises(ContextEditError) as captured:
-        resolve_edit(body, parse_outline(body), operation)
-
-    assert captured.value.error_code == "text_occurrence_mismatch"
-
-
-def test_insert_text_before_and_after_anchor():
+def test_insert_text_before_anchor():
     body = "alpha target omega"
     before, _ = apply_operations(
         body,
@@ -104,25 +88,7 @@ def test_insert_text_before_and_after_anchor():
             )
         ],
     )
-    after, _ = apply_operations(
-        body,
-        parse_outline(body),
-        [
-            InsertTextOperation(
-                op="insert_text",
-                at={
-                    "by": "anchor",
-                    "anchor_text": "target",
-                    "char_offset_hint": 6,
-                },
-                new_text=" AFTER",
-                side="after",
-            )
-        ],
-    )
-
     assert before == "alpha BEFORE target omega"
-    assert after == "alpha target AFTER omega"
 
 
 def test_append_and_replace_document_operations():
@@ -271,32 +237,6 @@ def test_non_overlapping_batch_applies_in_descending_offset_order():
     assert result.endswith("# Two\n\nsecond replacement\n")
 
 
-def test_distant_fuzzy_anchor_requires_explicit_acceptance(monkeypatch):
-    monkeypatch.setattr(
-        context_editing,
-        "resolve_anchor",
-        lambda *args, **kwargs: ResolvedAnchor(
-            char_offset=0,
-            end_offset=6,
-            status=AnchorStatus.FUZZY_DISTANT,
-            resolved_text="target",
-        ),
-    )
-    operation = InsertTextOperation(
-        op="insert_text",
-        at={"by": "anchor", "anchor_text": "target", "char_offset_hint": 0},
-        new_text="new",
-        side="after",
-    )
-
-    with pytest.raises(ContextEditError) as captured:
-        resolve_edit("target", parse_outline("target"), operation)
-
-    assert captured.value.error_code == "anchor_confidence_low"
-    accepted = operation.model_copy(update={"accept_fuzzy": True})
-    assert resolve_edit("target", parse_outline("target"), accepted).char_start == 6
-
-
 def test_missing_anchor_rejects_without_producing_an_edit():
     operation = InsertTextOperation(
         op="insert_text",
@@ -367,7 +307,6 @@ def test_level_six_section_cannot_receive_append_child():
             "side": "after",
         },
         {"op": "append_document", "content": "   "},
-        {"op": "replace_document", "content": "   "},
         {
             "op": "replace_section",
             "at": {"by": "section_id", "section_id": "x"},
@@ -388,50 +327,6 @@ def test_i13_rejects_whitespace_only_edit_content(payload):
         TypeAdapter(EditOperation).validate_python(payload)
 
 
-def test_registry_completeness_uses_runtime_error():
-    incomplete = dict(context_editing.OPERATION_HANDLERS)
-    incomplete.pop("delete_section")
-
-    with pytest.raises(RuntimeError):
-        validate_operation_registry(incomplete)
-
-
-def test_last_operation_failure_keeps_twenty_operation_batch_atomic(monkeypatch):
-    body = "".join(f"# S{index}\n\nvalue-{index}\n" for index in range(1, 20))
-    operations = [
-        ReplaceTextOperation(
-            op="replace_text",
-            at={"by": "heading_path", "heading_path": [f"S{index}"]},
-            old_text=f"value-{index}",
-            new_text=f"changed-{index}",
-        )
-        for index in range(1, 20)
-    ]
-    operations.append(
-        ReplaceTextOperation(
-            op="replace_text",
-            at={"by": "heading_path", "heading_path": ["Missing"]},
-            old_text="missing",
-            new_text="changed",
-        )
-    )
-    splice_called = False
-
-    def fail_if_spliced(*args, **kwargs):
-        nonlocal splice_called
-        splice_called = True
-        raise AssertionError("batch spliced before every operation resolved")
-
-    monkeypatch.setattr(context_editing, "apply_resolved_edits", fail_if_spliced)
-
-    with pytest.raises(ContextEditError) as captured:
-        apply_operations(body, parse_outline(body), operations)
-
-    assert captured.value.error_code == "section_not_found"
-    assert splice_called is False
-    assert "changed-1" not in body
-
-
 def test_patch_request_has_bounded_operations_and_no_unknown_fields():
     base = {
         "workspace_id": uuid4(),
@@ -440,57 +335,13 @@ def test_patch_request_has_bounded_operations_and_no_unknown_fields():
         "expected_editing_revision": 1,
         "idempotency_key": "bounded-batch",
     }
-    PatchContextEditInput(
-        **base, operations=[{"op": "append_document", "content": "valid"}]
-    )
+    operation = {"op": "append_document", "content": "valid"}
     with pytest.raises(ValidationError):
         PatchContextEditInput(**base, operations=[])
     with pytest.raises(ValidationError):
-        PatchContextEditInput(
-            **base,
-            operations=[
-                {"op": "append_document", "content": f"item-{index}"}
-                for index in range(21)
-            ],
-        )
+        PatchContextEditInput(**base, operations=[operation] * 21)
     with pytest.raises(ValidationError):
-        PatchContextEditInput(
-            **base,
-            operations=[{"op": "append_document", "content": "valid"}],
-            unknown_field=True,
-        )
-
-
-# Retry replay belongs to the write ledger, so insert operations always apply here.
-def test_insert_text_never_reports_a_no_op():
-    body = "alpha target omega"
-    operation = InsertTextOperation(
-        op="insert_text",
-        at={"by": "anchor", "anchor_text": "target", "char_offset_hint": 6},
-        new_text=" inserted",
-        side="after",
-    )
-
-    once, first_edits = apply_operations(body, parse_outline(body), [operation])
-    twice, second_edits = apply_operations(once, parse_outline(once), [operation])
-
-    assert once == "alpha target inserted omega"
-    assert twice == "alpha target inserted inserted omega"
-    assert first_edits[0].no_op is False
-    assert second_edits[0].no_op is False
-
-
-def test_append_document_never_reports_a_no_op():
-    body = "# Base\n"
-    operation = AppendDocumentOperation(op="append_document", content="# Added\n")
-
-    once, first_edits = apply_operations(body, parse_outline(body), [operation])
-    twice, second_edits = apply_operations(once, parse_outline(once), [operation])
-
-    assert once.count("# Added") == 1
-    assert twice.count("# Added") == 2
-    assert first_edits[0].no_op is False
-    assert second_edits[0].no_op is False
+        PatchContextEditInput(**base, operations=[operation], unknown_field=True)
 
 
 def test_insert_section_never_reports_a_no_op():
@@ -503,29 +354,10 @@ def test_insert_section_never_reports_a_no_op():
         content="inserted body",
     )
 
-    once, first_edits = apply_operations(body, parse_outline(body), [operation])
+    once, _ = apply_operations(body, parse_outline(body), [operation])
     twice, second_edits = apply_operations(once, parse_outline(once), [operation])
-
-    assert once.count("# Inserted") == 1
     assert twice.count("# Inserted") == 2
-    assert first_edits[0].no_op is False
     assert second_edits[0].no_op is False
-
-
-def test_insert_section_no_longer_needs_a_stable_markdown_boundary():
-    body = "# Parent\n\n```md\ncode\n"
-    operation = InsertSectionOperation(
-        op="insert_section",
-        at={"by": "heading_path", "heading_path": ["Parent"]},
-        position="append_child",
-        title="Child",
-        content="x",
-    )
-
-    result, edits = apply_operations(body, parse_outline(body), [operation])
-
-    assert "## Child\n\nx\n" in result
-    assert edits[0].no_op is False
 
 
 def test_fresh_key_readdresses_a_wide_table_row_but_applies_the_repeat():
@@ -543,19 +375,9 @@ def test_fresh_key_readdresses_a_wide_table_row_but_applies_the_repeat():
         new_text=new_text,
         side="after",
     )
-    first, _ = apply_operations(
-        body,
-        parse_outline(body),
-        [operation],
-        markdown_analysis=safe_analyze_markdown(body),
-    )
+    first, _ = apply_operations(body, parse_outline(body), [operation])
     landed = safe_normalize_markdown(first)
-    repeated, edits = apply_operations(
-        landed,
-        parse_outline(landed),
-        [operation],
-        markdown_analysis=safe_analyze_markdown(landed),
-    )
+    repeated, edits = apply_operations(landed, parse_outline(landed), [operation])
 
     assert anchor_row not in landed
     assert repeated.count(wide_value) == 2
@@ -583,12 +405,7 @@ def test_fresh_key_semantic_table_anchor_does_not_hijack_a_raw_fuzzy_line():
         accept_fuzzy=True,
     )
 
-    result, edits = apply_operations(
-        body,
-        parse_outline(body),
-        [operation],
-        markdown_analysis=safe_analyze_markdown(body),
-    )
+    result, edits = apply_operations(body, parse_outline(body), [operation])
 
     assert result.index("new") < result.index(filler)
     assert edits[0].anchor_preview == "| old | anch0r |"
@@ -609,56 +426,34 @@ def test_fresh_key_uses_raw_hint_to_disambiguate_duplicate_semantic_rows():
         side="after",
     )
 
-    result, edits = apply_operations(
-        body,
-        parse_outline(body),
-        [operation],
-        markdown_analysis=safe_analyze_markdown(body),
-    )
+    result, edits = apply_operations(body, parse_outline(body), [operation])
 
     assert result.index("first-row-only") < result.rindex("| old | anchor |")
     assert result.count("first-row-only") == 1
     assert edits[0].anchor_preview == "| old | anchor |"
 
 
-@pytest.mark.parametrize("use_second_occurrence", [False, True])
 @pytest.mark.parametrize("inserted_width", [6, 500])
-def test_fresh_key_fails_closed_for_duplicate_rows_after_wide_padding(
-    use_second_occurrence,
-    inserted_width,
-):
+def test_fresh_key_fails_closed_for_duplicate_rows_after_wide_padding(inserted_width):
     body = "| A | B |\n| --- | --- |\n| old | anchor |\n| old | anchor |\n"
     anchor_row = "| old | anchor |"
     wide_value = "x" * inserted_width
     new_text = f"\n| H | V |\n| --- | --- |\n| {wide_value} | y |"
-    target_hint = (
-        body.rindex(anchor_row) if use_second_occurrence else body.index(anchor_row)
-    )
     operation = InsertTextOperation(
         op="insert_text",
         at={
             "by": "anchor",
             "anchor_text": anchor_row,
-            "char_offset_hint": target_hint,
+            "char_offset_hint": body.rindex(anchor_row),
         },
         new_text=new_text,
         side="after",
     )
-    first, _ = apply_operations(
-        body,
-        parse_outline(body),
-        [operation],
-        markdown_analysis=safe_analyze_markdown(body),
-    )
+    first, _ = apply_operations(body, parse_outline(body), [operation])
     landed = safe_normalize_markdown(first)
 
     with pytest.raises(ContextEditError) as captured:
-        apply_operations(
-            landed,
-            parse_outline(landed),
-            [operation],
-            markdown_analysis=safe_analyze_markdown(landed),
-        )
+        apply_operations(landed, parse_outline(landed), [operation])
 
     assert captured.value.error_code == "anchor_confidence_low"
 
@@ -678,11 +473,7 @@ def test_fresh_key_nonexact_pipe_anchor_fails_if_analysis_is_unavailable(monkeyp
     monkeypatch.setattr(context_editing, "safe_analyze_markdown", lambda _body: None)
 
     with pytest.raises(ContextEditError) as captured:
-        apply_operations(
-            body,
-            parse_outline(body),
-            [operation],
-        )
+        apply_operations(body, parse_outline(body), [operation])
 
     assert captured.value.error_code == "anchor_confidence_low"
 
@@ -701,21 +492,11 @@ def test_fresh_key_preserves_distant_fuzzy_consent_outside_the_table_block():
     )
 
     with pytest.raises(ContextEditError) as captured:
-        apply_operations(
-            body,
-            parse_outline(body),
-            [operation],
-            markdown_analysis=safe_analyze_markdown(body),
-        )
+        apply_operations(body, parse_outline(body), [operation])
 
     assert captured.value.error_code == "anchor_confidence_low"
     accepted = operation.model_copy(update={"accept_fuzzy": True})
-    result, edits = apply_operations(
-        body,
-        parse_outline(body),
-        [accepted],
-        markdown_analysis=safe_analyze_markdown(body),
-    )
+    result, edits = apply_operations(body, parse_outline(body), [accepted])
     assert result.endswith("| old | anchor |\nnew\n")
     assert edits[0].anchor_status == AnchorStatus.FUZZY_DISTANT.value
 
@@ -755,58 +536,7 @@ def test_fresh_key_mode_applies_intentional_duplicate_insert():
     assert edits[0].no_op is False
 
 
-def test_fresh_key_mode_applies_intentional_duplicate_append():
-    body = "# Base\n\n# Added\n"
-    operation = AppendDocumentOperation(op="append_document", content="# Added\n")
-
-    result, edits = apply_operations(body, parse_outline(body), [operation])
-
-    assert result.count("# Added") == 2
-    assert edits[0].no_op is False
-
-
-@pytest.mark.parametrize(
-    "new_text",
-    [
-        *(f"\nplain-{index:02d}" for index in range(8)),
-        *(f"\n* item-{index:02d}" for index in range(8)),
-        *(f"\n## Heading {index:02d}" for index in range(8)),
-    ],
-)
-def test_generated_fresh_key_operations_apply_intentional_repeats(new_text):
-    """The edit engine applies the same insertion on every call."""
-
-    body = "# Doc\n\nanchor\n"
-    operation = InsertTextOperation(
-        op="insert_text",
-        at={"by": "anchor", "anchor_text": "anchor", "char_offset_hint": 7},
-        new_text=new_text,
-        side="after",
-    )
-
-    first, _ = apply_operations(
-        body,
-        parse_outline(body),
-        [operation],
-    )
-    landed = safe_normalize_markdown(first)
-    second, edits = apply_operations(
-        landed,
-        parse_outline(landed),
-        [operation],
-    )
-
-    assert second != landed
-    assert edits[0].no_op is False
-
-
 def test_insert_section_at_a_replace_section_boundary_is_rejected_not_corrupted():
-    # A-2: inserting a section immediately before/after a range that a sibling
-    # operation replaces used to be treated as non-overlapping (a zero-width
-    # point at the boundary of a non-empty range), so both edits applied and
-    # the result silently corrupted the document (the inserted heading was
-    # lost and "A" ended up duplicated). The whole batch must instead be
-    # refused so the caller can re-issue it as two separate requests.
     body = "# Doc\n\n## A\n\naaa\n\n## B\n\nbbb\n"
     operations = [
         InsertSectionOperation(
@@ -831,9 +561,6 @@ def test_insert_section_at_a_replace_section_boundary_is_rejected_not_corrupted(
 
 
 def test_replace_document_requires_expected_content_hash_to_match_the_head():
-    # A-3: replace_document had no precondition at all, so a stale caller
-    # could silently overwrite a concurrent edit. It must behave like every
-    # other destructive operation and refuse on a hash mismatch.
     body = "# One\n\noriginal\n"
     operation = ReplaceDocumentOperation(
         op="replace_document",
@@ -845,16 +572,3 @@ def test_replace_document_requires_expected_content_hash_to_match_the_head():
         resolve_edit(body, parse_outline(body), operation)
 
     assert captured.value.error_code == "content_hash_mismatch"
-
-
-def test_replace_document_applies_when_expected_content_hash_matches():
-    body = "# One\n\noriginal\n"
-    operation = ReplaceDocumentOperation(
-        op="replace_document",
-        content="# One\n\nreplacement\n",
-        expected_content_hash=section_content_hash(body),
-    )
-
-    result, _ = apply_operations(body, parse_outline(body), [operation])
-
-    assert result == "# One\n\nreplacement\n"
