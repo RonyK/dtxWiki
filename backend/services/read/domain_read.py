@@ -154,7 +154,6 @@ from backend.services.workspace.urls import (
 )
 from backend.utils.request_markdown_memo import with_request_markdown_memo
 
-_RECONCILIATION_SUMMARY_SCAN_LIMIT = 20
 _DRAFT_PROJECTION_UNSET = object()
 
 
@@ -668,20 +667,6 @@ class DomainReadService:
             next_cursor=next_cursor,
             total=total,
             has_more=has_more,
-        )
-
-    def agent_page_category(
-        self,
-        session: Session,
-        workspace_id: UUID,
-        agent_page_id: UUID,
-    ) -> str | None:
-        """Cheap category lookup for the sensitive-body owner gate (keeps the
-        REST layer out of the models package)."""
-        return session.scalar(
-            select(AgentPage.category)
-            .where(AgentPage.id == agent_page_id)
-            .where(AgentPage.workspace_id == workspace_id)
         )
 
     def agent_page_requires_sensitive_access(

@@ -12,7 +12,6 @@ Library items or unreviewed drafts), reusing the single policy predicates from
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from uuid import UUID
 
@@ -43,10 +42,8 @@ from backend.utils.page_frontmatter import (
     render_frontmatter as _render_frontmatter,
 )
 
-OKF_SPEC_VERSION = "okf.v0.1"
 RESTRICTED_TRUST_LEVELS = {"restricted"}
 EXCLUDED_LIBRARY_LIFECYCLE_STATUSES = {"archived", "hidden"}
-_DESCRIPTION_MAX = 200
 
 
 def resolve_workspace_slug(session: Session, workspace_id: UUID) -> str | None:
@@ -98,37 +95,6 @@ def project_context_frontmatter(
     }
 
 
-_YAML_RESERVED = {"true", "false", "null", "yes", "no", "on", "off", "~"}
-_YAML_NUMERIC = re.compile(r"^[+-]?(\d[\d_]*\.?[\d_]*|\.\d[\d_]*)([eE][+-]?\d+)?$")
-_YAML_UNSAFE_CHARS = set(":#,[]{}&*!|>'\"%@`\n\t")
-
-
-def _yaml_scalar(text: str) -> str:
-    """Render *text* as a YAML scalar valid in both block-mapping and
-    flow-sequence context: emitted bare when unambiguous, double-quoted (with
-    escaping) otherwise. Simple values stay unquoted to preserve the existing
-    OKF frontmatter shape; values with ``:``, commas, brackets, hashes, leading
-    indicators, etc. are quoted so realistic titles/tags produce valid YAML
-    instead of a scanner error in downstream consumers (Codex F6 / merged I9)."""
-    needs_quote = (
-        text == ""
-        or text != text.strip()
-        or text[0] in "-?:"
-        or text.lower() in _YAML_RESERVED
-        or bool(_YAML_NUMERIC.match(text))
-        or any(ch in _YAML_UNSAFE_CHARS for ch in text)
-    )
-    if not needs_quote:
-        return text
-    escaped = (
-        text.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
-
-
 def render_frontmatter(fields: dict[str, object]) -> str:
     """Compatibility export for the shared page-frontmatter codec."""
     return _render_frontmatter(fields)
@@ -139,7 +105,6 @@ def render_context_concept(
     version: ContextPageVersion | None,
     *,
     workspace_slug: str,
-    resource_url: str | None = None,
 ) -> str:
     """Full OKF concept document: YAML frontmatter + Markdown body.
 
@@ -147,8 +112,6 @@ def render_context_concept(
     as authored; dtxWiki's are added only for keys the author did not write.
     """
     fields = project_context_frontmatter(page, version, workspace_slug=workspace_slug)
-    if resource_url is not None:
-        fields["resource"] = resource_url
     raw_body = version.body_md if version and version.body_md else ""
     parsed = parse_page_frontmatter(raw_body)
     if parsed.has_frontmatter:

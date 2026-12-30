@@ -87,7 +87,6 @@ def test_context_id_and_version_resolution_treat_foreign_ids_as_missing(
             workspace_id=workspace.id,
             page_id=None,
             version_id=foreign_version.id,
-            version_preference="visible",
             actor=actor,
         )
         missing_version_result = resolve_visible_context_version(
@@ -95,7 +94,6 @@ def test_context_id_and_version_resolution_treat_foreign_ids_as_missing(
             workspace_id=workspace.id,
             page_id=None,
             version_id=uuid4(),
-            version_preference="visible",
             actor=actor,
         )
         foreign_page_result = resolve_visible_context_version(
@@ -103,7 +101,6 @@ def test_context_id_and_version_resolution_treat_foreign_ids_as_missing(
             workspace_id=workspace.id,
             page_id=foreign_page.id,
             version_id=None,
-            version_preference="visible",
             actor=actor,
         )
         missing_page_result = resolve_visible_context_version(
@@ -111,7 +108,6 @@ def test_context_id_and_version_resolution_treat_foreign_ids_as_missing(
             workspace_id=workspace.id,
             page_id=missing_page_id,
             version_id=None,
-            version_preference="visible",
             actor=actor,
         )
 

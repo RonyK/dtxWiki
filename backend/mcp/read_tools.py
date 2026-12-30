@@ -1073,7 +1073,6 @@ def read_concept(payload: dict, ctx: ToolCallContext) -> ReadConceptOutput:
             workspace_id=ctx.workspace_id,
             page_id=page_id,
             version_id=None,
-            version_preference="visible",
             actor=actor,
         )
         if page is None or version is None:
@@ -1174,7 +1173,6 @@ def _resolve_outline_version(
         workspace_id=ctx.workspace_id,
         page_id=page_id,
         version_id=request.version_id,
-        version_preference="visible",
         actor=actor,
     )
 

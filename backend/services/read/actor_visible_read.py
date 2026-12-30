@@ -396,7 +396,6 @@ def resolve_visible_context_version(
     workspace_id: UUID,
     page_id: UUID | None,
     version_id: UUID | None,
-    version_preference: str,
     actor: ActorContext | None,
 ):
     """Resolve a context read target to the (page, version) an actor may see.
@@ -408,9 +407,6 @@ def resolve_visible_context_version(
     a reader is shown.
 
     Returns ``(None, None)`` for not found, wrong workspace, or not visible.
-    Only for ``my_edit``, ``(page, None)`` means the page is visible but the
-    actor has no open edit. Callers may distinguish that state without exposing
-    a hidden page's existence.
     """
     # Context visibility uses the predicates in this module during import.
     from backend.models.context import ContextPage, ContextPageVersion
