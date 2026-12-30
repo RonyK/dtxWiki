@@ -27,7 +27,7 @@ from backend.schemas.lint import (
     LintRunCreateRequest,
     LintRunResponse,
 )
-from backend.services.coverage_service import list_coverage_gaps
+from backend.services.agent.coverage_service import list_coverage_gaps
 from backend.services.read_errors import ReadServiceError
 
 router = create_workspace_router()

@@ -345,7 +345,9 @@ class ExtractionService:
         """Queue Q-8 only after extraction has produced usable source text."""
         if source.format_hint.strip().lower() not in _CLASSIFIABLE_IMPORT_FORMATS:
             return
-        from backend.services.delegated_tasks import produce_import_batch_classify_task
+        from backend.services.agent.delegated_tasks import (
+            produce_import_batch_classify_task,
+        )
 
         produce_import_batch_classify_task(
             session,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from backend.app.settings import Settings
-from backend.services.maintenance_rounds import MaintenanceRound
+from backend.services.agent.maintenance_rounds import MaintenanceRound
 
 STABLE_INSTRUCTIONS = (
     "Perform each task with your own reasoning. Then call wiki_maintenance "

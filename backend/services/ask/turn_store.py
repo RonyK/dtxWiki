@@ -22,6 +22,10 @@ from backend.schemas.ask import (
     AskTurnCreate,
 )
 from backend.schemas.input_policy import validate_request_inputs
+from backend.services.agent.coverage_service import (
+    record_coverage_gap,
+    resolve_coverage_gap,
+)
 from backend.services.ask.session_service import AskSessionService
 from backend.services.ask.types import (
     ASK_FORWARDABLE_WARNINGS,
@@ -32,7 +36,6 @@ from backend.services.ask.types import (
     _validate_user_message,
 )
 from backend.services.audit_service import AuditService
-from backend.services.coverage_service import record_coverage_gap, resolve_coverage_gap
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
 from backend.services.search_service import KEYWORD_LANE_UNAVAILABLE_WARNING
 

@@ -6,7 +6,7 @@ from backend.mcp.maintenance_wire import (
     StableWireAdapter,
     select_adapter,
 )
-from backend.services.maintenance_rounds import (
+from backend.services.agent.maintenance_rounds import (
     UNTRUSTED_CONTEXT_NOTICE,
     DelegatedTaskCard,
     MaintenanceRound,

@@ -11,7 +11,7 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.delegated_task import ClientDelegatedTask
 from backend.models.workspace import Workspace
-from backend.services.delegated_tasks import (
+from backend.services.agent.delegated_tasks import (
     IllegalTaskTransitionError,
     create_task,
     pending_summary,

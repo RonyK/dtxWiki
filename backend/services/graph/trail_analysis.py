@@ -28,8 +28,8 @@ from backend.policy.trust_boundaries import (
 )
 from backend.repositories.page_links import active_page_link_edge_condition
 from backend.services.actor_visible_read import agent_page_requires_sensitive_access
+from backend.services.agent.delegated_tasks import create_task
 from backend.services.context_visibility import visible_context_version_id
-from backend.services.delegated_tasks import create_task
 from backend.services.entity_ref import (
     EntityKind,
     library_stable_url,

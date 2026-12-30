@@ -9,7 +9,7 @@ from backend.models.coverage import KnowledgeCoverageGap
 from backend.models.delegated_task import ClientDelegatedTask
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.coverage_service import (
+from backend.services.agent.coverage_service import (
     coverage_candidate_visible,
     list_coverage_gaps,
     record_coverage_gap,

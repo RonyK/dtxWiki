@@ -24,8 +24,8 @@ from backend.models.lint import LintRun
 from backend.models.workspace import Workspace
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import get_in_workspace
+from backend.services.agent.bundle_expiration import BundleExpirationService
 from backend.services.auth.mail_delivery import EmailDeliveryService
-from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context.media_orphan_sweep import ContextMediaOrphanSweepService
 from backend.services.context.media_policy import read_context_media_policy
 from backend.services.extraction_service import ExtractionService

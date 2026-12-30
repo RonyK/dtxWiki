@@ -18,7 +18,7 @@ from backend.repositories.workspace_scoped import (
     join_in_workspace,
     select_in_workspace,
 )
-from backend.services.delegated_tasks import create_task
+from backend.services.agent.delegated_tasks import create_task
 from backend.services.entity_ref import EntityKind
 
 NEAR_DUPLICATE_THRESHOLD = 0.92
@@ -319,6 +319,8 @@ def _add_finding(
     session.add(finding)
     session.flush()
     return finding
+
+
 def _cosine(left: list[float], right: list[float]) -> float:
     if len(left) != len(right) or not left:
         return -1.0

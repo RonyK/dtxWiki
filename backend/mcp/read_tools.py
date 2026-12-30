@@ -69,12 +69,18 @@ from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.actor_visible_read import (
     resolve_visible_context_version,
 )
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     QUERY_REWRITE_STATE_KIND,
     RERANK_STATE_KIND,
     ClientRoundStateCodec,
     ClientRoundStateError,
 )
+from backend.services.agent.coverage_service import (
+    record_coverage_gap,
+    record_coverage_rewrite_attempt,
+    resolve_coverage_gap,
+)
+from backend.services.agent.maintenance_rounds import UNTRUSTED_CONTEXT_NOTICE
 from backend.services.context.anchor_resolver import AnchorStatus, resolve_anchor
 from backend.services.context.links import (
     LinkContext,
@@ -90,14 +96,8 @@ from backend.services.context_drafts import (
     project_context_draft,
     project_open_drafts,
 )
-from backend.services.coverage_service import (
-    record_coverage_gap,
-    record_coverage_rewrite_attempt,
-    resolve_coverage_gap,
-)
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
 from backend.services.grep_wiki import grep_wiki as grep_wiki_service
-from backend.services.maintenance_rounds import UNTRUSTED_CONTEXT_NOTICE
 from backend.services.mcp_chat.mcp_context_projection import (
     configured_mcp_public_origin,
     context_record,

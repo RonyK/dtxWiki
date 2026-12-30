@@ -18,7 +18,10 @@ from backend.schemas.read import (
     SearchRequest,
     SearchResponse,
 )
-from backend.services.coverage_service import record_coverage_gap, resolve_coverage_gap
+from backend.services.agent.coverage_service import (
+    record_coverage_gap,
+    resolve_coverage_gap,
+)
 from backend.services.read_errors import ReadServiceError
 from backend.services.search_service import KEYWORD_LANE_UNAVAILABLE_WARNING
 

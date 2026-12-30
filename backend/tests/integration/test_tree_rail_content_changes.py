@@ -16,7 +16,7 @@ from backend.models.library import LibraryItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.agent import AgentPageDraftRequest
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.services.library_service import LibraryService
 from backend.services.workspace.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
@@ -192,7 +192,7 @@ def test_agent_activation_only_renews_for_visible_content(
     session_factory,
     monkeypatch,
 ):
-    clock = _clock(monkeypatch, "backend.services.agent_page_service")
+    clock = _clock(monkeypatch, "backend.services.agent.page_service")
     service = AgentPageService()
     with session_factory.begin() as session:
         workspace_id = session.scalar(

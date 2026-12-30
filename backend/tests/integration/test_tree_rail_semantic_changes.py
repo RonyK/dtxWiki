@@ -10,7 +10,7 @@ from backend.models.agent import AgentPage, AgentPageVersion
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.schemas.agent import AgentPageDraftRequest
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.utils.page_frontmatter import parse_page_frontmatter
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
@@ -179,7 +179,7 @@ def _activate_agent_change(
     original_body,
     updated_body,
 ):
-    clock = _clock(monkeypatch, "backend.services.agent_page_service")
+    clock = _clock(monkeypatch, "backend.services.agent.page_service")
     service = AgentPageService()
     with session_factory.begin() as session:
         workspace_id = session.scalar(

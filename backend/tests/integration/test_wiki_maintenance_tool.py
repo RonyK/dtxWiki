@@ -16,12 +16,12 @@ from backend.models.lint import LintFinding, LintRun
 from backend.models.review import ReviewItem
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
-from backend.services.body_preparer import BodyPreparer
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     ClientRoundStateCodec,
 )
-from backend.services.delegated_tasks import create_task
+from backend.services.agent.delegated_tasks import create_task
+from backend.services.body_preparer import BodyPreparer
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 

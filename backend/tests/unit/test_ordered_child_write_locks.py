@@ -2,7 +2,7 @@ from uuid import UUID
 
 from sqlalchemy.dialects import postgresql
 
-from backend.services.agent_page_service import (
+from backend.services.agent.page_service import (
     agent_page_by_id_for_update_statement,
     agent_page_by_slug_for_update_statement,
 )

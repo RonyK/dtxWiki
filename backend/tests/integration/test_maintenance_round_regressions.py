@@ -11,20 +11,20 @@ from backend.models.lint import LintFinding, LintRun
 from backend.models.review import ReviewItem
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     ClientRoundStateCodec,
 )
-from backend.services.delegated_tasks import create_task
-from backend.services.extraction_service import ExtractionService
-from backend.services.graph.trail_analysis import run_trail_tick
-from backend.services.library_service import LibraryService
-from backend.services.maintenance_rounds import (
+from backend.services.agent.delegated_tasks import create_task
+from backend.services.agent.maintenance_rounds import (
     TASK_TOKEN_BUDGET,
     UNTRUSTED_CONTEXT_NOTICE,
     lease_round,
     submit_answers,
 )
+from backend.services.extraction_service import ExtractionService
+from backend.services.graph.trail_analysis import run_trail_tick
+from backend.services.library_service import LibraryService
 
 NOW = datetime(2026, 7, 12, 5, 0, tzinfo=UTC)
 

@@ -40,7 +40,7 @@ from backend.schemas.context_write import (
 )
 from backend.scripts.seed_dev import DEFAULT_WORKSPACE_SLUG, seed_default_workspace
 from backend.services import context_ingress_service, context_write_service
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.services.ask.service import AskService
 from backend.services.ask.turn_store import AskTurnStore
 from backend.services.context_write_service import ContextWriteService
@@ -375,7 +375,7 @@ def test_register_library_item_holds_write_intent(db, probe):
         )
 
 
-# --- agent_page_service: activation and draft writes --------------------------
+# --- agent.page_service: activation and draft writes --------------------------
 
 
 def test_agent_page_activate_holds_write_intent(db, probe):

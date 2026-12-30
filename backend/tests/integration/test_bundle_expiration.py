@@ -9,7 +9,7 @@ from backend.models.bundle import AgentInputBundle
 from backend.models.job import Job
 from backend.models.workspace import MCPClient
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.bundle_expiration import BundleExpirationService
+from backend.services.agent.bundle_expiration import BundleExpirationService
 from backend.services.jobs.job_queue import JobQueueService
 
 

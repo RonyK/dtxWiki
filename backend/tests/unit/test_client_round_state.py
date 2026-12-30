@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     RERANK_STATE_KIND,
     ClientRoundStateCodec,

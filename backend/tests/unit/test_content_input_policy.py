@@ -20,6 +20,7 @@ from backend.schemas.library_semantic import LibrarySemanticMarkdownUpdateReques
 from backend.schemas.page import ContextPageCreateRequest
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.services import context_ingress_service
+from backend.services.agent.bundle_service import AgentInputBundleService
 from backend.services.ask.types import InvalidUserMessageError, _validate_user_message
 from backend.services.body_preparer import (
     BodyInput,
@@ -27,7 +28,6 @@ from backend.services.body_preparer import (
     PageMetadataInput,
     WriteContext,
 )
-from backend.services.bundle_service import AgentInputBundleService
 from backend.services.library_semantic_overlay_service import (
     LibrarySemanticOverlayService,
 )

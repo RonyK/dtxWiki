@@ -22,7 +22,7 @@ from backend.services.actor_visible_read import (
     context_page_visible,
     library_item_visible,
 )
-from backend.services.delegated_tasks import produce_coverage_gap_task
+from backend.services.agent.delegated_tasks import produce_coverage_gap_task
 from backend.services.entity_ref import normalize_entity_name
 from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,

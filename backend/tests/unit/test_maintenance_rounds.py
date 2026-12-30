@@ -12,14 +12,13 @@ from backend.models.lint import LintFinding, LintRun
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.lint import LintRunCreateRequest
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     ClientRoundStateCodec,
 )
-from backend.services.coverage_service import record_coverage_gap
-from backend.services.delegated_tasks import create_task
-from backend.services.lint.service import LintService
-from backend.services.maintenance_rounds import (
+from backend.services.agent.coverage_service import record_coverage_gap
+from backend.services.agent.delegated_tasks import create_task
+from backend.services.agent.maintenance_rounds import (
     MAX_BATCH,
     TASK_BUILDERS,
     TASK_STAGERS,
@@ -29,6 +28,7 @@ from backend.services.maintenance_rounds import (
     lease_round,
     submit_answers,
 )
+from backend.services.lint.service import LintService
 from backend.tests.conftest import captured_log_records
 
 NOW = datetime(2026, 7, 12, 1, 0, tzinfo=UTC)
@@ -116,7 +116,7 @@ def test_lease_round_skips_restricted_import_task_for_unprivileged_actor(
     # lease that task — it stays PENDING (not expired) for an owner.
     from backend.models.library import LibraryItem
     from backend.policy.auth import ActorContext
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -179,8 +179,8 @@ def test_task_target_visible_gates_folder_task_with_restricted_child(session_fac
     # task must be skipped for that actor and visible to an owner.
     from backend.models.library import LibraryItem
     from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.delegated_tasks import create_task
+    from backend.services.agent.maintenance_rounds import _task_target_visible
     from backend.services.workspace.tree_service import (
         create_tree_node,
         ensure_primary_tree_placement,
@@ -278,8 +278,8 @@ def test_task_target_visible_gates_coverage_gap_with_restricted_candidate(
     from backend.models.coverage import KnowledgeCoverageGap
     from backend.models.library import LibraryItem
     from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.delegated_tasks import create_task
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -353,8 +353,8 @@ def test_coverage_candidate_dangling_agent_fails_closed(session_factory):
 
     from backend.models.coverage import KnowledgeCoverageGap
     from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.delegated_tasks import create_task
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -447,7 +447,7 @@ def test_task_target_visible_gates_archived_import_item(session_factory):
     # archived/hidden but non-restricted Library item still leaks its extracted
     # body, so the leasing actor must also be blocked on lifecycle.
     from backend.models.library import LibraryItem
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -502,7 +502,7 @@ def test_task_target_visible_gates_archived_import_item(session_factory):
 def test_task_target_visible_gates_archived_context_page_task(session_factory):
     # Codex round-7: page_meta_refresh embeds the target page's title + body
     # excerpt. An archived page's content must not surface into the card.
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -554,7 +554,7 @@ def test_task_target_visible_gates_near_duplicate_archived_candidate(session_fac
     # Codex round-7: near_duplicate_verdict embeds BOTH the target page and the
     # payload candidate page. An archived candidate must block the task even when
     # the target page is visible.
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -590,7 +590,7 @@ def test_task_target_visible_coverage_scalar_fails_closed(session_factory):
     # Codex round-7: a corrupted non-list nearest_candidates scalar must fail
     # closed (skip the task), not pass the empty-iterable all() and then crash
     # the card builder slicing an int.
-    from backend.services.maintenance_rounds import (
+    from backend.services.agent.maintenance_rounds import (
         TASK_BUILDERS,
         _task_target_visible,
     )
@@ -630,7 +630,7 @@ def test_build_page_meta_refresh_expires_superseded_version(session_factory):
     # leaves the old version's task pending. The builder must not emit the
     # superseded version's body — return None so lease_round expires it.
     from backend.models.context import ContextPageVersion
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -700,7 +700,7 @@ def test_build_stale_contradiction_expires_archived_source(session_factory):
     # Codex round-8: the card forwards the whole payload incl. the source page's
     # identifiers/reason. If the source was archived after staging, the check is
     # obsolete and its references must not be re-emitted.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -822,7 +822,7 @@ def test_build_import_classify_expires_superseded_version(session_factory):
         LibraryRun,
         LibraryRunConversionDetail,
     )
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 
     def _add_completed_version(session, item, version_no, index_text):
         version = LibraryItemVersion(
@@ -1018,7 +1018,7 @@ def test_build_golden_query_drops_archived_and_stale_samples(session_factory):
     # Codex round-9: golden page_samples carry a title/path with no re-check. The
     # builder must re-resolve each by page_id, drop archived/missing/legacy
     # samples, and refresh the title/path from the current row.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -1074,7 +1074,7 @@ def test_task_target_visible_gates_stale_contradiction_hidden_source(session_fac
     # ids/reason. Gate the source page (payload published_page_id) per-actor, not
     # just the dependent — an archived/hidden source must skip the task even when
     # the dependent is visible.
-    from backend.services.maintenance_rounds import _task_target_visible
+    from backend.services.agent.maintenance_rounds import _task_target_visible
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -1125,7 +1125,7 @@ def test_build_golden_query_drops_existing_golden(session_factory):
     # Codex round-10/11: existing_golden's expected paths AND free-text queries
     # can name pages/entities the leasing client cannot see; neither can be
     # re-authorized after the fact, so the card must drop existing_golden wholly.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
@@ -1490,7 +1490,7 @@ def test_task_exception_does_not_abort_valid_sibling(
         fail_step,
     )
     with (
-        captured_log_records("backend.services.maintenance_rounds") as records,
+        captured_log_records("backend.services.agent.maintenance_rounds") as records,
         session_factory.begin() as session,
     ):
         outcome = submit_answers(
