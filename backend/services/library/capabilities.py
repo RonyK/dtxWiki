@@ -39,7 +39,6 @@ class LibraryCapabilityService:
         conversion_enabled: bool,
         instance_hard_cap_bytes: int,
         preview_provider_registry: PreviewProviderRegistry | None = None,
-        preview_ready_formats: set[str] | None = None,
         family_policy: LibraryFamilyPolicyService | None = None,
     ) -> None:
         self.format_registry = format_registry
@@ -50,13 +49,6 @@ class LibraryCapabilityService:
         self.preview_provider_registry = preview_provider_registry
         self.family_policy = family_policy or LibraryFamilyPolicyService(
             format_registry=format_registry
-        )
-        # Explicit injection remains useful for compatibility tests. Production
-        # derives generated Preview readiness from the provider registry below.
-        self.preview_ready_formats = (
-            frozenset(preview_ready_formats)
-            if preview_ready_formats is not None
-            else None
         )
 
     def project(self, policy: dict[str, Any] | None) -> dict[str, Any]:
@@ -285,8 +277,6 @@ class LibraryCapabilityService:
         provider_available: bool,
         generated_preview_ready: bool,
     ) -> bool:
-        if self.preview_ready_formats is not None:
-            return descriptor.format_id in self.preview_ready_formats
         if generated_preview_ready:
             return True
         if (

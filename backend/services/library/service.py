@@ -87,7 +87,6 @@ class LibraryRegistrationResult:
     library_item: LibraryItem
     version: LibraryItemVersion
     extraction_job: Job
-    created_library_item: bool
     created_version: bool
 
 
@@ -1023,7 +1022,6 @@ class LibraryService:
         raw_storage_ref: str | None = None,
         actor_type: str = "system",
         actor_id: UUID | None = None,
-        parent_node_id: UUID | None = None,
     ) -> LibraryRegistrationResult:
         title = validate_title(title, optional=True)
         if not canonical_uri.strip():
@@ -1084,7 +1082,7 @@ class LibraryService:
                     or fit_generated_title(item.uri, fallback="Library item"),
                     slug=None,
                     section="library",
-                    parent_id=parent_node_id,
+                    parent_id=None,
                     default_parent_slug="library",
                     actor_kind=actor_type,
                     actor_id=str(actor_id or actor_type),
@@ -1202,7 +1200,6 @@ class LibraryService:
             library_item=item,
             version=existing_version,
             extraction_job=extraction_job,
-            created_library_item=created_library_item,
             created_version=created_version,
         )
 

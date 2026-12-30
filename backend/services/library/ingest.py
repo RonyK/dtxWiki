@@ -202,7 +202,6 @@ class LibraryUploadAdmissionService:
                 sha256=available.sha256.value,
                 byte_size=available.byte_size,
                 storage_key=available.storage_key,
-                created=True,
             )
             return AcceptedLibraryUpload(
                 blob=blob,

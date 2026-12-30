@@ -278,14 +278,11 @@ async def _register_library_upload(
                 session=session,
                 workspace_id=workspace_id,
                 accepted=accepted,
-                workspace_policy=locked_policy,
-                limits=limits,
                 actor_kind=actor.actor_kind,
                 actor_id=actor.actor_id,
                 upload_operation_id=operation_id,
                 existing_item_id=existing_item_id,
                 parent_node_id=parent_node_id,
-                schedule_optional_processing=False,
             )
             library_item_id = registration.library_item.id
             version_id = registration.version.id

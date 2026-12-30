@@ -63,7 +63,9 @@ def _family_policy_with_catalog(tmp_path, *, document_revision: int | None):
         encoding="utf-8",
     )
     return LibraryFamilyPolicyService(
-        preset_catalog=LibraryFamilyPresetCatalogRepository(resource_root=resource_root),
+        preset_catalog=LibraryFamilyPresetCatalogRepository(
+            resource_root=resource_root
+        ),
     )
 
 

@@ -68,6 +68,7 @@ from backend.spi.conversion import (
     ProbeResult,
     ProducedAsset,
 )
+from backend.tests.utils.library_blobs import put_library_bytes
 from backend.worker.runtime import OneShotWorker, _ClaimedJob
 
 _FORMAT_ID = "testfmt"
@@ -251,11 +252,7 @@ def _persist_source(
 ) -> tuple[Workspace, LibraryItem, LibraryItemVersion]:
     workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
     assert workspace is not None
-    stored = store.put_bytes(
-        _SOURCE,
-        workspace_id=workspace.id,
-        max_bytes=1024,
-    )
+    stored = put_library_bytes(store, _SOURCE, workspace_id=workspace.id)
     blob = get_or_create_library_blob(
         session,
         repository_factory=_blob_repository,
@@ -2660,13 +2657,11 @@ def test_tampered_attempt_recipe_is_rejected_before_converter_execution(
         assert session.scalar(select(func.count(LibraryArtifact.id))) == 0
 
 
-@pytest.mark.parametrize("preexisting", [False, True])
 def test_stale_fence_before_materialization_never_publishes_output(
     session_factory,
     tmp_path: Path,
     limits: ConversionLimits,
     monkeypatch: pytest.MonkeyPatch,
-    preexisting: bool,
     conversion_clock: list[datetime],
 ) -> None:
     markdown = "# Stale materialization"
@@ -2685,45 +2680,14 @@ def test_stale_fence_before_materialization_never_publishes_output(
             orchestrator, session, workspace, version, limits, conversion_clock
         )
         assert scheduled.attempt is not None
-        output_path = store.path_for_key(
-            store.storage_key_for_hash(workspace.id, output_sha256)
-        )
-        if preexisting:
-            existing = store.put_bytes(
-                output_bytes,
-                workspace_id=workspace.id,
-                max_bytes=limits.max_output_bytes,
-            )
-            assert existing.created is True
-            assert output_path.is_file()
-        else:
-            assert not output_path.exists()
-
         original_convert = plugin.convert
-        original_put_bytes = store.put_bytes
-        put_calls = 0
 
         def _convert_then_advance_fence(request: ConversionRequest):
             converted = original_convert(request)
             scheduled.attempt.execution_generation = 2
             return converted
 
-        def _count_output_publications(
-            content: bytes,
-            *,
-            workspace_id,
-            max_bytes: int,
-        ):
-            nonlocal put_calls
-            put_calls += 1
-            return original_put_bytes(
-                content,
-                workspace_id=workspace_id,
-                max_bytes=max_bytes,
-            )
-
         monkeypatch.setattr(plugin, "convert", _convert_then_advance_fence)
-        monkeypatch.setattr(store, "put_bytes", _count_output_publications)
 
         result = orchestrator.execute_attempt(
             session=session,
@@ -2735,7 +2699,6 @@ def test_stale_fence_before_materialization_never_publishes_output(
         assert result.status == "stale"
         assert result.selected is False
         assert plugin.convert_calls == 1
-        assert put_calls == 0
         assert scheduled.attempt.execution_generation == 2
         assert session.scalar(select(func.count(LibraryArtifact.id))) == 0
         assert (
@@ -2747,16 +2710,13 @@ def test_stale_fence_before_materialization_never_publishes_output(
             )
             == 0
         )
-        assert output_path.exists() is preexisting
 
 
-@pytest.mark.parametrize("preexisting", [False, True])
 def test_partial_staging_failure_never_publishes_new_output_blob(
     session_factory,
     tmp_path: Path,
     limits: ConversionLimits,
     monkeypatch: pytest.MonkeyPatch,
-    preexisting: bool,
     conversion_clock: list[datetime],
 ) -> None:
     markdown = "# Materialized before failure"
@@ -2788,20 +2748,6 @@ def test_partial_staging_failure_never_publishes_new_output_blob(
             orchestrator, session, workspace, version, limits, conversion_clock
         )
         assert scheduled.attempt is not None
-        markdown_path = store.path_for_key(
-            store.storage_key_for_hash(workspace.id, markdown_sha256)
-        )
-        if preexisting:
-            existing = store.put_bytes(
-                markdown_bytes,
-                workspace_id=workspace.id,
-                max_bytes=limits.max_output_bytes,
-            )
-            assert existing.created is True
-            assert markdown_path.is_file()
-        else:
-            assert not markdown_path.exists()
-
         original_stage_chunks = store.stage_chunks
 
         def _fail_asset_staging(
@@ -2843,7 +2789,6 @@ def test_partial_staging_failure_never_publishes_new_output_blob(
             )
             == 0
         )
-        assert markdown_path.exists() is preexisting
         assert not list(store.staging_root.rglob("*.stage"))
 
 

@@ -31,6 +31,7 @@ from backend.services.read_errors import RejectedByPolicyError
 from backend.services.workspace.purge_grant import issue_purge_grant
 from backend.services.workspace.write import WorkspaceWriteService
 from backend.tests.conftest import authenticate_test_client
+from backend.tests.utils.library_blobs import put_library_bytes
 
 
 def _client(page_service, email: str) -> TestClient:
@@ -467,8 +468,8 @@ def test_purge_workspace_data_runs_only_after_the_grant_row_is_gone(
 
     repositories = GitSnapshotStore(tmp_path / "repositories")
     library = FilesystemLibraryBlobStore(root=tmp_path / "library")
-    stored = library.put_bytes(
-        b"workspace Library content", workspace_id=UUID(workspace_id), max_bytes=1024
+    stored = put_library_bytes(
+        library, b"workspace Library content", workspace_id=UUID(workspace_id)
     )
     repositories.commit(
         workspace_id=UUID(workspace_id),

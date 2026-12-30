@@ -81,7 +81,6 @@ class ExtractionService:
         session: Session,
         library_item_version_id: UUID,
         job: Job | None = None,
-        raw_text: str | None = None,
         actor_type: str = "system",
         actor_id: UUID | None = None,
     ) -> LibraryArtifact:
@@ -133,9 +132,7 @@ class ExtractionService:
             return existing_artifact
 
         try:
-            extracted_text = (
-                raw_text if raw_text is not None else self._read_raw(version)
-            )
+            extracted_text = self._read_raw(version)
         except (OSError, LibraryStorageError, UnicodeError) as exc:
             self._mark_failed(
                 session=session,

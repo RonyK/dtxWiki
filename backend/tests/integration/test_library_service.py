@@ -21,8 +21,10 @@ def test_list_item_references_hidden_when_archived(session_factory):
     with session_factory.begin() as session:
         workspace = _workspace(session)
         item = LibraryItem(
-            workspace_id=workspace.id, connector_type="web",
-            uri="https://example.com/ref-archived", lifecycle_status="archived",
+            workspace_id=workspace.id,
+            connector_type="web",
+            uri="https://example.com/ref-archived",
+            lifecycle_status="archived",
         )
         session.add(item)
         session.flush()
@@ -37,8 +39,10 @@ def test_list_library_items_excludes_archived_by_default(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace(session).id
         archived = LibraryItem(
-            workspace_id=workspace_id, connector_type="web",
-            uri="https://example.com/archived-list", lifecycle_status="archived",
+            workspace_id=workspace_id,
+            connector_type="web",
+            uri="https://example.com/archived-list",
+            lifecycle_status="archived",
         )
         session.add(archived)
         session.flush()
@@ -161,7 +165,8 @@ def test_library_registration_reuses_same_content_version_and_job(session_factor
 
 
 def test_library_registration_converges_after_stale_unique_check(
-    session_factory, monkeypatch,
+    session_factory,
+    monkeypatch,
 ):
     library_service = LibraryService()
 

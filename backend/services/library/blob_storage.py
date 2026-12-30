@@ -59,107 +59,24 @@ class StoredLibraryBlob:
     sha256: str
     byte_size: int
     storage_key: str
-    created: bool
 
 
 class StagedLibraryBlob:
-    """One bounded staging file that is deleted unless explicitly committed."""
+    """One bounded staging file that its owner consumes or cleans up."""
 
     def __init__(
         self,
         *,
-        store: FilesystemLibraryBlobStore,
         path: Path,
-        workspace_id: UUID,
         sha256: str,
         byte_size: int,
     ) -> None:
-        self.store = store
         self.path = path
-        self.workspace_id = workspace_id
         self.sha256 = sha256
         self.byte_size = byte_size
-        self._committed = False
-
-    def commit(self) -> StoredLibraryBlob:
-        if self._committed:
-            storage_key = self.store.storage_key_for_hash(
-                self.workspace_id,
-                self.sha256,
-            )
-            return StoredLibraryBlob(
-                workspace_id=self.workspace_id,
-                sha256=self.sha256,
-                byte_size=self.byte_size,
-                storage_key=storage_key,
-                created=False,
-            )
-        _verify_file(
-            self.path,
-            expected_sha256=self.sha256,
-            expected_size=self.byte_size,
-            error_code="library_blob_staging_integrity",
-        )
-        storage_key = self.store.storage_key_for_hash(
-            self.workspace_id,
-            self.sha256,
-        )
-        destination = self.store.path_for_key(storage_key)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        # Re-resolve after creating the fan-out directories. This rejects a
-        # symlink/junction inserted between the first check and mkdir. Portable
-        # Python cannot completely close the remaining directory-swap race.
-        destination = self.store.path_for_key(storage_key)
-        created = False
-        try:
-            # A hard-link is an atomic create-if-absent publication on local
-            # filesystems. Unlike os.replace(), it cannot silently overwrite a
-            # same-key winner from another process.
-            os.link(self.path, destination)
-            created = True
-        except FileExistsError:
-            _verify_file(
-                destination,
-                expected_sha256=self.sha256,
-                expected_size=self.byte_size,
-                error_code="library_blob_collision",
-            )
-        except OSError as exc:
-            raise LibraryBlobStorageError(
-                "library_blob_publish_unavailable",
-                "Stored Library content could not be published safely.",
-            ) from exc
-        else:
-            try:
-                _verify_file(
-                    destination,
-                    expected_sha256=self.sha256,
-                    expected_size=self.byte_size,
-                    error_code="library_blob_integrity",
-                )
-            except Exception:
-                destination.unlink(missing_ok=True)
-                raise
-
-        self.path.unlink(missing_ok=True)
-        self._committed = True
-        return StoredLibraryBlob(
-            workspace_id=self.workspace_id,
-            sha256=self.sha256,
-            byte_size=self.byte_size,
-            storage_key=storage_key,
-            created=created,
-        )
 
     def cleanup(self) -> None:
-        if not self._committed:
-            self.path.unlink(missing_ok=True)
-
-    def __enter__(self) -> StagedLibraryBlob:
-        return self
-
-    def __exit__(self, exc_type, exc, traceback) -> None:
-        self.cleanup()
+        self.path.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,9 +203,7 @@ class FilesystemLibraryBlobStore:
             await asyncio.to_thread(_close_and_unlink, stream, path)
             raise
         return StagedLibraryBlob(
-            store=self,
             path=path,
-            workspace_id=workspace_id,
             sha256=digest.hexdigest(),
             byte_size=count,
         )
@@ -319,24 +234,10 @@ class FilesystemLibraryBlobStore:
             path.unlink(missing_ok=True)
             raise
         return StagedLibraryBlob(
-            store=self,
             path=path,
-            workspace_id=workspace_id,
             sha256=digest.hexdigest(),
             byte_size=count,
         )
-
-    def put_bytes(
-        self,
-        content: bytes,
-        *,
-        workspace_id: UUID,
-        max_bytes: int,
-    ) -> StoredLibraryBlob:
-        with self.stage_chunks(
-            (content,), workspace_id=workspace_id, max_bytes=max_bytes
-        ) as staged:
-            return staged.commit()
 
     def staging_key(self, target: PhysicalChargeTarget) -> StorageKey:
         if target.kind is not PhysicalObjectKind.STAGING_LEASE:

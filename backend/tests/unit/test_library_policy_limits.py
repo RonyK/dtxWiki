@@ -79,10 +79,13 @@ def library_settings(session_factory):
         workspace_id = session.scalar(
             select(Workspace.id).where(Workspace.slug == "default")
         )
-        yield service, dict(
-            control_session=session,
-            workspace_session=session,
-            workspace_id=workspace_id,
+        yield (
+            service,
+            dict(
+                control_session=session,
+                workspace_session=session,
+                workspace_id=workspace_id,
+            ),
         )
 
 

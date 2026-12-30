@@ -589,7 +589,6 @@ def test_source_and_artifact_create_primary_tree_nodes(
         artifact = extraction_service.extract_library_item_version(
             session=session,
             library_item_version_id=registration.version.id,
-            raw_text="Tree source body.",
             actor_type="human",
         )
         source = session.get(LibraryItem, registration.library_item.id)
