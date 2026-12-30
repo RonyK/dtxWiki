@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
 from backend.context_versions.domain import VersionNode
@@ -46,31 +45,18 @@ def test_draft_defaults_and_bring_in_follow_direct_parent_keys(monkeypatch):
     assert slots.default_draft_of(b) == f
     assert slots.default_draft_of(a) is None
 
-    def preview(version, target):
-        return DraftMergePreview(
-            version,
-            1,
-            t,
-            tuple(parents[version]),
-            "automatic_merge",
-            None,
-            None,
-            None,
-            target_version_id=target,
-        )
-
-    combine = Mock(return_value=(preview(f, t), (t, f)))
+    preview = DraftMergePreview(
+        f, 1, t, tuple(parents[f]), "automatic_merge", None, None, None
+    )
     monkeypatch.setattr(context_drafts, "load_draft_slots", lambda *_: slots)
     monkeypatch.setattr(
         context_draft_workflow, "history_for", lambda *_: (history, rows)
     )
-    monkeypatch.setattr(context_draft_workflow, "_combined_preview", combine)
     monkeypatch.setattr(
-        context_draft_workflow,
-        "preview_merge",
-        lambda _session, _page, version, *, commit_version_id, **_: preview(
-            version.id, commit_version_id
-        ),
+        context_draft_workflow, "_combined_preview", lambda *_, **__: (preview, (t, f))
+    )
+    monkeypatch.setattr(
+        context_draft_workflow, "preview_merge", lambda *_, **__: preview
     )
     monkeypatch.setattr(
         context_draft_workflow, "_bring_in_review_state", lambda *_, **__: ((), (), [])

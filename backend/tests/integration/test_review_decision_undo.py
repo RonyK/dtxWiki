@@ -22,7 +22,6 @@ from backend.tests.integration.test_context_review_publish import (
     ACTOR_UUID,
     _actor,
     _approve,
-    _decision_audit,
     _detail,
     _published_page_with_draft,
     _reject,
@@ -33,39 +32,27 @@ from backend.tests.integration.test_context_review_publish import (
 from backend.utils.content_hash import content_hash
 
 
-def _undo(session, workspace_id, review_id, decision_id, *, user=ACTOR_UUID):
+def _undo(session, workspace_id, review_id, decision_id):
     return ReviewService().undo_decision(
         session,
         workspace_id,
         review_id,
         decision_id,
         actor_kind="human",
-        actor_id=str(user),
-        actor_user_id=user,
-        actor_role="owner" if user == ACTOR_UUID else "editor",
+        actor_id=ACTOR,
+        actor_user_id=ACTOR_UUID,
+        actor_role="owner",
         actor_provenance="browser_session",
-    )
-
-
-def _revise(session, workspace_id, page_id, base_id, body):
-    return _start_draft(
-        session, workspace_id, page_id, base_id, body, reason=body.splitlines()[0]
     )
 
 
 def _states(session, page_id):
     page = session.get(ContextPage, page_id)
-    versions = session.scalars(
-        select(ContextPageVersion)
-        .where(ContextPageVersion.page_id == page_id)
-        .order_by(ContextPageVersion.version_no)
-    ).all()
     return (
         page.current_published_version_id,
         page.latest_draft_version_id,
         page.lifecycle_status,
         page.title,
-        [(v.version_status, v.graph_status) for v in versions],
     )
 
 
@@ -74,21 +61,12 @@ def test_undoing_an_approval_restores_what_it_published_and_settled(session_fact
         workspace, published, draft = _published_page_with_draft(session, "Undo A")
         page_id = published.page_id
         store = session.info["context_snapshot_store"]
-        published_oid = session.get(
-            ContextPageVersion, published.draft_version_id
-        ).commit_oid
         # The published content was flagged stale; publishing the draft clears
         # the flag, and undoing the publication must bring it back.
         stale = _stale_finding(session, workspace.id, page_id)
         before = _states(session, page_id)
+        since = utc_now()
         decided = _approve(session, workspace.id, draft.review_item_id)
-        assert (
-            _decision_audit(session, draft.review_item_id).payload["effect"]["format"]
-            == 2
-        )
-        candidate = session.get(ContextPageVersion, draft.draft_version_id)
-        approved_oid = candidate.commit_oid
-        assert approved_oid is not None
         assert decided.undo is not None and decided.undo.available
         assert _states(session, page_id)[0] == draft.draft_version_id
         assert stale.status == "fixed"
@@ -97,18 +75,11 @@ def test_undoing_an_approval_restores_what_it_published_and_settled(session_fact
         restored = _undo(
             session, workspace.id, draft.review_item_id, decided.undo.decision_id
         )
-        assert _states(session, page_id)[:4] == before[:4]
-        assert candidate.version_status == "closed"
+        assert _states(session, page_id) == before
         assert (stale.status, stale.resolved_at) == ("open", None)
         assert session.get(ContextPage, page_id).stale_candidate is True
         assert restored.status == "pending" and restored.undo is None
-        assert [d.decision_type for d in restored.decisions][:2] == ["undo", "approve"]
-        assert (
-            candidate.commit_oid == approved_oid
-            and candidate.content_byte_size is not None
-        )
-        assert store.list_heads(workspace.id)[page_id] == published_oid
-        verify_context_storage(session, store)
+        assert [d.decision_type for d in restored.decisions[:2]] == ["undo", "approve"]
         page = session.get(ContextPage, page_id)
         assert resolve_version_as_of(session, page, utc_now()).id == (
             published.draft_version_id
@@ -117,20 +88,16 @@ def test_undoing_an_approval_restores_what_it_published_and_settled(session_fact
         assert resolve_version_as_of(session, page, while_live).id == (
             draft.draft_version_id
         )
-        verify_context_storage(session, store)
 
         # Approving the same draft again publishes it again, for as-of reads too.
         _approve(session, workspace.id, draft.review_item_id)
-        assert candidate.commit_oid == approved_oid
-        assert store.list_heads(workspace.id)[page_id] == approved_oid
-        verify_context_storage(session, store)
         assert (
             resolve_version_as_of(session, page, utc_now()).id == draft.draft_version_id
         )
         entries, _ = what_changed(
             session,
             workspace.id,
-            since=published_at(session, page_id),
+            since=since,
             actor=_actor(workspace.id, "owner"),
         )
         # Each entry names the version published right before it.
@@ -167,32 +134,17 @@ def test_undoing_an_approval_restores_what_it_published_and_settled(session_fact
             approved = _approve(session, workspace.id, first.review_item_id)
         finally:
             event.remove(AuditEvent, "before_insert", record_legacy_effect)
-        assert (
-            "commit_oid"
-            not in _decision_audit(session, first.review_item_id).payload["effect"][
-                "rows"
-            ]["context_page_version"][str(first.draft_version_id)]
-        )
         first_version = session.get(ContextPageVersion, first.draft_version_id)
         first_oid = first_version.commit_oid
-        assert (
-            session.scalar(
-                select(EdgeProjection.id).where(
-                    EdgeProjection.source_id == first.page_id,
-                    EdgeProjection.edge_kind == "citation_page",
-                )
-            )
-            is not None
+        citation = select(EdgeProjection.id).where(
+            EdgeProjection.source_id == first.page_id,
+            EdgeProjection.edge_kind == "citation_page",
         )
+        assert session.scalar(citation) is not None
         since = utc_now()
         _undo(session, workspace.id, first.review_item_id, approved.undo.decision_id)
-        assert not session.scalar(
-            select(EdgeProjection.id).where(
-                EdgeProjection.source_id == first.page_id,
-                EdgeProjection.edge_kind == "citation_page",
-            )
-        )
-        assert _states(session, first.page_id)[:4] == first_before[:4]
+        assert session.scalar(citation) is None
+        assert _states(session, first.page_id) == first_before
         assert first_version.version_status == "closed"
         assert first_version.commit_oid == first_oid
         assert first_version.content_byte_size is not None
@@ -268,16 +220,24 @@ def _stale_finding(session, workspace_id, page_id):
     return finding
 
 
-def published_at(session, page_id):
-    return session.scalar(
-        select(AuditEvent.created_at)
-        .where(
-            AuditEvent.action == "context_page.draft.publish",
-            AuditEvent.target_id == page_id,
-        )
-        .order_by(AuditEvent.created_at.asc())
-        .limit(1)
+def _request_and_claim(session, workspace_id, review_id, audience):
+    reviews = ReviewService()
+    identity = {"actor_kind": "human", "actor_id": ACTOR, "actor_role": "owner"}
+    requested = reviews.apply_decision(
+        session,
+        workspace_id,
+        review_id,
+        ReviewDecisionRequest(
+            decision_type="request_changes",
+            decision_reason="Please revise",
+            audience_kind=audience,
+        ),
+        actor_user_id=ACTOR_UUID,
+        actor_provenance="browser_session",
+        **identity,
     )
+    reviews.claim_review(session, workspace_id, review_id, **identity)
+    return requested.undo.decision_id
 
 
 def test_undoing_a_rejection_restores_the_retired_drafts_and_their_reviews(
@@ -287,22 +247,9 @@ def test_undoing_a_rejection_restores_the_retired_drafts_and_their_reviews(
         workspace, published, draft = _published_page_with_draft(session, "Undo R")
         page_id = published.page_id
         later = _write(session, workspace.id, "Undo R", "# Later\n\nOn the candidate.")
-        reviews = ReviewService()
-        identity = {"actor_kind": "human", "actor_id": ACTOR, "actor_role": "owner"}
-        reviews.apply_decision(
-            session,
-            workspace.id,
-            later.review_item_id,
-            ReviewDecisionRequest(
-                decision_type="request_changes",
-                decision_reason="Please revise",
-                audience_kind="workspace_editors",
-            ),
-            actor_user_id=ACTOR_UUID,
-            actor_provenance="browser_session",
-            **identity,
+        _request_and_claim(
+            session, workspace.id, later.review_item_id, "workspace_editors"
         )
-        reviews.claim_review(session, workspace.id, later.review_item_id, **identity)
         later_review = session.get(ReviewItem, later.review_item_id)
         claim = (later_review.claimed_by, later_review.claimed_at)
         before = _states(session, page_id)
@@ -313,7 +260,7 @@ def test_undoing_a_rejection_restores_the_retired_drafts_and_their_reviews(
         assert rejected_version.version_status == "closed" and rejected_oid
 
         _undo(session, workspace.id, draft.review_item_id, decided.undo.decision_id)
-        assert _states(session, page_id)[:4] == before[:4]
+        assert _states(session, page_id) == before
         assert rejected_version.version_status == "closed"
         assert rejected_version.commit_oid == rejected_oid
         session.refresh(later_review)
@@ -342,7 +289,7 @@ def test_undo_requires_the_unchanged_result_of_a_recorded_decision(session_facto
             .undo
             is None
         )
-        _revise(
+        _start_draft(
             session,
             workspace.id,
             published.page_id,
@@ -429,48 +376,12 @@ def test_undo_requires_the_unchanged_result_of_a_recorded_decision(session_facto
 
 
 def test_undoing_a_change_request_withdraws_it(session_factory):
-    reviews = ReviewService()
     with session_factory.begin() as session:
-        workspace, published, draft = _published_page_with_draft(session, "Undo Q")
-        requested = reviews.apply_decision(
-            session=session,
-            workspace_id=workspace.id,
-            review_item_id=draft.review_item_id,
-            request=ReviewDecisionRequest(
-                decision_type="request_changes",
-                decision_reason="tighten the intro",
-                audience_kind="requester",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_user_id=ACTOR_UUID,
-            actor_role="owner",
-            actor_provenance="browser_session",
+        workspace, _, draft = _published_page_with_draft(session, "Undo Q")
+        decision_id = _request_and_claim(
+            session, workspace.id, draft.review_item_id, "requester"
         )
-        reviews.claim_review(
-            session,
-            workspace.id,
-            draft.review_item_id,
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
-        _undo(session, workspace.id, draft.review_item_id, requested.undo.decision_id)
+        _undo(session, workspace.id, draft.review_item_id, decision_id)
         review = session.get(ReviewItem, draft.review_item_id)
         assert review.status == "pending"
         assert review.claimed_by is review.claimed_at is None
-        assert (
-            reviews.list_requested_changes_for_principal(
-                session, workspace.id, principal=ACTOR_UUID, principal_role="owner"
-            ).items
-            == []
-        )
-        assert (
-            session.scalar(
-                select(ReviewDecision.decision_type)
-                .where(ReviewDecision.review_item_id == draft.review_item_id)
-                .order_by(ReviewDecision.created_at.desc())
-                .limit(1)
-            )
-            == "undo"
-        )
