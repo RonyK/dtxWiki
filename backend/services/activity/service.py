@@ -38,13 +38,13 @@ from backend.schemas.activity import (
     ActivityTarget,
 )
 from backend.services.activity.projection import ContextActivityProjection
-from backend.services.actor_visible_read import (
+from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
+from backend.services.jobs.job_read_service import public_job_failure_code
+from backend.services.read.actor_visible_read import (
     agent_page_visible,
     context_page_visible,
     library_item_visible,
 )
-from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
-from backend.services.jobs.job_read_service import public_job_failure_code
 from backend.services.read_errors import ReadValidationError
 from backend.services.review.service import ReviewService
 from backend.services.workspace.tree_read import TreeReadService

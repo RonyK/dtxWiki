@@ -4,7 +4,7 @@
 tests/static/test_architecture_boundaries.py) -- services is a lower layer
 that mcp/ builds on, not the reverse. ``has_required_scope`` and the
 body-scope gates it evaluates need to be callable from both a services-layer
-read seam (``backend.services.domain_read``) and the mcp-layer tool/protocol
+read seam (``backend.services.read.domain_read``) and the mcp-layer tool/protocol
 code, so the primitives live here; ``backend.mcp.scopes`` re-exports them for
 its existing callers.
 """

@@ -11,8 +11,8 @@ from backend.repositories.context_page_repo import insert_version
 from backend.schemas.context_write import WriteDraftRequest
 from backend.services.context_write_service import ContextWriteService
 from backend.services.indexing import Fts5Indexer, reindex_workspace
-from backend.services.okf import build_workspace_index
 from backend.services.page_service import PageService
+from backend.services.read.okf import build_workspace_index
 from backend.tests.utils.prepared_body import prepare_context_body
 
 pytestmark = pytest.mark.integration

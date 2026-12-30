@@ -11,7 +11,7 @@ from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
 from backend.services.context_write_service import ContextWriteService
-from backend.services.domain_read import DomainReadService
+from backend.services.read.domain_read import DomainReadService
 from backend.services.workspace.tree_read import TreeReadService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.context_git import (
@@ -121,7 +121,7 @@ def test_context_api_creates_updates_and_publishes_draft(page_service, monkeypat
 def test_context_inspector_defers_work_and_checks_the_displayed_version(
     page_service, monkeypatch
 ):
-    from backend.services import domain_read as read_module
+    from backend.services.read import domain_read as read_module
 
     owner = make_client(page_service)
     workspace_id = _workspace_id(owner)

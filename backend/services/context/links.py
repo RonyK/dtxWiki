@@ -455,7 +455,7 @@ class LinkResolutionBatch:
         version_id = self.visible_version_ids.get(page.id)
         if version_id is None:
             return False
-        from backend.services.actor_visible_read import context_version_is_visible
+        from backend.services.read.actor_visible_read import context_version_is_visible
 
         version = self.versions.get(version_id)
         return (
@@ -692,7 +692,7 @@ def _visible_page(page, ctx) -> bool:
             ),
         )
     )
-    from backend.services.actor_visible_read import context_version_is_visible
+    from backend.services.read.actor_visible_read import context_version_is_visible
 
     return version is not None and context_version_is_visible(version, ctx.actor)
 
@@ -1239,7 +1239,7 @@ def _live_route(
     from backend.models.library import LibraryItem
     from backend.models.tree import WorkspaceTreeNode
     from backend.repositories.workspace_scoped import get_in_workspace
-    from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+    from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
     from backend.services.workspace.urls import (
         agent_page_url,
         folder_url,
@@ -1284,11 +1284,11 @@ def _visible_index_route(
     batch: LinkResolutionBatch | None,
 ) -> str | None:
     """Resolve system refs with the ordinary reader's visibility in W."""
-    from backend.services.actor_visible_read import (
+    from backend.services.read.actor_visible_read import (
         agent_page_visible,
         library_item_visible,
     )
-    from backend.services.index_refs import format_index_ref
+    from backend.services.read.index_refs import format_index_ref
 
     if batch is None:
         batch = LinkResolutionBatch(

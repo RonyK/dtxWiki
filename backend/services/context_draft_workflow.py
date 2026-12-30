@@ -1037,7 +1037,7 @@ def plan_bring_in(
     from backend.services.citation.document_references import document_references_hash
     from backend.services.context_drafts import load_draft_slots
     from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
-    from backend.services.temporal_read import publish_timeline
+    from backend.services.read.temporal_read import publish_timeline
 
     history, rows = history_for(session, page)
     target_id = commit_version_id or page.current_published_version_id

@@ -12,7 +12,7 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context_write_service import ContextWriteService
-from backend.services.domain_read import DomainReadService
+from backend.services.read.domain_read import DomainReadService
 from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot
 

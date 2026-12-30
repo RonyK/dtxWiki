@@ -33,7 +33,7 @@ def test_list_item_references_hidden_when_archived(session_factory):
 
 
 def test_list_library_items_excludes_archived_by_default(session_factory):
-    from backend.services.domain_read import DomainReadService
+    from backend.services.read.domain_read import DomainReadService
 
     read_service = DomainReadService()
     with session_factory.begin() as session:

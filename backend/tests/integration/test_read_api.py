@@ -363,7 +363,7 @@ def test_read_api_diffs_and_restores_agent_versions(page_service):
     # Budget exception: restoring a historical exact ref is a distinct input
     # from an authored save, which would normalize it before the reader sees
     # it. Reuse this lifecycle to verify REST enrichment preserves stored bytes.
-    from backend.services.index_refs import format_index_ref
+    from backend.services.read.index_refs import format_index_ref
 
     with page_service.session_factory.begin() as session:
         folder_id = session.scalar(

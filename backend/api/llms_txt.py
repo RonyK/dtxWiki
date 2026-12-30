@@ -2,7 +2,7 @@
 
 Structurally RBAC-isolated like backend/api/public.py: no ActorContext ever
 enters this path. Rendering (and the exactly-one-public-workspace gate that
-keeps 404 uniform) lives in backend/services/llms_txt.py.
+keeps 404 uniform) lives in backend/services/read/llms_txt.py.
 
 The renderer reads the core control database and is therefore the Tier-B
 default. Split deployments must call ``create_app(include_llms_txt=False)``
@@ -14,7 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request, Response
 
 from backend.app.state import get_session_factory_from_app
-from backend.services.llms_txt import render_llms_txt
+from backend.services.read.llms_txt import render_llms_txt
 
 router = APIRouter(tags=["public"])
 

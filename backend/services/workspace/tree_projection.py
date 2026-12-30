@@ -30,11 +30,11 @@ from backend.policy.trust_boundaries import (
 )
 from backend.repositories.context_visibility import visible_context_version_expression
 from backend.repositories.workspace_scoped import select_in_workspace
-from backend.services.actor_visible_read import (
+from backend.services.library.canonical import get_canonical_library_version
+from backend.services.read.actor_visible_read import (
     agent_page_requires_sensitive_access,
     library_item_visible,
 )
-from backend.services.library.canonical import get_canonical_library_version
 
 
 @dataclass

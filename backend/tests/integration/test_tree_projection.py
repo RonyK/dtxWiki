@@ -12,7 +12,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.tree import TreeFolderCreateRequest
-from backend.services.okf import build_workspace_index
+from backend.services.read.okf import build_workspace_index
 from backend.services.workspace.tree_read import TreeReadService
 from backend.services.workspace.tree_service import (
     TreeService,

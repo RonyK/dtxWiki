@@ -7,14 +7,14 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.index_refs import format_index_ref
-from backend.services.okf import (
+from backend.services.page_service import sync_page_projections
+from backend.services.read.index_refs import format_index_ref
+from backend.services.read.okf import (
     build_workspace_index,
     project_context_frontmatter,
     render_context_concept,
     render_frontmatter,
 )
-from backend.services.page_service import sync_page_projections
 from backend.utils.frontmatter_header import edit_header
 from backend.utils.page_frontmatter import (
     derive_nav_description,

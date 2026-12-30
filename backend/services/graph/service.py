@@ -46,11 +46,6 @@ from backend.policy.trust_boundaries import (
 from backend.repositories.context_visibility import visible_context_version_expression
 from backend.schemas.agent import SENSITIVE_AGENT_PAGE_CATEGORIES
 from backend.schemas.read import GraphNeighborEntry, GraphNeighborsPayload
-from backend.services.actor_visible_read import (
-    VISIBLE_AGENT_SENSITIVITIES,
-    context_page_visible,
-    library_item_visible,
-)
 from backend.services.context.links import format_stable_url
 from backend.services.entity_ref import (
     EntityKind,
@@ -71,6 +66,11 @@ from backend.services.graph.semantics import EDGE_SEMANTICS
 from backend.services.library.canonical import (
     LEGACY_READY_PROCESSING_STATUSES,
     get_canonical_library_version,
+)
+from backend.services.read.actor_visible_read import (
+    VISIBLE_AGENT_SENSITIVITIES,
+    context_page_visible,
+    library_item_visible,
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.workspace.tree_projection import TreeProjectionService

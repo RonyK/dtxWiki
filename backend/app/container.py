@@ -457,7 +457,7 @@ class ServiceRegistry:
     @cached_property
     def domain_read(self):
         from backend.services.context.links import configured_self_origins
-        from backend.services.domain_read import DomainReadService
+        from backend.services.read.domain_read import DomainReadService
 
         return DomainReadService(
             self.tree_read,

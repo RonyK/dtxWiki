@@ -5,7 +5,7 @@ from sqlalchemy import select
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.actor_visible_read import (
+from backend.services.read.actor_visible_read import (
     context_page_id_visible,
     resolve_visible_context_version,
 )

@@ -15,9 +15,9 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest
-from backend.services.index_refs import format_index_ref, title_text
-from backend.services.okf import build_workspace_index
-from backend.services.okf_index import (
+from backend.services.read.index_refs import format_index_ref, title_text
+from backend.services.read.okf import build_workspace_index
+from backend.services.read.okf_index import (
     GET_INDEX_NODE_TOKEN_BUDGET,
     build_routing_index,
     estimate_index_tokens,

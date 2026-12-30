@@ -30,7 +30,9 @@ from backend.models.library import LibraryItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.common import ERROR_CODES, MCPResultEnvelope
-from backend.services.actor_visible_read import (
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
+from backend.services.read.actor_visible_read import (
     actor_can_read_audit_records,
     actor_can_read_feedback,
     agent_page_visible,
@@ -38,9 +40,7 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
     library_item_visible,
 )
-from backend.services.domain_read import DomainReadService
-from backend.services.library.extraction_service import ExtractionService
-from backend.services.library.service import LibraryService
+from backend.services.read.domain_read import DomainReadService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.retrieval.keyword import SEARCH_SCOPES
 from backend.spi.types import SearchResultType

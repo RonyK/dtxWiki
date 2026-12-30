@@ -38,12 +38,6 @@ from backend.repositories.workspace_scoped import (
 )
 from backend.schemas.agent import SENSITIVE_AGENT_PAGE_CATEGORIES
 from backend.schemas.read import RankedResult, SearchFilters
-from backend.services.actor_visible_read import (
-    VISIBLE_AGENT_SENSITIVITIES,
-    actor_can_read_audit_records,
-    actor_can_read_feedback,
-    change_set_visible,
-)
 from backend.services.context.links import format_stable_url
 from backend.services.context_draft_workflow import metadata_for
 from backend.services.library.canonical import (
@@ -52,7 +46,13 @@ from backend.services.library.canonical import (
     get_effective_library_markdown,
     list_canonical_library_artifacts,
 )
-from backend.services.okf import library_stable_url
+from backend.services.read.actor_visible_read import (
+    VISIBLE_AGENT_SENSITIVITIES,
+    actor_can_read_audit_records,
+    actor_can_read_feedback,
+    change_set_visible,
+)
+from backend.services.read.okf import library_stable_url
 from backend.services.retrieval.fusion import ranked_result_document_key
 from backend.services.retrieval.outline_location import (
     heading_location_for_query,

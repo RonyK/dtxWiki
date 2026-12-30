@@ -2,7 +2,7 @@ from sqlalchemy import select
 
 from backend.models.context import ContextPage, PageLink
 from backend.models.workspace import Workspace
-from backend.services.domain_read import DomainReadService
+from backend.services.read.domain_read import DomainReadService
 
 
 def _write_page(page_service, *, slug: str, title: str, body_md: str):

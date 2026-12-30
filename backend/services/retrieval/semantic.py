@@ -39,7 +39,7 @@ from backend.services.library.canonical import (
     get_canonical_markdown_artifact,
     get_effective_library_markdown,
 )
-from backend.services.okf import library_stable_url
+from backend.services.read.okf import library_stable_url
 from backend.services.retrieval.keyword import (
     EXCLUDED_LIBRARY_LIFECYCLE_STATUSES,
     RESTRICTED_LIBRARY_TRUST_LEVELS,

@@ -25,7 +25,7 @@ from backend.schemas.activity import (
     ActivityRename,
     ActivityVersion,
 )
-from backend.services.actor_visible_read import (
+from backend.services.read.actor_visible_read import (
     context_page_visible,
 )
 from backend.services.workspace.tree_projection import TreeProjectionService

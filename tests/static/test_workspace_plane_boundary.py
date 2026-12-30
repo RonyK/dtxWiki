@@ -163,7 +163,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "each resolve Workspace on control_session_factory() first, then "
         "read ContextPage/ContextPageVersion (plus, for llms.txt, the "
         "legacy-cutover marker) via db.session_for(workspace.id) -- see "
-        "backend/services/llms_txt.py and "
+        "backend/services/read/llms_txt.py and "
         "backend/services/context/media_access.py."
     ),
     "backend/app/container.py": (
@@ -336,7 +336,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "create_app(include_llms_txt=False) and mount their own "
         "projection'. Not the same route as backend/api/public.py's "
         "workspace-scoped .../llms.txt, which IS split-routed -- see that "
-        "file's entry above and backend/services/llms_txt.py's "
+        "file's entry above and backend/services/read/llms_txt.py's "
         "render_scoped_llms_txt (a different function)."
     ),
     "backend/api/mcp_http.py": (
@@ -395,7 +395,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "workspace_resolution.py)."
     ),
     # -- Closed the other Phase 3 FINDING half of backend/api/public.py.
-    "backend/services/llms_txt.py": (
+    "backend/services/read/llms_txt.py": (
         "render_scoped_llms_txt resolves Workspace (slug + visibility, "
         "identity-plane) on db.control_session_factory() first -- it is the "
         "only identifier db.session_for(workspace_id) can be opened with -- "
@@ -1091,7 +1091,7 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "UNFIXED. write_draft(:174) labels the draft author with "
         "resolve_actor_display_name on the workspace session."
     ),
-    "backend/services/domain_read.py": (
+    "backend/services/read/domain_read.py": (
         "UNFIXED. _version_entries(:2267,:2372), reached from "
         "workspace_routes/changesets.py's list_changes on WorkspaceSessionFactoryDep."
     ),

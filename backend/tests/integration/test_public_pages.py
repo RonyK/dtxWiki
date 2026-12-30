@@ -12,12 +12,12 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services.index_refs import format_index_ref
 from backend.services.page_service import PagePublicExposureForbiddenError
 from backend.services.public_page_exposure import (
     clear_public_page_exposure,
     grant_public_page_exposure,
 )
+from backend.services.read.index_refs import format_index_ref
 from backend.services.workspace.tree_service import TreeService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.context_git import save_then_publish

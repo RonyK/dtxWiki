@@ -62,7 +62,7 @@ def test_unresolved_and_healthy_links(session_factory):
         editor_link_actor,
         rewrite_links_with_report,
     )
-    from backend.services.index_refs import format_index_ref
+    from backend.services.read.index_refs import format_index_ref
 
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.okf import export_workspace_bundle
+from backend.services.read.okf import export_workspace_bundle
 
 pytestmark = pytest.mark.integration
 
@@ -85,8 +85,8 @@ def test_export_workspace_bundle_respects_visibility(session_factory):
 
 
 def test_import_okf_bundle_is_liberal(session_factory):
-    from backend.services.okf import import_okf_bundle
     from backend.services.page_service import PageService
+    from backend.services.read.okf import import_okf_bundle
 
     page_service = PageService(session_factory)
     imported_url, weird_url = (f"/p/{uuid4()}/{uuid4()}" for _ in range(2))
@@ -124,9 +124,9 @@ def test_import_okf_bundle_is_liberal(session_factory):
 
 def test_import_okf_bundle_skips_existing_slugs(session_factory, monkeypatch):
     from backend.repositories import context_page_repo
-    from backend.services import okf
-    from backend.services.okf import import_okf_bundle
     from backend.services.page_service import PageService
+    from backend.services.read import okf
+    from backend.services.read.okf import import_okf_bundle
 
     page_service = PageService(session_factory)
     bundle = {
@@ -225,7 +225,7 @@ def test_rendered_concept_has_exactly_one_frontmatter_block(page_service):
 
 
 def test_export_import_roundtrip_preserves_aliases(page_service, session_factory):
-    from backend.services.okf import import_okf_bundle
+    from backend.services.read.okf import import_okf_bundle
 
     page_service.write_page(
         workspace_slug="default",

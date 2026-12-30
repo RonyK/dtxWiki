@@ -150,7 +150,7 @@ def library_item_visible(
     if item is None or (workspace_id is not None and item.workspace_id != workspace_id):
         return False
     # Local import avoids a service-level cycle through OKF visibility callers.
-    from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+    from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 
     if item.lifecycle_status in EXCLUDED_LIBRARY_LIFECYCLE_STATUSES:
         return False

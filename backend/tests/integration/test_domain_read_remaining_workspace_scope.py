@@ -6,7 +6,7 @@ from sqlalchemy import select
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.domain_read import DomainReadService
+from backend.services.read.domain_read import DomainReadService
 from backend.services.read_errors import ReadNotFoundError
 
 

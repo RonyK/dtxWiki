@@ -21,7 +21,7 @@ from backend.schemas.context_write import WriteDraftRequest
 from backend.services.body_preparer import BodyPreparer
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.okf import import_okf_bundle
+from backend.services.read.okf import import_okf_bundle
 from backend.tests.utils.context_git import save_then_publish
 from backend.utils.page_frontmatter import parse_page_frontmatter
 

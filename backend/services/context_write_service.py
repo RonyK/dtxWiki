@@ -75,10 +75,6 @@ from backend.schemas.context_write import (
 )
 from backend.schemas.input_policy import validate_request_inputs
 from backend.schemas.page import BODY_MD_MAX_LENGTH, PageMetadataPatch
-from backend.services.actor_visible_read import (
-    context_page_visible,
-    context_version_is_visible,
-)
 from backend.services.audit_service import AuditService
 from backend.services.body_preparer import (
     BodyInput,
@@ -150,7 +146,6 @@ from backend.services.lint.rules_format import (
     body_relative_message,
 )
 from backend.services.mcp_chat.mcp_client_service import find_trace_mcp_client
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.page_service import (
     PageMediaPolicyError,
     normalize_page_aliases,
@@ -159,6 +154,11 @@ from backend.services.page_service import (
     refresh_page_links,
     stage_page_metadata_patch,
 )
+from backend.services.read.actor_visible_read import (
+    context_page_visible,
+    context_version_is_visible,
+)
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import (
     PageNameOccupiedError,
     ReadNotFoundError,

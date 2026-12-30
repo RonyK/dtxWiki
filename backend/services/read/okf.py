@@ -33,8 +33,8 @@ from backend.policy.trust_boundaries import (
 from backend.services.context.links import format_stable_url, parse_page_input
 from backend.services.context_visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
-from backend.services.index_refs import format_index_ref, index_line
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
+from backend.services.read.index_refs import format_index_ref, index_line
 from backend.services.read_errors import DuplicateSlugError
 from backend.utils.frontmatter_header import Header, edit_header
 from backend.utils.page_frontmatter import (
@@ -220,7 +220,7 @@ def build_workspace_index_document(
     ``node``) render fanout-bounded routing nodes (design §5.1). Raises
     IndexNodeNotFoundError for an unknown/invisible ``node``.
     """
-    from backend.services.okf_index import (
+    from backend.services.read.okf_index import (
         GET_INDEX_FLAT_MAX,
         RoutingIndex,
         build_routing_index,

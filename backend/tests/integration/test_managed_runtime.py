@@ -26,8 +26,8 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.domain_read import DomainReadService
 from backend.services.page_service import PageService
+from backend.services.read.domain_read import DomainReadService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.integration.test_library_canonical_read_paths import (
     _seed_canonical_fixture,

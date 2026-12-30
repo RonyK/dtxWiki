@@ -9,9 +9,9 @@ from backend.mcp.read_tools import get_index, read_concept
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.index_refs import format_index_ref
-from backend.services.okf import project_context_frontmatter, render_frontmatter
 from backend.services.page_service import sync_page_projections
+from backend.services.read.index_refs import format_index_ref
+from backend.services.read.okf import project_context_frontmatter, render_frontmatter
 
 pytestmark = pytest.mark.integration
 

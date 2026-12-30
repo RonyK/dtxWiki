@@ -2,7 +2,7 @@ from uuid import UUID
 
 from markdown_it import MarkdownIt
 
-from backend.services.index_refs import (
+from backend.services.read.index_refs import (
     IndexRef,
     format_index_ref,
     index_line,

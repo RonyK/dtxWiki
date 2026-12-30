@@ -55,10 +55,6 @@ from backend.schemas.graph import (
     GraphQueryRequest,
     GraphTimelineEvent,
 )
-from backend.services.actor_visible_read import (
-    actor_can_read_audit_records,
-    context_version_is_visible,
-)
 from backend.services.context_lifecycle import project_context_version
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.rank import (
@@ -96,6 +92,10 @@ from backend.services.graph.session_activity import (
     SESSION_ACTIVITY_SOURCES,
     SESSION_ENTITY_KINDS,
     SessionAccess,
+)
+from backend.services.read.actor_visible_read import (
+    actor_can_read_audit_records,
+    context_version_is_visible,
 )
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.utils.context_version_refs import written_context_version_id

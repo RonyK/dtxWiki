@@ -27,7 +27,6 @@ from backend.policy.trust_boundaries import (
     actor_can_read_sensitive_agent_pages,
 )
 from backend.repositories.page_links import active_page_link_edge_condition
-from backend.services.actor_visible_read import agent_page_requires_sensitive_access
 from backend.services.agent.delegated_tasks import create_task
 from backend.services.context_visibility import visible_context_version_id
 from backend.services.entity_ref import (
@@ -40,6 +39,9 @@ from backend.services.indexing.edge_registry import (
     co_access_pairs,
     co_read_source,
     refresh_co_access_edge_projection,
+)
+from backend.services.read.actor_visible_read import (
+    agent_page_requires_sensitive_access,
 )
 from backend.services.workspace.urls import agent_page_url
 

@@ -45,11 +45,11 @@ from backend.repositories.media_blob_reference import (
     lock_workspace_blob_reference_intent,
 )
 from backend.repositories.workspace_scoped import join_in_workspace, select_in_workspace
-from backend.services.actor_visible_read import actor_can_read_library_trust_level
 from backend.services.audit_service import AuditService
 from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library.storage import inline_text_ref
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.read.actor_visible_read import actor_can_read_library_trust_level
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
 from backend.services.workspace.settings_service import normalized_library_policy

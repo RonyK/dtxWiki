@@ -13,9 +13,9 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.index_refs import format_index_ref
-from backend.services.okf import build_workspace_index, render_export_manifest
 from backend.services.page_service import sync_page_projections
+from backend.services.read.index_refs import format_index_ref
+from backend.services.read.okf import build_workspace_index, render_export_manifest
 from backend.services.workspace.tree_service import (
     TreeService,
     ensure_primary_tree_placement,
@@ -299,7 +299,7 @@ def test_export_manifest_is_never_truncated(large_workspace):
 
 
 def test_unknown_node_raises_not_found(session_factory):
-    from backend.services.okf_index import IndexNodeNotFoundError
+    from backend.services.read.okf_index import IndexNodeNotFoundError
 
     with session_factory() as session:
         workspace_id = _workspace_id(session)

@@ -17,9 +17,6 @@ from backend.schemas.context_write import (
     ReferenceCommandResult,
 )
 from backend.schemas.page import DraftPlacement
-from backend.services.actor_visible_read import (
-    context_version_is_visible,
-)
 from backend.services.audit_service import AuditService
 from backend.services.citation.document_references import (
     ReferenceDeltaConflict,
@@ -38,6 +35,9 @@ from backend.services.page_service import (
     _context_draft_closed_reason,
     _editing_revision_conflict,
     _is_closed_publication,
+)
+from backend.services.read.actor_visible_read import (
+    context_version_is_visible,
 )
 from backend.services.read_errors import (
     ReadNotFoundError,

@@ -7,7 +7,7 @@ from backend.policy.auth import ActorContext
 # Actor-scope primitives (and the body-scope gates built on them) live in
 # backend.policy.mcp_scopes -- backend/services must not import backend/mcp
 # (tests/static/test_architecture_boundaries.py), and
-# backend.services.domain_read needs these too. Re-exported here so every
+# backend.services.read.domain_read needs these too. Re-exported here so every
 # existing ``from backend.mcp.scopes import ...`` caller is unaffected.
 from backend.policy.mcp_scopes import (  # noqa: F401
     AGENT_PAGE_BODY_SCOPES,

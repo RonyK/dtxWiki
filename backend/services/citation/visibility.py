@@ -5,12 +5,12 @@ from sqlalchemy.orm import load_only, selectinload
 from backend.models.context import ContextClaim, ContextPage, ContextPageVersion
 from backend.models.library import LibraryItem, LibraryItemVersion
 from backend.repositories.workspace_scoped import select_in_workspace_by_ids
-from backend.services.actor_visible_read import (
+from backend.services.library.canonical import canonical_library_artifact_lookup_many
+from backend.services.read.actor_visible_read import (
     context_page_visible,
     context_version_is_visible,
     library_item_visible,
 )
-from backend.services.library.canonical import canonical_library_artifact_lookup_many
 
 _VERSION_COLUMNS = (
     ContextPageVersion.id,

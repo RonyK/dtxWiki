@@ -9,8 +9,8 @@ from backend.schemas.context_write import WriteDraftRequest
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.context_draft_workflow import ContextTransactionFactory
 from backend.services.context_write_service import ContextWriteService
-from backend.services.domain_read import DomainReadService
 from backend.services.page_service import PageService
+from backend.services.read.domain_read import DomainReadService
 
 ACTOR = "00000000-0000-0000-0000-000000000010"
 
@@ -86,7 +86,7 @@ def test_context_detail_surfaces_pending_review_for_draft():
 
 
 def test_pending_review_metadata_does_not_lint_the_draft_again(monkeypatch):
-    from backend.services import domain_read as read_module
+    from backend.services.read import domain_read as read_module
 
     session_factory = make_session_factory()
     read_service = DomainReadService()
