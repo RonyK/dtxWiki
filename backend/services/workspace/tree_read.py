@@ -105,7 +105,7 @@ class TreeReadService:
         the SAME wording the index renders, one page_type query for the whole
         tree (the projection query budget stays bounded)."""
         from backend.models.context import ContextPage
-        from backend.services.okf_index import (
+        from backend.services.read.okf_index import (
             _HEURISTIC_TITLE_ROLLUP,
             heuristic_summary_text,
         )

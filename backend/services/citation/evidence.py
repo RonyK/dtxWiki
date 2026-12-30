@@ -21,16 +21,16 @@ from backend.schemas.graph import (
     GraphCitationEvidenceItem,
     GraphCitationEvidencePayload,
 )
-from backend.services.actor_visible_read import (
-    agent_page_visible,
-    context_page_visible,
-    library_item_visible,
-)
 from backend.services.citation.document_references import (
     legacy_citation_owner_condition,
 )
 from backend.services.citation.visibility import context_visibility_options
 from backend.services.library.canonical import get_canonical_library_version
+from backend.services.read.actor_visible_read import (
+    agent_page_visible,
+    context_page_visible,
+    library_item_visible,
+)
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 
 

@@ -17,16 +17,16 @@ from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVers
 from backend.policy.auth import ActorContext
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.schemas.coverage import CoverageGapListData, CoverageGapRead
-from backend.services.actor_visible_read import (
-    actor_can_read_agent_page,
-    context_page_visible,
-    library_item_visible,
-)
 from backend.services.agent.delegated_tasks import produce_coverage_gap_task
 from backend.services.entity_ref import normalize_entity_name
 from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,
+)
+from backend.services.read.actor_visible_read import (
+    actor_can_read_agent_page,
+    context_page_visible,
+    library_item_visible,
 )
 
 _SURFACES = {"ask", "search_rest", "search_mcp"}

@@ -49,14 +49,14 @@ from backend.services.indexing.edge_registry import (
     refresh_page_edge_projection,
 )
 from backend.services.public_page_exposure import grant_public_page_exposure
-from backend.services.read_errors import (
-    DuplicateSlugError,
-    RejectedByPolicyError,
-)
-from backend.services.temporal_read import (
+from backend.services.read.temporal_read import (
     publish_timeline,
     resolve_version_as_of,
     what_changed,
+)
+from backend.services.read_errors import (
+    DuplicateSlugError,
+    RejectedByPolicyError,
 )
 from backend.services.workspace.tree_read import TreeReadService
 from backend.services.workspace.tree_service import (
@@ -1162,7 +1162,7 @@ def test_rest_direct_write_produces_page_meta_refresh(session_factory, page_serv
 def test_bundle_hash_stable_across_draft_only_edits(session_factory, page_service):
     from backend.schemas.context_write import WriteDraftRequest
     from backend.services.context_write_service import ContextWriteService
-    from backend.services.okf import render_workspace_bundle_markdown
+    from backend.services.read.okf import render_workspace_bundle_markdown
 
     payload = page_service.write_page(
         workspace_slug="default",

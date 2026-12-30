@@ -38,7 +38,7 @@ from backend.services.library.canonical import (
     get_canonical_markdown_artifact,
     get_effective_library_markdown,
 )
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.vector_store import VectorStore
 
 

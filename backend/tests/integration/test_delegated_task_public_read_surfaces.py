@@ -17,8 +17,8 @@ from backend.services.agent.delegated_tasks import (
     transition_task,
 )
 from backend.services.indexing import Fts5Indexer, reindex_workspace
-from backend.services.okf import render_workspace_bundle_markdown
 from backend.services.public_page_exposure import grant_public_page_exposure
+from backend.services.read.okf import render_workspace_bundle_markdown
 from backend.services.workspace.read import WorkspaceReadService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 

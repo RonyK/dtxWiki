@@ -70,15 +70,15 @@ from backend.schemas.mcp.review_tools import (
     RequestedChangeTarget,
     SubmitRevisionForReviewResult,
 )
-from backend.services.actor_visible_read import (
-    context_page_visible,
-    context_version_is_visible,
-)
 from backend.services.audit_service import AuditService
 from backend.services.body_preparer import BodyPreparer
 from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_undo_embed_idempotency_key,
+)
+from backend.services.read.actor_visible_read import (
+    context_page_visible,
+    context_version_is_visible,
 )
 from backend.services.read_errors import (
     ChatOwnerUnresolvableError,

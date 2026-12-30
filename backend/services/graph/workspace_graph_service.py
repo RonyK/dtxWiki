@@ -60,11 +60,11 @@ from backend.schemas.workspace_graph import (
     WorkspaceGraphSceneCounts,
     WorkspaceGraphScenePayload,
 )
-from backend.services.actor_visible_read import (
+from backend.services.graph.semantics import edge_semantic
+from backend.services.read.actor_visible_read import (
     agent_page_visible,
     library_item_visible,
 )
-from backend.services.graph.semantics import edge_semantic
 from backend.services.read_errors import ReadValidationError
 from backend.services.workspace.urls import (
     agent_page_url,

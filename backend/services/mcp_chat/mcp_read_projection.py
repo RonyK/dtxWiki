@@ -32,7 +32,7 @@ from backend.models.mcp_trace import MCPToolCall
 from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import actor_can_read_drafts
 from backend.repositories.workspace_scoped import get_in_workspace, list_in_workspace
-from backend.services.actor_visible_read import (
+from backend.services.read.actor_visible_read import (
     agent_version_is_visible,
     library_item_visible,
 )

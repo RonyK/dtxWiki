@@ -22,7 +22,9 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import actor_can_read_drafts
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.context_write import ReviewContentTarget, ReviewDocumentTarget
-from backend.services.actor_visible_read import (
+from backend.services.context_lifecycle import is_publishable_draft
+from backend.services.context_version_storage import ContextStorageServiceError
+from backend.services.read.actor_visible_read import (
     actor_can_read_agent_page,
     actor_can_read_feedback,
     agent_page_visible,
@@ -31,8 +33,6 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
     library_item_visible,
 )
-from backend.services.context_lifecycle import is_publishable_draft
-from backend.services.context_version_storage import ContextStorageServiceError
 from backend.services.workspace.urls import (
     agent_page_url,
     library_artifact_url,

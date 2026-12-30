@@ -30,7 +30,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
 from backend.repositories.workspace_scoped import select_in_workspace_by_ids
 from backend.services.context_visibility import visible_context_version_ids
-from backend.services.index_refs import (
+from backend.services.read.index_refs import (
     IndexRefKind,
     format_index_ref,
     index_line,

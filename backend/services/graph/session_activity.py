@@ -47,7 +47,6 @@ from backend.repositories.workspace_scoped import (
 )
 from backend.schemas.graph import GraphQueryRequest
 from backend.schemas.mcp_chat import McpChatPresentationDescriptor
-from backend.services.actor_visible_read import actor_can_read_audit_records
 from backend.services.ask.visibility import (
     hidden_ask_turn_ids,
     visible_ask_placement_ids,
@@ -58,6 +57,7 @@ from backend.services.graph.semantics import (
     session_action_rank,
 )
 from backend.services.graph.service import HYDRATORS
+from backend.services.read.actor_visible_read import actor_can_read_audit_records
 
 # The most recently active sessions per seed are collected; older ones fold
 # into one group node per seed. This bounds the work of one request, not the

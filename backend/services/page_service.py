@@ -83,11 +83,6 @@ from backend.schemas.page import (
     PageVersionEntry,
     PublicPagePayload,
 )
-from backend.services.actor_visible_read import (
-    context_page_visible,
-    context_parent_projection,
-    context_version_is_visible,
-)
 from backend.services.audit_service import AuditService
 from backend.services.body_preparer import (
     BodyInput,
@@ -146,6 +141,11 @@ from backend.services.public_page_exposure import (
     exposure_scope_for_workspace,
     grant_public_page_exposure,
     valid_public_exposed_version_id,
+)
+from backend.services.read.actor_visible_read import (
+    context_page_visible,
+    context_parent_projection,
+    context_version_is_visible,
 )
 from backend.services.read_errors import (
     DuplicateSlugError,
@@ -513,7 +513,7 @@ def _context_draft_closed_reason(session: Session, version: ContextPageVersion):
 def _is_closed_publication(session, page, version, closed_reason):
     if version.version_status != "closed" or closed_reason is not None:
         return False
-    from backend.services.temporal_read import publish_timeline
+    from backend.services.read.temporal_read import publish_timeline
 
     return any(
         event.version_id == version.id and event.is_publish

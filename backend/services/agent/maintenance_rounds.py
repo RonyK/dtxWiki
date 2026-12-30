@@ -23,10 +23,6 @@ from backend.repositories.workspace_scoped import get_in_workspace
 from backend.schemas.context_write import WriteDraftRequest
 from backend.schemas.page import ALIAS_MAX_LENGTH
 from backend.schemas.read import SEARCH_QUERY_MAX_LENGTH
-from backend.services.actor_visible_read import (
-    actor_can_read_library_trust_level,
-    context_page_visible,
-)
 from backend.services.agent.client_round_state import ClientRoundStateCodec
 from backend.services.agent.coverage_service import coverage_candidate_visible
 from backend.services.agent.delegated_tasks import (
@@ -42,7 +38,11 @@ from backend.services.library.canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
 )
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.read.actor_visible_read import (
+    actor_can_read_library_trust_level,
+    context_page_visible,
+)
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.utils.page_frontmatter import PAGE_TYPE_MAX_LENGTH
 
 if TYPE_CHECKING:

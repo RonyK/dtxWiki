@@ -7,7 +7,6 @@ by the normalizer or preparer under test.
 """
 
 from unicodedata import normalize
-from uuid import uuid4
 
 from sqlalchemy import func, select
 
@@ -21,7 +20,6 @@ from backend.schemas.context_write import WriteDraftRequest
 from backend.services.body_preparer import BodyPreparer
 from backend.services.context_ingress_service import ContextIngressService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.okf import import_okf_bundle
 from backend.tests.utils.context_git import save_then_publish
 from backend.utils.page_frontmatter import parse_page_frontmatter
 
@@ -74,7 +72,7 @@ def _replace_base():
 def test_all_body_writers_preserve_golden_persisted_bytes(
     page_service, session_factory, mcp_default_actor
 ):
-    """R4 W1-W12 golden, with the intentional R5/R6 policy changes applied.
+    """R4 W1-W11 golden, with the intentional R5/R6 policy changes applied.
 
     W8-W10 (patch_draft and update_draft) left with those writers."""
     prepared_provenances = []
@@ -313,27 +311,6 @@ def test_all_body_writers_preserve_golden_persisted_bytes(
             accepted.context_page_version_id,
             expected,
             f"W11 {suffix}",
-        )
-
-        # W12: OKF frontmatter consumption reaches write_page's body policy.
-        slug = f"w12-{suffix}"
-        assert import_okf_bundle(
-            page_service,
-            workspace_slug="default",
-            bundle={
-                f"/p/{workspace_id}/{uuid4()}": (
-                    f"---\ntitle: Golden\nslug: {slug}\ntype: concept\n---\n" + RAW
-                )
-            },
-            actor_id=ACTOR_ID,
-            actor_provenance="browser_session",
-        ) == [slug]
-        imported = page_service.read_page(workspace_slug="default", slug=slug)
-        _assert_stored(
-            session_factory,
-            imported.version_id,
-            expected,
-            f"W12 {suffix}",
         )
 
         # Copy-only lifecycle transitions must retain historical authored

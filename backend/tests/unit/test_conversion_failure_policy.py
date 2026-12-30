@@ -10,7 +10,7 @@ from backend.services.conversion.failure_policy import (
     is_conversion_timeout_error,
     is_fail_closed_conversion_error,
 )
-from backend.services.domain_read import _library_conversion_state_payload
+from backend.services.read.domain_read import _library_conversion_state_payload
 
 
 @pytest.mark.parametrize(

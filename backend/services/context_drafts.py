@@ -333,7 +333,7 @@ def _select_open_drafts(
 
 def list_context_drafts(session, *, workspace_id, page_id, actor, limit=5, cursor=None):
     """Count and page open drafts without loading their Markdown bodies."""
-    from backend.services.actor_visible_read import context_page_visible
+    from backend.services.read.actor_visible_read import context_page_visible
 
     if not 1 <= limit <= 100:
         raise ReadValidationError("limit must be between 1 and 100")
@@ -348,7 +348,7 @@ def list_context_drafts(session, *, workspace_id, page_id, actor, limit=5, curso
 
 def shared_context_draft_id(session, page, actor) -> UUID | None:
     """The default Edit draft for actors allowed to discover the page's drafts."""
-    from backend.services.actor_visible_read import context_page_visible
+    from backend.services.read.actor_visible_read import context_page_visible
 
     if not actor_can_read_drafts(actor) or not context_page_visible(
         page, actor, workspace_id=page.workspace_id
@@ -451,7 +451,7 @@ def count_drafts_in_review(session, page, actor) -> int:
     page in ordinary discovery. The query starts from the page's open reviews,
     so its cost follows the review queue, not the number of drafts.
     """
-    from backend.services.actor_visible_read import context_page_visible
+    from backend.services.read.actor_visible_read import context_page_visible
 
     if (
         page is None
@@ -495,7 +495,7 @@ def project_open_drafts(session, page, actor):
     Archived review evidence and explicit version reads keep their existing
     body access. A page outside ordinary discovery simply has no open list.
     """
-    from backend.services.actor_visible_read import context_page_visible
+    from backend.services.read.actor_visible_read import context_page_visible
 
     if page is None or not context_page_visible(
         page, actor, workspace_id=page.workspace_id

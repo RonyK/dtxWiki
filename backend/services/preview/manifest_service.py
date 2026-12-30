@@ -31,7 +31,6 @@ from backend.models.workspace import WorkspaceMembership
 from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import check_actor_can_access
 from backend.repositories.workspace_scoped import get_in_workspace
-from backend.services.actor_visible_read import actor_can_read_library_trust_level
 from backend.services.library.blob_storage import (
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
@@ -55,8 +54,9 @@ from backend.services.library.formats import (
     SOURCE_PREVIEW_IMAGE_PROFILES,
     SOURCE_PREVIEW_MEDIA_PROFILES,
 )
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.preview.contracts import renderer_accepts_media_type
+from backend.services.read.actor_visible_read import actor_can_read_library_trust_level
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadServiceError,

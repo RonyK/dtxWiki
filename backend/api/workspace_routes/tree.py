@@ -218,8 +218,8 @@ def get_tree_node_index_preview(
     # One folder's routing index, rendered exactly as ``get_index`` returns it
     # to an agent -- fanout truncation included, so the preview shows what the
     # agent will actually read rather than the untruncated folder.
-    from backend.services.okf import resolve_workspace_slug
-    from backend.services.okf_index import (
+    from backend.services.read.okf import resolve_workspace_slug
+    from backend.services.read.okf_index import (
         IndexNodeNotFoundError,
         build_routing_index,
     )

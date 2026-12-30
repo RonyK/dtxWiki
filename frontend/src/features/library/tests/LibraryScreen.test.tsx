@@ -2899,7 +2899,7 @@ describe("LibraryScreen", () => {
     // A version can still lack a viewable original even when it came from an
     // upload -- e.g. the source blob was GC'd after conversion, or this is a
     // legacy row from before per-version original_url existed
-    // (backend/services/domain_read.py only sets it when source_blob_id is
+    // (backend/services/read/domain_read.py only sets it when source_blob_id is
     // present). Override the fixture's default (blob-backed) original_url to
     // model that case explicitly.
     const detail = libraryItemDetail(

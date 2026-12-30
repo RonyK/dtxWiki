@@ -14,7 +14,7 @@ from backend.services.context.media_legacy_cutover import (
     LegacyMediaCutoverConflictError,
 )
 from backend.services.context_lifecycle import repair_context_history
-from backend.services.llms_txt import render_scoped_llms_txt
+from backend.services.read.llms_txt import render_scoped_llms_txt
 from backend.services.workspace.tree_service import (
     TreeService,
     ensure_primary_tree_placement,

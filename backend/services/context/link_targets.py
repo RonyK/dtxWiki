@@ -27,7 +27,6 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.read import ContextLinkTarget, WikilinkTarget
-from backend.services.actor_visible_read import agent_page_visible, library_item_visible
 from backend.services.context.links import (
     LinkContext,
     LinkResolutionBatch,
@@ -42,6 +41,10 @@ from backend.services.library.canonical import (
     canonical_library_artifact_lookup_many,
 )
 from backend.services.public_page_exposure import valid_public_exposed_version_id
+from backend.services.read.actor_visible_read import (
+    agent_page_visible,
+    library_item_visible,
+)
 from backend.services.read_errors import ReadServiceError
 from backend.services.workspace.tree_read import TreeReadService
 from backend.services.workspace.urls import (

@@ -24,7 +24,7 @@ from backend.repositories.db_write_intent import acquire_write_intent
 from backend.services.audit_service import AuditService
 from backend.services.jobs.job_queue import JobQueueService
 from backend.services.library.storage import LibraryStorageError, read_text_ref
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.workspace.tree_service import (
     ensure_primary_tree_placement,
     primary_node_for_target,

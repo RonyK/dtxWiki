@@ -77,14 +77,6 @@ from backend.schemas.mcp_chat import (
     McpChatTimelineArtifact,
     McpChatTimelineItem,
 )
-from backend.services.actor_visible_read import (
-    VISIBLE_AGENT_SENSITIVITIES,
-    agent_page_visible,
-    agent_version_is_visible,
-    context_page_visible,
-    context_version_is_visible,
-    library_item_visible,
-)
 from backend.services.audit_service import AuditService
 from backend.services.mcp_chat.mcp_artifact_activity import (
     ArtifactLinkCandidate as ArtifactLinkCandidate,
@@ -107,6 +99,14 @@ from backend.services.mcp_chat.mcp_trace_redaction import (
     PREVIEW_BUDGET_EXHAUSTED_FIELD,
     PREVIEW_SUFFIX,
     null_previews,
+)
+from backend.services.read.actor_visible_read import (
+    VISIBLE_AGENT_SENSITIVITIES,
+    agent_page_visible,
+    agent_version_is_visible,
+    context_page_visible,
+    context_version_is_visible,
+    library_item_visible,
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.workspace.urls import (
@@ -3164,7 +3164,7 @@ def _client_list_ref(client: MCPClient | None) -> McpChatClientRef:
 
 
 def _projection_policy() -> ProjectionPolicy:
-    from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+    from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 
     fields: dict[str, set[str]] = {}
     for tool, field in _SEARCH_INPUT_FIELDS.items():

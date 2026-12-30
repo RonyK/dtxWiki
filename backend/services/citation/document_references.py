@@ -50,12 +50,6 @@ from backend.repositories.document_reference import (
 )
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.document_reference import ReferenceView
-from backend.services.actor_visible_read import (
-    actor_can_read_library_trust_level,
-    agent_page_visible,
-    context_page_visible,
-    library_item_visible,
-)
 from backend.services.citation.document_reference_locations import (
     reference_location_warnings,
 )
@@ -72,6 +66,12 @@ from backend.services.context.links import (
 )
 from backend.services.context_visibility import visible_context_version_id
 from backend.services.public_page_exposure import valid_public_exposed_version_id
+from backend.services.read.actor_visible_read import (
+    actor_can_read_library_trust_level,
+    agent_page_visible,
+    context_page_visible,
+    library_item_visible,
+)
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadValidationError,

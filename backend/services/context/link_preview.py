@@ -6,12 +6,12 @@ from sqlalchemy.orm import Session
 
 from backend.policy.auth import ActorContext
 from backend.schemas.link_preview import LinkPreviewPayload, LinkPreviewRequest
-from backend.services.actor_visible_read import (
+from backend.services.citation.document_references import preview_document_references
+from backend.services.context.link_targets import markdown_link_targets
+from backend.services.read.actor_visible_read import (
     context_page_visible,
     resolve_visible_context_version,
 )
-from backend.services.citation.document_references import preview_document_references
-from backend.services.context.link_targets import markdown_link_targets
 from backend.services.read_errors import ReadNotFoundError
 
 
@@ -30,7 +30,6 @@ def preview_link_targets(
             workspace_id=workspace_id,
             page_id=request.source_page_id,
             version_id=request.source_version_id,
-            version_preference="visible",
             actor=actor,
         )
         if (

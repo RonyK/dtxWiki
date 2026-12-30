@@ -6,8 +6,8 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.domain_read import DomainReadService
 from backend.services.page_service import PageService
+from backend.services.read.domain_read import DomainReadService
 from backend.tests.utils.context_git import configure_test_context_storage
 from backend.utils.content_hash import content_hash
 

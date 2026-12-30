@@ -29,13 +29,13 @@ from backend.schemas.common import RESTErrorBody
 from backend.schemas.page import PAGE_SLUG_PATTERN, SLUG_PATTERN, PublicPageResponse
 from backend.schemas.public_workspace import PublicWorkspaceProfileResponse
 from backend.services.context.media_access import resolve_public_context_media_scope
-from backend.services.llms_txt import render_scoped_llms_txt
 from backend.services.page_service import (
     PageNotFoundError,
     PageService,
     PageServiceError,
 )
 from backend.services.public_page_exposure import UNLISTED_WEB
+from backend.services.read.llms_txt import render_scoped_llms_txt
 from backend.services.web_plugins import diagram_renderers
 from backend.services.workspace.public_workspace_service import (
     PublicWorkspaceNotFoundError,

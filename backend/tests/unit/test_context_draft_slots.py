@@ -4,10 +4,11 @@ from uuid import uuid4
 
 from backend.context_versions.domain import VersionNode
 from backend.context_versions.history import HistoryGraph
-from backend.services import context_draft_workflow, context_drafts, temporal_read
+from backend.services import context_draft_workflow, context_drafts
 from backend.services.citation import document_references
 from backend.services.context_draft_workflow import DraftMergePreview, plan_bring_in
 from backend.services.context_drafts import ContextDraftSlots
+from backend.services.read import temporal_read
 
 
 def test_draft_defaults_and_bring_in_follow_direct_parent_keys(monkeypatch):

@@ -1004,7 +1004,7 @@ def test_read_concept_library_gates_return_not_found(page_service, actor):
     from uuid import uuid4 as _uuid4
 
     from backend.policy.auth import ActorContext as _Actor
-    from backend.services.okf import resolve_library_concept
+    from backend.services.read.okf import resolve_library_concept
 
     viewer = _Actor(
         actor_kind="human",

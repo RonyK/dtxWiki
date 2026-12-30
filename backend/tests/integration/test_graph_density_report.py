@@ -511,8 +511,8 @@ def test_graph_density_library_visibility_matches_read_contract(
     session_factory,
 ) -> None:
     from backend.repositories import graph_density_repo
-    from backend.services.actor_visible_read import library_item_visible
-    from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+    from backend.services.read.actor_visible_read import library_item_visible
+    from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 
     assert set(graph_density_repo._EXCLUDED_LIBRARY_LIFECYCLE_STATUSES) == set(
         EXCLUDED_LIBRARY_LIFECYCLE_STATUSES

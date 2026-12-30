@@ -66,9 +66,6 @@ from backend.schemas.mcp.read_tools import (
     WhatChangedOutput,
 )
 from backend.schemas.read import RankedResult, SearchPayload
-from backend.services.actor_visible_read import (
-    resolve_visible_context_version,
-)
 from backend.services.agent.client_round_state import (
     QUERY_REWRITE_STATE_KIND,
     RERANK_STATE_KIND,
@@ -97,7 +94,6 @@ from backend.services.context_drafts import (
     project_open_drafts,
 )
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
-from backend.services.grep_wiki import grep_wiki as grep_wiki_service
 from backend.services.mcp_chat.mcp_context_projection import (
     configured_mcp_public_origin,
     context_record,
@@ -108,13 +104,17 @@ from backend.services.mcp_chat.mcp_context_projection import (
     search_payload,
 )
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
-from backend.services.okf import (
+from backend.services.read.actor_visible_read import (
+    resolve_visible_context_version,
+)
+from backend.services.read.grep_wiki import grep_wiki as grep_wiki_service
+from backend.services.read.okf import (
     build_workspace_index_document,
     render_library_concept,
     resolve_library_concept,
     resolve_workspace_slug,
 )
-from backend.services.okf_index import (
+from backend.services.read.okf_index import (
     IndexCursorError,
     IndexNodeNotFoundError,
     build_index_nodes,
@@ -1073,7 +1073,6 @@ def read_concept(payload: dict, ctx: ToolCallContext) -> ReadConceptOutput:
             workspace_id=ctx.workspace_id,
             page_id=page_id,
             version_id=None,
-            version_preference="visible",
             actor=actor,
         )
         if page is None or version is None:
@@ -1082,7 +1081,7 @@ def read_concept(payload: dict, ctx: ToolCallContext) -> ReadConceptOutput:
             # Point-in-time: names resolve at present, content at T; only
             # published snapshots resolve (viewer-safe), nothing at T is a
             # plain not_found.
-            from backend.services.temporal_read import resolve_version_as_of
+            from backend.services.read.temporal_read import resolve_version_as_of
 
             version = resolve_version_as_of(session, page, request.as_of)
             if version is None:
@@ -1174,7 +1173,6 @@ def _resolve_outline_version(
         workspace_id=ctx.workspace_id,
         page_id=page_id,
         version_id=request.version_id,
-        version_preference="visible",
         actor=actor,
     )
 
@@ -1600,7 +1598,7 @@ def what_changed(payload: dict, ctx: ToolCallContext) -> WhatChangedOutput:
             return WhatChangedOutput(
                 envelope=error_envelope(actor, "validation_failed")
             )
-    from backend.services.temporal_read import what_changed as what_changed_service
+    from backend.services.read.temporal_read import what_changed as what_changed_service
 
     with session_factory() as session:
         entries, has_more = what_changed_service(

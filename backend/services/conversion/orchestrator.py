@@ -2391,7 +2391,7 @@ class LibraryConversionOrchestrator:
                         completed_at=utc_now(),
                     )
                 )
-            from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+            from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 
             if item.lifecycle_status not in EXCLUDED_LIBRARY_LIFECYCLE_STATUSES:
                 self.job_queue.enqueue(

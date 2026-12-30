@@ -22,7 +22,7 @@ from backend.services.agent.page_service import (
     PROPOSED_PAGE_META_KEY,
     AgentPageService,
 )
-from backend.services.index_refs import format_index_ref
+from backend.services.read.index_refs import format_index_ref
 from backend.services.read_errors import ScopeDeniedError, StaleBaseVersionError
 from backend.services.review.service import ReviewService
 

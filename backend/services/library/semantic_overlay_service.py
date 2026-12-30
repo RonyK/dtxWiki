@@ -23,7 +23,6 @@ from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.schemas.library_semantic import LIBRARY_SEMANTIC_MARKDOWN_MAX_BYTES
 from backend.schemas.page import BODY_MD_MAX_LENGTH
-from backend.services.actor_visible_read import actor_can_read_library_trust_level
 from backend.services.audit_service import AuditService
 from backend.services.indexing.db_native import remove_document_chunks
 from backend.services.indexing.fts5 import sync_library_doc_sources
@@ -33,7 +32,8 @@ from backend.services.library.canonical import (
     get_canonical_library_version,
     get_effective_library_markdown,
 )
-from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
+from backend.services.read.actor_visible_read import actor_can_read_library_trust_level
+from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadValidationError,

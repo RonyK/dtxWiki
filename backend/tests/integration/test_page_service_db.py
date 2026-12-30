@@ -26,12 +26,12 @@ from backend.repositories import context_page_repo
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.schemas.tree import TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.domain_read import DomainReadService
 from backend.services.page_service import (
     PageConflictError,
     PageNotFoundError,
     PageService,
 )
+from backend.services.read.domain_read import DomainReadService
 from backend.services.review.service import ReviewService
 from backend.services.search.service import SearchService
 from backend.services.workspace.tree_service import TreeService

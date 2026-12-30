@@ -16,7 +16,7 @@ from backend.api.workspace_routes.common import create_workspace_router
 from backend.schemas.activity import ActivityListResponse
 from backend.schemas.read import GraphNeighborsResponse
 from backend.services.actor_display import DeferredIdentityLabels
-from backend.services.actor_visible_read import context_page_id_visible
+from backend.services.read.actor_visible_read import context_page_id_visible
 from backend.services.read_errors import ReadNotFoundError, ReadServiceError
 
 router = create_workspace_router()

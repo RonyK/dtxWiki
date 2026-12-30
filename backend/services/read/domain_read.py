@@ -80,21 +80,6 @@ from backend.schemas.read import (
     VersionEntry,
     VersionInfo,
 )
-from backend.services.actor_visible_read import (
-    VISIBLE_AGENT_SENSITIVITIES,
-    actor_can_read_agent_page,
-    actor_can_read_audit_records,
-    actor_can_read_feedback,
-    actor_can_read_library_trust_level,
-    agent_page_visible,
-    agent_version_is_visible,
-    change_set_visible,
-    context_page_visible,
-    context_parent_id_projection,
-    context_parent_projection,
-    context_version_is_visible,
-    library_item_visible,
-)
 from backend.services.context.link_targets import (
     context_link_targets,
     legacy_wikilink_targets,
@@ -134,7 +119,22 @@ from backend.services.list_pagination import (
     keyset_utc_timestamp,
 )
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
-from backend.services.okf import (
+from backend.services.read.actor_visible_read import (
+    VISIBLE_AGENT_SENSITIVITIES,
+    actor_can_read_agent_page,
+    actor_can_read_audit_records,
+    actor_can_read_feedback,
+    actor_can_read_library_trust_level,
+    agent_page_visible,
+    agent_version_is_visible,
+    change_set_visible,
+    context_page_visible,
+    context_parent_id_projection,
+    context_parent_projection,
+    context_version_is_visible,
+    library_item_visible,
+)
+from backend.services.read.okf import (
     EXCLUDED_LIBRARY_LIFECYCLE_STATUSES,
     library_stable_url,
 )
@@ -154,7 +154,6 @@ from backend.services.workspace.urls import (
 )
 from backend.utils.request_markdown_memo import with_request_markdown_memo
 
-_RECONCILIATION_SUMMARY_SCAN_LIMIT = 20
 _DRAFT_PROJECTION_UNSET = object()
 
 
@@ -670,20 +669,6 @@ class DomainReadService:
             has_more=has_more,
         )
 
-    def agent_page_category(
-        self,
-        session: Session,
-        workspace_id: UUID,
-        agent_page_id: UUID,
-    ) -> str | None:
-        """Cheap category lookup for the sensitive-body owner gate (keeps the
-        REST layer out of the models package)."""
-        return session.scalar(
-            select(AgentPage.category)
-            .where(AgentPage.id == agent_page_id)
-            .where(AgentPage.workspace_id == workspace_id)
-        )
-
     def agent_page_requires_sensitive_access(
         self,
         session: Session,
@@ -697,7 +682,7 @@ class DomainReadService:
             agent_page_id=agent_page_id,
             slug=slug,
         )
-        from backend.services.actor_visible_read import (
+        from backend.services.read.actor_visible_read import (
             agent_page_requires_sensitive_access,
         )
 
