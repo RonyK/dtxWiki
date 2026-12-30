@@ -194,7 +194,7 @@ def _managed_worker_pid(runtime: _Runtime) -> int:
         for raw_pid in children.read_text().split():
             try:
                 command = Path(f"/proc/{raw_pid}/cmdline").read_bytes()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             if b"backend.worker.managed" in command:
                 matches.append(int(raw_pid))
