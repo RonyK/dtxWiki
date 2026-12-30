@@ -267,7 +267,7 @@ def change_set_visible(session, change_set, actor: ActorContext | None) -> bool:
     readable AND, when the operation binds a specific version via
     ``diff_ref``, that version is readable too: an autosave/metadata_patch
     operation on an otherwise-published page still describes the unpublished
-    draft bytes (page_service.py ``stage_page_metadata_patch``), so page
+    draft bytes, so page
     visibility alone is not enough.
     """
 
