@@ -11,7 +11,7 @@ import unicodedata
 
 import pytest
 
-from backend.services.text_matching import (
+from backend.services.context.text_matching import (
     FUZZY_MIN_LENGTH,
     _disjoint,
     _edits_are_safe,

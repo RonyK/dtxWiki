@@ -11,7 +11,7 @@ from backend.services.actor_visible_read import (
     resolve_visible_context_version,
 )
 from backend.services.citation.document_references import preview_document_references
-from backend.services.context_link_targets import markdown_link_targets
+from backend.services.context.link_targets import markdown_link_targets
 from backend.services.read_errors import ReadNotFoundError
 
 

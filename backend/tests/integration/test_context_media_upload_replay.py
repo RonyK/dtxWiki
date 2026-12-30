@@ -37,14 +37,14 @@ from backend.models.media import (
 from backend.models.upload import UploadAsset
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services import context_media_upload as context_media_upload_module
-from backend.services.context_image_ingest import (
+from backend.services.context import media_upload as context_media_upload_module
+from backend.services.context.image_ingest import (
     ContextImageIngestCommand,
     ContextImageIngestError,
     ContextImageIngestService,
 )
-from backend.services.context_image_validation import validate_context_image
-from backend.services.context_media_upload import ContextMediaUploadService
+from backend.services.context.image_validation import validate_context_image
+from backend.services.context.media_upload import ContextMediaUploadService
 from backend.services.page_service import PageService
 from backend.tests.integration.test_context_media_api import PNG_BYTES
 

@@ -29,7 +29,7 @@ from backend.schemas.tree import (
     TreeReorderRequest,
 )
 from backend.services.audit_service import AuditService
-from backend.services.context_media_legacy_cutover import (
+from backend.services.context.media_legacy_cutover import (
     require_no_visible_legacy_media,
 )
 from backend.services.read_errors import (

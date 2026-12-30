@@ -88,11 +88,6 @@ from backend.services.actor_visible_read import (
     context_parent_projection,
     context_version_is_visible,
 )
-from backend.services.anchor_resolver import (
-    AnchorStatus,
-    ResolvedAnchor,
-    resolve_anchor,
-)
 from backend.services.audit_service import AuditService
 from backend.services.body_preparer import (
     BodyInput,
@@ -100,6 +95,17 @@ from backend.services.body_preparer import (
     PageMetadataInput,
     WriteContext,
 )
+from backend.services.context.anchor_resolver import (
+    AnchorStatus,
+    ResolvedAnchor,
+    resolve_anchor,
+)
+from backend.services.context.link_targets import context_link_targets
+from backend.services.context.media_legacy_cutover import (
+    LegacyMediaCutoverConflictError,
+    require_no_visible_legacy_media,
+)
+from backend.services.context.page_link_ordering import page_link_snippet_order
 from backend.services.context_editing import (
     ContextEditError,
     apply_operations_with_block_map,
@@ -111,11 +117,6 @@ from backend.services.context_lifecycle import (
     project_context_version,
     record_context_decision,
     record_metadata_snapshot,
-)
-from backend.services.context_link_targets import context_link_targets
-from backend.services.context_media_legacy_cutover import (
-    LegacyMediaCutoverConflictError,
-    require_no_visible_legacy_media,
 )
 from backend.services.context_push import target_ids_for_operations
 from backend.services.context_version_storage import ContextStorageServiceError
@@ -140,7 +141,6 @@ from backend.services.mcp_chat.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
 )
-from backend.services.page_link_ordering import page_link_snippet_order
 from backend.services.public_page_exposure import (
     clear_public_page_exposure,
     exposure_scope_for_workspace,
@@ -1087,7 +1087,7 @@ class PageService:
             backlink_modified_at = func.coalesce(
                 backlink_published.created_at, ContextPage.updated_at
             )
-            from backend.services.context_link_targets import page_link_target_condition
+            from backend.services.context.link_targets import page_link_target_condition
 
             source_statement = join_in_workspace(
                 select_in_workspace(
@@ -6588,7 +6588,7 @@ def _sync_page_links_for_version(
     self_origins: frozenset[str] | None = None,
     observed_at: datetime | None = None,
 ) -> PageLinkProjectionDelta:
-    from backend.services.context_links import (
+    from backend.services.context.links import (
         LinkOccurrence,
         classify,
         configured_self_origins,
@@ -7114,7 +7114,7 @@ def should_stage_page_metadata(
 
 
 def slugify_wikilink_target(value: str | None) -> str:
-    from backend.services.context_links import normalize_wikilink_target
+    from backend.services.context.links import normalize_wikilink_target
 
     return normalize_wikilink_target(value)
 

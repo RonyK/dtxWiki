@@ -57,7 +57,7 @@ def _check(session, rule_id, page):
 
 
 def test_unresolved_and_healthy_links(session_factory):
-    from backend.services.context_links import (
+    from backend.services.context.links import (
         LinkContext,
         editor_link_actor,
         rewrite_links_with_report,
@@ -219,7 +219,7 @@ def test_unresolved_and_healthy_links(session_factory):
         # ancestor must hide its folder ref; save-only checks cannot expose a
         # reader bypass. test_read_api covers an allowed folder ref, and other
         # target kinds reuse the shared resolver.
-        from backend.services.context_link_targets import markdown_link_targets
+        from backend.services.context.link_targets import markdown_link_targets
 
         assert markdown_link_targets(
             session,

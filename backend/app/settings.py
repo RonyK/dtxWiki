@@ -313,7 +313,7 @@ class Settings(BaseSettings):
     # Page) this is a genuine cleanup delay. For the page-bound shape
     # (claimed onto a Page, never referenced by any version's Markdown --
     # currently the ONLY reachable page-bound orphan, see
-    # backend/services/context_media_orphan_sweep.py's module docstring)
+    # backend/services/context/media_orphan_sweep.py's module docstring)
     # this setting IS the author's editing grace period, not a cleanup
     # delay: turning it down shortens how long an in-progress upload
     # survives before an author writes it into the page.

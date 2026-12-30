@@ -18,15 +18,15 @@ from backend.schemas.mcp.upload_tools import (
     decode_image_base64,
 )
 from backend.services.auth.request_actor import public_base_url_from_request
-from backend.services.context_image_ingest import (
+from backend.services.context.image_ingest import (
     ContextImageIngestCommand,
     ContextImageIngestError,
 )
-from backend.services.context_media_access import (
+from backend.services.context.media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )
-from backend.services.context_media_ticket import (
+from backend.services.context.media_ticket import (
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
 )

@@ -23,17 +23,17 @@ from backend.schemas.context_media import (
     ContextMediaOrphanListResponse,
 )
 from backend.services.actor_display import resolve_actor_display_names
-from backend.services.context_media_attachments import (
+from backend.services.context.media_attachments import (
     asset_usage_read_projection,
     attachment_read_projection,
     decode_attachment_cursor,
     encode_attachment_cursor,
 )
-from backend.services.context_media_orphan_sweep import (
+from backend.services.context.media_orphan_sweep import (
     list_orphans as list_context_media_orphans,
 )
-from backend.services.context_media_orphan_sweep import orphan_read_projection
-from backend.services.context_media_policy import read_context_media_policy
+from backend.services.context.media_orphan_sweep import orphan_read_projection
+from backend.services.context.media_policy import read_context_media_policy
 
 router = create_workspace_router()
 

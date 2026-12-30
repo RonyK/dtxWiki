@@ -53,7 +53,7 @@ from backend.services.citation.policy import (
     coerce_document_kinds,
     normalized_citation_policy,
 )
-from backend.services.context_media_policy import (
+from backend.services.context.media_policy import (
     resolve_context_media_policy,
     validate_retention_hours,
 )

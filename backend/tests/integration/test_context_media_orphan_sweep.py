@@ -35,7 +35,7 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.models.workspace import Workspace
-from backend.services.context_media_orphan_sweep import (
+from backend.services.context.media_orphan_sweep import (
     ContextMediaOrphanSweepService,
     list_orphans,
 )
@@ -814,7 +814,7 @@ def test_reupload_with_the_same_marker_is_not_bricked_by_a_drained_asset(
     session_factory,
 ) -> None:
     """asset_id IS the client-supplied marker_uuid
-    (backend/services/context_image_ingest.py:250), so after a drain the
+    (backend/services/context/image_ingest.py), so after a drain the
     user is entitled to re-upload under the same marker -- the asset it
     named is gone. But ContextMediaLogicalCharge outlives the drain
     deliberately (workspace/write.py's count_media_dependencies counts it

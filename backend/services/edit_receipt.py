@@ -24,7 +24,7 @@ from backend.schemas.edit_receipt import (
     EditReceiptChange,
     EditReceiptOperation,
 )
-from backend.services.text_matching import MATCH_POLICY
+from backend.services.context.text_matching import MATCH_POLICY
 from backend.utils.block_map import compute_blocks
 from backend.utils.markdown_outline import Outline, parse_outline
 

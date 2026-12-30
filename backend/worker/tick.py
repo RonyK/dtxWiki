@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from backend.app.settings import Settings
 from backend.models.job import Job
 from backend.models.workspace import Workspace
-from backend.services.context_media_policy import (
+from backend.services.context.media_policy import (
     ContextMediaPolicy,
     resolve_context_media_policy,
 )

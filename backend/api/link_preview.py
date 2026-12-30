@@ -14,7 +14,7 @@ from backend.api.deps import (
 from backend.api.rest_responses import REST_ERROR_RESPONSES
 from backend.policy.rbac import rebind_actor_to_workspace_access
 from backend.schemas.link_preview import LinkPreviewRequest, LinkPreviewResponse
-from backend.services.link_preview import preview_link_targets
+from backend.services.context.link_preview import preview_link_targets
 from backend.services.read_errors import ReadServiceError
 
 router = APIRouter(prefix="/workspaces", tags=["read"])

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import Response
 
 import backend.api.context_media as context_media
-import backend.services.context_image_ingest as context_image_ingest
+import backend.services.context.image_ingest as context_image_ingest
 from backend.api.context_media import create_context_media_router
 from backend.context_media.domain import CONTEXT_MEDIA_UPLOAD_POLICY
 from backend.schemas.context_media import (

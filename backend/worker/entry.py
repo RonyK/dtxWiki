@@ -28,7 +28,7 @@ from backend.app.settings import Settings
 from backend.models.workspace import Workspace
 from backend.services.auth.mail_delivery import EmailDeliveryService
 from backend.services.auth.user_deletion_service import UserDeletionService
-from backend.services.context_media_policy import resolve_context_media_policy
+from backend.services.context.media_policy import resolve_context_media_policy
 from backend.services.jobs.background_job_retention import prune_background_history
 from backend.services.jobs.job_queue import JobQueueService
 from backend.services.ops import runtime_lock

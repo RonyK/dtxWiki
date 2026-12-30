@@ -36,7 +36,7 @@ from backend.services.auth.mail_delivery import (
 )
 from backend.services.auth.password_recovery_service import PasswordRecoveryService
 from backend.services.bundle_expiration import BundleExpirationService
-from backend.services.context_media_policy import ContextMediaPolicy
+from backend.services.context.media_policy import ContextMediaPolicy
 from backend.services.extraction_service import ExtractionService
 from backend.services.jobs import job_hints
 from backend.services.jobs.job_hints import record_workspace_job_hint

@@ -23,7 +23,7 @@ from backend.models.agent import AgentPage
 from backend.models.context import ContextPage
 from backend.models.favorite import UserFavorite
 from backend.models.library import LibraryItem
-from backend.services.context_media_policy import resolve_context_media_policy
+from backend.services.context.media_policy import resolve_context_media_policy
 from backend.services.ops.input_maintenance import audit_inputs, repair_input
 from backend.tests.utils.migration_paths import configure_test_repositories
 

@@ -18,12 +18,12 @@ from backend.context_media.domain import (
 from backend.context_media.ports import ContextLogicalQuotaExceededError
 from backend.media.domain import MediaStagingError
 from backend.media.ports.contracts import IdempotencyConflictError
-from backend.services.context_image_validation import (
+from backend.services.context.image_validation import (
     ContextImageValidationError,
     ValidatedContextImage,
     validate_context_image,
 )
-from backend.services.context_media_upload import ContextMediaUploadService
+from backend.services.context.media_upload import ContextMediaUploadService
 from backend.services.library_blob_storage import LibraryBlobStorageError
 from backend.services.page_service import (
     PageContextMediaError,

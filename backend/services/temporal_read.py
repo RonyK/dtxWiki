@@ -27,7 +27,7 @@ from backend.repositories.workspace_scoped import (
     select_in_workspace,
     select_in_workspace_by_ids,
 )
-from backend.services.context_links import format_stable_url
+from backend.services.context.links import format_stable_url
 from backend.utils.context_version_refs import written_context_version_id
 
 _PUBLISH_OPERATIONS = ("create", "update", "publish")

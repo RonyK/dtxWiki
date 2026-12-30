@@ -45,8 +45,8 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.models.workspace import Workspace
-from backend.services.context_media_access import resolve_public_context_media_scope
-from backend.services.context_media_upload import ContextMediaUploadService
+from backend.services.context.media_access import resolve_public_context_media_scope
+from backend.services.context.media_upload import ContextMediaUploadService
 from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
@@ -464,7 +464,7 @@ def test_pat_upload_ticket_rejects_different_image(
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            "backend.services.context_image_ingest.validate_context_image",
+            "backend.services.context.image_ingest.validate_context_image",
             unexpected_image_decode,
         )
         rejected = _redeem_upload_ticket(

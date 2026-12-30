@@ -14,12 +14,12 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from backend.schemas.context_edit import EditOperation
+from backend.services.context.text_matching import MATCH_POLICY
 from backend.services.context_editing import (
     ContextEditError,
     apply_operations,
 )
 from backend.services.edit_receipt import patch_operation_receipts
-from backend.services.text_matching import MATCH_POLICY
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.markdown_outline import parse_outline
 

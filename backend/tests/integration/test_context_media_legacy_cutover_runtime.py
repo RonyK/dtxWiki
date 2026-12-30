@@ -11,10 +11,10 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.context_lifecycle import repair_context_history
-from backend.services.context_media_legacy_cutover import (
+from backend.services.context.media_legacy_cutover import (
     LegacyMediaCutoverConflictError,
 )
+from backend.services.context_lifecycle import repair_context_history
 from backend.services.llms_txt import render_scoped_llms_txt
 from backend.services.page_service import PageContextMediaError
 from backend.services.workspace.tree_service import (

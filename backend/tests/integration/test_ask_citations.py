@@ -37,8 +37,8 @@ from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.ask.service import AskService
 from backend.services.ask.types import AskEvidence
 from backend.services.ask.visibility import ask_evidence_visible
+from backend.services.context.link_targets import ask_context_link_targets
 from backend.services.context_ingress_service import ContextIngressService
-from backend.services.context_link_targets import ask_context_link_targets
 from backend.services.graph.service import GraphService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.search_service import SearchService

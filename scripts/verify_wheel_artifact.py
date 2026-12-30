@@ -87,7 +87,7 @@ GRAPH_RUNTIME_FILES = tuple(
         "backend/repositories/graph_density_repo.py",
         "backend/schemas/graph.py",
         "backend/schemas/workspace_graph.py",
-        "backend/services/context_link_advisory.py",
+        "backend/services/context/link_advisory.py",
         "backend/services/graph/density.py",
         "backend/services/graph/observation_service.py",
         "backend/services/graph/query_service.py",
@@ -98,7 +98,7 @@ GRAPH_RUNTIME_FILES = tuple(
         "backend/services/graph/workspace_graph_capability.py",
         "backend/services/graph/workspace_graph_service.py",
         "backend/services/indexing/co_read.py",
-        "backend/services/page_link_ordering.py",
+        "backend/services/context/page_link_ordering.py",
         # The released core schema imports this compatibility module.
         "backend/services/trail_analysis.py",
         "backend/utils/markdown_links.py",

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from backend.schemas.page import PageInlineCommentAnchor
 from backend.services import page_service as page_service_module
-from backend.services.anchor_resolver import AnchorStatus, ResolvedAnchor
+from backend.services.context.anchor_resolver import AnchorStatus, ResolvedAnchor
 from backend.utils.content_hash import content_hash
 
 

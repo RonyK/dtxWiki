@@ -36,7 +36,7 @@ from backend.models.context import ContextPage
 from backend.models.user import User
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
-from backend.services.context_media_access import (
+from backend.services.context.media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )

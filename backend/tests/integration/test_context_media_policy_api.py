@@ -10,7 +10,7 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.audit import AuditEvent
 from backend.models.workspace import Workspace
-from backend.services.context_media_policy import MAX_ORPHAN_RETENTION_HOURS
+from backend.services.context.media_policy import MAX_ORPHAN_RETENTION_HOURS
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 
@@ -146,7 +146,7 @@ def test_api_changes_apply_to_real_queued_sweeps_without_restarting_worker(
         SqlAlchemyContextMediaRepository,
     )
     from backend.models.context_media import ContextMediaAsset
-    from backend.services.context_media_orphan_sweep import (
+    from backend.services.context.media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
     from backend.services.jobs.job_queue import JobQueueService
@@ -251,7 +251,7 @@ def test_sweep_keeps_starting_snapshot_when_policy_is_saved_mid_run(page_service
     )
     from backend.models.context_media import ContextMediaAsset
     from backend.models.user import User
-    from backend.services.context_media_orphan_sweep import (
+    from backend.services.context.media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
     from backend.services.jobs.job_queue import JobQueueService

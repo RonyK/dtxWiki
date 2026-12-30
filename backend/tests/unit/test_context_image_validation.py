@@ -4,8 +4,8 @@ import pytest
 from PIL import Image
 
 from backend.context_media.domain import MAX_CONTEXT_IMAGE_DIMENSION
-from backend.services import context_image_validation as image_validation
-from backend.services.context_image_validation import (
+from backend.services.context import image_validation
+from backend.services.context.image_validation import (
     ContextImageValidationError,
     validate_context_image,
 )

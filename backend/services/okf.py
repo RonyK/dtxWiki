@@ -30,7 +30,7 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
 )
-from backend.services.context_links import format_stable_url, parse_page_input
+from backend.services.context.links import format_stable_url, parse_page_input
 from backend.services.context_visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
 from backend.services.index_refs import format_index_ref, index_line
@@ -382,7 +382,7 @@ def _library_index_lines(
 
 
 def _export_reference_footer(references) -> str:
-    from backend.services.context_links import escape_link_label
+    from backend.services.context.links import escape_link_label
 
     lines = ["", "<!-- dtxwiki:generated-references -->", "## References", ""]
     for ref in references:

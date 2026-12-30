@@ -301,7 +301,7 @@ ERROR_CODES = (
     # different names for several of them, so keep this list derived from the
     # implementation, not from the prose.
     "text_occurrence_mismatch",
-    # replace_text's tiered matcher (backend/services/text_matching.py) found
+    # replace_text's tiered matcher (backend/services/context/text_matching.py) found
     # no usable target: nothing close enough, more than one place about as
     # close, or one close place whose differences it will not guess across.
     # Each carries the nearest candidates by line and block, never text.

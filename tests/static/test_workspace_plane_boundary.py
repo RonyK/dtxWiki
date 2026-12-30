@@ -164,7 +164,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
         "read ContextPage/ContextPageVersion (plus, for llms.txt, the "
         "legacy-cutover marker) via db.session_for(workspace.id) -- see "
         "backend/services/llms_txt.py and "
-        "backend/services/context_media_access.py."
+        "backend/services/context/media_access.py."
     ),
     "backend/app/container.py": (
         "The Context-media aggregate uses workspace sessions. Remaining call: "
@@ -193,7 +193,7 @@ CONTROL_SESSION_FACTORY_ALLOWLIST: dict[str, str] = {
     # session_for(workspace_id), so neither file calls
     # control_session_factory() anymore and both are removed from this
     # allowlist (see the stale-entry gate below).
-    "backend/services/context_media_access.py": (
+    "backend/services/context/media_access.py": (
         "WorkspaceDirectory thin-lookup pattern: every "
         "ContextMediaAccessPolicy public method resolves workspace_id via "
         "self._directory on self._db.control_session_factory() (plus the "

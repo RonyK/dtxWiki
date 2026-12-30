@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 from backend.services.body_preparer import BodyInput, BodyPreparer, WriteContext
-from backend.services.context_links import (
+from backend.services.context.links import (
     LinkContext,
     Resolution,
     extract_links,
@@ -71,9 +71,9 @@ def test_extract_links_keeps_only_authored_destinations_and_exact_spans(monkeypa
             published=True,
         )
 
-    monkeypatch.setattr("backend.services.context_links.resolve", resolve_target)
+    monkeypatch.setattr("backend.services.context.links.resolve", resolve_target)
     monkeypatch.setattr(
-        "backend.services.context_links.link_decision_batch", lambda *_args: object()
+        "backend.services.context.links.link_decision_batch", lambda *_args: object()
     )
     ctx = LinkContext(
         object(), workspace_id, None, self_origins=frozenset({"https://wiki.example"})
@@ -125,9 +125,9 @@ def test_index_normalizer_preserves_source_and_aggregates_general_link_fixes(
     # Construct before patching: the builtin module imports the shared batch
     # function, so importing it under a patched module would leak that binding.
     preparer = BodyPreparer()
-    monkeypatch.setattr("backend.services.context_links.resolve", resolve_target)
+    monkeypatch.setattr("backend.services.context.links.resolve", resolve_target)
     monkeypatch.setattr(
-        "backend.services.context_links.link_decision_batch", lambda *_args: object()
+        "backend.services.context.links.link_decision_batch", lambda *_args: object()
     )
     monkeypatch.setattr(
         "backend.services.lint.rules_links.link_decision_batch", lambda *_args: object()
@@ -248,19 +248,22 @@ def test_network_path_is_not_retargeted_to_a_workspace_landing():
     # collapsing leading slashes into a same-app path. Two logical inputs cover
     # the initial parse and the separate self-origin reparse; neither covers the
     # other's branch. No database is needed.
-    from backend.services.context_link_targets import markdown_link_targets
-    from backend.services.context_links import is_app_link
+    from backend.services.context.link_targets import markdown_link_targets
+    from backend.services.context.links import is_app_link
 
     origins = frozenset({"https://wiki.example"})
     for href in ("///context", "https://wiki.example///context"):
         assert not is_app_link(href, origins)
-        assert markdown_link_targets(
-            object(),
-            body=f"[External]({href})",
-            workspace_id=UUID("11111111-1111-4111-8111-111111111111"),
-            actor=None,
-            self_origins=origins,
-        ) == []
+        assert (
+            markdown_link_targets(
+                object(),
+                body=f"[External]({href})",
+                workspace_id=UUID("11111111-1111-4111-8111-111111111111"),
+                actor=None,
+                self_origins=origins,
+            )
+            == []
+        )
 
 
 def test_registered_browser_routes_accept_router_variants_and_project_full_links():
@@ -277,7 +280,7 @@ def test_registered_browser_routes_accept_router_variants_and_project_full_links
         classify,
         parse_workspace_navigation_reference,
     )
-    from backend.services.context_link_targets import markdown_link_targets
+    from backend.services.context.link_targets import markdown_link_targets
 
     source_workspace = UUID("11111111-1111-4111-8111-111111111111")
     destination_workspace = "33333333-3333-4333-8333-333333333333"
@@ -335,7 +338,7 @@ def test_page_identity_inputs_keep_their_exact_stable_url_profile():
     # routing. Each shape retains encoded UUIDs but rejects a trailing slash,
     # presentation query or upper-case static prefix. Browser-only tests cannot
     # detect accidental MCP/OKF input widening through the shared classifier.
-    from backend.services.context_links import parse_page_input
+    from backend.services.context.links import parse_page_input
 
     workspace_id = "11111111-1111-4111-8111-111111111111"
     page_id = "22222222-2222-4222-8222-222222222222"

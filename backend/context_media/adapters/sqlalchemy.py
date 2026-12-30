@@ -117,7 +117,7 @@ class SqlAlchemyContextLogicalQuota:
             )
         else:
             # asset_id is the client-supplied marker_uuid
-            # (backend/services/context_image_ingest.py), and the
+            # (backend/services/context/image_ingest.py), and the
             # ContextMediaAsset row this charge originally belonged to may
             # since have been drained (drain_gc_candidate deletes the asset
             # row but deliberately never this charge -- see

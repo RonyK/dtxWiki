@@ -1,6 +1,6 @@
 import pytest
 
-from backend.services.context_media_policy import (
+from backend.services.context.media_policy import (
     MAX_ORPHAN_RETENTION_HOURS,
     validate_retention_hours,
 )

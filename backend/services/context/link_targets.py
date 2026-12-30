@@ -28,7 +28,7 @@ from backend.models.workspace import Workspace
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.read import ContextLinkTarget, WikilinkTarget
 from backend.services.actor_visible_read import agent_page_visible, library_item_visible
-from backend.services.context_links import (
+from backend.services.context.links import (
     LinkContext,
     LinkResolutionBatch,
     _visible_index_route,

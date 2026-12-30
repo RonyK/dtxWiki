@@ -31,7 +31,7 @@ from backend.domain.credential_input import (
 )
 from backend.schemas.context_media import ContextMediaUploadResponse
 from backend.schemas.mcp.upload_tools import UploadImageTicket
-from backend.services.context_media_ticket import TICKET_PREFIX
+from backend.services.context.media_ticket import TICKET_PREFIX
 from backend.utils.file_lock import RuntimeLockHeldError, acquire_path
 from backend.utils.mcp_url import normalize_mcp_endpoint_url
 

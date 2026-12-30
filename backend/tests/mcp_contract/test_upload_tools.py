@@ -32,7 +32,7 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.mcp.upload_tools import UploadImageInput, decode_image_base64
-from backend.services.context_image_ingest import (
+from backend.services.context.image_ingest import (
     ContextImageIngestError,
     ContextImageIngestService,
 )

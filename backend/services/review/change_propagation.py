@@ -15,12 +15,12 @@ from backend.repositories.page_links import (
     active_page_link_condition,
     active_page_link_edge_condition,
 )
-from backend.services.context_links import format_stable_url
+from backend.services.context.links import format_stable_url
+from backend.services.context.page_link_ordering import page_link_snippet_order
 from backend.services.delegated_tasks import (
     create_task,
     produce_page_meta_refresh_task,
 )
-from backend.services.page_link_ordering import page_link_snippet_order
 
 _LIVE_FINDING_STATUSES = ("open", "acknowledged")
 _OPEN_TASK_STATUSES = ("pending", "leased", "answered", "dismissed")

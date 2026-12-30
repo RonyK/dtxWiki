@@ -12,7 +12,7 @@ from backend.mcp.router import dispatch
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import ReviewDecisionRequest
-from backend.services.context_link_advisory import context_link_advisory_state
+from backend.services.context.link_advisory import context_link_advisory_state
 from backend.services.review.service import ReviewService
 from backend.tests.conftest import captured_log_records
 from backend.tests.integration._cross_transport_helpers import make_client

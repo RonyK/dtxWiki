@@ -1115,7 +1115,7 @@ def test_media_asset_title_lookup_is_workspace_scoped_for_colliding_ids(
     id alone is not unique across workspaces (its three UniqueConstraints are
     all workspace-scoped), and it is a caller-supplied value
     (UploadImageInput.marker_uuid, passed straight through as asset_id in
-    context_image_ingest.py). So an editor in workspace B can upload with a
+    context/image_ingest.py). So an editor in workspace B can upload with a
     marker_uuid that collides with an existing asset id in workspace A. A
     lookup that filters on id alone (`WHERE id = :resource_id`, no workspace
     scope) would then match rows in BOTH workspaces and raise

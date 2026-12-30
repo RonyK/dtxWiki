@@ -1340,7 +1340,7 @@ def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_bl
     from backend.models.context_media import ContextMediaAsset, ContextMediaGcCandidate
     from backend.models.media import StoredBlobInspectionRow
     from backend.models.workspace import Workspace
-    from backend.services.context_media_orphan_sweep import (
+    from backend.services.context.media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
     from backend.tests.integration.test_context_media_orphan_sweep import (

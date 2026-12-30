@@ -85,7 +85,7 @@ class BodyPreparer:
     ) -> None:
         self.registry = registry if registry is not None else LintRegistry.builtin()
         self.policy_factory = policy_factory
-        from backend.services.context_links import configured_self_origins
+        from backend.services.context.links import configured_self_origins
 
         self.self_origins = (
             configured_self_origins() if self_origins is None else self_origins

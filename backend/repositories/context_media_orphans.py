@@ -5,7 +5,7 @@ referenced -- draft, published or historical -- and that is not currently
 protected by an open ``draft`` version.
 
 This lives in ``backend/repositories`` because two callers need it and that is
-the only package both may import: ``backend/services/context_media_orphan_sweep``
+the only package both may import: ``backend/services/context/media_orphan_sweep``
 (which reclaims them on a retention schedule) and
 ``backend/context_media/adapters/sqlalchemy`` (which lets a workspace owner
 filter a listing down to them). The adapter already imports

@@ -23,7 +23,7 @@ from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.review import ReviewItem
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
-from backend.services.context_media_legacy_cutover import (
+from backend.services.context.media_legacy_cutover import (
     require_no_visible_legacy_media,
 )
 from backend.services.public_page_exposure import (

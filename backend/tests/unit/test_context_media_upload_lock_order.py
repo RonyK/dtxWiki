@@ -21,8 +21,8 @@ from backend.models.context_media import ContextMediaUploadRequest
 from backend.models.media import MediaStagingLease, WorkspaceMediaWriteIntent
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_image_validation import ValidatedContextImage
-from backend.services.context_media_upload import (
+from backend.services.context.image_validation import ValidatedContextImage
+from backend.services.context.media_upload import (
     ContextMediaUploadService,
     _lock_workspace_media_uploads,
 )

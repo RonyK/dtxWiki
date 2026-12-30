@@ -1,6 +1,6 @@
 import time
 
-from backend.services.anchor_resolver import (
+from backend.services.context.anchor_resolver import (
     MAX_BODY_LEN_FOR_DISTANT_FUZZY,
     AnchorStatus,
     resolve_anchor,

@@ -23,8 +23,8 @@ from backend.media.domain import (
 )
 from backend.media.ports.contracts import IdempotencyConflictError
 from backend.media.ports.install import MediaInstallInProgressError
-from backend.services import context_image_ingest as ingest_module
-from backend.services.context_image_ingest import (
+from backend.services.context import image_ingest as ingest_module
+from backend.services.context.image_ingest import (
     CONTEXT_IMAGE_INGEST_ERROR_CODES,
     ContextImageIngestCommand,
     ContextImageIngestError,

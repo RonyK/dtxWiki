@@ -24,11 +24,11 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_media_orphan_sweep import (
+from backend.services.context.media_orphan_sweep import (
     ContextMediaOrphanSweepService,
     OrphanSweepResult,
 )
-from backend.services.context_media_policy import ContextMediaPolicy
+from backend.services.context.media_policy import ContextMediaPolicy
 from backend.services.jobs.job_queue import JobQueueService
 from backend.worker.runtime import OneShotWorker
 from backend.worker.tick import seed_due_jobs

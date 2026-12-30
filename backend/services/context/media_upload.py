@@ -44,7 +44,7 @@ from backend.models.workspace import Workspace
 from backend.repositories.context_visibility import PUBLISHED_CONTEXT_VERSION_STATUSES
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import select_in_workspace
-from backend.services.context_image_validation import (
+from backend.services.context.image_validation import (
     ValidatedContextImage,
 )
 from backend.services.page_service import (

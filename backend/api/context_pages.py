@@ -21,7 +21,7 @@ Every route here is workspace_id-first: ``page_id`` (and ``asset_id`` where
 relevant) is independently verified to belong to the URL's ``workspace_id``
 via ``backend.services.workspace_directory`` before anything else runs, and a
 mismatch reads as a plain 404 -- the same "existence before role" contract
-``backend.services.context_media_access.ContextMediaAccessPolicy`` already
+``backend.services.context.media_access.ContextMediaAccessPolicy`` already
 documents. This check is NOT optional: unlike the old ``/pages/{page_id}``
 routes (where ``workspace_id`` was only ever derived FROM ``page_id``, never
 an independent caller input), a caller here supplies both, so nothing else in

@@ -44,8 +44,8 @@ from backend.services.actor_visible_read import (
     actor_can_read_feedback,
     change_set_visible,
 )
+from backend.services.context.links import format_stable_url
 from backend.services.context_draft_workflow import metadata_for
-from backend.services.context_links import format_stable_url
 from backend.services.library_canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,

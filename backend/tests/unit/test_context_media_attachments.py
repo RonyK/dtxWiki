@@ -16,7 +16,7 @@ from backend.context_media.domain import (
     ContextMediaAttachmentSnapshot,
 )
 from backend.media.domain import BlobEpoch, BlobReference
-from backend.services.context_media_attachments import (
+from backend.services.context.media_attachments import (
     attachment_content_url,
     attachment_read_projection,
     decode_attachment_cursor,

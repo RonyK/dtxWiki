@@ -73,16 +73,16 @@ from backend.services.auth.request_actor import (
     get_rest_actor,
     raise_unauthorized,
 )
-from backend.services.context_image_ingest import (
+from backend.services.context.image_ingest import (
     CONTEXT_IMAGE_INGEST_ERROR_CODES,
     ContextImageIngestCommand,
     ContextImageIngestError,
 )
-from backend.services.context_media_access import (
+from backend.services.context.media_access import (
     ContextMediaAccessError,
     ContextMediaAccessPolicy,
 )
-from backend.services.context_media_ticket import (
+from backend.services.context.media_ticket import (
     TICKET_PREFIX,
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
