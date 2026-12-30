@@ -572,97 +572,6 @@ class SqlAlchemyMediaInstallJournal:
                 claim_fence=expires_at,
             )
 
-    def find_available(
-        self,
-        workspace_id: UUID,
-        sha256: Sha256Digest,
-    ) -> AvailableBlobRecord | None:
-        with self._session_factory() as session:
-            media = SqlAlchemyMediaRepository(session)
-            aggregate = media.find_by_identity(
-                WorkspaceBlobIdentity(workspace_id, sha256)
-            )
-            if (
-                aggregate is None
-                or aggregate.active is None
-                or aggregate.active.state is not BlobState.AVAILABLE
-            ):
-                return None
-            return self._available_repository(session).find(aggregate.identity)
-
-    def reserve_staging(
-        self,
-        *,
-        target: PhysicalChargeTarget,
-        actor_id: UUID,
-        session_key: str,
-        idempotency_key: str,
-        storage_key: StorageKey,
-        max_bytes: int,
-        now: datetime,
-        expires_at: datetime,
-    ) -> None:
-        if target.kind is not PhysicalObjectKind.STAGING_LEASE:
-            raise ValueError("staging reservation requires a staging target")
-        with self._session_factory.begin() as session:
-            self._ensure_workspace_scope(session, target.workspace_id, now=now)
-            existing = session.scalar(
-                select(MediaStagingLease)
-                .where(
-                    MediaStagingLease.workspace_id == target.workspace_id,
-                    MediaStagingLease.idempotency_key == idempotency_key,
-                )
-                .with_for_update()
-            )
-            expected = (
-                target.object_id,
-                target.generation,
-                actor_id,
-                session_key,
-                storage_key.value,
-                max_bytes,
-            )
-            if existing is not None:
-                actual = (
-                    existing.id,
-                    existing.generation,
-                    existing.actor_id,
-                    existing.session_key,
-                    existing.storage_key,
-                    existing.max_bytes,
-                )
-                if actual != expected or existing.state in {
-                    "orphaned",
-                    "deletion_pending",
-                    "deleted",
-                }:
-                    raise ValueError("media staging idempotency conflict")
-                return
-            self._enforce_staging_limits(
-                session,
-                workspace_id=target.workspace_id,
-                actor_id=actor_id,
-                session_key=session_key,
-                requested_bytes=max_bytes,
-                now=now,
-            )
-            session.add(
-                MediaStagingLease(
-                    workspace_id=target.workspace_id,
-                    id=target.object_id,
-                    generation=target.generation,
-                    actor_id=actor_id,
-                    session_key=session_key,
-                    idempotency_key=idempotency_key,
-                    storage_key=storage_key.value,
-                    max_bytes=max_bytes,
-                    state="reserved",
-                    expires_at=expires_at,
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
-
     def _enforce_staging_limits(
         self,
         session: Session,
@@ -902,32 +811,6 @@ class SqlAlchemyMediaInstallJournal:
             lease.state = "install_pending"
             lease.updated_at = datetime.now(UTC)
             return PreparedBlobInstall(pending=pending)
-
-    def discard_unaccounted_staging(
-        self,
-        staged: StagedBlob,
-        *,
-        deletion: PhysicalDeleteResult,
-    ) -> None:
-        if (
-            deletion.target != staged.target
-            or deletion.storage_key != staged.storage_key
-        ):
-            raise ValueError("staging deletion does not match staged bytes")
-        with self._session_factory.begin() as session:
-            self._lock_operation_intent(session, staged.target.workspace_id)
-            lease = self._locked_lease(session, staged.target)
-            charge = session.scalar(
-                select(MediaPhysicalCharge.id).where(
-                    MediaPhysicalCharge.workspace_id == staged.target.workspace_id,
-                    MediaPhysicalCharge.staging_id == staged.staging_id,
-                    MediaPhysicalCharge.target_generation == staged.target.generation,
-                )
-            )
-            if charge is not None:
-                raise ValueError("accounted staging must use quota release")
-            lease.state = "deleted"
-            lease.updated_at = datetime.now(UTC)
 
     def release_staging(
         self,

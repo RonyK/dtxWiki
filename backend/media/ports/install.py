@@ -164,38 +164,12 @@ class MediaInstallJournal(Protocol):
         """
         ...
 
-    def find_available(
-        self,
-        workspace_id: UUID,
-        sha256: Sha256Digest,
-    ) -> AvailableBlobRecord | None: ...
-
-    def reserve_staging(
-        self,
-        *,
-        target: PhysicalChargeTarget,
-        actor_id: UUID,
-        session_key: str,
-        idempotency_key: str,
-        storage_key: StorageKey,
-        max_bytes: int,
-        now: datetime,
-        expires_at: datetime,
-    ) -> None: ...
-
     def record_staged(
         self,
         staged: StagedBlob,
         *,
         charge_id: UUID,
         operation_claim: datetime,
-    ) -> None: ...
-
-    def discard_unaccounted_staging(
-        self,
-        staged: StagedBlob,
-        *,
-        deletion: PhysicalDeleteResult,
     ) -> None: ...
 
     def prepare_install(
