@@ -156,7 +156,7 @@ from backend.services.read_errors import (
 )
 from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
 from backend.services.review.risk_policy import ai_writes_require_human_review
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES
 from backend.utils.block_identity import (
     block_map_is_stale,
@@ -5483,7 +5483,7 @@ class PageService:
     def _validate_context_save_destination(
         session: Session, page: ContextPage, parent_id: UUID
     ) -> None:
-        from backend.services.tree_service import (
+        from backend.services.workspace.tree_service import (
             primary_node_for_target,
             require_move_target,
             resolve_tree_parent,

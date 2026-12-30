@@ -317,7 +317,7 @@ class LintService:
                 .distinct()
             ).all()
             if tree_node_ids:
-                from backend.services.tree_read import TreeReadService
+                from backend.services.workspace.tree_read import TreeReadService
 
                 nodes = session.scalars(
                     select_in_workspace(
@@ -1021,7 +1021,7 @@ class LintService:
                 and visible_context_version_id(page, actor)[0] is not None
             )
         if finding.target_type == "workspace_tree_node":
-            from backend.services.tree_read import TreeReadService
+            from backend.services.workspace.tree_read import TreeReadService
 
             node = session.get(WorkspaceTreeNode, finding.target_id)
             return (

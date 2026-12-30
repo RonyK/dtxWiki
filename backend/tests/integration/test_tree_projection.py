@@ -13,8 +13,11 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.tree import TreeFolderCreateRequest
 from backend.services.okf import build_workspace_index
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import TreeService, ensure_primary_tree_placement
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import (
+    TreeService,
+    ensure_primary_tree_placement,
+)
 
 pytestmark = pytest.mark.integration
 

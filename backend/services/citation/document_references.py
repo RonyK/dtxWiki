@@ -78,8 +78,8 @@ from backend.services.read_errors import (
     RejectedByPolicyError,
     StaleBaseVersionError,
 )
-from backend.services.tree_locations import visible_target_locations
-from backend.services.workspace_urls import (
+from backend.services.workspace.tree_locations import visible_target_locations
+from backend.services.workspace.urls import (
     agent_page_url,
     library_item_url,
     public_context_page_url,

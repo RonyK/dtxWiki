@@ -26,7 +26,7 @@ from backend.services.auth.oauth_service import (
     encode_connection_cursor,
 )
 from backend.services.mcp_chat.mcp_trace_capture import touch_mcp_client_last_used
-from backend.services.settings_service import SettingsService
+from backend.services.workspace.settings_service import SettingsService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,
@@ -416,9 +416,7 @@ def test_legacy_oauth_consent_cursor_is_rejected_and_restarts_from_page_one(
         params={"limit": 1, "cursor": response.json()["next_cursor"]},
     )
     assert continuation.status_code == 200, continuation.text
-    assert [item["client_id"] for item in continuation.json()["data"]] == [
-        rows[1][0]
-    ]
+    assert [item["client_id"] for item in continuation.json()["data"]] == [rows[1][0]]
 
 
 def test_connection_listing_query_count_is_constant_per_page(page_service):
@@ -855,9 +853,7 @@ def test_mcp_client_delete_rejects_bearer_pat_even_for_owner(page_service):
     owner = _client(page_service)
     with page_service.session_factory.begin() as session:
         user = session.scalar(select(User).where(User.email == "test@example.com"))
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.slug == "default")
-        )
+        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
         assert user is not None and workspace is not None
         target = MCPClient(
             workspace_id=workspace.id,
@@ -1044,7 +1040,9 @@ def test_mcp_client_cursor_traverses_health_facets_exactly_once(
     # every page, so a clock rollback can revive expired refresh tokens and
     # ordinary expiry can move rows between facets mid-walk. Snapshot or
     # irreversible-expiry semantics would need a separate product decision.
-    monkeypatch.setattr("backend.services.settings_service.utc_now", lambda: now)
+    monkeypatch.setattr(
+        "backend.services.workspace.settings_service.utc_now", lambda: now
+    )
     workspace_id, expected = _seed_connection_state_axis_fixture(
         page_service, group_size=21, now=now
     )
@@ -1361,9 +1359,7 @@ def test_postgres_mcp_client_listing_facets_split_on_the_pushed_down_keys():
             "PG live holder",
             "PG PAT holder",
         }
-        assert {row.name for row in listing("disabled").data} == {
-            "PG tokenless holder"
-        }
+        assert {row.name for row in listing("disabled").data} == {"PG tokenless holder"}
         # The client_name search arm, which is the other pushed-down key set.
         assert {row.name for row in listing("all", "postgres shared").data} == {
             "PG live holder",

@@ -24,7 +24,7 @@ from backend.services.context_write_service import ContextWriteService
 from backend.services.read_errors import ReadValidationError
 from backend.services.review import selection_service
 from backend.services.review.service import ReviewService
-from backend.services.tree_projection import TreeProjectionService
+from backend.services.workspace.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client
 
 

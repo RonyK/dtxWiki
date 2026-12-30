@@ -38,7 +38,7 @@ from backend.services.list_pagination import (
     keyset_utc_timestamp,
 )
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.tree_service import (
+from backend.services.workspace.tree_service import (
     create_tree_node,
     require_visible_tree_node,
     resolve_tree_parent,

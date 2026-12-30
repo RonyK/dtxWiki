@@ -2,19 +2,19 @@
 
 from backend.app.db import make_session_factory_from_settings
 from backend.app.settings import get_settings
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     DEFAULT_AGENT_PAGE_SLUG as DEFAULT_AGENT_PAGE_SLUG,
 )
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     DEFAULT_AGENT_PAGE_TITLE as DEFAULT_AGENT_PAGE_TITLE,
 )
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     DEFAULT_WORKSPACE_SLUG as DEFAULT_WORKSPACE_SLUG,
 )
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     DEFAULT_WORKSPACE_TITLE,
 )
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     seed_default_workspace as seed_default_workspace,
 )
 

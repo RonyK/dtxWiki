@@ -46,13 +46,15 @@ from backend.services.page_service import (
     PageNotFoundError,
     PageService,
 )
-from backend.services.personal_workspace_service import create_personal_workspace
 from backend.services.read_errors import (
     ReadNotFoundError,
     RejectedByPolicyError,
     StaleBaseVersionError,
 )
-from backend.services.workspace_provisioning import seed_default_workspace
+from backend.services.workspace.personal_workspace_service import (
+    create_personal_workspace,
+)
+from backend.services.workspace.provisioning import seed_default_workspace
 
 DEFAULT_ALICE_EMAIL = "alice@dtxwiki.test"
 DEFAULT_BOB_EMAIL = "bob@dtxwiki.test"
@@ -121,7 +123,7 @@ def seed_remote_mcp_smoke(
     validate_password(resolved_password)
     alice_email = normalize_email(alice_email)
     bob_email = normalize_email(bob_email)
-    from backend.services.workspace_write import normalize_workspace_slug
+    from backend.services.workspace.write import normalize_workspace_slug
 
     workspace_a = normalize_workspace_slug(workspace_a)
     workspace_b = normalize_workspace_slug(workspace_b)

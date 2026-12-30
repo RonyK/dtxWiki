@@ -20,7 +20,7 @@ from backend.domain.workspace_slug_policy import (
 )
 from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services.workspace_provisioning import create_owned_workspace
+from backend.services.workspace.provisioning import create_owned_workspace
 from backend.utils.database_errors import is_single_column_unique_violation
 
 PERSONAL_WORKSPACE_TITLE = "Personal Workspace"

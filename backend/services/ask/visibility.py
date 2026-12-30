@@ -36,7 +36,7 @@ from backend.services.library_canonical import (
     canonical_library_artifact_belongs_to_item,
 )
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
-from backend.services.tree_read import TreeReadService
+from backend.services.workspace.tree_read import TreeReadService
 
 # Library sources checked per query, well under any database's bind limit.
 _VISIBILITY_BATCH = 500

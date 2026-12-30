@@ -43,7 +43,7 @@ from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.user_deletion_service import UserDeletionService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.workspace_content_storage import WorkspaceContentStorage
+from backend.services.workspace.content_storage import WorkspaceContentStorage
 
 
 def test_withdrawal_retains_until_deadline_and_retries_blob_reclamation(

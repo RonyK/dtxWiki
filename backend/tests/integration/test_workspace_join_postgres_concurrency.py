@@ -22,7 +22,7 @@ from backend.models.base import utc_now
 from backend.models.user import User
 from backend.models.workspace import Workspace
 from backend.models.workspace_join import WorkspaceJoinRequest
-from backend.services.workspace_join_service import WorkspaceJoinService
+from backend.services.workspace.join_service import WorkspaceJoinService
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,
     drop_reflected_postgres_metadata,

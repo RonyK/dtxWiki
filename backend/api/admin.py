@@ -129,7 +129,7 @@ from backend.services.jobs.job_queue import (
 from backend.services.jobs.job_read_service import JobReadService
 from backend.services.ops import deployment as deployment_service
 from backend.services.ops import update_check_service
-from backend.services.workspace_membership_service import (
+from backend.services.workspace.membership_service import (
     WorkspaceMemberCursorInvalidError,
     WorkspaceMembershipConflictError,
     WorkspaceMembershipForbiddenError,
@@ -681,9 +681,7 @@ def admin_list_email_conflicts(
         status=status, limit=limit, offset=offset
     )
     _no_store(response)
-    return {
-        "data": {"items": items, "total": total, "limit": limit, "offset": offset}
-    }
+    return {"data": {"items": items, "total": total, "limit": limit, "offset": offset}}
 
 
 @router.post(

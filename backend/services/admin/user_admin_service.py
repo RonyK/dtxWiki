@@ -19,7 +19,9 @@ from backend.services.auth.session_service import (
     normalize_email,
     validate_password,
 )
-from backend.services.personal_workspace_service import create_personal_workspace
+from backend.services.workspace.personal_workspace_service import (
+    create_personal_workspace,
+)
 from backend.utils.database_errors import is_single_column_unique_violation
 
 

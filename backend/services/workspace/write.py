@@ -75,12 +75,12 @@ from backend.repositories.workspace_scoped import delete_in_workspace
 from backend.schemas.input_policy import validate_request_inputs
 from backend.schemas.read import WorkspaceCreateRequest, WorkspaceSummary
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
-from backend.services.workspace_provisioning import (
+from backend.services.workspace.provisioning import (
     DEFAULT_AGENT_PAGE_SLUG,
     create_owned_workspace,
 )
-from backend.services.workspace_purge import purge_workspace_data
-from backend.services.workspace_read import WorkspaceReadService
+from backend.services.workspace.purge import purge_workspace_data
+from backend.services.workspace.read import WorkspaceReadService
 from backend.utils.database_errors import is_single_column_unique_violation
 
 SUPPORTED_WORKSPACE_LANGUAGES = {"en", "ko"}

@@ -42,8 +42,8 @@ from backend.services.graph.query_service import (
 from backend.services.graph.semantics import ACTION_SEMANTICS, EDGE_SEMANTICS
 from backend.services.graph.service import VISIBLE_PROJECTION_PAGE_LIMIT
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
-from backend.services.tree_service import create_tree_node
-from backend.services.workspace_urls import workspace_path
+from backend.services.workspace.tree_service import create_tree_node
+from backend.services.workspace.urls import workspace_path
 
 pytestmark = pytest.mark.integration
 

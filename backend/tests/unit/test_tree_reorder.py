@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from backend.models.change import ChangeSet
 from backend.models.tree import WorkspaceTreeNode
 from backend.schemas.tree import TreeReorderRequest
-from backend.services import tree_service
+from backend.services.workspace import tree_service
 
 
 def test_move_completed_while_waiting_for_locks_becomes_a_sibling_reorder(monkeypatch):

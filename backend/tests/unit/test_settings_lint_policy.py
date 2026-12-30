@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
 )

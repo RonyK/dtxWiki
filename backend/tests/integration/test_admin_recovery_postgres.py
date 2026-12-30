@@ -20,7 +20,9 @@ from backend.services.auth.password_recovery_service import (
     PasswordRecoveryAuthorizationError,
     PasswordRecoveryService,
 )
-from backend.services.personal_workspace_service import create_personal_workspace
+from backend.services.workspace.personal_workspace_service import (
+    create_personal_workspace,
+)
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,
     drop_reflected_postgres_metadata,

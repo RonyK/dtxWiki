@@ -22,7 +22,7 @@ from backend.policy.auth import ActorContext
 from backend.policy.rbac import get_workspace_access, grant_workspace_membership
 from backend.schemas.read import WorkspaceCreateRequest
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     WorkspaceDeleteRejectedError,
     WorkspaceWriteService,
 )

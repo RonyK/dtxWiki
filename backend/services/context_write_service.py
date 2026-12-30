@@ -181,7 +181,7 @@ from backend.services.review.risk_policy import (
     risk_at_or_above,
 )
 from backend.services.review.supersession import supersede_review_with_lineage
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES, ActorContext
 from backend.utils.block_identity import (
     BlockMapTransitionError,

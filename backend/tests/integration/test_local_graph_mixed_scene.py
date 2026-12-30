@@ -29,7 +29,7 @@ from backend.services.indexing.edge_registry import (
     refresh_page_edge_projection,
     refresh_tree_edge_projection,
 )
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.tests.integration.test_library_canonical_read_paths import (
     _seed_canonical_fixture,
 )

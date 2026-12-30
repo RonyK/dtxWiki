@@ -29,7 +29,7 @@ def metadata():
 
 @pytest.fixture(scope="module")
 def purge(metadata):
-    return importlib.import_module("backend.services.workspace_purge")
+    return importlib.import_module("backend.services.workspace.purge")
 
 
 def test_every_table_is_either_workspace_scoped_or_declared_global(metadata, purge):
@@ -45,8 +45,8 @@ def test_every_table_is_either_workspace_scoped_or_declared_global(metadata, pur
 
 def test_global_table_list_has_no_stale_entries(metadata, purge):
     unknown = purge.GLOBAL_TABLES - set(metadata.tables)
-    assert not unknown, (
-        "GLOBAL_TABLES names tables that no longer exist: " + ", ".join(sorted(unknown))
+    assert not unknown, "GLOBAL_TABLES names tables that no longer exist: " + ", ".join(
+        sorted(unknown)
     )
 
 

@@ -109,7 +109,7 @@ from backend.services.mcp_chat.mcp_trace_redaction import (
     null_previews,
 )
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.workspace_urls import (
+from backend.services.workspace.urls import (
     agent_page_url,
     context_page_url,
     library_item_url,

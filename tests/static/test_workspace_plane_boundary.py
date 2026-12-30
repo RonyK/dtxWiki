@@ -514,7 +514,7 @@ SESSION_FACTORY_DEP_ALLOWLIST: dict[str, str] = {
         "list_workspaces, create_workspace and get_workspace use control-plane "
         "Workspace rows. update_favorite checks the control-plane Agent Labs "
         "policy for Agent targets before writing favorites on the workspace "
-        "plane. Existing workspace-row reads in workspace_write.delete_workspace "
+        "plane. Existing workspace-row reads in workspace.write.delete_workspace "
         "still use the workspace session."
     ),
     "backend/api/workspace_routes/settings.py": (
@@ -556,7 +556,7 @@ SESSION_FACTORY_DEP_ALLOWLIST: dict[str, str] = {
     ),
     "backend/api/users.py": (
         "update_my_default_workspace's session_factory backs set_user_"
-        "default_workspace (backend/services/workspace_write.py), which "
+        "default_workspace (backend/services/workspace/write.py), which "
         "writes User.default_workspace_id after a WorkspaceMembership check "
         "-- identity-plane."
         " Account withdrawal is session-only, with password confirmation; its "
@@ -565,8 +565,8 @@ SESSION_FACTORY_DEP_ALLOWLIST: dict[str, str] = {
     ),
     "backend/api/workspace_access.py": (
         "Workspace visibility/join-policy settings and join-request "
-        "review, backed by workspace_access_service.py/workspace_directory_"
-        "service.py/workspace_join_service.py -- Workspace, "
+        "review, backed by access_service.py/directory_service.py/"
+        "join_service.py in backend/services/workspace -- Workspace, "
         "WorkspaceMembership, and WorkspaceJoinRequest are all "
         "identity-plane tables; none of these routes resolve a domain "
         "(ContextPage/Library/...) read."
@@ -859,7 +859,7 @@ CROSS_PLANE_WRITE_ROUTE_COUNT = 28
 CROSS_PLANE_WRITE_CONTROL_TABLES = ("workspace", "workspace_job_hint")
 CROSS_PLANE_WRITE_PRODUCERS = (
     "backend/services/page_service.py",
-    "backend/services/tree_service.py",
+    "backend/services/workspace/tree_service.py",
     "backend/services/context_write_service.py",
     "backend/services/jobs/job_hints.py",
 )
@@ -1129,13 +1129,10 @@ def actor_display_importers(*, root: Path = ROOT) -> set[str]:
             continue
         tree = parse_python_file(source_file, root=root)
         for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module in {
-                    "backend.repositories.actor_display",
-                    "backend.services.actor_display",
-                }
-            ):
+            if isinstance(node, ast.ImportFrom) and node.module in {
+                "backend.repositories.actor_display",
+                "backend.services.actor_display",
+            }:
                 hits.add(relative)
                 break
     return hits

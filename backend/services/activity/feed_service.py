@@ -49,7 +49,7 @@ from backend.services.activity.service import (
 )
 from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
 from backend.services.jobs.job_read_service import public_job_failure_code
-from backend.services.workspace_urls import (
+from backend.services.workspace.urls import (
     agent_page_url,
     context_page_url,
     library_item_url,

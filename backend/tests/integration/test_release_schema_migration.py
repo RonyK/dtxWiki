@@ -25,8 +25,8 @@ from backend.models.graph import GraphHistoryCoverage, GraphObservation
 from backend.models.search_index import include_non_fts5_object
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.ops.alembic_migration_graph import schema_release_head
-from backend.services.workspace_purge import purge_workspace_data
-from backend.services.workspace_write import WorkspaceWriteService
+from backend.services.workspace.purge import purge_workspace_data
+from backend.services.workspace.write import WorkspaceWriteService
 from backend.tests.utils.context_git import historical_context_version_model
 from backend.tests.utils.migrated_sqlite_templates import shared_templates
 from backend.tests.utils.migration_paths import configure_test_repositories
@@ -1094,7 +1094,7 @@ def test_initial_release_preserves_key_foreign_key_actions(head_engine):
     # always failed (empirically confirmed: "NOT NULL constraint failed:
     # context_page.workspace_id", not a clean FK error). Every real caller
     # already clears the pointer explicitly before deleting the version
-    # row (see e.g. workspace_write.py's _delete_seed_workspace,
+    # row (see e.g. workspace/write.py's _delete_seed_workspace,
     # context_lifecycle.py, services/review/service.py), so the DB-level
     # SET NULL was dead weight; omitting ondelete makes SQLite's default
     # (RESTRICT) the actual, honest contract.

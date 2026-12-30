@@ -64,7 +64,7 @@ class ContextMediaLogicalCharge(Base):
     no FK to ``context_media_asset`` (only to
     ``context_media_logical_quota_usage.workspace_id``) precisely so it can
     outlive the row it was charged for.
-    ``backend/services/workspace_write.py``'s ``count_media_dependencies``
+    ``backend/services/workspace/write.py``'s ``count_media_dependencies``
     counts every row here -- released or not -- as a retained provenance
     root that blocks workspace deletion, the same family as
     ``StoredBlobRow``/``LibraryLogicalCharge``/``MediaStagingLease``. That is
@@ -303,9 +303,7 @@ class ContextMediaUploadRequest(Base):
     workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     marker_uuid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     page_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    editing_version_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), nullable=False
-    )
+    editing_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     asset_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     sha256: Mapped[str] = mapped_column(Text, nullable=False)
     actor_kind: Mapped[str] = mapped_column(Text, nullable=False)

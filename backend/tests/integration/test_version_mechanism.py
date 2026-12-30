@@ -585,7 +585,7 @@ def test_upgrade_refreshes_what_search_stores_of_existing_pages(
     from backend.schemas.read import SearchFilters
     from backend.services.page_service import PageService
     from backend.services.retrieval.keyword import KeywordRetriever
-    from backend.services.workspace_provisioning import seed_default_workspace
+    from backend.services.workspace.provisioning import seed_default_workspace
 
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     _clone(sqlite_templates, sqlite_settings, "head")

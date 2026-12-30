@@ -18,7 +18,7 @@ from backend.policy.auth import ActorContext
 from backend.schemas.agent import AgentPageDraftRequest
 from backend.services.agent_page_service import AgentPageService
 from backend.services.library_service import LibraryService
-from backend.services.tree_projection import TreeProjectionService
+from backend.services.workspace.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_git import save_then_publish
 

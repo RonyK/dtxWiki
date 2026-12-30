@@ -34,7 +34,7 @@ from backend.services.page_service import (
 )
 from backend.services.review.service import ReviewService
 from backend.services.search_service import SearchService
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.tests.utils.context_git import (
     configure_test_context_storage,
     save_then_publish,

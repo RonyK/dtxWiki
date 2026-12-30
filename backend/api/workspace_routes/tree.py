@@ -29,7 +29,7 @@ from backend.schemas.tree import (
     TreeReorderRequest,
 )
 from backend.services.read_errors import ReadNotFoundError, ReadServiceError
-from backend.services.tree_service import require_tree_node
+from backend.services.workspace.tree_service import require_tree_node
 
 router = create_workspace_router()
 

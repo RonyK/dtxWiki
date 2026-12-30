@@ -38,8 +38,11 @@ from backend.services.index_refs import (
     parse_index_ref,
     title_text,
 )
-from backend.services.tree_projection import TreeProjection, TreeProjectionService
-from backend.services.workspace_urls import (
+from backend.services.workspace.tree_projection import (
+    TreeProjection,
+    TreeProjectionService,
+)
+from backend.services.workspace.urls import (
     agent_page_url,
     context_page_url,
     folder_url,
@@ -157,7 +160,7 @@ def build_routing_index(
         markdown = "\n".join([header, "", *lines]).rstrip() + "\n"
         return RoutingIndex(markdown, tuple(entries), overflow, target)
 
-    from backend.services.tree_service import section_root_node
+    from backend.services.workspace.tree_service import section_root_node
 
     lines = [f"# {workspace_slug} \u2014 knowledge index", ""]
     all_entries: list[IndexEntry] = []
@@ -312,7 +315,7 @@ def _resolve_node_ref(
     parts = [part for part in ref.strip().strip("/").split("/") if part]
     if not parts:
         raise IndexNodeNotFoundError(original_ref)
-    from backend.services.tree_service import section_root_node
+    from backend.services.workspace.tree_service import section_root_node
 
     section = parts[0]
     try:

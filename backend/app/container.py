@@ -414,7 +414,7 @@ class ServiceRegistry:
 
     @cached_property
     def workspace_content_storage(self):
-        from backend.services.workspace_content_storage import WorkspaceContentStorage
+        from backend.services.workspace.content_storage import WorkspaceContentStorage
 
         return WorkspaceContentStorage(
             blob_store_provider=self.blob_store_provider,
@@ -427,13 +427,13 @@ class ServiceRegistry:
 
     @cached_property
     def tree_read(self):
-        from backend.services.tree_read import TreeReadService
+        from backend.services.workspace.tree_read import TreeReadService
 
         return TreeReadService()
 
     @cached_property
     def tree(self):
-        from backend.services.tree_service import TreeService
+        from backend.services.workspace.tree_service import TreeService
 
         return TreeService(
             tree_read_service=self.tree_read,
@@ -444,13 +444,13 @@ class ServiceRegistry:
 
     @cached_property
     def workspace_read(self):
-        from backend.services.workspace_read import WorkspaceReadService
+        from backend.services.workspace.read import WorkspaceReadService
 
         return WorkspaceReadService()
 
     @cached_property
     def workspace_write(self):
-        from backend.services.workspace_write import WorkspaceWriteService
+        from backend.services.workspace.write import WorkspaceWriteService
 
         return WorkspaceWriteService()
 
@@ -1004,7 +1004,7 @@ class ServiceRegistry:
 
     @cached_property
     def settings_svc(self):
-        from backend.services.settings_service import SettingsService
+        from backend.services.workspace.settings_service import SettingsService
 
         return SettingsService(
             lint_registry=self.lint_registry,

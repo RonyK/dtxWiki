@@ -41,7 +41,7 @@ from backend.services.indexing.edge_registry import (
     co_read_source,
     refresh_co_access_edge_projection,
 )
-from backend.services.workspace_urls import agent_page_url
+from backend.services.workspace.urls import agent_page_url
 
 TRAIL_WINDOW_DAYS = 30
 HOT_CONCEPT_LIMIT = 10

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from backend.models.tree import WorkspaceTreeNode
 from backend.policy.auth import ActorContext
 from backend.repositories.workspace_scoped import list_in_workspace
-from backend.services.tree_projection import TreeProjectionService
+from backend.services.workspace.tree_projection import TreeProjectionService
 
 
 def visible_target_locations(

@@ -42,7 +42,7 @@ from backend.services.context_link_targets import ask_context_link_targets
 from backend.services.graph.service import GraphService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.search_service import SearchService
-from backend.services.workspace_urls import workspace_path
+from backend.services.workspace.urls import workspace_path
 from backend.spi.llm import CanonicalTextResult, GenerationFeatures, TextMessage
 from backend.tests.utils.ask import create_turn_in_session
 

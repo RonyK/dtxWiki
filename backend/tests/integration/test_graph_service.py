@@ -36,7 +36,7 @@ from backend.services.indexing.edge_registry import (
 )
 from backend.services.page_service import PageService
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 
 pytestmark = pytest.mark.integration
 

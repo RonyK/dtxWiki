@@ -3102,7 +3102,7 @@ class OAuthService:
         workspace-scoped access reduction is expressed purely as a consent-row
         removal, a different operation already implemented by
         ``revoke_workspace_oauth_consent`` (wired into
-        ``workspace_membership_service.py``'s member-removal flow).
+        ``workspace/membership_service.py``'s member-removal flow).
 
         Returns one of:
         * ``"refresh_token"`` — revoke matched a refresh token row
@@ -4117,7 +4117,7 @@ def revoke_workspace_oauth_consent(
     workspaces the same (user, client) pair still has consent for are
     untouched, unlike revoke_live_token_grant_families (whole-family, no
     workspace scoping since OAuthRefreshToken.workspace_id no longer
-    exists). Used by workspace_membership_service on member removal.
+    exists). Used by workspace.membership_service on member removal.
 
     T4.5 judgment call, deliberately NOT given a register_fan_out call:
     denial is already immediate via the control-index row's absence (the

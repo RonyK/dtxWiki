@@ -121,7 +121,7 @@ class SqlAlchemyContextLogicalQuota:
             # ContextMediaAsset row this charge originally belonged to may
             # since have been drained (drain_gc_candidate deletes the asset
             # row but deliberately never this charge -- see
-            # backend/services/workspace_write.py's
+            # backend/services/workspace/write.py's
             # count_media_dependencies, which counts a Context logical
             # charge "even after release" as a retained provenance root
             # blocking workspace deletion, the same family as

@@ -47,7 +47,9 @@ from backend.services.auth.session_issuer import (
     authenticated_user as authenticated_user,
 )
 from backend.services.auth.session_issuer import issue_native_session
-from backend.services.personal_workspace_service import create_personal_workspace
+from backend.services.workspace.personal_workspace_service import (
+    create_personal_workspace,
+)
 from backend.utils.database_errors import is_single_column_unique_violation
 
 logger = logging.getLogger("dtxwiki.session")

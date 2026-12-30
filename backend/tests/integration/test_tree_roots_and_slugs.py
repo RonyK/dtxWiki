@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.models.tree import TreePolicy, WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest
-from backend.services.tree_service import (
+from backend.services.workspace.tree_service import (
     TreeService,
     resolve_tree_parent,
     section_root_node,
@@ -159,6 +159,7 @@ def test_sort_key_never_collides_after_archive(session_factory):
             )
         ).all()
         assert len(visible_keys) == len(set(visible_keys))
+
 
 @pytest.mark.parametrize(
     ("title", "slug", "expected_slug"),

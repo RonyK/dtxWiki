@@ -16,7 +16,10 @@ from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.index_refs import format_index_ref
 from backend.services.okf import build_workspace_index, render_export_manifest
 from backend.services.page_service import sync_page_projections
-from backend.services.tree_service import TreeService, ensure_primary_tree_placement
+from backend.services.workspace.tree_service import (
+    TreeService,
+    ensure_primary_tree_placement,
+)
 
 pytestmark = pytest.mark.integration
 

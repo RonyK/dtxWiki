@@ -43,7 +43,7 @@ from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     review_risk_snapshot,
 )
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES
 from backend.utils.content_recency import normalize_content_recency
 from backend.utils.page_frontmatter import validate_agent_markdown_input

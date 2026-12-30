@@ -202,7 +202,7 @@ WORKSPACE_EDITABLE_FIELDS = {
 # stale requests open and instantly re-expose every page that used to be
 # public, with no confirmation and no audit trail. `key not in
 # WORKSPACE_EDITABLE_FIELDS` below is what actually rejects it; visibility
-# changes go through Access & sharing (workspace_access_service.py) instead.
+# changes go through Access & sharing (workspace/access_service.py) instead.
 ASK_RETRIEVAL_MODES = ("auto", "keyword", "semantic", "hybrid")
 
 

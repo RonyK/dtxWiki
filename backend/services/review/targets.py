@@ -33,7 +33,7 @@ from backend.services.actor_visible_read import (
 )
 from backend.services.context_lifecycle import is_publishable_draft
 from backend.services.context_version_storage import ContextStorageServiceError
-from backend.services.workspace_urls import (
+from backend.services.workspace.urls import (
     agent_page_url,
     library_artifact_url,
     library_item_url,
@@ -112,7 +112,7 @@ def _context_placement_target(
     does not establish what content this change set reviewed: its associated
     Context ingress operation must bind the same page and a readable version.
     """
-    from backend.services.tree_read import TreeReadService
+    from backend.services.workspace.tree_read import TreeReadService
 
     node = get_in_workspace(
         session,

@@ -226,7 +226,7 @@ def build_workspace_index_document(
         build_routing_index,
         count_content_nodes,
     )
-    from backend.services.tree_projection import TreeProjectionService
+    from backend.services.workspace.tree_projection import TreeProjectionService
 
     projection = TreeProjectionService().load(
         session, workspace_id, actor, sections=sections
