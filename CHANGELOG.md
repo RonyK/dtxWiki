@@ -183,6 +183,12 @@
   live env files resolve to different data, database or Library locations.
   JWT keys and LLM keyrings follow the backed-up env and use the configured
   systemd service group.
+- `dtxwiki migrate-data` no longer stops at a database that holds Library
+  files, citations, references between documents, or public pages. It keeps
+  when pages and other records were last changed instead of setting the time
+  of the copy, and rebuilds the keyword search index of a SQLite target, which
+  was left empty until `dtxwiki reindex` ran. A database copied before keeps
+  the times of that copy.
 
 ### LLM connections
 

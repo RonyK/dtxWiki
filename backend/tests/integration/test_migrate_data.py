@@ -8,6 +8,7 @@ unconditionally; the PostgreSQL round-trip skips when no PG URL is set.
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -33,15 +34,23 @@ from backend.models.context import (
     ContextPageVersion,
     ContextVersionHistoryParent,
 )
+from backend.models.document_reference import ContextDocumentReference
 from backend.models.workspace import Workspace
 from backend.scripts.migrate_data import _resolve_order, migrate_data
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.public_page_exposure import (
+    INDEXED_WEB,
+    grant_public_page_exposure,
+)
 from backend.tests.utils.postgres import create_isolated_postgres_metadata
 from backend.tests.utils.postgres_reset import reset_postgres_test_database
 
 TEST_REVISION = ScriptDirectory.from_config(
     Config(str(resolve_alembic_ini()))
 ).get_current_head()
+
+
+_EDITED_AT = datetime(2026, 1, 2, tzinfo=UTC)
 
 
 def _create_schema(url: str) -> None:
@@ -69,7 +78,10 @@ def _seed(url: str) -> None:
 
 
 def _seed_history_parent(url: str) -> tuple[object, object]:
-    """A preserved History link: keyed by version_id, with a deferred parent."""
+    """A public page that links to itself, and a preserved History link.
+
+    CHECK constraints name the columns these rows refer to others with.
+    """
     engine = make_engine(url)
     try:
         with sessionmaker(bind=engine, expire_on_commit=False).begin() as session:
@@ -102,6 +114,16 @@ def _seed_history_parent(url: str) -> tuple[object, object]:
                     parent_version_id=first.id,
                 )
             )
+            session.add(
+                ContextDocumentReference(
+                    workspace_id=workspace_id,
+                    owner_version_id=second.id,
+                    target_kind="context_page",
+                    context_page_id=page.id,
+                )
+            )
+            grant_public_page_exposure(page, scope=INDEXED_WEB, version_id=second.id)
+            page.updated_at = _EDITED_AT
             return second.id, first.id
     finally:
         engine.dispose()
@@ -246,7 +268,14 @@ def test_sqlite_to_sqlite_roundtrip(tmp_path: Path) -> None:
                     ContextVersionHistoryParent.parent_version_id,
                 )
             ).one()
+            indexed = conn.scalar(text("SELECT count(*) FROM search_doc_fts"))
+            page = conn.execute(
+                select(ContextPage.public_exposed_version_id, ContextPage.updated_at)
+            ).one()
         assert workspace_slug == "default"
+        # Keyword search finds the copied pages without a reindex.
+        assert indexed
+        assert (page[0], page[1].replace(tzinfo=UTC)) == (history[0], _EDITED_AT)
         assert tuple(copied) == history
     finally:
         engine.dispose()

@@ -1,27 +1,34 @@
 """Copy dtxWiki ORM data between SQLAlchemy backends.
 
 Both source and target must already have the same logical schema applied.
-The migration copies ORM-managed tables only; Alembic metadata is validated
-before copying and is not copied as user data.
+The migration copies ORM-managed tables only, and rebuilds the keyword search
+index from them; Alembic metadata is validated before copying and is not copied
+as user data.
 """
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from sqlalchemy import Engine, MetaData, Table, func, select
+from sqlalchemy import CheckConstraint, Column, Engine, MetaData, Table, func, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from backend.app.db import make_engine
+from backend.app.container import DatabaseProvider
+from backend.app.db import make_engine, make_session_factory
 from backend.app.runtime_resources import RuntimeResources, acquire_paths
 from backend.app.settings import Settings
+from backend.domain.read_errors import ContextStorageServiceError
 from backend.models import Base
 from backend.models.search_index import is_fts5_projection_table
+from backend.models.workspace import Workspace
+from backend.services.indexing.fts5 import Fts5Indexer
 from backend.services.ops import runtime_lock
 from backend.services.ops.db_lock import SqliteLockedError, probe_sqlite_writable
 from backend.services.ops.migration_preflight import (
@@ -29,6 +36,8 @@ from backend.services.ops.migration_preflight import (
     evaluate_migration_preflight,
     make_non_mutating_engine,
 )
+
+logger = logging.getLogger(__name__)
 
 # Table, primary-key values in table.primary_key column order, restored values.
 DeferredUpdate = tuple[Table, tuple[Any, ...], dict[str, Any]]
@@ -207,6 +216,7 @@ def _migrate_data_locked(
                 )
         if not dry_run:
             _apply_deferred_updates(target, pending)
+            _rebuild_search_index(target_url, target)
         return MigrationReport(
             tables=table_results,
             dry_run=dry_run,
@@ -308,6 +318,15 @@ def _read_alembic_revision(database_url: str, label: str) -> MigrationPreflight:
     return preflight
 
 
+# A public page and the version it shows refer to each other, and a CHECK ties
+# these columns together: the page is copied as not public, then completed.
+_COMPLETED_LATER = {
+    "context_page": frozenset(
+        {"is_public", "public_exposure_scope", "public_exposed_version_id"}
+    )
+}
+
+
 def _resolve_order(
     metadata: MetaData,
 ) -> tuple[list[Table], dict[str, frozenset[str]]]:
@@ -319,6 +338,9 @@ def _resolve_order(
     INSERT, then restoring those values after all rows exist. ``MATCH FULL``
     and other non-SIMPLE constraints are deferred only when every local column
     is nullable, because a partially NULL key is not an absent reference.
+
+    A column that a CHECK constraint names is not deferred, as a row without it
+    may be refused: its FK orders the tables instead.
     """
     tables: list[Table] = list(metadata.tables.values())
     by_name: dict[str, Table] = {t.name: t for t in tables}
@@ -327,17 +349,31 @@ def _resolve_order(
     deps: dict[str, set[str]] = {t.name: set() for t in tables}
 
     for table in tables:
+        completed_later = _COMPLETED_LATER.get(table.name, frozenset())
+        if completed_later:
+            deferred[table.name] = set(completed_later)
+        checked = " ".join(
+            str(constraint.sqltext)
+            for constraint in table.constraints
+            if isinstance(constraint, CheckConstraint)
+        )
         for fkc in table.foreign_key_constraints:
             cols = list(fkc.columns)
             target_name = fkc.referred_table.name
             nullable_cols = [column for column in cols if column.nullable]
             match = (fkc.match or "SIMPLE").upper()
-            can_defer = bool(nullable_cols) and (
-                match == "SIMPLE" or len(nullable_cols) == len(cols)
+            free_cols = [
+                column
+                for column in nullable_cols
+                if column.name in completed_later
+                or not re.search(rf"\b{column.name}\b", checked)
+            ]
+            can_defer = bool(free_cols) and (
+                match == "SIMPLE" or len(free_cols) == len(cols)
             )
             if can_defer:
                 deferred.setdefault(table.name, set()).update(
-                    column.name for column in nullable_cols
+                    column.name for column in free_cols
                 )
             elif target_name == table.name:
                 raise RuntimeError(
@@ -402,16 +438,22 @@ def _copy_table(
                                 update_values = {
                                     col: row[col]
                                     for col in deferred_cols
-                                    if row.get(col) is not None
+                                    if row[col] is not None and row[col] is not False
                                 }
                                 if update_values:
+                                    # Or the update would stamp today's date.
+                                    update_values |= {
+                                        column.name: row[column.name]
+                                        for column in table.columns
+                                        if column.onupdate is not None
+                                    }
                                     key = tuple(
                                         row[column.name]
                                         for column in table.primary_key.columns
                                     )
                                     pending.append((table, key, update_values))
                                 for col in deferred_cols:
-                                    row[col] = None
+                                    row[col] = _blank(table.columns[col])
                         inserted = dst_conn.execute(statement, rows)
                         inserted_rows += inserted.rowcount or 0
                         batch = mappings.fetchmany(batch_size)
@@ -440,11 +482,27 @@ def _insert_ignore_statement(target: Engine, table: Table):
     return table.insert()
 
 
+def _blank(column: Column) -> bool | None:
+    """What a deferred column holds until the second pass."""
+    return None if column.nullable else False
+
+
 def _apply_deferred_updates(target: Engine, updates: Sequence[DeferredUpdate]) -> None:
+    """Complete the rows that are as this copy, or an interrupted one, left them.
+
+    With ``force`` the target may be in use already: a page that stopped being
+    public there must not become public again.
+    """
     if not updates:
         return
     with target.begin() as conn:
         for table, key, values in updates:
+            unchanged = (
+                column == (value if column.onupdate is not None else _blank(column))
+                for column, value in (
+                    (table.columns[name], value) for name, value in values.items()
+                )
+            )
             conn.execute(
                 table.update()
                 .where(
@@ -453,10 +511,31 @@ def _apply_deferred_updates(target: Engine, updates: Sequence[DeferredUpdate]) -
                         for column, value in zip(
                             table.primary_key.columns, key, strict=True
                         )
-                    )
+                    ),
+                    *unchanged,
                 )
                 .values(**values)
             )
+
+
+def _rebuild_search_index(target_url: str, target: Engine) -> None:
+    """Keyword search reads SQLite's FTS5 tables, which are not ORM tables."""
+    sessions = make_session_factory(target)
+    indexer = Fts5Indexer(
+        DatabaseProvider(Settings(database_url=target_url), session_factory=sessions)
+    )
+    with sessions() as session:
+        workspace_ids = session.scalars(select(Workspace.id)).all()
+    try:
+        for workspace_id in workspace_ids:
+            indexer.rebuild(workspace_id=workspace_id)
+    except ContextStorageServiceError as exc:
+        # The copy is complete; page texts kept in repositories/ are not here.
+        logger.warning(
+            "Data is copied, but keyword search is not complete (%s): put the "
+            "repositories/ directory in place and run `dtxwiki reindex`.",
+            exc,
+        )
 
 
 def main() -> None:
