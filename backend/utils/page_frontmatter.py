@@ -10,6 +10,7 @@ from backend.utils.frontmatter_header import (
     header_end_line,
     header_span,
     read_header,
+    read_header_lines,
     split_labels,
 )
 from backend.utils.markdown_fence import fence_opener, is_fence_closer
@@ -291,7 +292,8 @@ def page_properties(
     span = header_span(markdown)
     text = "" if span is None else markdown[span[0] : span[1]]
     # The last entry counts when a key is written twice, as in Header.get().
-    for entry in {entry.key: entry for entry in read_header(text).entries}.values():
+    entries = {entry.key: entry for entry in read_header_lines(text).entries}
+    for entry in entries.values():
         key = _one_line(entry.key)
         if key not in _NOT_PROPERTIES:
             # Keys that differ only in their blanks are one property here.

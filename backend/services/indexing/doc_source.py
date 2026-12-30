@@ -60,14 +60,14 @@ def properties_excerpt(properties: dict[str, str], limit: int) -> str:
         for key, text in properties.items()
     ]
     # Short ones first: a long text must not crowd out `status: deprecated`.
-    kept: set[str] = set()
+    kept: set[int] = set()
     size = 0
-    for item in sorted(stated, key=len):
-        size += len(item) + 2
+    for index in sorted(range(len(stated)), key=lambda index: len(stated[index])):
+        size += len(stated[index]) + 2
         if size > limit:
             break
-        kept.add(item)
-    return "; ".join(item for item in stated if item in kept)
+        kept.add(index)
+    return "; ".join(stated[index] for index in sorted(kept))
 
 
 def compose_context_doc_source(
