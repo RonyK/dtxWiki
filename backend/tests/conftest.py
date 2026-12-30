@@ -30,7 +30,10 @@ from backend.services.auth.oauth_service import (
     _TOKEN_IP_BUCKET,
 )
 from backend.services.auth.session_service import _AUTH_EMAIL_BUCKET, _AUTH_IP_BUCKET
-from backend.services.page_service import PageService, _clear_anchor_resolve_cache
+from backend.services.context.page_service import (
+    PageService,
+    _clear_anchor_resolve_cache,
+)
 from backend.tests.utils.environment import (
     TEST_CLIENT_ALLOWED_HOSTS,
     TEST_CLIENT_ALLOWED_HOSTS_ENV,

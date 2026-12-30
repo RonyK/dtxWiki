@@ -24,7 +24,7 @@ from backend.policy.rbac import (
 )
 from backend.repositories.workspace_repo import insert_workspace
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.context_commands import review_binding
 

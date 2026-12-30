@@ -16,8 +16,8 @@ from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftReque
 from backend.scripts.close_ghost_pending_reviews import find_ghost_reviews
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.credential_hashing import CredentialHasher
-from backend.services.context_write_service import ContextWriteService
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read_errors import (
     ReviewDecisionIdConflictError,
     StaleBaseVersionError,

@@ -42,13 +42,13 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.tree import TreeFolderCreateRequest, TreeMoveRequest
 from backend.services.agent.delegated_tasks import produce_folder_summary_tasks
+from backend.services.context.public_page_exposure import grant_public_page_exposure
 from backend.services.entity_ref import EntityKind
 from backend.services.graph.service import GraphService
 from backend.services.indexing.edge_registry import (
     rebuild_edge_projection,
     refresh_page_edge_projection,
 )
-from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.read.temporal_read import (
     publish_timeline,
     resolve_version_as_of,
@@ -500,7 +500,7 @@ def test_what_changed_hides_archived_never_published_page(
     session_factory,
 ):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     # Explicit chronology; production clock-step semantics remain unresolved.
     since = _at(0)
@@ -599,7 +599,7 @@ def test_page_move_refreshes_tree_edges_without_reindex(session_factory, page_se
 
 def test_write_draft_revives_page_under_archived_folder(session_factory, page_service):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     tree = TreeService()
     with session_factory.begin() as session:
@@ -1161,7 +1161,7 @@ def test_rest_direct_write_produces_page_meta_refresh(session_factory, page_serv
 
 def test_bundle_hash_stable_across_draft_only_edits(session_factory, page_service):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
     from backend.services.read.okf import render_workspace_bundle_markdown
 
     payload = page_service.write_page(
@@ -1323,7 +1323,7 @@ def test_llms_txt_excludes_draft_only_and_archived_public_pages(
     page_service, session_factory
 ):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     published = page_service.write_page(
         workspace_slug="default",

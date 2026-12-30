@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.models.base import Base
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 
 
 @pytest.fixture

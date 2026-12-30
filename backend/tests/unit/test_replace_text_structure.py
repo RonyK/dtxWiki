@@ -11,8 +11,11 @@ import pytest
 from pydantic import TypeAdapter
 
 from backend.schemas.context_edit import EditOperation
-from backend.services.context_editing import ContextEditError, apply_operations
-from backend.services.edit_receipt import build_edit_receipt, patch_operation_receipts
+from backend.services.context.edit_receipt import (
+    build_edit_receipt,
+    patch_operation_receipts,
+)
+from backend.services.context.editing import ContextEditError, apply_operations
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.markdown_outline import parse_outline
 

@@ -112,7 +112,7 @@ class TreeService:
                 ask_session.title_user_edited = True
         elif node.target_kind == "context_page" and node.target_id is not None:
             from backend.models.context import ContextPage
-            from backend.services.page_service import sync_page_projections
+            from backend.services.context.page_service import sync_page_projections
 
             page = get_in_workspace(
                 session,
@@ -127,14 +127,14 @@ class TreeService:
                 )
                 from backend.repositories.db_write_intent import acquire_write_intent
                 from backend.schemas.context_write import PublishContextPageRequest
-                from backend.services.context_draft_workflow import (
+                from backend.services.context.draft_workflow import (
                     ContextTransactionFactory,
                     metadata_dict,
                     metadata_for,
                     record_draft_save,
                 )
-                from backend.services.context_write_service import ContextWriteService
-                from backend.services.page_service import PageService
+                from backend.services.context.page_service import PageService
+                from backend.services.context.write_service import ContextWriteService
 
                 acquire_write_intent(session)
                 service = PageService(
@@ -1543,13 +1543,13 @@ def _cascade_archive_to_targets(
     from backend.models.agent import AgentPage
     from backend.models.context import ContextPage
     from backend.models.library import LibraryItem
+    from backend.services.context.page_service import sync_page_projections
+    from backend.services.context.public_page_exposure import clear_public_page_exposure
     from backend.services.indexing.db_native import remove_document_chunks
     from backend.services.indexing.fts5 import (
         sync_agent_page_doc_sources,
         sync_library_doc_sources,
     )
-    from backend.services.page_service import sync_page_projections
-    from backend.services.public_page_exposure import clear_public_page_exposure
 
     for node in nodes:
         if node.target_kind == "context_page" and node.target_id is not None:
@@ -1629,12 +1629,12 @@ def _revive_primary_node(
     from backend.models.agent import AgentPage
     from backend.models.context import ContextPage, ContextPageVersion
     from backend.models.library import LibraryItem
-    from backend.services.context_lifecycle import record_unarchive
+    from backend.services.context.lifecycle import record_unarchive
+    from backend.services.context.page_service import sync_page_projections
     from backend.services.indexing.fts5 import (
         sync_agent_page_doc_sources,
         sync_library_doc_sources,
     )
-    from backend.services.page_service import sync_page_projections
 
     context_page = None
     if node.target_kind == "context_page" and node.target_id is not None:

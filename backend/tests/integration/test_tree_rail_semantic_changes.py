@@ -67,7 +67,7 @@ def _publish_context_change(
     original_body,
     updated_body,
 ):
-    clock = _clock(monkeypatch, "backend.services.context_lifecycle")
+    clock = _clock(monkeypatch, "backend.services.context.lifecycle")
     original = page_service.write_page(
         workspace_slug="default",
         slug="semantic-content-clock",

@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy import select
 
 import backend.repositories.context_page_repo as context_page_repo_module
-import backend.services.context_editing as context_editing_module
-import backend.services.page_service as page_service_module
+import backend.services.context.editing as context_editing_module
+import backend.services.context.page_service as page_service_module
 import backend.utils.block_identity as block_identity_module
 from backend.mcp.router import dispatch
 from backend.models.context import ContextPageVersion

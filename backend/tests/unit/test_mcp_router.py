@@ -16,7 +16,7 @@ from backend.models.workspace_credential_grant import WorkspaceCredentialGrant
 from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 
 
 # resolve_target_actor requires an explicit `db` (Epic-2 D-1: the

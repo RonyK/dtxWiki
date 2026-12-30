@@ -23,6 +23,7 @@ from backend.models.library import (
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
+from backend.services.context.page_service import PageService
 from backend.services.entity_ref import EntityKind
 from backend.services.graph.service import (
     GRAPH_TREE_HYDRATION_ANCESTOR_DEPTH_LIMIT,
@@ -34,7 +35,6 @@ from backend.services.indexing.edge_registry import (
     EDGE_EXTRACTORS,
     refresh_tree_edge_projection,
 )
-from backend.services.page_service import PageService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.workspace.tree_service import ensure_primary_tree_placement
 
@@ -357,7 +357,7 @@ def test_viewer_never_receives_invisible_targets(
         draft.latest_draft_version_id = version.id
         draft_id = draft.id
         # resolve the pending wikilink target and rebuild edges
-        from backend.services.page_service import refresh_page_links
+        from backend.services.context.page_service import refresh_page_links
 
         source_page = session.get(ContextPage, published.id)
         head = session.get(ContextPageVersion, source_page.current_published_version_id)

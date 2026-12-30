@@ -368,7 +368,7 @@ def test_list_findings_hides_draft_only_unresolved_link(session_factory):
     # read the draft still sees a slug that only exists in it.
     from backend.models.context import ContextPageVersion
     from backend.policy.auth import ActorContext
-    from backend.services.page_service import refresh_page_links
+    from backend.services.context.page_service import refresh_page_links
 
     svc = LintService()
     with session_factory.begin() as session:

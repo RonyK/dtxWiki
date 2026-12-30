@@ -13,10 +13,10 @@ from backend.models.context import (
 from backend.models.lint import LintFinding
 from backend.models.workspace import Workspace
 from backend.schemas.lint import LintRunCreateRequest
+from backend.services.context.page_service import refresh_page_links
 from backend.services.lint import LintContext, LintRegistry
 from backend.services.lint.scopes import findings_for_target
 from backend.services.lint.service import LintService
-from backend.services.page_service import refresh_page_links
 
 pytestmark = pytest.mark.integration
 

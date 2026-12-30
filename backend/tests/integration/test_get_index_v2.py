@@ -13,7 +13,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import sync_page_projections
+from backend.services.context.page_service import sync_page_projections
 from backend.services.read.index_refs import format_index_ref
 from backend.services.read.okf import build_workspace_index, render_export_manifest
 from backend.services.workspace.tree_service import (

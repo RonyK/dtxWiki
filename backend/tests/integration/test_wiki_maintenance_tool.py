@@ -17,7 +17,7 @@ from backend.services.agent.client_round_state import (
     ClientRoundStateCodec,
 )
 from backend.services.agent.delegated_tasks import create_task
-from backend.services.body_preparer import BodyPreparer
+from backend.services.context.body_preparer import BodyPreparer
 
 
 def _workspace_id(page_service):

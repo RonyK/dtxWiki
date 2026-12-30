@@ -84,16 +84,32 @@ from backend.schemas.page import (
     PublicPagePayload,
 )
 from backend.services.audit_service import AuditService
-from backend.services.body_preparer import (
+from backend.services.context.anchor_resolver import (
+    AnchorStatus,
+    ResolvedAnchor,
+    resolve_anchor,
+)
+from backend.services.context.body_preparer import (
     BodyInput,
     BodyPreparer,
     PageMetadataInput,
     WriteContext,
 )
-from backend.services.context.anchor_resolver import (
-    AnchorStatus,
-    ResolvedAnchor,
-    resolve_anchor,
+from backend.services.context.edit_receipt import (
+    build_edit_receipt,
+    patch_operation_receipts,
+)
+from backend.services.context.editing import (
+    ContextEditError,
+    apply_operations_with_block_map,
+    block_operation_provenance,
+)
+from backend.services.context.lifecycle import (
+    combined_context_draft_target_id,
+    combined_context_draft_targets,
+    project_context_version,
+    record_context_decision,
+    record_metadata_snapshot,
 )
 from backend.services.context.link_targets import context_link_targets
 from backend.services.context.media_legacy_cutover import (
@@ -101,27 +117,17 @@ from backend.services.context.media_legacy_cutover import (
     require_no_visible_legacy_media,
 )
 from backend.services.context.page_link_ordering import page_link_snippet_order
-from backend.services.context_editing import (
-    ContextEditError,
-    apply_operations_with_block_map,
-    block_operation_provenance,
+from backend.services.context.public_page_exposure import (
+    clear_public_page_exposure,
+    exposure_scope_for_workspace,
+    grant_public_page_exposure,
+    valid_public_exposed_version_id,
 )
-from backend.services.context_lifecycle import (
-    combined_context_draft_target_id,
-    combined_context_draft_targets,
-    project_context_version,
-    record_context_decision,
-    record_metadata_snapshot,
-)
-from backend.services.context_push import target_ids_for_operations
-from backend.services.context_version_storage import ContextStorageServiceError
-from backend.services.context_visibility import (
+from backend.services.context.push import target_ids_for_operations
+from backend.services.context.version_storage import ContextStorageServiceError
+from backend.services.context.visibility import (
     visible_context_version_expression,
     visible_context_version_id,
-)
-from backend.services.edit_receipt import (
-    build_edit_receipt,
-    patch_operation_receipts,
 )
 from backend.services.entity_ref import normalize_entity_name
 from backend.services.jobs.job_queue import (
@@ -135,12 +141,6 @@ from backend.services.lint.rules_format import (
 from backend.services.mcp_chat.mcp_write_idempotency import (
     execute_idempotent_write,
     request_fingerprint,
-)
-from backend.services.public_page_exposure import (
-    clear_public_page_exposure,
-    exposure_scope_for_workspace,
-    grant_public_page_exposure,
-    valid_public_exposed_version_id,
 )
 from backend.services.read.actor_visible_read import (
     context_page_visible,
@@ -744,7 +744,7 @@ class PageService:
         start_from: UUID | None = None,
     ) -> tuple[ContextPage, ContextPageVersion]:
         """Resolve the visible version, including the default for an edit."""
-        from backend.services.context_drafts import load_draft_slots
+        from backend.services.context.drafts import load_draft_slots
 
         page = self._resolve_page(session, page_id, workspace_slug, slug)
         selected_version_id = version_id
@@ -1343,7 +1343,7 @@ class PageService:
         from dataclasses import replace
 
         from backend.context_versions.merge import result_hash
-        from backend.services.context_draft_workflow import metadata_for
+        from backend.services.context.draft_workflow import metadata_for
 
         current = metadata_for(page, version)
         prepared = self._prepare_body(
@@ -1403,7 +1403,7 @@ class PageService:
     def _bring_in_basis(
         self, session, page, version_id, start_from_version_id, actor_kind, actor_id
     ):
-        from backend.services.context_lifecycle import combined_context_draft_target_id
+        from backend.services.context.lifecycle import combined_context_draft_target_id
 
         basis = self._require_page_version(session, page, version_id)
         if start_from_version_id is not None and start_from_version_id != basis.id:
@@ -1461,7 +1461,7 @@ class PageService:
             ReferenceLimitError,
             document_references_hash,
         )
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             edit_merge_candidate,
             matches_commit_content,
             plan_bring_in,
@@ -1612,8 +1612,8 @@ class PageService:
 
     def _project_combine_diff(self, session, page, plan, preview, request):
         from backend.services.citation.document_references import ReferenceLimitError
-        from backend.services.context_combine_diff import build_combine_diff
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.combine_diff import build_combine_diff
+        from backend.services.context.draft_workflow import (
             matches_reference_result,
             metadata_dict,
             metadata_for,
@@ -1715,7 +1715,7 @@ class PageService:
             lock_live_merge_reference_targets,
             replace_authored_document_references,
         )
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             edit_merge_candidate,
             metadata_dict,
             metadata_for,
@@ -1723,7 +1723,7 @@ class PageService:
             record_draft_save,
             set_parents,
         )
-        from backend.services.context_lifecycle import (
+        from backend.services.context.lifecycle import (
             CONTEXT_DRAFT_COMBINED_EVENT,
             combined_draft_requires_human_review,
         )
@@ -1978,7 +1978,7 @@ class PageService:
     ):
         if not actor_can_read_drafts(actor):
             raise PageNotFoundError("reconciliation not found")
-        from backend.services.context_reconciliation import (
+        from backend.services.context.reconciliation import (
             load_reconciliation_snapshot,
             project_reconciliation_detail,
         )
@@ -2025,7 +2025,7 @@ class PageService:
             ContextReconciliationDryRunResult,
             ContextReconciliationPreview,
         )
-        from backend.services.context_write_service import ContextWriteService
+        from backend.services.context.write_service import ContextWriteService
 
         operations = [
             ResolveConflictOperation(
@@ -2119,7 +2119,7 @@ class PageService:
                 raise PageNotFoundError("page not found")
             version = self._require_page_version(session, page, version_id)
             assert actor is not None
-            from backend.services.context_reconciliation import (
+            from backend.services.context.reconciliation import (
                 discard_reconciliation_branch,
             )
 
@@ -2197,7 +2197,7 @@ class PageService:
         the write. ``None`` skips the check (in-process and MCP callers).
         """
         from backend.schemas.context_write import PublishContextPageRequest
-        from backend.services.context_write_service import ContextWriteService
+        from backend.services.context.write_service import ContextWriteService
 
         if publish_despite_findings and actor_provenance != "browser_session":
             raise PageValidationError(
@@ -2281,7 +2281,7 @@ class PageService:
                     from backend.services.citation.document_references import (
                         lock_live_merge_reference_targets,
                     )
-                    from backend.services.context_draft_workflow import (
+                    from backend.services.context.draft_workflow import (
                         direct_publication_risk,
                         merge_write_candidate,
                     )
@@ -2595,7 +2595,7 @@ class PageService:
             ReferenceLimitError,
             read_document_references,
         )
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             matches_reference_result,
             metadata_for,
             preview_merge,
@@ -2726,7 +2726,7 @@ class PageService:
         actor_provenance: str,
     ) -> PagePayload:
         """Restore old content as a new draft based on today's published commit."""
-        from backend.services.context_draft_workflow import metadata_dict, metadata_for
+        from backend.services.context.draft_workflow import metadata_dict, metadata_for
 
         with self.session_factory.begin() as session:
             acquire_write_intent(session)
@@ -2763,7 +2763,7 @@ class PageService:
             )
             if actor_provenance == "browser_session":
                 from backend.schemas.context_write import PublishContextPageRequest
-                from backend.services.context_write_service import ContextWriteService
+                from backend.services.context.write_service import ContextWriteService
 
                 published = ContextWriteService(
                     context_version_writer=self.context_version_writer,
@@ -3073,7 +3073,7 @@ class PageService:
         on_conflict: str | None = None,
     ) -> PagePayload:
         """Return the observed editing basis without creating a draft."""
-        from backend.services.context_drafts import (
+        from backend.services.context.drafts import (
             load_draft_slots,
             project_context_draft,
         )
@@ -3363,7 +3363,7 @@ class PageService:
                 else None
             )
             effective_risk_signals = dict(risk_signals or {})
-            from backend.services.context_lifecycle import (
+            from backend.services.context.lifecycle import (
                 combined_draft_requires_human_review,
             )
 
@@ -3430,7 +3430,7 @@ class PageService:
             )
             if complete and review is not None and review.status == "approved":
                 from backend.schemas.context_write import PublishContextPageRequest
-                from backend.services.context_write_service import ContextWriteService
+                from backend.services.context.write_service import ContextWriteService
 
                 published = ContextWriteService(
                     context_version_writer=self.context_version_writer,
@@ -3519,7 +3519,7 @@ class PageService:
         retry_only: bool = False,
     ) -> DiscardContextEditResult:
         """Withdraw a shared draft, retaining its immutable content and ancestry."""
-        from backend.services.context_lifecycle import record_context_decision
+        from backend.services.context.lifecycle import record_context_decision
 
         with self.session_factory.begin() as session:
 
@@ -3594,7 +3594,7 @@ class PageService:
             raise PageValidationError(
                 f"limit must be between 1 and {PAGE_LIST_LIMIT_MAX}"
             )
-        from backend.services.context_draft_workflow import metadata_for
+        from backend.services.context.draft_workflow import metadata_for
 
         with self.session_factory() as session:
             contributions = select(
@@ -4032,7 +4032,7 @@ class PageService:
                 raise DuplicateSlugError("Context page slug already exists")
             source_id = base_version_id or page.current_published_version_id
             if source_id is None:
-                from backend.services.context_drafts import load_draft_slots
+                from backend.services.context.drafts import load_draft_slots
 
                 source_id = load_draft_slots(session, page).default_draft_of(None)
             source = self._require_page_version(session, page, source_id)
@@ -4134,7 +4134,7 @@ class PageService:
         destination_node_id: UUID | None,
         explicit_start: bool = False,
     ) -> PagePayload:
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_dict,
             metadata_for,
             select_draft_placement,
@@ -4316,12 +4316,12 @@ class PageService:
                 **kwargs,
             )
             if source is not None:
-                from backend.services.context_version_copy import (
+                from backend.services.context.version_copy import (
                     copy_context_version_references,
                 )
 
                 copy_context_version_references(session, source=source, target=version)
-            from backend.services.context_draft_workflow import (
+            from backend.services.context.draft_workflow import (
                 metadata_dict,
                 metadata_for,
             )
@@ -4374,14 +4374,14 @@ class PageService:
                 **kwargs,
             )
             if source_version is not None:
-                from backend.services.context_version_copy import (
+                from backend.services.context.version_copy import (
                     copy_context_version_references,
                 )
 
                 copy_context_version_references(
                     session, source=source_version, target=version
                 )
-            from backend.services.context_draft_workflow import (
+            from backend.services.context.draft_workflow import (
                 metadata_dict,
                 metadata_for,
             )
@@ -4421,7 +4421,7 @@ class PageService:
         actor_id: str,
     ) -> ContextPageVersion:
         """A new shared draft whose first parent is the commit it starts from."""
-        from backend.services.context_draft_workflow import set_parents
+        from backend.services.context.draft_workflow import set_parents
 
         version = self._insert_version_copy(
             session,
@@ -4562,7 +4562,7 @@ class PageService:
         from backend.services.citation.document_references import (
             document_references_hash,
         )
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             DraftMergePreview,
             merge_side,
             parents_for,
@@ -4723,7 +4723,7 @@ class PageService:
         destination_node_id: UUID | None,
         baseline: MergeSnapshot | None,
     ) -> tuple[PreparedBody, dict]:
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_dict,
             metadata_for,
             select_draft_placement,
@@ -4788,7 +4788,7 @@ class PageService:
         explicit_start: bool = False,
     ) -> ContextPageVersion:
         """Resolve a write target under the caller's page lock."""
-        from backend.services.context_drafts import load_draft_slots
+        from backend.services.context.drafts import load_draft_slots
 
         if request_base.version_status == "draft":
             return request_base
@@ -4832,7 +4832,7 @@ class PageService:
         from dataclasses import replace
 
         from backend.app.context_version_storage import build_context_merger
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_dict,
             metadata_for,
             metadata_from_dict,
@@ -5180,7 +5180,7 @@ class PageService:
         source_version: ContextPageVersion | None = None,
         baseline: MergeSnapshot | None = None,
     ) -> PreparedBody:
-        from backend.services.context_draft_workflow import metadata_for
+        from backend.services.context.draft_workflow import metadata_for
 
         workspace = self._workspace_for(session, page.workspace_id)
         effective = (
@@ -5235,7 +5235,7 @@ class PageService:
         base_block_map=None,
         prepared_block_map=None,
     ) -> PagePayload:
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_dict,
             metadata_for,
             record_draft_save,
@@ -5584,11 +5584,11 @@ class PageService:
             ReferenceLimitError,
             lock_live_merge_reference_targets,
         )
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             direct_publication_risk,
             merge_write_candidate,
         )
-        from backend.services.context_lifecycle import (
+        from backend.services.context.lifecycle import (
             combined_draft_requires_human_review,
         )
 
@@ -6012,7 +6012,7 @@ class PageService:
                 parent_visibility_actor,
             )[1]
         deleted_references = deleted_document_references(session, version)
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_for,
             parents_for,
             version_metadata,
@@ -6370,7 +6370,7 @@ def metadata_for_payload(
 def effective_metadata_for_payload(
     session: Session, page: ContextPage, version: ContextPageVersion
 ) -> tuple[str, str, list[str], list[str]]:
-    from backend.services.context_draft_workflow import metadata_for
+    from backend.services.context.draft_workflow import metadata_for
 
     metadata = metadata_for(page, version)
     return (
@@ -7041,7 +7041,7 @@ def stage_page_metadata_patch(
     patch: dict[str, object] | None,
 ) -> None:
     if patch:
-        from backend.services.context_draft_workflow import metadata_dict, metadata_for
+        from backend.services.context.draft_workflow import metadata_dict, metadata_for
 
         metadata = metadata_dict(metadata_for(page, version))
         metadata.update(patch)

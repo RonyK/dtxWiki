@@ -5,7 +5,7 @@ from sqlalchemy import select
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import CitationInput
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 
 
 def _ungrounded_version(session, workspace_id) -> ContextPageVersion:

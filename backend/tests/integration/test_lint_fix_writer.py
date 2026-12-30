@@ -20,10 +20,10 @@ from backend.models.workspace import Workspace
 from backend.services.citation.document_references import document_references_hash
 from backend.services.context.link_targets import markdown_link_targets
 from backend.services.context.links import editor_link_actor
+from backend.services.context.page_service import refresh_page_links
 from backend.services.lint import LintRegistry
 from backend.services.lint.fix_writer import LintFixWriter
 from backend.services.lint.service import LintService
-from backend.services.page_service import refresh_page_links
 from backend.services.read.index_refs import format_index_ref
 from backend.utils.content_hash import content_hash
 

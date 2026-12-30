@@ -27,7 +27,7 @@ from backend.services.ask.types import (
     AskGenerationError,
     ComposedTurn,
 )
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.services.workspace.tree_service import create_tree_node
 from backend.spi.llm import GenerationFeatures, SteerUpdate
 from backend.tests.conftest import authenticate_test_client_in_workspace

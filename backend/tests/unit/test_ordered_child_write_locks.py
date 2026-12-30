@@ -7,7 +7,7 @@ from backend.services.agent.page_service import (
     agent_page_by_slug_for_update_statement,
 )
 from backend.services.ask.turn_store import ask_session_for_turn_insert_statement
-from backend.services.context_ingress_service import (
+from backend.services.context.ingress_service import (
     context_ingress_proposal_for_update_statement,
     context_page_for_ingress_update_statement,
 )

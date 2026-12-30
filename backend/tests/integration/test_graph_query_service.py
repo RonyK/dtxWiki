@@ -1002,7 +1002,7 @@ def test_each_chat_is_one_node_with_one_relation_per_document(session_factory):
         )
         session.add(rejected)
         session.flush()
-        from backend.services.context_version_storage import freeze_context_version
+        from backend.services.context.version_storage import freeze_context_version
 
         freeze_context_version(session, seed, rejected)
         chats = {}

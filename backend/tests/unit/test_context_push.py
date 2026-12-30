@@ -10,7 +10,7 @@ from backend.schemas.context_edit import (
     ReplaceBlockOperation,
     ReplaceTextOperation,
 )
-from backend.services.context_push import (
+from backend.services.context.push import (
     actual_target_ids_for_operations,
     build_clean_changes,
     build_conflict_details,

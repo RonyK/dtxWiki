@@ -13,14 +13,14 @@ from backend.models.context import ContextPage, ContextPageVersion, PageLink
 from backend.models.graph import GraphHistoryCoverage
 from backend.repositories import context_page_repo
 from backend.repositories.db_write_intent import acquire_workspace_write_intent
-from backend.services.graph.cache import bump_edge_version, edge_version
-from backend.services.indexing.edge_projection import EdgeProjectionDelta
-from backend.services.indexing.edge_registry import reconcile_wikilink_edge_projection
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageLinkProjectionDelta,
     prune_stale_page_link_projections,
     sync_page_link_projection,
 )
+from backend.services.graph.cache import bump_edge_version, edge_version
+from backend.services.indexing.edge_projection import EdgeProjectionDelta
+from backend.services.indexing.edge_registry import reconcile_wikilink_edge_projection
 
 
 class GraphReprojectionInvariantError(RuntimeError):

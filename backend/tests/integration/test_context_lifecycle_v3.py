@@ -11,7 +11,7 @@ from backend.schemas.context_write import (
     ReviewDecisionRequest,
     WriteDraftRequest,
 )
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read.domain_read import DomainReadService
 from backend.services.review.service import ReviewService
 from backend.tests.utils.context_git import save_then_publish, seed_published_snapshot

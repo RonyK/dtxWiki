@@ -79,19 +79,19 @@ from backend.services.agent.coverage_service import (
 )
 from backend.services.agent.maintenance_rounds import UNTRUSTED_CONTEXT_NOTICE
 from backend.services.context.anchor_resolver import AnchorStatus, resolve_anchor
+from backend.services.context.draft_workflow import metadata_for
+from backend.services.context.drafts import (
+    list_context_drafts as list_saved_context_drafts,
+)
+from backend.services.context.drafts import (
+    project_context_draft,
+    project_open_drafts,
+)
 from backend.services.context.links import (
     LinkContext,
     PageLocatorNotFound,
     parse_page_input,
     resolve_page_input,
-)
-from backend.services.context_draft_workflow import metadata_for
-from backend.services.context_drafts import (
-    list_context_drafts as list_saved_context_drafts,
-)
-from backend.services.context_drafts import (
-    project_context_draft,
-    project_open_drafts,
 )
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
 from backend.services.mcp_chat.mcp_context_projection import (

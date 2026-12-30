@@ -19,7 +19,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.main import create_app
 from backend.app.settings import Settings
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.tests.conftest import captured_log_messages
 
 REBINDING_HOST = "rebind.attacker.example"

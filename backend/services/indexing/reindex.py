@@ -14,11 +14,11 @@ from backend.models.library import LibraryItem
 from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.agent.delegated_tasks import produce_folder_summary_tasks
 from backend.services.context.links import configured_self_origins
+from backend.services.context.page_service import sync_page_projections
 from backend.services.graph.workspace_graph_capability import (
     usage_relation_signals_enabled,
 )
 from backend.services.indexing.edge_registry import rebuild_edge_projection
-from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.protocol import Indexer
 
 

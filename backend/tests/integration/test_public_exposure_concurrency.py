@@ -10,7 +10,7 @@ from backend.models.base import Base
 from backend.models.context import ContextPage
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageNotFoundError,
     PagePublicVersionConflictError,
     PageService,

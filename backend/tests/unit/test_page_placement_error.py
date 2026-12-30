@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from backend.services import page_service as page_service_module
-from backend.services.page_service import PageService, PageValidationError
+from backend.services.context import page_service as page_service_module
+from backend.services.context.page_service import PageService, PageValidationError
 from backend.services.read_errors import RejectedByPolicyError
 
 

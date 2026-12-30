@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from uuid import UUID
 
-from backend.services.context_reconciliation import _lineage_distance
+from backend.services.context.reconciliation import _lineage_distance
 
 
 class _LineageSession:

@@ -13,7 +13,7 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.context_drafts import (
+from backend.services.context.drafts import (
     list_context_drafts,
     project_context_draft,
     shared_context_draft_id,

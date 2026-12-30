@@ -10,8 +10,8 @@ from backend.models.lint import LintFinding, LintRun
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.schemas.mcp.read_tools import WhatChangedEntryModel
-from backend.services.context_draft_workflow import set_parents
-from backend.services.context_version_storage import verify_context_storage
+from backend.services.context.draft_workflow import set_parents
+from backend.services.context.version_storage import verify_context_storage
 from backend.services.read.temporal_read import resolve_version_as_of, what_changed
 from backend.services.read_errors import (
     ReviewDecisionUndoUnavailableError,

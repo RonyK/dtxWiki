@@ -29,7 +29,7 @@ from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
 )
 from backend.services.context.links import format_stable_url
-from backend.services.context_visibility import visible_context_version_ids
+from backend.services.context.visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.services.read.index_refs import format_index_ref, index_line

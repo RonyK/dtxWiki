@@ -26,7 +26,8 @@ from backend.schemas.context_write import (
 )
 from backend.schemas.read import RankedResult, SearchPayload
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.page_service import PageService, sync_page_projections
+from backend.services.context.write_service import ContextWriteService
 from backend.services.eval.harness import (
     GoldenQuery,
     evaluate,
@@ -39,7 +40,6 @@ from backend.services.eval.metrics import (
     recall_at_k,
     reciprocal_rank,
 )
-from backend.services.page_service import PageService, sync_page_projections
 from backend.services.review.service import ReviewService
 from backend.services.search.service import build_search_service
 

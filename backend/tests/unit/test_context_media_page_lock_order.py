@@ -7,9 +7,9 @@ from backend.models.context import ContextPage
 from backend.models.workspace import Workspace
 from backend.repositories import context_page_repo
 from backend.schemas.context_write import PublishContextPageRequest, WriteDraftRequest
-from backend.services import context_write_service
-from backend.services.context_write_service import ContextWriteService
-from backend.services.page_service import PageService
+from backend.services.context import write_service as context_write_service
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 
 
 class _ReachedPageLock(Exception):
@@ -71,20 +71,30 @@ def test_page_service_locks_media_before_context_page(
     with pytest.raises(_ReachedPageLock):
         if operation == "publish_draft":
             service.publish_draft(
-                page_id=page.id, version_id=uuid4(), reason="publish",
-                publish_despite_findings=False, **actor,
+                page_id=page.id,
+                version_id=uuid4(),
+                reason="publish",
+                publish_despite_findings=False,
+                **actor,
             )
         elif operation == "restore_version":
             service.restore_version(page_id=page.id, version_id=uuid4(), **actor)
         elif operation == "write_page":
             service.write_page(
-                workspace_slug="default", slug="new-lock-order-page",
-                title="New", body_md="# New", **actor,
+                workspace_slug="default",
+                slug="new-lock-order-page",
+                title="New",
+                body_md="# New",
+                **actor,
             )
         else:
             edit = dict(
-                page_id=page.id, title="Updated", body_md="# Updated",
-                base_version_id=uuid4(), base_content_hash="0" * 64, **actor,
+                page_id=page.id,
+                title="Updated",
+                body_md="# Updated",
+                base_version_id=uuid4(),
+                base_content_hash="0" * 64,
+                **actor,
             )
             if operation == "update_page":
                 service.update_page(**edit)

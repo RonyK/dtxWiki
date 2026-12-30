@@ -583,7 +583,7 @@ def test_upgrade_refreshes_what_search_stores_of_existing_pages(
     from backend.app.db import make_session_factory_from_settings
     from backend.models.job import Job
     from backend.schemas.read import SearchFilters
-    from backend.services.page_service import PageService
+    from backend.services.context.page_service import PageService
     from backend.services.retrieval.keyword import KeywordRetriever
     from backend.services.workspace.provisioning import seed_default_workspace
 

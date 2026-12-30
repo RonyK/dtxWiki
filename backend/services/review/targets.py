@@ -22,8 +22,8 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import actor_can_read_drafts
 from backend.repositories.workspace_scoped import get_in_workspace, select_in_workspace
 from backend.schemas.context_write import ReviewContentTarget, ReviewDocumentTarget
-from backend.services.context_lifecycle import is_publishable_draft
-from backend.services.context_version_storage import ContextStorageServiceError
+from backend.services.context.lifecycle import is_publishable_draft
+from backend.services.context.version_storage import ContextStorageServiceError
 from backend.services.read.actor_visible_read import (
     actor_can_read_agent_page,
     actor_can_read_feedback,
@@ -333,7 +333,7 @@ def _context_target(
             content.draft_parent_version_no = parent.version_no
     if content.can_diff:
         # Same input and ceiling as PageService.diff_versions.
-        from backend.services.page_service import PAGE_DIFF_MAX_INPUT_CHARS
+        from backend.services.context.page_service import PAGE_DIFF_MAX_INPUT_CHARS
 
         try:
             old_body = "" if baseline is None else baseline.body_md

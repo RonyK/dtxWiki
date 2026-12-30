@@ -20,9 +20,9 @@ from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.oauth_service import _DCR_BUCKET, challenge_s256
+from backend.services.context.page_service import PageService
 from backend.services.library.extraction_service import ExtractionService
 from backend.services.library.service import LibraryService
-from backend.services.page_service import PageService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 pytestmark = pytest.mark.cross_transport_remote

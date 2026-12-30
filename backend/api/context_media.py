@@ -87,11 +87,11 @@ from backend.services.context.media_ticket import (
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
 )
+from backend.services.context.page_service import PageConflictError
 from backend.services.library.blob_storage import LibraryBlobStorageError
 from backend.services.mcp_chat.mcp_trace_capture import (
     record_context_media_ticket_upload,
 )
-from backend.services.page_service import PageConflictError
 
 CONTEXT_MEDIA_UPLOAD_RESPONSES = {
     status_code: {"model": RESTErrorBody}

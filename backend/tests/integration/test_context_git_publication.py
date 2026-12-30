@@ -23,8 +23,8 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.repositories.context_page_repo import get_page_by_id_for_update
 from backend.repositories.db_write_intent import acquire_write_intent
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_lifecycle import apply_context_publication
-from backend.services.context_version_storage import (
+from backend.services.context.lifecycle import apply_context_publication
+from backend.services.context.version_storage import (
     ContextStorageServiceError,
     align_publication,
     verify_context_storage,

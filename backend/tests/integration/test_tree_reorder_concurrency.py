@@ -18,7 +18,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest, TreeReorderRequest
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.services.workspace.tree_service import TreeService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.postgres import create_isolated_postgres_metadata

@@ -358,7 +358,7 @@ def what_changed(
     can still see the draft. Returns (entries, has_more).
     """
     from backend.policy.trust_boundaries import actor_can_read_drafts
-    from backend.services.context_visibility import visible_context_version_id
+    from backend.services.context.visibility import visible_context_version_id
 
     naive_since = _naive_utc(since)
     # One ordered snapshot query: the OFFSET-batched form re-sorted skipped

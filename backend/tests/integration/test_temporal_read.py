@@ -14,7 +14,7 @@ from backend.schemas.context_write import (
     ReviewDecisionRequest,
     WriteDraftRequest,
 )
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read.temporal_read import resolve_version_as_of, what_changed
 from backend.services.review.service import ReviewService
 from backend.services.workspace.tree_service import TreeService

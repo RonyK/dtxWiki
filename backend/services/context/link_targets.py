@@ -36,11 +36,13 @@ from backend.services.context.links import (
     extract_links,
     resolve,
 )
+from backend.services.context.public_page_exposure import (
+    valid_public_exposed_version_id,
+)
 from backend.services.library.canonical import (
     canonical_library_artifact_lookup,
     canonical_library_artifact_lookup_many,
 )
-from backend.services.public_page_exposure import valid_public_exposed_version_id
 from backend.services.read.actor_visible_read import (
     agent_page_visible,
     library_item_visible,

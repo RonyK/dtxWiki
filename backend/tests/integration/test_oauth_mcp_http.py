@@ -21,7 +21,7 @@ from backend.models.workspace import MCPClient, Workspace
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth import credential_hashing
 from backend.services.auth.oauth_service import OAUTH_CSRF_COOKIE_NAME, challenge_s256
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.tests.conftest import _FAST_ARGON2, authenticate_test_client_in_workspace
 from backend.tests.utils.postgres import create_isolated_postgres_metadata
 
@@ -168,14 +168,9 @@ def _install_oauth_authorize_csrf_priming(client: TestClient) -> None:
                     if k != "decision" and v != ""
                 }
                 get_resp = client.get("/oauth/authorize", params=get_params)
-                if (
-                    get_resp.status_code != 200
-                    and "workspace_id" in get_params
-                ):
+                if get_resp.status_code != 200 and "workspace_id" in get_params:
                     fallback = {
-                        k: v
-                        for k, v in get_params.items()
-                        if k != "workspace_id"
+                        k: v for k, v in get_params.items() if k != "workspace_id"
                     }
                     client.get("/oauth/authorize", params=fallback)
         return original_post(url, *args, **kwargs)
@@ -351,9 +346,7 @@ def test_oauth_authorize_get_records_account_scoped_activity(page_service):
     )
     assert activity.status_code == 200
     items = activity.json()["data"]["items"]
-    assert not any(
-        item["body"] == "oauth.authorization.requested" for item in items
-    )
+    assert not any(item["body"] == "oauth.authorization.requested" for item in items)
 
 
 @pytest.mark.parametrize(
@@ -669,10 +662,7 @@ def test_oauth_dcr_pkce_token_and_mcp_call(page_service):
     assert structured["envelope"]["result_status"] == "succeeded"
     assert structured["data"]["workspaces"][0]["slug"] == "default"
     with page_service.session_factory() as session:
-        actions = {
-            event.action
-            for event in session.scalars(select(AuditEvent)).all()
-        }
+        actions = {event.action for event in session.scalars(select(AuditEvent)).all()}
     assert {
         "oauth.code.issued",
         "oauth.token.issued",
@@ -806,9 +796,7 @@ def test_oauth_rejects_invalid_pkce_and_state_parameters(page_service):
     ]
 
     for label, override, keyword in cases:
-        params = {
-            key: value for key, value in {**valid, **override}.items() if value
-        }
+        params = {key: value for key, value in {**valid, **override}.items() if value}
         authorize = client.get("/oauth/authorize", params=params)
         assert authorize.status_code == 400, label
         body = authorize.json()
@@ -977,9 +965,7 @@ def test_oauth_token_endpoint_rate_limit_returns_429(page_service, monkeypatch):
     client = make_client(page_service)
     # Use a single client_id so the per-client bucket hits first.
     last_response = None
-    for index in range(
-        oauth_service_module.TOKEN_RATE_LIMIT_PER_CLIENT + 1
-    ):
+    for index in range(oauth_service_module.TOKEN_RATE_LIMIT_PER_CLIENT + 1):
         last_response = client.post(
             "/oauth/token",
             data={
@@ -1003,7 +989,7 @@ def test_oauth_token_endpoint_rate_limit_returns_429(page_service, monkeypatch):
 def test_oauth_token_sqlite_lock_timeout_returns_retryable_503(tmp_path):
     from backend.models.base import Base
     from backend.scripts.seed_dev import seed_default_workspace
-    from backend.services.page_service import PageService
+    from backend.services.context.page_service import PageService
 
     database_path = tmp_path / "oauth-token-busy.sqlite"
     engine = create_engine(
@@ -1167,7 +1153,7 @@ def test_oauth_code_redeem_locks_under_concurrency():
     """
 
     from backend.scripts.seed_dev import seed_default_workspace
-    from backend.services.page_service import PageService
+    from backend.services.context.page_service import PageService
     from backend.tests.utils.postgres_reset import reset_postgres_test_database
 
     engine = create_engine(_postgres_test_url())
@@ -1237,7 +1223,7 @@ def test_oauth_code_redeem_serializes_file_backed_sqlite(
     from backend.models.base import Base
     from backend.scripts.seed_dev import seed_default_workspace
     from backend.services.auth import oauth_service as oauth_service_module
-    from backend.services.page_service import PageService
+    from backend.services.context.page_service import PageService
 
     database_url = f"sqlite+pysqlite:///{tmp_path / 'oauth-code-race.sqlite'}"
     engine = create_engine(

@@ -37,7 +37,7 @@ from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.ask.service import AskService
 from backend.services.ask.types import AskEvidence
 from backend.services.ask.visibility import ask_evidence_visible
-from backend.services.context_ingress_service import ContextIngressService
+from backend.services.context.ingress_service import ContextIngressService
 from backend.services.graph.service import GraphService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.search.service import SearchService
@@ -284,7 +284,7 @@ def _create_turn(service, session, workspace_id, message, *, actor=None):
 
 
 def test_proposal_evidence_visible_rejects_cross_workspace_turn(session_factory):
-    from backend.services.context_ingress_service import _proposal_evidence_visible
+    from backend.services.context.ingress_service import _proposal_evidence_visible
 
     with session_factory.begin() as session:
         workspace = _ws(session)

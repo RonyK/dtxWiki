@@ -24,12 +24,12 @@ from backend.services.context.image_validation import (
     validate_context_image,
 )
 from backend.services.context.media_upload import ContextMediaUploadService
-from backend.services.library.blob_storage import LibraryBlobStorageError
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageContextMediaError,
     PageNotFoundError,
     PageValidationError,
 )
+from backend.services.library.blob_storage import LibraryBlobStorageError
 
 CONTEXT_IMAGE_INGEST_ERROR_CODES = frozenset(
     {

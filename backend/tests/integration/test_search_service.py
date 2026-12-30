@@ -22,10 +22,10 @@ from backend.policy.auth import ActorContext
 from backend.schemas.read import RankedResult
 from backend.schemas.tree import TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.context.page_service import PageService, sync_page_projections
 from backend.services.indexing.fts5 import sync_agent_page_doc_sources
 from backend.services.library.extraction_service import ExtractionService
 from backend.services.library.service import LibraryService
-from backend.services.page_service import PageService, sync_page_projections
 from backend.services.search.result_metadata import enrich_search_result_metadata
 from backend.services.search.service import SearchService
 from backend.services.workspace.tree_service import TreeService

@@ -47,7 +47,7 @@ from backend.repositories.workspace_scoped import select_in_workspace
 from backend.services.context.image_validation import (
     ValidatedContextImage,
 )
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageService,
     PageValidationError,
     _closed_context_draft_conflict,

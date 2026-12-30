@@ -24,8 +24,8 @@ from backend.models.context import (
 from backend.models.graph import GraphHistoryCoverage, GraphObservation
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.context.page_service import PageService
 from backend.services.graph.observation_service import GraphObservationService
-from backend.services.page_service import PageService
 from backend.tests.utils.context_git import save_then_publish
 
 

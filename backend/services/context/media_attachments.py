@@ -19,7 +19,7 @@ from backend.context_media.domain import (
     AssetVersionUsagePage,
     ContextMediaAttachmentProjection,
 )
-from backend.services.context_lifecycle import project_context_version
+from backend.services.context.lifecycle import project_context_version
 
 _CURSOR_PREFIX = "attach1:"
 

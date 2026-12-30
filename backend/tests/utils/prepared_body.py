@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from backend.domain.prepared_body import PreparedBody
 from backend.models.context import ContextPage
 from backend.models.workspace import Workspace
-from backend.services.body_preparer import BodyInput, BodyPreparer, WriteContext
+from backend.services.context.body_preparer import BodyInput, BodyPreparer, WriteContext
 from backend.services.lint import LintPolicy
 
 

@@ -16,8 +16,8 @@ from backend.services.agent.delegated_tasks import (
     produce_folder_summary_tasks,
     transition_task,
 )
+from backend.services.context.public_page_exposure import grant_public_page_exposure
 from backend.services.indexing import Fts5Indexer, reindex_workspace
-from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.read.okf import render_workspace_bundle_markdown
 from backend.services.workspace.read import WorkspaceReadService
 from backend.tests.conftest import authenticate_test_client_in_workspace
@@ -62,7 +62,7 @@ def test_publish_hook_produces_page_meta_refresh(session_factory):
         ReviewDecisionRequest,
         WriteDraftRequest,
     )
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
     from backend.services.review.service import ReviewService
 
     write = ContextWriteService()

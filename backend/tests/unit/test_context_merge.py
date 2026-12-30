@@ -10,7 +10,7 @@ from backend.context_versions.application import ContextMergeService
 from backend.context_versions.domain import MergeSnapshot, PageMetadata, VersionNode
 from backend.context_versions.history import HistoryGraph
 from backend.context_versions.merge import merge_metadata
-from backend.services.context_combine_diff import build_combine_diff
+from backend.services.context.combine_diff import build_combine_diff
 from backend.utils.block_identity import compute_block_map_with_ids
 from backend.utils.block_map import compute_blocks
 

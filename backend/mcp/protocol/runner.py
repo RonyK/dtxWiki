@@ -56,7 +56,8 @@ from backend.policy.trust_boundaries import (
     check_actor_can_access,
 )
 from backend.schemas.common import EnvelopeWarning, MCPResultEnvelope
-from backend.services.context_write_service import (
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import (
     stale_conversation_warning_message,
     stale_pages_for_conversation,
 )
@@ -75,7 +76,6 @@ from backend.services.mcp_chat.mcp_trace_redaction import (
     redact_tool_capture,
     scrub_tool_payload,
 )
-from backend.services.page_service import PageService
 
 logger = logging.getLogger("dtxwiki.mcp")
 ERROR_RESULT_STATUSES = {"failed", "rejected_by_policy", "conflict"}

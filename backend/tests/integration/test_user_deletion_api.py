@@ -41,7 +41,7 @@ from backend.services.admin.server_admin_service import grant_server_admin
 from backend.services.admin.user_admin_service import UserAdminService
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.user_deletion_service import UserDeletionService
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 from backend.services.workspace.content_storage import WorkspaceContentStorage
 from backend.tests.utils.library_blobs import put_library_bytes

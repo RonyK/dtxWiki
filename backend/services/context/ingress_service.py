@@ -49,14 +49,14 @@ from backend.services.ask.visibility import (
     ask_turn_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.body_preparer import (
+from backend.services.context.body_preparer import (
     BodyInput,
     BodyPreparer,
     PageMetadataInput,
     WriteContext,
 )
-from backend.services.context_lifecycle import record_metadata_snapshot
-from backend.services.page_service import refresh_page_links
+from backend.services.context.lifecycle import record_metadata_snapshot
+from backend.services.context.page_service import refresh_page_links
 from backend.services.read_errors import (
     ReadNotFoundError,
     ReadValidationError,
@@ -959,7 +959,7 @@ def insert_context_version(
         change_set_id=change_set_id,
         context_media_repository=context_media_repository,
     )
-    from backend.services.context_draft_workflow import metadata_dict, metadata_for
+    from backend.services.context.draft_workflow import metadata_dict, metadata_for
 
     version.page_metadata = metadata_dict(
         replace(

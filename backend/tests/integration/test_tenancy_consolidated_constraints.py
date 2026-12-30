@@ -388,7 +388,7 @@ def test_workspace_scoped_set_null_fk_does_not_null_the_tenant_column(
     ``NOT NULL constraint failed: agent_page.workspace_id`` instead of a
     clean FK error. The final phase no longer sets ondelete on any affected
     composite FKs; real callers (workspace/write.py's
-    _delete_seed_workspace, context_lifecycle.py,
+    _delete_seed_workspace, services/context/lifecycle.py,
     services/review/service.py) were already clearing the pointer
     explicitly before deleting, so nothing that previously worked relies
     on the DB-level cascade.

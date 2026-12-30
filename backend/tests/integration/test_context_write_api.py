@@ -10,7 +10,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read.domain_read import DomainReadService
 from backend.services.workspace.tree_read import TreeReadService
 from backend.tests.conftest import authenticate_test_client
@@ -611,7 +611,7 @@ def test_write_draft_savepoint_rolls_back_partial_writes_on_error(page_service):
     from backend.models.workspace import Workspace
     from backend.schemas.context_write import WriteDraftRequest
     from backend.services.audit_service import AuditService
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     class _ExplodingAuditService(AuditService):
         def emit(self, **kwargs):

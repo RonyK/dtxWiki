@@ -535,7 +535,7 @@ class LibraryService:
         }
         if not version_ids:
             return []
-        from backend.services.context_visibility import (
+        from backend.services.context.visibility import (
             visible_context_version_expression,
         )
 

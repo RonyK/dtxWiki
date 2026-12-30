@@ -17,9 +17,9 @@ from backend.models.workspace import Workspace
 from backend.schemas.context_edit import ReplaceTextOperation
 from backend.schemas.context_ingress import ContextIngressAcceptRequest
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.body_preparer import BodyPreparer
-from backend.services.context_ingress_service import ContextIngressService
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.body_preparer import BodyPreparer
+from backend.services.context.ingress_service import ContextIngressService
+from backend.services.context.write_service import ContextWriteService
 from backend.tests.utils.context_git import save_then_publish
 from backend.utils.page_frontmatter import parse_page_frontmatter
 

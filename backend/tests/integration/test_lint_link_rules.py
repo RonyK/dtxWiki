@@ -10,10 +10,10 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.read import ContextLinkTarget
-from backend.services.body_preparer import BodyInput, BodyPreparer, WriteContext
+from backend.services.context.body_preparer import BodyInput, BodyPreparer, WriteContext
+from backend.services.context.page_service import PageService, refresh_page_links
 from backend.services.lint import LintContext, LintRegistry
 from backend.services.lint.scopes import findings_for_target
-from backend.services.page_service import PageService, refresh_page_links
 from backend.utils.page_frontmatter import parse_page_frontmatter
 
 pytestmark = pytest.mark.integration

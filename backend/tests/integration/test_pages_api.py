@@ -26,7 +26,7 @@ from backend.models.library import LibraryItemTombstone
 from backend.policy.auth import ActorContext
 from backend.repositories import context_page_repo
 from backend.services.auth.request_actor import get_rest_actor
-from backend.services.context_lifecycle import apply_context_publication
+from backend.services.context.lifecycle import apply_context_publication
 from backend.services.read.domain_read import DomainReadService
 from backend.tests.conftest import (
     authenticate_test_client,
@@ -2409,7 +2409,7 @@ def test_pages_api_ignores_wikilinks_inside_code_regions(page_service):
 
 def test_backlinks_hide_draft_only_source_from_viewers(page_service):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     with page_service.session_factory.begin() as session:
         workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
@@ -2529,7 +2529,7 @@ def test_backlinks_use_published_projection_for_draft_actor(page_service):
 
 def test_pages_api_resolves_korean_wikilink_targets(page_service):
     from backend.schemas.context_write import WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     client = make_client(page_service)
     with page_service.session_factory.begin() as session:
@@ -3242,7 +3242,7 @@ def test_pages_api_rejects_oversized_version_diff(page_service):
 
 
 def test_pages_api_creates_and_lists_inline_comments(page_service, monkeypatch):
-    from backend.services import page_service as page_service_module
+    from backend.services.context import page_service as page_service_module
 
     client = make_client(page_service)
     created = client.post(
@@ -3292,7 +3292,7 @@ def test_pages_api_creates_and_lists_inline_comments(page_service, monkeypatch):
         raise AssertionError("same-version comments should bypass the resolver cache")
 
     monkeypatch.setattr(
-        "backend.services.page_service.resolve_anchor",
+        "backend.services.context.page_service.resolve_anchor",
         fail_resolve_anchor,
     )
     monkeypatch.setattr(
@@ -3355,7 +3355,7 @@ def test_pages_api_caps_inline_comment_list_by_limit(page_service):
 
 
 def test_pages_api_caches_stale_inline_comment_resolution(page_service, monkeypatch):
-    from backend.services import page_service as page_service_module
+    from backend.services.context import page_service as page_service_module
 
     client = make_client(page_service)
     created = client.post(

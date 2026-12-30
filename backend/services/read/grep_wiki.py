@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.policy.auth import ActorContext
 from backend.services.context.links import format_stable_url
-from backend.services.context_visibility import searchable_context_version_id
+from backend.services.context.visibility import searchable_context_version_id
 from backend.utils.markdown_outline import parse_outline
 
 

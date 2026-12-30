@@ -26,7 +26,7 @@ from backend.mcp.protocol.tool_descriptors import (
 )
 from backend.mcp.scopes import visible_tool_names
 from backend.policy.auth import ActorContext
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.services.search.service import build_search_service
 
 

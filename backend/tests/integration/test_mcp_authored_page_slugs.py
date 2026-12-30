@@ -9,7 +9,7 @@ from backend.models.context import ContextPage
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 

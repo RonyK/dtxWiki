@@ -5,7 +5,7 @@ import pytest
 
 from backend.domain.input_policy import InputPolicyError
 from backend.domain.prepared_body import PreparedMetadata
-from backend.services.body_preparer import (
+from backend.services.context.body_preparer import (
     BodyInput,
     BodyPreparer,
     PageMetadataInput,

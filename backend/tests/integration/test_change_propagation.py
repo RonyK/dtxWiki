@@ -15,7 +15,7 @@ from backend.models.workspace import Workspace
 from backend.repositories import context_page_repo
 from backend.schemas.context_write import PublishContextPageRequest
 from backend.schemas.lint import LintFindingDecisionRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.lint.service import LintService
 from backend.services.review.change_propagation import (
     expire_stale_contradiction_tasks,

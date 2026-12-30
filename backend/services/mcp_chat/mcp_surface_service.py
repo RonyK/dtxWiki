@@ -18,7 +18,7 @@ from backend.models.agent import AgentPage, AgentPageVersion
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.context_visibility import visible_context_version_id
+from backend.services.context.visibility import visible_context_version_id
 from backend.services.read.actor_visible_read import (
     actor_can_read_agent_page,
     agent_page_requires_sensitive_access,

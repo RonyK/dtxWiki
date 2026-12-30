@@ -71,7 +71,7 @@ from backend.schemas.mcp.review_tools import (
     SubmitRevisionForReviewResult,
 )
 from backend.services.audit_service import AuditService
-from backend.services.body_preparer import BodyPreparer
+from backend.services.context.body_preparer import BodyPreparer
 from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_undo_embed_idempotency_key,
@@ -123,7 +123,7 @@ from backend.utils.context_version_refs import (
 from backend.utils.uuid import parse_uuid_or_none
 
 if TYPE_CHECKING:
-    from backend.services.context_lifecycle import ContextRejectionPlan
+    from backend.services.context.lifecycle import ContextRejectionPlan
 
 REVIEW_STATUS_BY_DECISION = {
     "approve": "approved",
@@ -381,7 +381,7 @@ class ReviewService:
             ContextReconciliationBulkDiscardResult,
             ContextReconciliationBulkDiscardSkipped,
         )
-        from backend.services.context_reconciliation import (
+        from backend.services.context.reconciliation import (
             discard_reconciliation_branch,
         )
 
@@ -671,7 +671,7 @@ class ReviewService:
             role="owner",
             provenance="internal",
         )
-        from backend.services.page_service import PageService
+        from backend.services.context.page_service import PageService
 
         preparer = PageService(
             lambda: None,
@@ -810,7 +810,7 @@ class ReviewService:
             saved_at = saved_at.replace(tzinfo=UTC)
         if saved_at > cutoff:
             return None
-        from backend.services.context_draft_workflow import preview_merge
+        from backend.services.context.draft_workflow import preview_merge
 
         if lock_references:
             from backend.services.citation.document_references import (
@@ -1482,7 +1482,7 @@ class ReviewService:
             not in {"draft", "closed", "superseded_snapshot", "published_snapshot"}
         ):
             return None
-        from backend.services.context_write_service import ContextWriteService
+        from backend.services.context.write_service import ContextWriteService
 
         siblings = [
             item
@@ -1816,11 +1816,11 @@ class ReviewService:
                 ContextMediaError,
                 validate_markdown_media_policy,
             )
+            from backend.services.context.lifecycle import (
+                assert_context_publish_candidate,
+            )
             from backend.services.context.media_legacy_cutover import (
                 require_no_visible_legacy_media,
-            )
-            from backend.services.context_lifecycle import (
-                assert_context_publish_candidate,
             )
             from backend.services.lint import publish_floor_findings
 
@@ -2212,8 +2212,8 @@ class ReviewService:
             and isinstance(page, ContextPage)
             and isinstance(version, ContextPageVersion)
         ):
-            from backend.services.context_draft_workflow import preview_merge
-            from backend.services.page_service import PageService
+            from backend.services.context.draft_workflow import preview_merge
+            from backend.services.context.page_service import PageService
 
             preparer = PageService(
                 lambda: None,
@@ -2357,7 +2357,7 @@ class ReviewService:
         """
         if version is None:
             return {}
-        from backend.services.context_draft_workflow import (
+        from backend.services.context.draft_workflow import (
             metadata_dict,
             metadata_for,
             preview_merge,
@@ -2671,7 +2671,7 @@ class ReviewService:
             version = rejection_impact.version
             plan = rejection_impact.plan
             if version.version_status == "draft":
-                from backend.services.context_lifecycle import (
+                from backend.services.context.lifecycle import (
                     record_context_decision,
                 )
 
@@ -2687,7 +2687,7 @@ class ReviewService:
                     audit_service=self.audit_service,
                     review_decision_id=decision.id,
                 )
-                from backend.services.page_service import sync_page_projections
+                from backend.services.context.page_service import sync_page_projections
 
                 sync_page_projections(
                     session,
@@ -2696,11 +2696,11 @@ class ReviewService:
                     self_origins=self.body_preparer.self_origins,
                 )
             if plan is not None:
-                from backend.services.context_lifecycle import (
+                from backend.services.context.lifecycle import (
                     apply_context_rejection,
                 )
-                from backend.services.context_write_service import ContextWriteService
-                from backend.services.page_service import sync_page_projections
+                from backend.services.context.page_service import sync_page_projections
+                from backend.services.context.write_service import ContextWriteService
                 from backend.services.workspace.tree_service import (
                     ensure_primary_tree_placement,
                 )
@@ -2822,7 +2822,7 @@ class ReviewService:
             superseded_review_count = len(pending_reviews)
             # Deferred import keeps review.service <-> page write imports
             # acyclic while reusing the sole published-pointer writer.
-            from backend.services.context_write_service import ContextWriteService
+            from backend.services.context.write_service import ContextWriteService
 
             # Publication checks the chosen sources with the actual decision
             # actor. Internal callers carry the role they already proved at
@@ -3030,7 +3030,7 @@ class ReviewService:
             raise ReviewDecisionUndoUnavailableError("later_changes")
         decision, effect = candidate.decision, candidate.effect
         if isinstance(page, ContextPage):
-            from backend.services.context_lifecycle import record_context_decision
+            from backend.services.context.lifecycle import record_context_decision
 
             recorded = record_context_decision(
                 session,
@@ -3142,7 +3142,7 @@ class ReviewService:
     ) -> None:
         """Re-derive what follows the page's restored heads and metadata."""
 
-        from backend.services.page_service import sync_page_projections
+        from backend.services.context.page_service import sync_page_projections
         from backend.services.review.change_propagation import (
             process_page_publish_maintenance,
         )

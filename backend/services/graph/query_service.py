@@ -55,7 +55,7 @@ from backend.schemas.graph import (
     GraphQueryRequest,
     GraphTimelineEvent,
 )
-from backend.services.context_lifecycle import project_context_version
+from backend.services.context.lifecycle import project_context_version
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.rank import (
     DENOMINATOR_KINDS,

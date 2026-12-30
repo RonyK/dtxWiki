@@ -40,8 +40,8 @@ from backend.schemas.context_reconciliation import (
     ContextReconciliationVersion,
 )
 from backend.services.audit_service import AuditService
-from backend.services.context_editing import ContextEditError, apply_operations
-from backend.services.context_push import (
+from backend.services.context.editing import ContextEditError, apply_operations
+from backend.services.context.push import (
     authored_sides_by_target,
     build_conflict_details,
     changed_ids_between_maps,
@@ -52,7 +52,7 @@ from backend.services.context_push import (
     target_ids_for_operations,
     text_by_id,
 )
-from backend.services.context_visibility import editable_context_version_id
+from backend.services.context.visibility import editable_context_version_id
 from backend.services.lint.autofix import safe_normalize_markdown_legacy_v1
 from backend.services.read_errors import (
     ReadNotFoundError,
@@ -856,7 +856,7 @@ def _restore_yours_available(
     snapshot: ReconciliationSnapshot,
     target_id: str,
 ) -> bool:
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     current_hashes = hash_map(snapshot.head_map)
     decisions: list[ResolveConflictOperation] = []

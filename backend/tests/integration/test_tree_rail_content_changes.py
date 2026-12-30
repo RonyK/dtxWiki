@@ -117,7 +117,7 @@ def test_context_publication_tracks_content_but_not_rename_or_autosave(
     session_factory,
     monkeypatch,
 ):
-    clock = _clock(monkeypatch, "backend.services.context_lifecycle")
+    clock = _clock(monkeypatch, "backend.services.context.lifecycle")
     original = page_service.write_page(
         workspace_slug="default",
         slug="content-event-clock",

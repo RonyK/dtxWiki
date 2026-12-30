@@ -477,7 +477,7 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         read_document_references,
         replace_authored_document_references,
     )
-    from backend.services.context_draft_workflow import preview_merge
+    from backend.services.context.draft_workflow import preview_merge
 
     library_service = LibraryService()
     actor = _actor()

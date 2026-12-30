@@ -18,11 +18,11 @@ from backend.services.context.page_name_lookup import (
     PageNameAmbiguityError,
     unique_visible_page_name_match,
 )
-from backend.services.context_write_service import ContextWriteService
-from backend.services.page_service import PageService
-from backend.services.page_service import (
+from backend.services.context.page_service import PageService
+from backend.services.context.page_service import (
     sync_page_projections as _sync_page_projections,
 )
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read_errors import PageNameOccupiedError
 from backend.spi.types import ActorContext
 

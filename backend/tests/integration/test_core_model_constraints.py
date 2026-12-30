@@ -37,8 +37,8 @@ from backend.scripts.seed_dev import (
     DEFAULT_AGENT_PAGE_SLUG,
     seed_default_workspace,
 )
-from backend.services.context_version_storage import ContextStorageServiceError
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
+from backend.services.context.version_storage import ContextStorageServiceError
 from backend.tests.utils.context_git import (
     configure_test_context_storage,
     save_then_publish,

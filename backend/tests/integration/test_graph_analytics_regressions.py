@@ -28,6 +28,7 @@ from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.read import GraphNeighborEntry, GraphNeighborsPayload
+from backend.services.context.page_service import PageService
 from backend.services.eval.harness import (
     LaneMetrics,
     ModeMetrics,
@@ -58,7 +59,6 @@ from backend.services.library.librarian import (
     _stage_misplaced_pages,
     run_librarian_tick,
 )
-from backend.services.page_service import PageService
 from backend.services.search.service import SearchService
 
 pytestmark = pytest.mark.integration
