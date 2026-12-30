@@ -39,8 +39,9 @@ from backend.models.workspace import Workspace
 from backend.scripts.migrate_data import _resolve_order, migrate_data
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.public_page_exposure import (
-    INDEXED_WEB,
+    exposure_scope_for_workspace,
     grant_public_page_exposure,
+    valid_public_exposed_version_id,
 )
 from backend.tests.utils.postgres import create_isolated_postgres_metadata
 from backend.tests.utils.postgres_reset import reset_postgres_test_database
@@ -85,9 +86,10 @@ def _seed_history_parent(url: str) -> tuple[object, object]:
     engine = make_engine(url)
     try:
         with sessionmaker(bind=engine, expire_on_commit=False).begin() as session:
-            workspace_id = session.scalar(
-                select(Workspace.id).where(Workspace.slug == "default")
-            )
+            workspace = session.scalars(
+                select(Workspace).where(Workspace.slug == "default")
+            ).one()
+            workspace_id = workspace.id
             page = ContextPage(workspace_id=workspace_id, slug="lineage", title="L")
             session.add(page)
             session.flush()
@@ -101,8 +103,12 @@ def _seed_history_parent(url: str) -> tuple[object, object]:
                     actor_type="human",
                     created_by_actor_kind="human",
                     created_by_actor_id="seed",
+                    version_status=status,
                 )
-                for number in (1, 2)
+                for number, status in (
+                    (1, "superseded_snapshot"),
+                    (2, "published_snapshot"),
+                )
             )
             session.add_all([first, second])
             session.flush()
@@ -122,7 +128,13 @@ def _seed_history_parent(url: str) -> tuple[object, object]:
                     context_page_id=page.id,
                 )
             )
-            grant_public_page_exposure(page, scope=INDEXED_WEB, version_id=second.id)
+            page.current_published_version_id = second.id
+            grant_public_page_exposure(
+                page,
+                scope=exposure_scope_for_workspace(workspace),
+                version_id=second.id,
+            )
+            assert valid_public_exposed_version_id(page, workspace) == second.id
             page.updated_at = _EDITED_AT
             return second.id, first.id
     finally:
