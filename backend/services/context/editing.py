@@ -157,10 +157,8 @@ class ResolvedEdit:
     # resolved range IS the target: a section, an anchor point, the document).
     # replace_text is the one operation whose char_start:char_end is a SEARCH
     # SCOPE -- up to the entire document when `at` is omitted -- not the
-    # target, so leaving this empty there would make every persisted change
-    # look untargeted. Empty means "char_start:char_end is the honest target";
-    # callers (context.write_service's outside-target-changed check) must
-    # fall back to that, not treat an empty tuple as "nothing changed".
+    # target. Empty means "char_start:char_end is the honest target", never
+    # "nothing changed".
     changed_ranges: tuple[tuple[int, int], ...] = ()
     # Set only by replace_text: the text each `changed_ranges` span becomes.
     # With it, apply_resolved_edits splices the real matches instead of the
@@ -183,30 +181,13 @@ class ResolvedEdit:
     # that replaces two blocks which touch can keep ONE separator between
     # them instead of one from each side.
     gap_prefix: str = ""
-    # Per-operation receipt detail (backend/schemas/context_write.py's
-    # PatchOperationResolution, via context.write_service). Each is set only by
+    # Per-operation receipt detail. Each is set only by
     # the handler(s) for the operation kind it genuinely applies to -- see
     # each handler below -- so null here means "not applicable to this
     # operation", never "nobody wired it".
     resolved_heading_path: tuple[str, ...] | None = None
     anchor_status: str | None = None
     anchor_preview: str | None = None
-    old_section_hash: str | None = None
-    # Whether the receipt layer must resolve the new section's hash from the
-    # final parsed document. This is deliberately an intent flag, not a dummy
-    # pre-normalization hash: Auto-fix and neighbouring headings can change the
-    # actual subtree, so only the final-outline hash is authoritative.
-    resolves_new_section_hash: bool = False
-    # Where the resulting section heading starts inside this edit's
-    # replacement. None means the operation does not promise a new section.
-    new_section_offset_in_replacement: int | None = None
-    # Set only by replace_block: the target block's own id, so the write
-    # path can carry it forward deterministically (design doc section 2.2's
-    # operation-based tier -- "replace keeps the id, refreshes the hash")
-    # instead of falling back to content-similarity diffing, which a
-    # substantially rewritten block can fail even though the operation
-    # itself already named the identity continuity explicitly.
-    carries_block_id: str | None = None
     # Durable operation provenance consumed by block_identity only after the
     # final normalized body exists.  It records an explicit structural delta,
     # never a guessed output hash.
@@ -458,9 +439,6 @@ class EditResolutionContext:
                 "resolved block content did not match expected hash",
             )
         return index, fresh
-
-    def resolve_block(self, block_id: str, expected_hash: str) -> BlockContent:
-        return self.resolve_block_location(block_id, expected_hash)[1]
 
     def resolve_row(self, row_id: str, expected_hash: str):
         """Return (block index, table content, row index) for a unique row."""
@@ -1265,8 +1243,8 @@ def _insert_text(
 ) -> ResolvedEdit:
     """Insert `op.new_text` at `op.at`, resolved against the CURRENT body.
 
-    Every patch_draft write now carries an idempotency key (explicit or
-    server-derived -- see ContextWriteService.patch_draft), so a retry never
+    Every patch write carries an idempotency key (explicit or
+    server-derived), so a retry never
     reaches this function: `execute_idempotent_write` replays the stored
     result instead. This handler therefore always applies; it never guesses
     whether a past write already landed. `_resolve_keyed_insert_anchor` still
@@ -1381,9 +1359,6 @@ def _replace_section(
         op.op,
         current == replacement,
         resolved_heading_path=section.heading_path,
-        old_section_hash=op.expected_section_hash,
-        resolves_new_section_hash=True,
-        new_section_offset_in_replacement=0,
     )
 
 
@@ -1401,7 +1376,7 @@ def _insert_section(
 ) -> ResolvedEdit:
     """Insert a rendered `## title\\n\\ncontent` section at `op.at`/`op.position`.
 
-    Every patch_draft write now carries an idempotency key (explicit or
+    Every patch write carries an idempotency key (explicit or
     server-derived), so a retry never reaches this function -- see the
     docstring on `_insert_text`. This handler always applies.
     """
@@ -1436,8 +1411,6 @@ def _insert_section(
         inserted,
         op.op,
         resolved_heading_path=target.heading_path,
-        resolves_new_section_hash=True,
-        new_section_offset_in_replacement=len(prefix),
     )
 
 
@@ -1462,7 +1435,6 @@ def _delete_section(
         "",
         op.op,
         resolved_heading_path=section.heading_path,
-        old_section_hash=op.expected_section_hash,
     )
 
 
@@ -1842,7 +1814,6 @@ def _replace_block(
         op.op,
         no_op,
         gap_prefix=prefix,
-        carries_block_id=op.block,
         block_operation=BlockOperationProvenance("replace_block", op.block),
     )
 
@@ -2065,10 +2036,6 @@ def _overlapping_spans(
             if _char_ranges_overlap(*left_span, *right_span):
                 return left_span, right_span
     return None
-
-
-def _ranges_overlap(left: ResolvedEdit, right: ResolvedEdit) -> bool:
-    return _overlapping_spans(left, right) is not None
 
 
 def _overlap_kind(left: tuple[int, int], right: tuple[int, int]) -> str:
@@ -2342,21 +2309,3 @@ def block_map_edit_plan(
         for edit in edits
         if edit.block_operation is not None
     )
-
-
-def resolve_operations(
-    body: str,
-    outline: Outline | None,
-    operations: list[EditOperation],
-    *,
-    markdown_analysis: MarkdownAnalysis | None = None,
-    block_map: list[dict] | None = None,
-) -> tuple[ResolvedEdit, ...]:
-    resolved, _context = _resolve_operations_with_context(
-        body,
-        outline,
-        operations,
-        markdown_analysis=markdown_analysis,
-        block_map=block_map,
-    )
-    return resolved

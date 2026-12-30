@@ -840,22 +840,6 @@ def require_context_parent(
     return parent
 
 
-def require_context_page(
-    session: Session,
-    workspace_id: UUID,
-    page_id: UUID,
-) -> ContextPage:
-    page = get_in_workspace(
-        session,
-        ContextPage,
-        workspace_id=workspace_id,
-        resource_id=page_id,
-    )
-    if page is None:
-        raise ReadNotFoundError("context page not found")
-    return page
-
-
 def context_page_for_ingress_update_statement(
     workspace_id: UUID,
     page_id: UUID,
