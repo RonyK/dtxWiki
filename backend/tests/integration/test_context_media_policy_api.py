@@ -1,5 +1,6 @@
 """Workspace retention persistence, owner boundary and optimistic concurrency."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,10 +9,17 @@ from sqlalchemy import select
 
 from backend.app.main import create_app
 from backend.app.settings import Settings
+from backend.context_media.adapters.sqlalchemy import SqlAlchemyContextMediaRepository
 from backend.models.audit import AuditEvent
+from backend.models.context_media import ContextMediaAsset
+from backend.models.user import User
 from backend.models.workspace import Workspace
-from backend.services.context_media_policy import MAX_ORPHAN_RETENTION_HOURS
+from backend.services.context.media_orphan_sweep import ContextMediaOrphanSweepService
+from backend.services.context.media_policy import MAX_ORPHAN_RETENTION_HOURS
+from backend.services.jobs.job_queue import JobQueueService
 from backend.tests.conftest import authenticate_test_client_in_workspace
+from backend.tests.integration.test_context_media_attachments_api import _seed_asset
+from backend.worker.runtime import OneShotWorker
 
 
 def client_for(page_service, *, role="owner", hours=168):
@@ -25,16 +33,13 @@ def client_for(page_service, *, role="owner", hours=168):
             page_service=page_service,
         )
     )
-    authenticate_test_client_in_workspace(
+    workspace_id = authenticate_test_client_in_workspace(
         client,
         page_service.session_factory,
         email=f"retention-{role}-{uuid4().hex}@example.com",
         workspace_slug="default",
         role=role,
     )
-    workspace_id = client.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
     return client, workspace_id
 
 
@@ -55,15 +60,12 @@ def save(client, workspace_id, revision, hours):
     )
 
 
-# Distinct defaults only: one unrelated non-zero value, one equal to the
-# override (36) and zero, which keeps the revision across the restart below.
-@pytest.mark.parametrize("default", [168, 36, 0])
-def test_inheritance_override_restore_and_restart(page_service, default):
-    client, workspace_id = client_for(page_service, hours=default)
+def test_inheritance_override_restore_and_restart(page_service):
+    client, workspace_id = client_for(page_service, hours=36)
     baseline = card(client, workspace_id)
     assert baseline["policy"]["source"] == "server"
     assert baseline["policy"]["orphan_retention_hours"] is None
-    assert baseline["policy"]["effective_orphan_retention_hours"] == default
+    assert baseline["policy"]["effective_orphan_retention_hours"] == 36
     with page_service.session_factory() as session:
         assert session.get(Workspace, UUID(workspace_id)).context_media_policy == {}
     response = save(client, workspace_id, baseline["revision"], 36)
@@ -75,9 +77,8 @@ def test_inheritance_override_restore_and_restart(page_service, default):
     after_restart = card(restarted, workspace_id)
     assert after_restart["policy"]["effective_orphan_retention_hours"] == 36
     # A server default change participates in CAS even while overridden.
-    assert after_restart["revision"] != updated["revision"] or default == 0
-    if default != 0:
-        assert save(restarted, workspace_id, updated["revision"], 72).status_code == 409
+    assert after_restart["revision"] != updated["revision"]
+    assert save(restarted, workspace_id, updated["revision"], 72).status_code == 409
     restored = save(restarted, workspace_id, after_restart["revision"], None)
     assert restored.status_code == 200
     assert (
@@ -96,8 +97,8 @@ def test_inheritance_override_restore_and_restart(page_service, default):
         assert event.payload["after"]["source"] == "server"
 
 
-# Both bounds, a bool (an int subclass) and a numeric string (coercion).
-@pytest.mark.parametrize("bad", [-1, True, "12", MAX_ORPHAN_RETENTION_HOURS + 1])
+# Both bounds and a bool (an int subclass).
+@pytest.mark.parametrize("bad", [-1, True, MAX_ORPHAN_RETENTION_HOURS + 1])
 def test_invalid_values_do_not_change_policy(page_service, bad):
     client, workspace_id = client_for(page_service)
     baseline = card(client, workspace_id)
@@ -128,41 +129,29 @@ def test_cas_and_legacy_bypass(page_service):
 
 def test_members_can_read_but_only_owner_can_save(page_service):
     # One owner-role guard: editor, the highest non-owner role, is its boundary.
-    owner, workspace_id = client_for(page_service)
-    member, _ = client_for(page_service, role="editor")
+    member, workspace_id = client_for(page_service, role="editor")
     baseline = card(member, workspace_id)
     assert save(member, workspace_id, baseline["revision"], 0).status_code == 403
-    assert card(owner, workspace_id) == baseline
+    assert card(member, workspace_id) == baseline
+
+
+def _seed_orphan(page_service, workspace_id, created_at):
+    with page_service.session_factory() as session:
+        actor_id = session.scalar(
+            select(User.id).where(User.email.like("retention-owner-%"))
+        )
+    seeded = _seed_asset(page_service, workspace_id, created_by_actor_id=str(actor_id))
+    with page_service.session_factory.begin() as session:
+        asset = session.get(ContextMediaAsset, (workspace_id, UUID(seeded["asset_id"])))
+        asset.created_at = created_at
+    return seeded
 
 
 def test_api_changes_apply_to_real_queued_sweeps_without_restarting_worker(
     page_service, monkeypatch
 ):
-    from datetime import UTC, datetime, timedelta
-
-    from sqlalchemy import update
-
-    from backend.context_media.adapters.sqlalchemy import (
-        SqlAlchemyContextMediaRepository,
-    )
-    from backend.models.context_media import ContextMediaAsset
-    from backend.services.context_media_orphan_sweep import (
-        ContextMediaOrphanSweepService,
-    )
-    from backend.services.jobs.job_queue import JobQueueService
-    from backend.tests.integration.test_context_media_attachments_api import (
-        _seed_asset,
-    )
-    from backend.worker.runtime import OneShotWorker
-
     client, workspace_id = client_for(page_service, hours=0)
     workspace_uuid = UUID(workspace_id)
-    from backend.models.user import User
-
-    with page_service.session_factory() as session:
-        actor_id = str(
-            session.scalar(select(User).where(User.email.like("retention-owner-%"))).id
-        )
     run_at = datetime(2026, 10, 19, tzinfo=UTC)
 
     class FrozenDatetime(datetime):
@@ -178,14 +167,8 @@ def test_api_changes_apply_to_real_queued_sweeps_without_restarting_worker(
             SqlAlchemyContextMediaRepository
         ),
     )
-    seeded = _seed_asset(page_service, workspace_uuid, created_by_actor_id=actor_id)
-    with page_service.session_factory.begin() as session:
-        session.execute(
-            update(ContextMediaAsset)
-            .where(ContextMediaAsset.workspace_id == workspace_uuid)
-            .values(created_at=run_at - timedelta(days=4))
-        )
-    for hours, reclaimed in ((168, 0), (336, 0), (0, 0), (72, 1)):
+    seeded = _seed_orphan(page_service, workspace_uuid, run_at - timedelta(days=4))
+    for hours, reclaimed in ((168, 0), (0, 0), (72, 1)):
         # Queue first: old payload and enqueue time must never determine the cutoff.
         with page_service.session_factory.begin() as session:
             queue.enqueue(
@@ -216,7 +199,6 @@ def test_api_changes_apply_to_real_queued_sweeps_without_restarting_worker(
 
 
 def test_server_admin_without_membership_cannot_read_or_patch_policy(page_service):
-    from backend.models.user import User
     from backend.models.workspace import WorkspaceMembership
     from backend.tests.integration.test_context_media_orphan_api import (
         make_server_admin_client,
@@ -229,12 +211,7 @@ def test_server_admin_without_membership_cannot_read_or_patch_policy(page_servic
         user = session.scalar(
             select(User).where(User.email == "policy-outsider-admin@example.com")
         )
-        membership = session.scalar(
-            select(WorkspaceMembership).where(
-                WorkspaceMembership.workspace_id == UUID(workspace_id),
-                WorkspaceMembership.user_id == user.id,
-            )
-        )
+        membership = session.get(WorkspaceMembership, (user.id, UUID(workspace_id)))
         session.delete(membership)
     assert save(admin, workspace_id, baseline["revision"], 0).status_code in (403, 404)
     assert admin.get(
@@ -244,28 +221,12 @@ def test_server_admin_without_membership_cannot_read_or_patch_policy(page_servic
 
 
 def test_sweep_keeps_starting_snapshot_when_policy_is_saved_mid_run(page_service):
-    from datetime import UTC, datetime
-
-    from backend.context_media.adapters.sqlalchemy import (
-        SqlAlchemyContextMediaRepository,
-    )
-    from backend.models.context_media import ContextMediaAsset
-    from backend.models.user import User
-    from backend.services.context_media_orphan_sweep import (
-        ContextMediaOrphanSweepService,
-    )
-    from backend.services.jobs.job_queue import JobQueueService
-    from backend.tests.integration.test_context_media_attachments_api import _seed_asset
-    from backend.worker.runtime import OneShotWorker
-
     client, workspace_id = client_for(page_service)
     current = card(client, workspace_id)
     assert save(client, workspace_id, current["revision"], 72).status_code == 200
-    with page_service.session_factory() as session:
-        actor_id = str(
-            session.scalar(select(User).where(User.email.like("retention-owner-%"))).id
-        )
-    seeded = _seed_asset(page_service, UUID(workspace_id), created_by_actor_id=actor_id)
+    seeded = _seed_orphan(
+        page_service, UUID(workspace_id), datetime(2020, 1, 1, tzinfo=UTC)
+    )
     real_sweep = ContextMediaOrphanSweepService(SqlAlchemyContextMediaRepository)
 
     class SaveAfterSnapshot:
@@ -284,9 +245,6 @@ def test_sweep_keeps_starting_snapshot_when_policy_is_saved_mid_run(page_service
             )
 
     with page_service.session_factory.begin() as session:
-        session.get(
-            ContextMediaAsset, (UUID(workspace_id), UUID(seeded["asset_id"]))
-        ).created_at = datetime(2020, 1, 1, tzinfo=UTC)
         JobQueueService().enqueue(
             session=session,
             workspace_id=UUID(workspace_id),

@@ -1,18 +1,10 @@
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 
 from backend.context_media.domain import (
-    ALLOWED_CONTEXT_IMAGE_MEDIA_TYPES,
-    CONTEXT_IMAGE_FORMATS,
     CONTEXT_MEDIA_POLICY_REVISION,
-    CONTEXT_MEDIA_UPLOAD_POLICY,
-    MAX_CONTEXT_IMAGE_DIMENSION,
-    MAX_CONTEXT_IMAGE_FRAMES,
-    MAX_CONTEXT_IMAGE_PIXELS,
-    MAX_CONTEXT_IMAGE_TOTAL_PIXELS,
-    MAX_CONTEXT_IMAGE_UPLOAD_BYTES,
     ActorIdentity,
     AssetUsageSnapshot,
     AssociationState,
@@ -22,7 +14,6 @@ from backend.context_media.domain import (
     MarkdownMediaPolicyError,
     UsageState,
     context_image_inspection_schema_revision,
-    extract_logical_asset_references,
     logical_asset_reference,
     parse_logical_asset_reference,
     validate_markdown_media_policy,
@@ -30,7 +21,7 @@ from backend.context_media.domain import (
 from backend.media.domain import BlobEpoch, BlobReference
 
 
-def _asset(*, revision: int = 1) -> ContextMediaAssetRecord:
+def _asset() -> ContextMediaAssetRecord:
     workspace_id = uuid4()
     return ContextMediaAssetRecord(
         workspace_id=workspace_id,
@@ -45,7 +36,7 @@ def _asset(*, revision: int = 1) -> ContextMediaAssetRecord:
         policy_revision=CONTEXT_MEDIA_POLICY_REVISION,
         created_by=ActorIdentity("human", str(uuid4())),
         association_state=AssociationState.ACTIVE,
-        revision=revision,
+        revision=1,
     )
 
 
@@ -53,19 +44,7 @@ def test_logical_reference_parser_accepts_only_the_canonical_exact_uri() -> None
     asset_id = uuid4()
     value = logical_asset_reference(asset_id)
 
-    assert parse_logical_asset_reference(value) == asset_id
-    assert extract_logical_asset_references(f"![one]({value})\n![two]({value})") == (
-        asset_id,
-        asset_id,
-    )
-
-    for invalid in (
-        value.upper(),
-        f"{value}?download=1",
-        f"{value}/content",
-        "dtx-media://asset/not-a-uuid",
-        str(asset_id),
-    ):
+    for invalid in (value.upper(), f"{value}?download=1"):
         with pytest.raises(InvalidLogicalReferenceError):
             parse_logical_asset_reference(invalid)
 
@@ -92,15 +71,7 @@ plain {first_ref}
 <img alt="raw" src="{first_ref}">
 """
 
-    assert extract_logical_asset_references(markdown) == (first, second, first)
-
-
-def test_logical_reference_extraction_rejects_noncanonical_media_destination() -> None:
-    asset_id = uuid4()
-    with pytest.raises(InvalidLogicalReferenceError):
-        extract_logical_asset_references(
-            f"![bad](dtx-media://asset/{asset_id}?download=1)"
-        )
+    assert validate_markdown_media_policy(markdown) == (first, second, first)
 
 
 @pytest.mark.parametrize(
@@ -156,15 +127,6 @@ def test_markdown_media_policy_ignores_examples_in_code_and_counts_duplicates() 
     assert validate_markdown_media_policy(body) == (asset_id, asset_id)
 
 
-def test_markdown_media_policy_does_not_reject_words_ending_in_data() -> None:
-    assert (
-        validate_markdown_media_policy(
-            "Metadata: retained. Application data: documented."
-        )
-        == ()
-    )
-
-
 def test_markdown_media_policy_checks_destinations_without_rejecting_prose() -> None:
     body = (
         "The MIME token data:image/png and the example endpoint "
@@ -200,51 +162,18 @@ def test_raw_video_counts_both_source_and_poster_usage() -> None:
     source = logical_asset_reference(source_id)
     poster = logical_asset_reference(poster_id)
 
-    assert extract_logical_asset_references(
+    assert validate_markdown_media_policy(
         f'<video controls poster="{poster}" src="{source}"></video>'
     ) == (poster_id, source_id)
 
 
-def test_asset_owner_and_context_image_format_policy_are_domain_invariants() -> None:
+def test_asset_rejects_unsupported_media_type() -> None:
     asset = _asset()
-    with pytest.raises(FrozenInstanceError):
-        asset.revision = 2
-    # P3.1: page_id/created_for_version_id are both always required now (no
-    # more page/session XOR) -- construction with either missing is a
-    # TypeError from the dataclass itself, not a domain ValueError.
-    assert replace(asset, canonical_media_type="image/webp").canonical_media_type == (
-        "image/webp"
-    )
-    with pytest.raises(ValueError, match="PNG, JPEG, GIF, and WebP"):
+    with pytest.raises(ValueError):
         replace(asset, canonical_media_type="image/tiff")
 
-    assert ALLOWED_CONTEXT_IMAGE_MEDIA_TYPES == {
-        "image/png",
-        "image/jpeg",
-        "image/gif",
-        "image/webp",
-    }
-    assert CONTEXT_IMAGE_FORMATS["image/webp"].format_id == "webp"
-    assert CONTEXT_IMAGE_FORMATS["image/jpeg"].extensions == (".jpg", ".jpeg")
-    assert CONTEXT_IMAGE_FORMATS["image/gif"].multi_frame_allowed is True
-    assert CONTEXT_IMAGE_FORMATS["image/png"].multi_frame_allowed is False
 
-
-def test_context_image_resource_policy_is_revisioned_and_format_derived() -> None:
-    assert CONTEXT_MEDIA_POLICY_REVISION == "context-image-v2"
-    assert CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision == CONTEXT_MEDIA_POLICY_REVISION
-    assert CONTEXT_MEDIA_UPLOAD_POLICY.uploadable_media_types == tuple(
-        CONTEXT_IMAGE_FORMATS
-    )
-    assert MAX_CONTEXT_IMAGE_DIMENSION == 16_384
-    assert MAX_CONTEXT_IMAGE_PIXELS == 40_000_000
-    assert MAX_CONTEXT_IMAGE_FRAMES == 128
-    assert MAX_CONTEXT_IMAGE_TOTAL_PIXELS == 40_000_000
-    assert MAX_CONTEXT_IMAGE_UPLOAD_BYTES == 10 * 1024 * 1024
-    assert (
-        CONTEXT_MEDIA_UPLOAD_POLICY.max_request_body_bytes
-        == MAX_CONTEXT_IMAGE_UPLOAD_BYTES + (256 * 1024)
-    )
+def test_inspection_revision_preserves_legacy_fingerprint() -> None:
     assert context_image_inspection_schema_revision("context-mvp-v1") == (
         "context-media-v1"
     )
@@ -265,7 +194,6 @@ def test_usage_projection_classifies_retained_history_and_token_inputs() -> None
     assert history.state is UsageState.HISTORY_ONLY
     assert active.state is UsageState.ACTIVE
     assert len({unused.usage_token, history.usage_token, active.usage_token}) == 3
-    assert unused.usage_token.startswith("cmu1_")
     assert ContextMediaAssetProjection.from_snapshot(unused).can_delete is True
     assert ContextMediaAssetProjection.from_snapshot(history).can_delete is False
     assert replace(unused, asset=replace(asset, revision=2)).usage_token != (

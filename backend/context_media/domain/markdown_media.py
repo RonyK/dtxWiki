@@ -1,30 +1,21 @@
-"""Source-aware discovery and rewriting of frozen legacy Context images.
+"""Source-aware discovery of frozen legacy Context images.
 
-The reconciler must not use global string replacement: two identical legacy
-destinations can belong to different Markdown constructs and reference-style
-images store their destination in a definition away from the use site.  This
-module therefore keeps exact character and UTF-8 byte spans and verifies its
-conservative source scan against CommonMark's rendered image destinations.
-
-Only the historical content-addressed route is eligible.  Anything ambiguous
-is rejected before a caller can mutate a page body.
+The scan keeps exact character and UTF-8 byte spans and is verified against
+CommonMark's rendered image destinations.  Only the historical
+content-addressed route is eligible, and anything ambiguous is rejected.
 """
 
 from __future__ import annotations
 
 import html
-import ipaddress
 import re
-import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Literal, cast
-from urllib.parse import unquote, unquote_to_bytes, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from uuid import UUID
 
-import idna
 from markdown_it import MarkdownIt
 
 from backend.domain.rendered_markdown import (
@@ -39,8 +30,6 @@ from backend.domain.rendered_markdown import (
     visible_markdown_projection,
 )
 
-from .models import InvalidLogicalReferenceError, parse_logical_asset_reference
-
 _ASCII_PUNCTUATION_ESCAPE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
 _COLLAPSE_LABEL_WHITESPACE = re.compile(r"[ \t\r\n]+")
 _LEGACY_UPLOAD = re.compile(
@@ -54,14 +43,6 @@ _LEGACY_UPLOAD_CANDIDATE = re.compile(
     r"[0-9a-fA-F]{64}\.(?:png|jpg|gif|webp)"
 )
 
-LEGACY_UPLOAD_REFERENCE_SCAN_ERROR_CODES = frozenset(
-    {
-        "legacy_markdown_ambiguous",
-        "legacy_workspace_mismatch",
-        "unsupported_legacy_media_syntax",
-    }
-)
-
 _AMBIGUOUS_SOURCE_REASONS = frozenset(
     {
         "ambiguous_markdown_source",
@@ -73,7 +54,7 @@ _AMBIGUOUS_SOURCE_REASONS = frozenset(
 
 
 class LegacyMarkdownMediaError(ValueError):
-    """Raised when legacy Markdown cannot be reconciled without ambiguity."""
+    """Raised when legacy Markdown cannot be located without ambiguity."""
 
     def __init__(self, message: str, *, reason_code: str) -> None:
         super().__init__(message)
@@ -92,7 +73,7 @@ class LegacyUploadIdentity:
 
 @dataclass(frozen=True, slots=True)
 class LegacyMarkdownMediaOccurrence:
-    """One independently rewritable legacy destination in a Markdown source.
+    """One independent legacy destination in a Markdown source.
 
     A reference definition is one occurrence even when several image uses point
     to it.  ``usage_spans`` retains every source use for inventory/audit while
@@ -107,14 +88,6 @@ class LegacyMarkdownMediaOccurrence:
     syntax_span: SourceSpan
     usage_spans: tuple[SourceSpan, ...]
     reference_label: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class BrowserReachableLegacyUploadReference:
-    """One exact local legacy route substring used as a rendered destination."""
-
-    identity: LegacyUploadIdentity
-    destination_span: SourceSpan
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,17 +170,8 @@ class _LegacyRawHtmlDetector(HTMLParser):
         }
     )
 
-    def __init__(
-        self,
-        *,
-        allow_unknown_http_origins: bool = True,
-        trusted_http_origins: frozenset[str] = frozenset(),
-        relative_url_base_path: str | None = "/context",
-    ) -> None:
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.allow_unknown_http_origins = allow_unknown_http_origins
-        self.trusted_http_origins = trusted_http_origins
-        self.relative_url_base_path = relative_url_base_path
         self.identities: set[LegacyUploadIdentity] = set()
 
     @property
@@ -252,248 +216,13 @@ class _LegacyRawHtmlDetector(HTMLParser):
                 continue
             for candidate in candidates:
                 if normalized_name == "src" and normalized_tag == "img":
-                    identity = _legacy_identity_from_page_image_source(
-                        candidate,
-                        allow_unknown_http_origins=(self.allow_unknown_http_origins),
-                        trusted_http_origins=self.trusted_http_origins,
-                        relative_url_base_path=self.relative_url_base_path,
-                    )
+                    identity = _legacy_identity_from_page_image_source(candidate)
                 elif normalized_name == "src" and normalized_tag == "video":
-                    identity = _legacy_identity_from_sanitized_src(
-                        candidate,
-                        allow_unknown_http_origins=(self.allow_unknown_http_origins),
-                        trusted_http_origins=self.trusted_http_origins,
-                        relative_url_base_path=self.relative_url_base_path,
-                    )
+                    identity = _legacy_identity_from_sanitized_src(candidate)
                 else:
-                    identity = _legacy_identity_from_raw_html_url(
-                        candidate,
-                        allow_unknown_http_origins=(self.allow_unknown_http_origins),
-                        trusted_http_origins=self.trusted_http_origins,
-                        relative_url_base_path=self.relative_url_base_path,
-                    )
+                    identity = _legacy_identity_from_raw_html_url(candidate)
                 if identity is not None:
                     self.identities.add(identity)
-
-
-def browser_reachable_legacy_upload_identities(
-    body: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = None,
-) -> frozenset[LegacyUploadIdentity]:
-    """Return legacy uploads that rendered Markdown can fetch or navigate to.
-
-    This is deliberately broader than reconciliation eligibility. Rewriting is
-    restricted to exact, source-mapped Markdown images, while compatibility
-    authorization also needs to understand non-rewritable links, raw HTML, and
-    GFM autolink literals. Code, image alt text, link labels/titles, and URLs
-    that merely mention a legacy route in a query remain non-references.
-
-    ``relative_url_base_path`` defaults to ``None`` (no browser-relative
-    resolution attempted, so a relative reference is never treated as
-    reachable) rather than a guessed route. A caller that knows the exact
-    page route a body renders at -- the only place a relative reference can
-    actually resolve -- must pass it explicitly; a plausible-looking but
-    wrong default previously produced silent false positives here (dtxWiki
-    review, 260827).
-    """
-
-    if not isinstance(body, str):
-        raise TypeError("body must be a string")
-
-    rendered_body, _body_start = rendered_page_body(body)
-    identities: set[LegacyUploadIdentity] = set()
-    rendered_projection = visible_markdown_projection(rendered_body)
-    for token in MarkdownIt("commonmark", {"html": True}).parse(rendered_projection):
-        candidates = (token, *(token.children or ()))
-        for candidate in candidates:
-            if candidate.type in {"html_block", "html_inline"}:
-                detector = _LegacyRawHtmlDetector(
-                    allow_unknown_http_origins=allow_unknown_http_origins,
-                    trusted_http_origins=trusted_http_origins,
-                    relative_url_base_path=relative_url_base_path,
-                )
-                detector.feed(candidate.content)
-                detector.close()
-                identities.update(detector.identities)
-                continue
-            if candidate.type == "link_open":
-                destination = candidate.attrGet("href")
-                image_source = False
-            elif candidate.type == "image":
-                destination = candidate.attrGet("src")
-                image_source = True
-            else:
-                continue
-            if destination is None:
-                continue
-            identity = (
-                _legacy_identity_from_page_image_source(
-                    destination,
-                    allow_unknown_http_origins=allow_unknown_http_origins,
-                    trusted_http_origins=trusted_http_origins,
-                    relative_url_base_path=relative_url_base_path,
-                )
-                if image_source
-                else _legacy_identity_from_url_path(
-                    destination,
-                    allow_unknown_http_origins=allow_unknown_http_origins,
-                    trusted_http_origins=trusted_http_origins,
-                    relative_url_base_path=relative_url_base_path,
-                )
-            )
-            if identity is not None:
-                identities.add(identity)
-
-    identities.update(
-        _gfm_legacy_autolink_identities(
-            rendered_body,
-            allow_unknown_http_origins=allow_unknown_http_origins,
-            trusted_http_origins=trusted_http_origins,
-        )
-    )
-    return frozenset(identities)
-
-
-def source_mapped_local_legacy_upload_references(
-    body: str,
-    *,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = None,
-) -> tuple[BrowserReachableLegacyUploadReference, ...]:
-    """Locate exact root-relative legacy route text used by rendered output.
-
-    All source candidates are replaced with collision-free unique probe routes
-    and rendered together once. This gives public compatibility rewriting exact
-    source spans across Markdown images/links, reference definitions, raw HTML
-    attributes, and srcsets without a full-document render per candidate and
-    without ever rewriting code, labels, titles, or query mentions. Unknown
-    absolute authorities are intentionally excluded: inventory must treat them
-    as possible deployment aliases, but local file authorization cannot safely
-    make that assumption.
-
-    ``relative_url_base_path`` defaults to ``None`` for the same reason as
-    ``browser_reachable_legacy_upload_identities``: a caller must supply the
-    real page route a relative reference would resolve against, not inherit a
-    guessed one.
-    """
-
-    if not isinstance(body, str):
-        raise TypeError("body must be a string")
-
-    rendered_body, body_start = rendered_page_body(body)
-    matches = tuple(_LEGACY_UPLOAD_CANDIDATE.finditer(rendered_body))
-    if not matches:
-        return ()
-
-    body_start_bytes = len(body[:body_start].encode("utf-8"))
-    source_candidates: list[tuple[int, int, LegacyUploadIdentity, int, int]] = []
-    occupied_paths: set[str] = set()
-    source_cursor = 0
-    rendered_byte_cursor = 0
-    for match in matches:
-        path = match.group(0)
-        occupied_paths.add(path)
-        rendered_byte_cursor += len(
-            rendered_body[source_cursor : match.start()].encode("utf-8")
-        )
-        byte_start = body_start_bytes + rendered_byte_cursor
-        rendered_byte_cursor += len(path.encode("utf-8"))
-        byte_end = body_start_bytes + rendered_byte_cursor
-        source_cursor = match.end()
-        identity = _legacy_identity(path)
-        if identity is not None:
-            source_candidates.append(
-                (
-                    match.start(),
-                    match.end(),
-                    identity,
-                    byte_start,
-                    byte_end,
-                )
-            )
-    if not source_candidates:
-        return ()
-
-    occupied_identities = browser_reachable_legacy_upload_identities(
-        rendered_body,
-        allow_unknown_http_origins=False,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
-    probes = _legacy_source_probes(
-        count=len(source_candidates),
-        occupied_paths=frozenset(occupied_paths),
-        occupied_identities=occupied_identities,
-    )
-    probe_parts: list[str] = []
-    probe_cursor = 0
-    for candidate, (probe_path, _probe_identity) in zip(
-        source_candidates,
-        probes,
-        strict=True,
-    ):
-        char_start, char_end, _identity, _byte_start, _byte_end = candidate
-        probe_parts.extend((rendered_body[probe_cursor:char_start], probe_path))
-        probe_cursor = char_end
-    probe_parts.append(rendered_body[probe_cursor:])
-    reachable_probe_identities = browser_reachable_legacy_upload_identities(
-        "".join(probe_parts),
-        allow_unknown_http_origins=False,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
-
-    return tuple(
-        BrowserReachableLegacyUploadReference(
-            identity=identity,
-            destination_span=SourceSpan(
-                char_start=body_start + char_start,
-                char_end=body_start + char_end,
-                byte_start=byte_start,
-                byte_end=byte_end,
-            ),
-        )
-        for (
-            char_start,
-            char_end,
-            identity,
-            byte_start,
-            byte_end,
-        ), (_probe_path, probe_identity) in zip(
-            source_candidates,
-            probes,
-            strict=True,
-        )
-        if probe_identity in reachable_probe_identities
-    )
-
-
-def _legacy_source_probes(
-    *,
-    count: int,
-    occupied_paths: frozenset[str],
-    occupied_identities: frozenset[LegacyUploadIdentity],
-) -> tuple[tuple[str, LegacyUploadIdentity], ...]:
-    """Allocate distinct probe identities without rescanning the source."""
-
-    probes: list[tuple[str, LegacyUploadIdentity]] = []
-    reserved_identities = set(occupied_identities)
-    nonce = 1
-    while len(probes) < count:
-        workspace_id = UUID(int=nonce)
-        digest = f"{nonce:064x}"[-64:]
-        path = f"/api/v1/uploads/{workspace_id}/{digest}.png"
-        identity = _legacy_identity_from_exact_path(path)
-        assert identity is not None
-        nonce += 1
-        if path in occupied_paths or identity in reserved_identities:
-            continue
-        probes.append((path, identity))
-        reserved_identities.add(identity)
-    return tuple(probes)
 
 
 def scan_legacy_upload_references(
@@ -540,49 +269,6 @@ def scan_legacy_upload_references(
             reason_code="legacy_workspace_mismatch",
         )
     return occurrences
-
-
-def replace_legacy_upload_references(
-    body: str,
-    replacements: Mapping[LegacyMarkdownMediaOccurrence, str],
-) -> str:
-    """Replace an exact, complete set of occurrence spans in ``body``."""
-
-    if not isinstance(body, str):
-        raise TypeError("body must be a string")
-    rendered_body, _body_start = rendered_page_body(body)
-    if _contains_legacy_raw_html(rendered_body):
-        raise LegacyMarkdownMediaError(
-            "Legacy upload references in raw HTML cannot be rewritten safely.",
-            reason_code="unsupported_legacy_media_syntax",
-        )
-    if _contains_gfm_legacy_autolink(rendered_body):
-        raise LegacyMarkdownMediaError(
-            "A GFM autolink can navigate to the legacy upload route.",
-            reason_code="unsupported_legacy_media_syntax",
-        )
-    try:
-        return rewrite_legacy_markdown_media(body, replacements)
-    except LegacyMarkdownMediaError as exc:
-        if exc.reason_code not in _AMBIGUOUS_SOURCE_REASONS:
-            raise
-        raise LegacyMarkdownMediaError(
-            "Legacy Markdown cannot be mapped to unambiguous source spans.",
-            reason_code="legacy_markdown_ambiguous",
-        ) from exc
-
-
-def count_legacy_upload_reference_uses(
-    occurrences: Iterable[LegacyMarkdownMediaOccurrence],
-) -> int:
-    """Count rendered uses, not destination/definition occurrences."""
-
-    count = 0
-    for occurrence in occurrences:
-        if not isinstance(occurrence, LegacyMarkdownMediaOccurrence):
-            raise TypeError("occurrences must contain legacy media occurrences")
-        count += len(occurrence.usage_spans)
-    return count
 
 
 def locate_legacy_markdown_media(
@@ -676,55 +362,6 @@ def _locate_rendered_legacy_markdown_media(
     _verify_rendered_destinations(markdown, raw_occurrences)
     raw_occurrences.sort(key=lambda item: item.destination_start)
     return _materialize_occurrences(markdown, raw_occurrences)
-
-
-def rewrite_legacy_markdown_media(
-    markdown: str,
-    replacements: Mapping[LegacyMarkdownMediaOccurrence, str],
-) -> str:
-    """Rewrite every located legacy destination using verified source spans.
-
-    ``replacements`` must contain exactly the occurrences returned for the
-    current source.  This all-or-nothing contract prevents stale or partial
-    reconciliation.  Replacement values must be canonical logical Context
-    asset references.
-    """
-
-    current = locate_legacy_markdown_media(markdown)
-    if len(replacements) != len(current) or set(replacements) != set(current):
-        raise LegacyMarkdownMediaError(
-            "Replacements must match every occurrence in the current source.",
-            reason_code="stale_or_incomplete_replacements",
-        )
-
-    validated: list[tuple[LegacyMarkdownMediaOccurrence, str]] = []
-    for occurrence in current:
-        replacement = replacements[occurrence]
-        try:
-            parse_logical_asset_reference(replacement)
-        except (InvalidLogicalReferenceError, TypeError, ValueError) as exc:
-            raise LegacyMarkdownMediaError(
-                "Replacement destinations must be canonical logical references.",
-                reason_code="invalid_replacement_destination",
-            ) from exc
-        if occurrence.destination_span.text(markdown) != occurrence.destination:
-            raise LegacyMarkdownMediaError(
-                "The occurrence no longer matches its source span.",
-                reason_code="stale_source_span",
-            )
-        validated.append((occurrence, replacement))
-
-    pieces: list[str] = []
-    source_cursor = 0
-    for occurrence, replacement in sorted(
-        validated,
-        key=lambda item: item[0].destination_span.char_start,
-    ):
-        span = occurrence.destination_span
-        pieces.extend((markdown[source_cursor : span.char_start], replacement))
-        source_cursor = span.char_end
-    pieces.append(markdown[source_cursor:])
-    return "".join(pieces)
 
 
 def _scan_definitions(
@@ -1073,44 +710,22 @@ def _legacy_identity_from_exact_path(path: str) -> LegacyUploadIdentity | None:
 
 def _legacy_identity_from_url_path(
     destination: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> LegacyUploadIdentity | None:
     """Recognize a rendered Markdown URL after browser normalization."""
 
-    return _legacy_identity_from_browser_local_reference(
-        destination,
-        allow_unknown_http_origins=allow_unknown_http_origins,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
+    return _legacy_identity_from_browser_local_reference(destination)
 
 
 def _legacy_identity_from_raw_html_url(
     destination: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> LegacyUploadIdentity | None:
     """Recognize a DOM attribute after its one HTML-reference decode."""
 
-    return _legacy_identity_from_browser_local_reference(
-        destination,
-        allow_unknown_http_origins=allow_unknown_http_origins,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
+    return _legacy_identity_from_browser_local_reference(destination)
 
 
 def _legacy_identity_from_page_image_source(
     destination: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> LegacyUploadIdentity | None:
     """Mirror ``trustedPageImageSource`` before applying browser semantics."""
 
@@ -1123,20 +738,11 @@ def _legacy_identity_from_page_image_source(
         or re.match(r"^https://", candidate, flags=re.IGNORECASE) is None
     ):
         return None
-    return _legacy_identity_from_browser_local_reference(
-        candidate,
-        allow_unknown_http_origins=allow_unknown_http_origins,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
+    return _legacy_identity_from_browser_local_reference(candidate)
 
 
 def _legacy_identity_from_sanitized_src(
     destination: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> LegacyUploadIdentity | None:
     """Apply the sanitize schema's explicit ``src: [https]`` protocol gate."""
 
@@ -1144,20 +750,11 @@ def _legacy_identity_from_sanitized_src(
     scheme_match = re.match(r"^([A-Za-z][A-Za-z\d+.-]*):", candidate)
     if scheme_match is not None and scheme_match.group(1).casefold() != "https":
         return None
-    return _legacy_identity_from_browser_local_reference(
-        candidate,
-        allow_unknown_http_origins=allow_unknown_http_origins,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
+    return _legacy_identity_from_browser_local_reference(candidate)
 
 
 def _legacy_identity_from_browser_local_reference(
     destination: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> LegacyUploadIdentity | None:
     """Model the browser-to-ASGI path used by a same-origin media request.
 
@@ -1183,12 +780,7 @@ def _legacy_identity_from_browser_local_reference(
         "",
         re.sub(r"^[\x00-\x20]+|[\x00-\x20]+$", "", destination),
     ).replace("\\", "/")
-    browser_path = _browser_special_url_path(
-        browser_reference,
-        allow_unknown_http_origins=allow_unknown_http_origins,
-        trusted_http_origins=trusted_http_origins,
-        relative_url_base_path=relative_url_base_path,
-    )
+    browser_path = _browser_special_url_path(browser_reference)
     if browser_path is None:
         return None
 
@@ -1201,42 +793,26 @@ def _legacy_identity_from_browser_local_reference(
         return identity
 
     # A canonical public base may live below a reverse-proxy path prefix.  The
-    # browser requests that external prefix while the proxy strips it before
-    # dispatching to the ASGI legacy route.  Authorization strips only a path
-    # prefix belonging to the operator-configured matching origin; inventory,
-    # which deliberately lacks deployment authority, treats any exact suffix
-    # as a blocker so a forward-only cutover cannot strand a reachable alias.
-    for prefix in _trusted_http_base_paths_for_reference(
-        browser_reference,
-        trusted_http_origins,
-    ):
-        if prefix and (asgi_path == prefix or asgi_path.startswith(f"{prefix}/")):
-            identity = _legacy_identity_from_exact_path(asgi_path[len(prefix) :])
-            if identity is not None:
-                return identity
-    if allow_unknown_http_origins:
-        for match in _LEGACY_UPLOAD_CANDIDATE.finditer(asgi_path):
-            if match.end() != len(asgi_path):
-                continue
-            prefix_segments = asgi_path[: match.start()].split("/")
-            if any(segment in {".", ".."} for segment in prefix_segments):
-                # ASGI percent-decoding may expose encoded separators and dot
-                # segments, but neither ASGI nor the frozen GET route performs
-                # a second path normalization.  Such a prefix is not a proxy
-                # mount and must not be silently discarded.
-                continue
-            identity = _legacy_identity_from_exact_path(match.group(0))
-            if identity is not None:
-                return identity
+    # scanner has no deployment authority, so it treats any exact suffix as a
+    # reachable alias.
+    for match in _LEGACY_UPLOAD_CANDIDATE.finditer(asgi_path):
+        if match.end() != len(asgi_path):
+            continue
+        prefix_segments = asgi_path[: match.start()].split("/")
+        if any(segment in {".", ".."} for segment in prefix_segments):
+            # ASGI percent-decoding may expose encoded separators and dot
+            # segments, but neither ASGI nor the frozen GET route performs
+            # a second path normalization.  Such a prefix is not a proxy
+            # mount and must not be silently discarded.
+            continue
+        identity = _legacy_identity_from_exact_path(match.group(0))
+        if identity is not None:
+            return identity
     return None
 
 
 def _browser_special_url_path(
     reference: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
-    relative_url_base_path: str | None = "/context",
 ) -> str | None:
     """Extract the pathname using the relevant WHATWG special-URL rules.
 
@@ -1252,11 +828,6 @@ def _browser_special_url_path(
     if scheme_match is not None:
         if scheme_match.group(1).casefold() not in {"http", "https"}:
             return None
-        if not allow_unknown_http_origins and not _uses_trusted_http_origin(
-            hierarchical,
-            trusted_http_origins,
-        ):
-            return None
         remainder = scheme_match.group(2)
         leading_slashes = len(remainder) - len(remainder.lstrip("/"))
         if leading_slashes >= 2:
@@ -1268,347 +839,12 @@ def _browser_special_url_path(
         # possible root base and retain any reachable legacy path fail-closed.
         if leading_slashes == 1:
             return remainder
-        return _resolve_relative_browser_path(remainder, relative_url_base_path)
+        return _resolve_relative_browser_path(remainder)
     if hierarchical.startswith("//"):
-        if not allow_unknown_http_origins and not _uses_trusted_http_origin(
-            hierarchical,
-            trusted_http_origins,
-        ):
-            return None
         return _path_after_special_url_authority(hierarchical)
     if hierarchical.startswith("/"):
         return hierarchical
-    return _resolve_relative_browser_path(hierarchical, relative_url_base_path)
-
-
-def _uses_trusted_http_origin(
-    reference: str,
-    trusted_http_origins: frozenset[str],
-) -> bool:
-    """Return whether a special URL resolves against a configured origin.
-
-    Only the operator-configured public origins are authority.  In particular,
-    callers must not seed this set from the request ``Host`` header: doing so
-    would let an attacker turn an external-looking historical reference into a
-    local upload capability.
-    """
-
-    trusted = tuple(
-        origin
-        for value in trusted_http_origins
-        if (origin := _normalized_http_origin(value)) is not None
-    )
-    if not trusted:
-        return False
-
-    scheme_match = re.match(r"^([A-Za-z][A-Za-z\d+.-]*):(.*)$", reference)
-    if scheme_match is not None:
-        scheme = scheme_match.group(1).casefold()
-        if scheme not in {"http", "https"}:
-            return False
-        remainder = scheme_match.group(2)
-        leading_slashes = len(remainder) - len(remainder.lstrip("/"))
-        if leading_slashes < 2:
-            # ``https:/path`` inherits the current authority only when the
-            # explicit scheme matches that origin.  The no-slash variant is
-            # rejected later for authorization because it is document-relative.
-            return any(origin[0] == scheme for origin in trusted)
-        authority = remainder.lstrip("/").split("/", 1)[0]
-        parsed_authority = _normalized_http_authority(authority, scheme=scheme)
-        return parsed_authority in trusted
-
-    if reference.startswith("//"):
-        authority = reference.lstrip("/").split("/", 1)[0]
-        for scheme, host, port in trusted:
-            if _normalized_http_authority(authority, scheme=scheme) == (
-                scheme,
-                host,
-                port,
-            ):
-                return True
-    return False
-
-
-def _trusted_http_base_paths_for_reference(
-    reference: str,
-    trusted_http_origins: frozenset[str],
-) -> tuple[str, ...]:
-    """Return configured proxy prefixes applicable to this URL reference."""
-
-    trusted = tuple(
-        base
-        for value in trusted_http_origins
-        if (base := _normalized_http_base(value)) is not None
-    )
-    if not trusted:
-        return ()
-
-    applicable: tuple[tuple[str, str, int, str], ...]
-    scheme_match = re.match(r"^([A-Za-z][A-Za-z\d+.-]*):(.*)$", reference)
-    if scheme_match is not None:
-        scheme = scheme_match.group(1).casefold()
-        remainder = scheme_match.group(2)
-        leading_slashes = len(remainder) - len(remainder.lstrip("/"))
-        if leading_slashes >= 2:
-            authority = remainder.lstrip("/").split("/", 1)[0]
-            parsed_authority = _normalized_http_authority(
-                authority,
-                scheme=scheme,
-            )
-            applicable = tuple(base for base in trusted if base[:3] == parsed_authority)
-        else:
-            applicable = tuple(base for base in trusted if base[0] == scheme)
-    elif reference.startswith("//"):
-        authority = reference.lstrip("/").split("/", 1)[0]
-        applicable = tuple(
-            base
-            for base in trusted
-            if _normalized_http_authority(authority, scheme=base[0]) == base[:3]
-        )
-    else:
-        applicable = trusted
-    return tuple(dict.fromkeys(base[3] for base in applicable if base[3]))
-
-
-def _normalized_http_base(
-    value: str,
-) -> tuple[str, str, int, str] | None:
-    try:
-        parsed = urlsplit(value.strip())
-        port = parsed.port
-    except (TypeError, ValueError):
-        return None
-    scheme = parsed.scheme.casefold()
-    if (
-        scheme not in {"http", "https"}
-        or parsed.hostname is None
-        or parsed.username is not None
-        or parsed.password is not None
-    ):
-        return None
-    hostname = _browser_ascii_hostname(parsed.hostname)
-    if hostname is None:
-        return None
-    normalized_path = unquote(
-        _remove_dot_segments(
-            _normalize_browser_dot_path_segments(parsed.path.replace("\\", "/"))
-        )
-    ).rstrip("/")
-    return (
-        scheme,
-        hostname,
-        port if port is not None else (443 if scheme == "https" else 80),
-        normalized_path,
-    )
-
-
-def _browser_ascii_hostname(hostname: str) -> str | None:
-    """Canonicalize an HTTP host without Unicode case-fold authority aliases.
-
-    WHATWG special URLs percent-decode a domain and apply UTS #46 before origin
-    comparison.  Python ``casefold`` is not equivalent: for example it merges
-    ``U+00DF.example`` into ``ss.example`` even though a browser sends the
-    former to ``xn--zca.example``. Invalid UTF-8/IDNA and scoped IP literals
-    fail closed.
-    """
-
-    try:
-        decoded = unquote_to_bytes(hostname).decode("utf-8")
-    except UnicodeError:
-        return None
-    if not decoded or "%" in decoded:
-        return None
-    try:
-        return ipaddress.ip_address(decoded).compressed.casefold()
-    except ValueError:
-        pass
-
-    ascii_domain = _browser_domain_to_ascii(decoded)
-    if ascii_domain is None:
-        return None
-    if not _whatwg_domain_ends_in_number(ascii_domain):
-        return ascii_domain
-    return _whatwg_ipv4_address(ascii_domain)
-
-
-def _browser_domain_to_ascii(domain: str) -> str | None:
-    """Apply URL Standard domain-to-ASCII without DNS-only restrictions."""
-
-    if not domain or any(
-        _is_forbidden_domain_code_point(character) for character in domain
-    ):
-        return None
-    if domain.isascii():
-        # Chromium follows the current URL Standard's permissive ASCII path
-        # and retains malformed A-labels literally. Inventory/authorization
-        # must include that browser-reachable interpretation, while mixed
-        # Unicode domains still take the validating UTS #46 path below.
-        return domain.lower()
-    try:
-        mapped = idna.uts46_remap(
-            domain,
-            std3_rules=False,
-            transitional=False,
-        )
-    except idna.IDNAError:
-        return None
-    if not mapped or any(
-        _is_forbidden_domain_code_point(character) for character in mapped
-    ):
-        return None
-
-    ascii_labels: list[str] = []
-    unicode_labels: list[str] = []
-    for label in mapped.split("."):
-        if not label:
-            ascii_labels.append("")
-            unicode_labels.append("")
-            continue
-        try:
-            ascii_label = label.encode("ascii").decode("ascii").lower()
-        except UnicodeEncodeError:
-            if not _browser_idna_label_is_valid(label):
-                return None
-            ascii_label = f"xn--{label.encode('punycode').decode('ascii')}"
-            unicode_label = label
-        else:
-            unicode_label = label
-        if ascii_label.startswith("xn--"):
-            try:
-                decoded_label = ascii_label[4:].encode("ascii").decode("punycode")
-            except UnicodeError:
-                return None
-            if (
-                not any(ord(character) >= 0x80 for character in decoded_label)
-                or not _browser_idna_label_is_valid(decoded_label)
-                or f"xn--{decoded_label.encode('punycode').decode('ascii')}"
-                != ascii_label
-            ):
-                return None
-            unicode_label = decoded_label
-        ascii_labels.append(ascii_label)
-        unicode_labels.append(unicode_label)
-
-    bidi_domain = any(
-        unicodedata.bidirectional(character) in {"R", "AL", "AN"}
-        for label in unicode_labels
-        for character in label
-    )
-    if bidi_domain:
-        try:
-            for label in unicode_labels:
-                if label:
-                    idna.check_bidi(label, check_ltr=True)
-        except idna.IDNAError:
-            return None
-    return ".".join(ascii_labels)
-
-
-def _browser_idna_label_is_valid(label: str) -> bool:
-    """Validate an IDNA label with WHATWG's ``CheckHyphens=false`` policy."""
-
-    if not label or label.casefold().startswith("xn--") or "." in label:
-        return False
-    try:
-        if (
-            idna.uts46_remap(
-                label,
-                std3_rules=False,
-                transitional=False,
-            )
-            != label
-        ):
-            return False
-        idna.check_nfc(label)
-        idna.check_initial_combiner(label)
-        for position, character in enumerate(label):
-            if character in {"\u200c", "\u200d"}:
-                if not idna.valid_contextj(label, position):
-                    return False
-    except (idna.IDNAError, ValueError):
-        return False
-    return True
-
-
-def _is_forbidden_domain_code_point(character: str) -> bool:
-    codepoint = ord(character)
-    return codepoint <= 0x1F or codepoint == 0x7F or character in " #/%:<>?@[\\]^|"
-
-
-def _whatwg_domain_ends_in_number(domain: str) -> bool:
-    parts = domain.split(".")
-    if parts[-1] == "":
-        if len(parts) == 1:
-            return False
-        parts.pop()
-    last = parts[-1]
-    if not last:
-        return False
-    return all(character in "0123456789" for character in last) or (
-        last[:2].casefold() == "0x"
-        and all(character in "0123456789abcdefABCDEF" for character in last[2:])
-    )
-
-
-def _whatwg_ipv4_number(part: str) -> int | None:
-    if not part:
-        return None
-    radix = 10
-    digits = part
-    if len(digits) >= 2 and digits[:2].casefold() == "0x":
-        radix = 16
-        digits = digits[2:]
-    elif len(digits) >= 2 and digits[0] == "0":
-        radix = 8
-        digits = digits[1:]
-    if not digits:
-        return 0
-    valid_digits = {
-        8: frozenset("01234567"),
-        10: frozenset("0123456789"),
-        16: frozenset("0123456789abcdefABCDEF"),
-    }[radix]
-    if any(character not in valid_digits for character in digits):
-        return None
-    value = 0
-    for character in digits:
-        value = value * radix + int(character, radix)
-        if value > 0xFFFFFFFF:
-            return None
-    return value
-
-
-def _whatwg_ipv4_address(domain: str) -> str | None:
-    parts = domain.split(".")
-    if parts[-1] == "":
-        parts.pop()
-    if not parts or len(parts) > 4:
-        return None
-    numbers = [_whatwg_ipv4_number(part) for part in parts]
-    if any(number is None for number in numbers):
-        return None
-    parsed = cast(list[int], numbers)
-    if any(number > 255 for number in parsed[:-1]):
-        return None
-    if parsed[-1] >= 256 ** (5 - len(parsed)):
-        return None
-    ipv4 = parsed[-1] + sum(
-        number * 256 ** (3 - index) for index, number in enumerate(parsed[:-1])
-    )
-    return ".".join(str((ipv4 >> shift) & 0xFF) for shift in (24, 16, 8, 0))
-
-
-def _normalized_http_origin(value: str) -> tuple[str, str, int] | None:
-    base = _normalized_http_base(value)
-    return base[:3] if base is not None else None
-
-
-def _normalized_http_authority(
-    authority: str,
-    *,
-    scheme: str,
-) -> tuple[str, str, int] | None:
-    return _normalized_http_origin(f"{scheme}://{authority}")
+    return _resolve_relative_browser_path(hierarchical)
 
 
 def _path_after_special_url_authority(value: str) -> str:
@@ -1617,15 +853,8 @@ def _path_after_special_url_authority(value: str) -> str:
     return authority_and_path[path_start:] if path_start >= 0 else "/"
 
 
-def _resolve_relative_browser_path(
-    reference: str,
-    base_path: str | None,
-) -> str | None:
-    if base_path is None:
-        return None
-    normalized_base = base_path if base_path.startswith("/") else f"/{base_path}"
-    resolved = urlsplit(urljoin(f"https://dtxwiki.invalid{normalized_base}", reference))
-    return resolved.path
+def _resolve_relative_browser_path(reference: str) -> str:
+    return urlsplit(urljoin("https://dtxwiki.invalid/context", reference)).path
 
 
 def _normalize_browser_dot_path_segments(path: str) -> str:
@@ -1818,9 +1047,6 @@ def _contains_gfm_legacy_autolink(markdown: str) -> bool:
 
 def _gfm_legacy_autolink_identities(
     markdown: str,
-    *,
-    allow_unknown_http_origins: bool = True,
-    trusted_http_origins: frozenset[str] = frozenset(),
 ) -> frozenset[LegacyUploadIdentity]:
     """Parse GFM literal URLs without losing their original URL spelling.
 
@@ -1842,11 +1068,7 @@ def _gfm_legacy_autolink_identities(
                 if candidate.casefold().startswith("www.")
                 else candidate
             )
-            identity = _legacy_identity_from_browser_local_reference(
-                browser_candidate,
-                allow_unknown_http_origins=allow_unknown_http_origins,
-                trusted_http_origins=trusted_http_origins,
-            )
+            identity = _legacy_identity_from_browser_local_reference(browser_candidate)
             if identity is not None:
                 legacy_candidates.append(
                     (match.start(), match.start() + len(candidate), identity)
@@ -2001,17 +1223,10 @@ def _definition_content_start(source: str, start: int, end: int) -> int | None:
 
 
 __all__ = [
-    "BrowserReachableLegacyUploadReference",
-    "LEGACY_UPLOAD_REFERENCE_SCAN_ERROR_CODES",
     "LegacyMarkdownMediaError",
     "LegacyMarkdownMediaOccurrence",
     "LegacyUploadIdentity",
     "SourceSpan",
-    "browser_reachable_legacy_upload_identities",
-    "count_legacy_upload_reference_uses",
     "locate_legacy_markdown_media",
-    "replace_legacy_upload_references",
-    "rewrite_legacy_markdown_media",
     "scan_legacy_upload_references",
-    "source_mapped_local_legacy_upload_references",
 ]

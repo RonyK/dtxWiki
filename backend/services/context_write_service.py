@@ -92,6 +92,10 @@ from backend.services.citation.document_reference_merge import (
 from backend.services.citation.document_references import (
     replace_authored_document_references,
 )
+from backend.services.context.media_legacy_cutover import (
+    require_no_visible_legacy_media,
+)
+from backend.services.context.page_name_lookup import unique_visible_page_name_match
 from backend.services.context_editing import (
     ContextEditError,
     PreparedBlockMap,
@@ -109,9 +113,6 @@ from backend.services.context_lifecycle import (
     live_draft_chain,
     record_context_decision,
     record_metadata_snapshot,
-)
-from backend.services.context_media_legacy_cutover import (
-    require_no_visible_legacy_media,
 )
 from backend.services.context_push import (
     actual_target_ids_for_operations,
@@ -150,7 +151,6 @@ from backend.services.lint.rules_format import (
 )
 from backend.services.mcp_chat.mcp_client_service import find_trace_mcp_client
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
-from backend.services.page_name_lookup import unique_visible_page_name_match
 from backend.services.page_service import (
     PageMediaPolicyError,
     normalize_page_aliases,

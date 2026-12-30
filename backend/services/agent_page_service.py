@@ -27,7 +27,7 @@ from backend.schemas.input_policy import validate_request_inputs
 from backend.schemas.page import PageVersionDiff
 from backend.services.actor_visible_read import agent_version_is_visible
 from backend.services.audit_service import AuditService
-from backend.services.context_links import (
+from backend.services.context.links import (
     LinkContext,
     editor_link_actor,
     normalize_index_refs_with_report,

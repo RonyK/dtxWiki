@@ -456,7 +456,7 @@ class ServiceRegistry:
 
     @cached_property
     def domain_read(self):
-        from backend.services.context_links import configured_self_origins
+        from backend.services.context.links import configured_self_origins
         from backend.services.domain_read import DomainReadService
 
         return DomainReadService(
@@ -612,7 +612,7 @@ class ServiceRegistry:
 
     @cached_property
     def context_media_upload(self):
-        from backend.services.context_media_upload import ContextMediaUploadService
+        from backend.services.context.media_upload import ContextMediaUploadService
 
         return ContextMediaUploadService(
             media_installer_factory=self.durable_media_installer_factory,
@@ -622,13 +622,13 @@ class ServiceRegistry:
 
     @cached_property
     def context_image_ingest(self):
-        from backend.services.context_image_ingest import ContextImageIngestService
+        from backend.services.context.image_ingest import ContextImageIngestService
 
         return ContextImageIngestService(self.context_media_upload)
 
     @cached_property
     def context_media_ticket(self):
-        from backend.services.context_media_ticket import ContextMediaTicketService
+        from backend.services.context.media_ticket import ContextMediaTicketService
 
         if self.settings is None or self.context_media_ticket_session_factory is None:
             raise RuntimeError("Context media tickets require identity services")
@@ -1077,7 +1077,7 @@ class ServiceRegistry:
     @cached_property
     def body_preparer(self):
         from backend.services.body_preparer import BodyPreparer
-        from backend.services.context_links import configured_self_origins
+        from backend.services.context.links import configured_self_origins
 
         return BodyPreparer(
             registry=self.lint_registry,
@@ -1116,7 +1116,7 @@ class ServiceRegistry:
 
     @cached_property
     def lint(self):
-        from backend.services.context_links import configured_self_origins
+        from backend.services.context.links import configured_self_origins
         from backend.services.lint.service import LintService
 
         return LintService(

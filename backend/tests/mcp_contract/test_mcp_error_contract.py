@@ -27,7 +27,7 @@ from backend.schemas.mcp.context_tools import (
     PatchContextEditInput,
     UpdateContextEditInput,
 )
-from backend.services.context_image_ingest import CONTEXT_IMAGE_INGEST_ERROR_CODES
+from backend.services.context.image_ingest import CONTEXT_IMAGE_INGEST_ERROR_CODES
 
 _VALID_UPDATE_CONTEXT_EDIT_PAYLOAD = {
     "workspace_id": "00000000-0000-0000-0000-000000000001",

@@ -30,24 +30,24 @@ from backend.schemas.context_edit import (
     SectionAddress,
     SectionIdAddress,
 )
-from backend.services.anchor_resolver import (
+from backend.services.context.anchor_resolver import (
     AnchorStatus,
     ResolvedAnchor,
     resolve_anchor,
 )
-from backend.services.lint.autofix import (
-    MarkdownAnalysis,
-    MarkdownBlockKind,
-    MarkdownLineAnalysis,
-    safe_analyze_markdown,
-)
-from backend.services.text_matching import (
+from backend.services.context.text_matching import (
     MAX_REPORTED_CANDIDATES,
     MatchOutcome,
     inline_exact_zones,
     is_cluster_edge,
     match_text,
     protected_spans,
+)
+from backend.services.lint.autofix import (
+    MarkdownAnalysis,
+    MarkdownBlockKind,
+    MarkdownLineAnalysis,
+    safe_analyze_markdown,
 )
 from backend.utils.block_identity import (
     BlockMapEdit,

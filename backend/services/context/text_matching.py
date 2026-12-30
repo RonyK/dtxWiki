@@ -859,15 +859,14 @@ def match_text(
     protected: (
         Sequence[tuple[int, int]] | Callable[[], Sequence[tuple[int, int]]]
     ) = (),
-    diagnose: bool = True,
 ) -> MatchOutcome:
     """Locate ``old_text`` in ``scope`` under the tiered policy.
 
     ``protected`` spans are in ``scope`` coordinates, or a function returning
     them, called only when a tier past exact needs them. ``allow_fuzzy`` is
     the caller's statement that ``scope`` is one named block or section; fuzzy
-    matching never runs over an unscoped document. With ``diagnose`` a refused
-    call still reports the nearest candidates (by position, never text).
+    matching never runs over an unscoped document. A refused call still
+    reports the nearest candidates (by position, never text).
     """
 
     exact = _find_whole(
@@ -892,7 +891,7 @@ def match_text(
     if callable(protected):
         protected = protected()
     if mode == "exact":
-        return _diagnosed_not_found(scope, old_text, protected, diagnose)
+        return _diagnosed_not_found(scope, old_text, protected)
 
     view = normalized_view(scope, protected)
     # old_text keeps its own exact-only zones (code, URLs, ...) as written, as
@@ -998,7 +997,6 @@ def match_text(
         whole_hit,
         expected_occurrences=expected_occurrences,
         allow_fuzzy=allow_fuzzy,
-        diagnose=diagnose,
     )
     if outcome.status == "matched":
         return outcome
@@ -1049,7 +1047,6 @@ def _fuzzy_tier(
     *,
     expected_occurrences: int,
     allow_fuzzy: bool,
-    diagnose: bool,
 ) -> MatchOutcome:
     """The third tier: one close match inside a named block or section."""
 
@@ -1059,7 +1056,6 @@ def _fuzzy_tier(
             scope,
             old_text,
             protected,
-            diagnose,
             view=view,
             pattern=pattern,
             skipped="fuzzy matching needs `at` naming one block or section",
@@ -1069,7 +1065,6 @@ def _fuzzy_tier(
             scope,
             old_text,
             protected,
-            diagnose,
             view=view,
             pattern=pattern,
             skipped="fuzzy matching only replaces a single occurrence",
@@ -1080,7 +1075,6 @@ def _fuzzy_tier(
             scope,
             old_text,
             protected,
-            diagnose,
             view=view,
             pattern=pattern,
             skipped=(
@@ -1251,7 +1245,6 @@ def _diagnosed_not_found(
     scope: str,
     old_text: str,
     protected: Sequence[tuple[int, int]],
-    diagnose: bool,
     *,
     view: NormalizedView | None = None,
     pattern: str | None = None,
@@ -1263,8 +1256,6 @@ def _diagnosed_not_found(
     run over an unscoped document, within a size bound.
     """
 
-    if not diagnose:
-        return MatchOutcome("not_found", fuzzy_skipped=skipped)
     view = view or normalized_view(scope, protected)
     pattern = pattern if pattern is not None else normalized_pattern(old_text)
     limit = max_fuzzy_distance(len(pattern))

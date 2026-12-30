@@ -4,7 +4,7 @@ from backend.services.citation.parser import (
     extract_inline_citations,
     incomplete_inline_citations,
 )
-from backend.services.context_links import citation_link_occurrences, extract_links
+from backend.services.context.links import citation_link_occurrences, extract_links
 
 
 def test_citations_follow_rendered_text_boundaries_and_exact_offsets():

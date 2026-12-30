@@ -102,7 +102,7 @@ class LintService:
         self.audit_service = audit_service or AuditService()
         self.job_queue = job_queue or JobQueueService()
         self.context_media_repository_factory = context_media_repository_factory
-        from backend.services.context_links import configured_self_origins
+        from backend.services.context.links import configured_self_origins
 
         self.self_origins = (
             configured_self_origins() if self_origins is None else self_origins

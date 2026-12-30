@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from backend.app.container import DatabaseProvider
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
-from backend.services.context_media_legacy_cutover import (
+from backend.services.context.media_legacy_cutover import (
     LegacyMediaCutoverConflictError,
     require_no_visible_legacy_media,
 )
@@ -57,7 +57,7 @@ def render_scoped_llms_txt(
     (and the legacy-cutover marker) are workspace-plane data and are read afterward on
     ``db.session_for(workspace.id)``, once the target workspace is known.
     This mirrors ``ContextMediaAccessPolicy`` in
-    ``backend/services/context_media_access.py``. On an unsharded deployment
+    ``backend/services/context/media_access.py``. On an unsharded deployment
     both sessions come from the same factory.
     """
 

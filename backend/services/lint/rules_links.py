@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.services.context_links import (
+from backend.services.context.links import (
     LinkContext,
     citation_href_decision,
     citation_link_occurrences,

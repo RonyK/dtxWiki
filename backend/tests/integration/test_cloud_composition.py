@@ -1192,7 +1192,7 @@ def _seed_split_disabled_oauth_client(control_factory, data_factory, *, slug):
 
 def test_split_provider_resolve_target_actor_denies_disabled_mcp_client(tmp_path):
     """Second caller of the same seam (mcp.router.resolve_target_actor), not
-    the context_media_access.py path the reviewer reproduced against --
+    the context/media_access.py path the reviewer reproduced against --
     pins the fix as a property of the shared require_workspace_role seam,
     not of one endpoint. Calls the dispatcher's actor resolution,
     ``resolve_target_actor``, for a non-media MCP tool ("guide") with a

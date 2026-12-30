@@ -39,7 +39,7 @@ from backend.policy.rbac import (
     require_workspace_role,
 )
 from backend.policy.trust_boundaries import actor_with_target_workspace_scope
-from backend.services.context_links import PageLocatorNotFound
+from backend.services.context.links import PageLocatorNotFound
 from backend.services.context_version_storage import ContextStorageServiceError
 from backend.services.mcp_chat.mcp_read_projection import (
     capture_served_reads,
@@ -223,7 +223,7 @@ def dispatch(
 
 def _normalize_page_inputs(tool_name: str, payload: dict, ctx: ToolCallContext) -> dict:
     from backend.schemas.mcp.page_input import validate_page_input
-    from backend.services.context_links import (
+    from backend.services.context.links import (
         LinkContext,
         parse_page_input,
         resolve_page_input,
@@ -351,7 +351,7 @@ def resolve_workspace_id_for_tool(
         raw_page_id = payload.get("page_id")
         if raw_page_id is not None:
             try:
-                from backend.services.context_links import parse_page_input
+                from backend.services.context.links import parse_page_input
 
                 locator = parse_page_input(raw_page_id)
                 if (

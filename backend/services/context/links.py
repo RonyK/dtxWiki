@@ -1140,7 +1140,6 @@ def decide(
     locator: Locator,
     resolution: Resolution,
     *,
-    context_workspace_id: UUID | None = None,
     source_is_published: bool = False,
 ) -> LinkDecision:
     if resolution.state == "ignored":
@@ -1348,7 +1347,7 @@ def _workspace_route(
 def link_decision_batch(
     occurrences: tuple[LinkOccurrence, ...], ctx: LinkContext
 ) -> LinkResolutionBatch:
-    from backend.services.context_link_targets import _classify_context_navigation
+    from backend.services.context.link_targets import _classify_context_navigation
 
     return LinkResolutionBatch(
         [
@@ -1399,7 +1398,7 @@ def decide_link(
     if has_query:
         # Preserve the authored view state after proving its route/query grammar.
         # Identity overrides fail this classifier and remain unavailable.
-        from backend.services.context_link_targets import (
+        from backend.services.context.link_targets import (
             _classify_context_navigation,
         )
 
@@ -1413,7 +1412,6 @@ def decide_link(
             decision = decide(
                 view_locator,
                 resolution,
-                context_workspace_id=ctx.workspace_id,
                 source_is_published=ctx.source_is_published,
             )
             if decision.action == "fix" and not _is_context_edit_route(view_locator):
@@ -1440,7 +1438,6 @@ def decide_link(
         decide(
             locator,
             resolution,
-            context_workspace_id=ctx.workspace_id,
             source_is_published=ctx.source_is_published,
         ),
     )
@@ -1561,7 +1558,7 @@ def _rewrite_links_with_report(
             continue
         after_locator = classify(decision.href, ctx.self_origins)
         if _is_context_edit_route(locator):
-            from backend.services.context_link_targets import (
+            from backend.services.context.link_targets import (
                 _classify_context_navigation,
             )
 
@@ -1618,7 +1615,7 @@ def normalize_short_page_links_with_report(
     body: str, ctx: LinkContext
 ) -> tuple[str, tuple[str, ...], tuple[dict, ...]]:
     """Expand MCP page shorthand using only the source workspace identity."""
-    from backend.services.context_link_targets import _classify_context_navigation
+    from backend.services.context.link_targets import _classify_context_navigation
 
     changes = []
     details = []
@@ -1660,8 +1657,3 @@ def normalize_index_refs_with_report(
     hidden and missing targets have the same diagnostic.
     """
     return _rewrite_links_with_report(body, ctx, index_refs_only=True)
-
-
-def rewrite_links(body: str, ctx: LinkContext) -> tuple[str, tuple[str, ...]]:
-    rewritten, fixes, _ = rewrite_links_with_report(body, ctx)
-    return rewritten, fixes

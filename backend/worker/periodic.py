@@ -26,7 +26,7 @@ from backend.services.auth.credential_replica_service import (
     has_due_credential_replica_work_in_session,
 )
 from backend.services.bundle_expiration import BundleExpirationService
-from backend.services.context_media_policy import ContextMediaPolicy
+from backend.services.context.media_policy import ContextMediaPolicy
 from backend.services.jobs.job_queue import JobQueueService
 from backend.services.jobs.periodic_job_keys import (
     MINUTE_JOB_TYPES,

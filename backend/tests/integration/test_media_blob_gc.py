@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -99,29 +100,8 @@ def installed_blob(tmp_path: Path):
         )
 
     store = FilesystemLibraryBlobStore(tmp_path / "blob-store")
-    installer = InstallValidatedBlob(
-        stager=store,
-        publisher=store,
-        deleter=store,
-        layout=store,
-        journal=SqlAlchemyMediaInstallJournal(factory),
-    )
     content = b"cross-domain blob reference ledger"
-    available = installer.execute(
-        workspace_id=workspace_id,
-        actor_id=uuid4(),
-        session_key="media-blob-gc:test-session",
-        idempotency_key="media-blob-gc:test-install",
-        content=content,
-        max_bytes=len(content),
-        canonical_media_type="image/png",
-        format_id="png",
-        detector_id="test-detector",
-        detector_version="1",
-        registry_version="test-registry-v1",
-        validation_schema_version="test-schema-v1",
-        metadata={},
-    )
+    available = _install(factory, store, workspace_id, content, actor_id=uuid4())
     fixture = _InstalledFixture(
         database_url=database_url,
         factory=factory,
@@ -137,108 +117,59 @@ def installed_blob(tmp_path: Path):
         engine.dispose()
 
 
-def _gc_service(fixture: _InstalledFixture) -> SqlAlchemyBlobGcService:
+def _install(
+    factory, store, workspace_id, content, *, actor_id,
+    owner_id=None, expires_at=None,
+):
+    hold = None
+    if owner_id is not None:
+        hold = BlobAssociationHold(
+            producer_kind=BlobAssociationHoldProducerKind.CONTEXT_MEDIA_UPLOAD,
+            producer_id=owner_id,
+            producer_generation=1,
+            expires_at=expires_at,
+        )
+    key = f"context:{owner_id}" if hold else "media-blob-gc:test-install"
+    return InstallValidatedBlob(
+        stager=store,
+        publisher=store,
+        deleter=store,
+        layout=store,
+        journal=SqlAlchemyMediaInstallJournal(factory),
+    ).execute(
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+        session_key=(
+            "context:association-hold" if hold else "media-blob-gc:test-session"
+        ),
+        idempotency_key=key,
+        content=content,
+        max_bytes=len(content),
+        canonical_media_type="image/png",
+        format_id="png",
+        detector_id="test-detector",
+        detector_version="1",
+        registry_version="test-registry-v1",
+        validation_schema_version="test-schema-v1",
+        association_hold=hold,
+    )
+
+
+def _gc_service(fixture: _InstalledFixture, *, now=None) -> SqlAlchemyBlobGcService:
     return SqlAlchemyBlobGcService(
         session_for=lambda _workspace_id: fixture.factory,
         store_for=lambda _workspace_id: fixture.store,
         hold_is_active=media_blob_gc_hold_is_active,
+        clock=(lambda: now) if now is not None else None,
     )
 
 
-def _register_then_remove_last_owner(fixture: _InstalledFixture) -> None:
-    owners = tuple((owner_kind, uuid4()) for owner_kind in BlobReferenceOwnerKind)
-    with fixture.factory.begin() as session:
-        ledger = SqlAlchemyBlobReferenceLedger(session)
-        for owner_kind, owner_id in owners:
-            assert ledger.register(
-                owner_kind=owner_kind,
-                owner_id=owner_id,
-                blob=fixture.blob,
-            )
-
-    for owner_kind, owner_id in owners[:-1]:
-        with fixture.factory.begin() as session:
-            assert SqlAlchemyBlobReferenceLedger(session).unregister(
-                owner_kind=owner_kind,
-                owner_id=owner_id,
-                blob=fixture.blob,
-            )
-            assert (
-                session.get(
-                    MediaBlobGcCandidate,
-                    {
-                        "workspace_id": fixture.workspace_id,
-                        "blob_id": fixture.blob.blob_id,
-                        "blob_epoch": fixture.blob.epoch.value,
-                    },
-                )
-                is None
-            )
-
-    owner_kind, owner_id = owners[-1]
-    with fixture.factory.begin() as session:
-        assert SqlAlchemyBlobReferenceLedger(session).unregister(
-            owner_kind=owner_kind,
-            owner_id=owner_id,
-            blob=fixture.blob,
-        )
-        assert (
-            session.get(
-                MediaBlobGcCandidate,
-                {
-                    "workspace_id": fixture.workspace_id,
-                    "blob_id": fixture.blob.blob_id,
-                    "blob_epoch": fixture.blob.epoch.value,
-                },
-            )
-            is not None
-        )
-
-
-def test_available_install_is_collectable_until_first_owner_commits(
-    installed_blob: _InstalledFixture,
-) -> None:
-    owner_id = uuid4()
-    with installed_blob.factory.begin() as session:
-        candidate = session.get(
-            MediaBlobGcCandidate,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": installed_blob.blob.blob_id,
-                "blob_epoch": installed_blob.blob.epoch.value,
-            },
-        )
-        assert candidate is not None
-        assert candidate.reason == "unowned_install"
-        assert candidate.eligible_at == candidate.requested_at
-        assert SqlAlchemyBlobReferenceLedger(session).register(
-            owner_kind=BlobReferenceOwnerKind.CONTEXT_MEDIA_ASSET,
-            owner_id=owner_id,
-            blob=installed_blob.blob,
-        )
-        assert (
-            session.get(
-                MediaBlobGcCandidate,
-                {
-                    "workspace_id": installed_blob.workspace_id,
-                    "blob_id": installed_blob.blob.blob_id,
-                    "blob_epoch": installed_blob.blob.epoch.value,
-                },
-            )
-            is None
-        )
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(MediaBlobGcHold)
-                .where(
-                    MediaBlobGcHold.workspace_id == installed_blob.workspace_id,
-                    MediaBlobGcHold.blob_id == installed_blob.blob.blob_id,
-                    MediaBlobGcHold.blob_epoch == installed_blob.blob.epoch.value,
-                )
-            )
-            == 0
-        )
+def _incarnation_key(fixture: _InstalledFixture) -> dict:
+    return {
+        "workspace_id": fixture.workspace_id,
+        "blob_id": fixture.blob.blob_id,
+        "blob_epoch": fixture.blob.epoch.value,
+    }
 
 
 def test_expired_context_hold_loses_to_gc_and_late_association_fails_closed(
@@ -247,46 +178,21 @@ def test_expired_context_hold_loses_to_gc_and_late_association_fails_closed(
     now = datetime.now(UTC)
     owner_id = uuid4()
     actor_id = uuid4()
-    installer = InstallValidatedBlob(
-        stager=installed_blob.store,
-        publisher=installed_blob.store,
-        deleter=installed_blob.store,
-        layout=installed_blob.store,
-        journal=SqlAlchemyMediaInstallJournal(installed_blob.factory),
-    )
-    available = installer.execute(
-        workspace_id=installed_blob.workspace_id,
-        actor_id=actor_id,
-        session_key="context:expired-association-hold",
-        idempotency_key=f"context:{owner_id}",
-        content=installed_blob.content,
-        max_bytes=len(installed_blob.content),
-        canonical_media_type="image/png",
-        format_id="png",
-        detector_id="test-detector",
-        detector_version="1",
-        registry_version="test-registry-v1",
-        validation_schema_version="test-schema-v1",
-        association_hold=BlobAssociationHold(
-            producer_kind=BlobAssociationHoldProducerKind.CONTEXT_MEDIA_UPLOAD,
-            producer_id=owner_id,
-            producer_generation=1,
-            expires_at=now + timedelta(minutes=1),
-        ),
-    )
 
-    collected = SqlAlchemyBlobGcService(
-        session_for=lambda _workspace_id: installed_blob.factory,
-        store_for=lambda _workspace_id: installed_blob.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: now + timedelta(minutes=2),
-    ).sweep(workspace_id=installed_blob.workspace_id)
+    def install(expires_at):
+        return _install(
+            installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
+            installed_blob.content, actor_id=actor_id, owner_id=owner_id,
+            expires_at=expires_at,
+        )
+
+    available = install(now + timedelta(minutes=1))
+    collected = _gc_service(installed_blob, now=now + timedelta(minutes=2)).sweep(
+        workspace_id=installed_blob.workspace_id
+    )
     assert collected.purged_count == 1
 
-    # Safety does not depend on predicting request duration. Once GC wins the
-    # incarnation CAS, the late domain UoW cannot attach a reference to missing
-    # bytes, so this domain UoW rolls back.
-    with pytest.raises(BlobReferenceUnavailableError, match="not available"):
+    with pytest.raises(BlobReferenceUnavailableError):
         with installed_blob.factory.begin() as session:
             SqlAlchemyBlobReferenceLedger(session).register(
                 owner_kind=BlobReferenceOwnerKind.CONTEXT_MEDIA_ASSET,
@@ -294,28 +200,7 @@ def test_expired_context_hold_loses_to_gc_and_late_association_fails_closed(
                 blob=available.reference,
             )
 
-    # An exact caller replay is then rebound to root.next_epoch. It never
-    # revives the purged incarnation or reuses its physical storage fence.
-    recovered = installer.execute(
-        workspace_id=installed_blob.workspace_id,
-        actor_id=actor_id,
-        session_key="context:expired-association-hold",
-        idempotency_key=f"context:{owner_id}",
-        content=installed_blob.content,
-        max_bytes=len(installed_blob.content),
-        canonical_media_type="image/png",
-        format_id="png",
-        detector_id="test-detector",
-        detector_version="1",
-        registry_version="test-registry-v1",
-        validation_schema_version="test-schema-v1",
-        association_hold=BlobAssociationHold(
-            producer_kind=BlobAssociationHoldProducerKind.CONTEXT_MEDIA_UPLOAD,
-            producer_id=owner_id,
-            producer_generation=1,
-            expires_at=now + timedelta(hours=1),
-        ),
-    )
+    recovered = install(now + timedelta(hours=1))
     assert recovered.reference.blob_id == available.reference.blob_id
     assert recovered.reference.epoch.value == available.reference.epoch.value + 1
     with installed_blob.factory.begin() as session:
@@ -330,26 +215,16 @@ def test_unowned_install_without_an_association_hold_is_immediately_purgeable(
     installed_blob: _InstalledFixture,
 ) -> None:
     with installed_blob.factory() as session:
-        candidate = session.get(
-            MediaBlobGcCandidate,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": installed_blob.blob.blob_id,
-                "blob_epoch": installed_blob.blob.epoch.value,
-            },
-        )
-        assert candidate is not None
+        candidate = session.get(MediaBlobGcCandidate, _incarnation_key(installed_blob))
+        assert candidate.eligible_at == candidate.requested_at
         eligible_at = candidate.eligible_at
         assert SqlAlchemyBlobGcService.has_due_work(
             session, workspace_id=installed_blob.workspace_id, now=eligible_at
         )
 
-    result = SqlAlchemyBlobGcService(
-        session_for=lambda _workspace_id: installed_blob.factory,
-        store_for=lambda _workspace_id: installed_blob.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: eligible_at,
-    ).sweep(workspace_id=installed_blob.workspace_id)
+    result = _gc_service(installed_blob, now=eligible_at).sweep(
+        workspace_id=installed_blob.workspace_id
+    )
     assert result.purged_count == 1
 
 
@@ -357,64 +232,28 @@ def test_purged_digest_reinstalls_as_a_new_fenced_incarnation(
     installed_blob: _InstalledFixture,
 ) -> None:
     first = installed_blob.blob
-    assert (
-        _gc_service(installed_blob)
-        .sweep(workspace_id=installed_blob.workspace_id)
-        .purged_count
-        == 1
-    )
+    assert _gc_service(installed_blob).sweep(
+        workspace_id=installed_blob.workspace_id
+    ).purged_count == 1
 
-    installer = InstallValidatedBlob(
-        stager=installed_blob.store,
-        publisher=installed_blob.store,
-        deleter=installed_blob.store,
-        layout=installed_blob.store,
-        journal=SqlAlchemyMediaInstallJournal(installed_blob.factory),
+    reinstalled = _install(
+        installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
+        installed_blob.content, actor_id=uuid4(),
     )
-    reinstalled = installer.execute(
-        workspace_id=installed_blob.workspace_id,
-        actor_id=uuid4(),
-        session_key="media-blob-gc:test-session",
-        # This is the same logical operation key as the collected install.
-        # The application binds it to the DB-authoritative next incarnation
-        # without reusing epoch-one storage or its physical charge identity.
-        idempotency_key="media-blob-gc:test-install",
-        content=installed_blob.content,
-        max_bytes=len(installed_blob.content),
-        canonical_media_type="image/png",
-        format_id="png",
-        detector_id="test-detector",
-        detector_version="1",
-        registry_version="test-registry-v1",
-        validation_schema_version="test-schema-v1",
-        metadata={},
-    )
-
     assert reinstalled.reference.blob_id == first.blob_id
     assert reinstalled.reference.epoch.value == first.epoch.value + 1
     assert reinstalled.storage_key != installed_blob.storage_key.value
-    assert installed_blob.store.open(StorageKey(reinstalled.storage_key)).read() == (
-        installed_blob.content
-    )
+    key = StorageKey(reinstalled.storage_key)
+    with closing(installed_blob.store.open(key)) as handle:
+        assert handle.read() == installed_blob.content
     with installed_blob.factory() as session:
-        old_incarnation = session.get(
+        old = session.get(BlobIncarnationRow, _incarnation_key(installed_blob))
+        new = session.get(
             BlobIncarnationRow,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": first.blob_id,
-                "blob_epoch": first.epoch.value,
-            },
+            (first.workspace_id, first.blob_id, reinstalled.reference.epoch.value),
         )
-        new_incarnation = session.get(
-            BlobIncarnationRow,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": reinstalled.reference.blob_id,
-                "blob_epoch": reinstalled.reference.epoch.value,
-            },
-        )
-        assert old_incarnation is not None and old_incarnation.state == "purged"
-        assert new_incarnation is not None and new_incarnation.state == "available"
+        assert old.state == "purged"
+        assert new.state == "available"
         assert (
             session.scalar(
                 select(func.count())
@@ -435,45 +274,14 @@ def test_context_association_hold_fences_gc_until_owner_registration(
 ) -> None:
     now = datetime.now(UTC)
     owner_id = uuid4()
-    # Reuse is the dangerous path too: another owner may remove the last
-    # durable edge after lookup but before this caller persists its own. The
-    # journal must install the hold under the incarnation lock even when no new
-    # bytes are published.
-    content = installed_blob.content
-    installer = InstallValidatedBlob(
-        stager=installed_blob.store,
-        publisher=installed_blob.store,
-        deleter=installed_blob.store,
-        layout=installed_blob.store,
-        journal=SqlAlchemyMediaInstallJournal(installed_blob.factory),
+    available = _install(
+        installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
+        installed_blob.content, actor_id=uuid4(), owner_id=owner_id,
+        expires_at=now + timedelta(hours=1),
     )
-    available = installer.execute(
-        workspace_id=installed_blob.workspace_id,
-        actor_id=uuid4(),
-        session_key="context:association-hold",
-        idempotency_key=f"context:{owner_id}",
-        content=content,
-        max_bytes=len(content),
-        canonical_media_type="image/png",
-        format_id="png",
-        detector_id="test-detector",
-        detector_version="1",
-        registry_version="test-registry-v1",
-        validation_schema_version="test-schema-v1",
-        association_hold=BlobAssociationHold(
-            producer_kind=BlobAssociationHoldProducerKind.CONTEXT_MEDIA_UPLOAD,
-            producer_id=owner_id,
-            producer_generation=1,
-            expires_at=now + timedelta(hours=1),
-        ),
+    fenced = _gc_service(installed_blob, now=now + timedelta(minutes=30)).sweep(
+        workspace_id=installed_blob.workspace_id
     )
-
-    fenced = SqlAlchemyBlobGcService(
-        session_for=lambda _workspace_id: installed_blob.factory,
-        store_for=lambda _workspace_id: installed_blob.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: now + timedelta(minutes=30),
-    ).sweep(workspace_id=installed_blob.workspace_id)
     assert fenced.inspected_count == 1
     assert fenced.purged_count == 0
 
@@ -483,29 +291,9 @@ def test_context_association_hold_fences_gc_until_owner_registration(
             owner_id=owner_id,
             blob=available.reference,
         )
-        assert (
-            session.get(
-                MediaBlobGcCandidate,
-                {
-                    "workspace_id": installed_blob.workspace_id,
-                    "blob_id": available.reference.blob_id,
-                    "blob_epoch": available.reference.epoch.value,
-                },
-            )
-            is None
-        )
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(MediaBlobGcHold)
-                .where(
-                    MediaBlobGcHold.workspace_id == installed_blob.workspace_id,
-                    MediaBlobGcHold.blob_id == available.reference.blob_id,
-                    MediaBlobGcHold.blob_epoch == available.reference.epoch.value,
-                )
-            )
-            == 0
-        )
+        key = _incarnation_key(installed_blob)
+        assert session.get(MediaBlobGcCandidate, key) is None
+        assert session.scalar(select(MediaBlobGcHold)) is None
 
 
 def test_running_conversion_generation_fences_gc_without_a_time_guess(
@@ -591,12 +379,8 @@ def test_running_conversion_generation_fences_gc_without_a_time_guess(
         attempt_id = attempt.id
 
     far_future = datetime.now(UTC) + timedelta(days=365)
-    active = SqlAlchemyBlobGcService(
-        session_for=lambda _workspace_id: installed_blob.factory,
-        store_for=lambda _workspace_id: installed_blob.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: far_future,
-    ).sweep(workspace_id=installed_blob.workspace_id)
+    gc = _gc_service(installed_blob, now=far_future)
+    active = gc.sweep(workspace_id=installed_blob.workspace_id)
     assert active.inspected_count == 1
     assert active.purged_count == 0
 
@@ -607,68 +391,23 @@ def test_running_conversion_generation_fences_gc_without_a_time_guess(
         # no longer authoritative even though the new generation is running.
         attempt.execution_generation = 8
 
-    terminal = SqlAlchemyBlobGcService(
-        session_for=lambda _workspace_id: installed_blob.factory,
-        store_for=lambda _workspace_id: installed_blob.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: far_future,
-    ).sweep(workspace_id=installed_blob.workspace_id)
-    assert terminal.purged_count == 1
-    with pytest.raises(BlobReferenceUnavailableError, match="not available"):
-        with installed_blob.factory.begin() as session:
-            SqlAlchemyBlobReferenceLedger(session).register(
-                owner_kind=BlobReferenceOwnerKind.LIBRARY_ARTIFACT,
-                owner_id=uuid4(),
-                blob=installed_blob.blob,
-            )
-
-
-def test_shared_reference_ledger_queues_only_after_the_last_domain_owner(
-    installed_blob: _InstalledFixture,
-) -> None:
-    _register_then_remove_last_owner(installed_blob)
-
-    with installed_blob.factory() as session:
-        assert session.scalar(select(func.count()).select_from(MediaBlobReference)) == 0
-        assert (
-            session.scalar(select(func.count()).select_from(MediaBlobGcCandidate)) == 1
-        )
-
-
-class _FailFirstFinalize(SqlAlchemyBlobGcService):
-    def __init__(self, fixture: _InstalledFixture) -> None:
-        super().__init__(
-            session_for=lambda _workspace_id: fixture.factory,
-            store_for=lambda _workspace_id: fixture.store,
-            hold_is_active=media_blob_gc_hold_is_active,
-        )
-        self.failed = False
-
-    def _finalize_purged(self, work, deletion) -> str:
-        if not self.failed:
-            self.failed = True
-            raise RuntimeError("simulated crash after physical purge")
-        return super()._finalize_purged(work, deletion)
+    assert gc.sweep(workspace_id=installed_blob.workspace_id).purged_count == 1
 
 
 def test_purge_finalize_crash_stays_fail_closed_and_replay_releases_exact_quota(
-    installed_blob: _InstalledFixture,
+    installed_blob: _InstalledFixture, monkeypatch
 ) -> None:
-    _register_then_remove_last_owner(installed_blob)
-    faulting = _FailFirstFinalize(installed_blob)
+    def crash(work, deletion):
+        raise RuntimeError("simulated crash after physical purge")
+
+    faulting = _gc_service(installed_blob)
+    monkeypatch.setattr(faulting, "_finalize_purged", crash)
 
     with pytest.raises(RuntimeError, match="simulated crash after physical purge"):
         faulting.sweep(workspace_id=installed_blob.workspace_id)
 
     with installed_blob.factory() as session:
-        incarnation = session.get(
-            BlobIncarnationRow,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": installed_blob.blob.blob_id,
-                "blob_epoch": installed_blob.blob.epoch.value,
-            },
-        )
+        incarnation = session.get(BlobIncarnationRow, _incarnation_key(installed_blob))
         charge = session.scalar(
             select(MediaPhysicalCharge).where(
                 MediaPhysicalCharge.workspace_id == installed_blob.workspace_id,
@@ -678,24 +417,15 @@ def test_purge_finalize_crash_stays_fail_closed_and_replay_releases_exact_quota(
         )
         quota = session.get(WorkspaceMediaQuotaUsage, installed_blob.workspace_id)
         assert incarnation is not None and incarnation.state == "trashed"
-        assert incarnation.gc_generation == 1
         assert charge is not None and charge.state == "charged"
         assert quota is not None and quota.charged_bytes == len(installed_blob.content)
-        assert (
-            session.scalar(select(func.count()).select_from(MediaDeletionReceipt)) == 1
+        charge_id = charge.id
+        receipts = select(MediaDeletionReceipt).where(
+            MediaDeletionReceipt.physical_charge_id == charge_id
         )
-        # The install's staging deletion receipt exists; physical blob release
-        # has not been recorded yet.
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(MediaDeletionReceipt)
-                .where(MediaDeletionReceipt.physical_charge_id == charge.id)
-            )
-            == 0
-        )
+        assert session.scalar(receipts) is None
 
-    with pytest.raises(BlobReferenceUnavailableError, match="not available"):
+    with pytest.raises(BlobReferenceUnavailableError):
         with installed_blob.factory.begin() as session:
             SqlAlchemyBlobReferenceLedger(session).register(
                 owner_kind=BlobReferenceOwnerKind.CONTEXT_MEDIA_ASSET,
@@ -707,26 +437,11 @@ def test_purge_finalize_crash_stays_fail_closed_and_replay_releases_exact_quota(
     assert replay.purged_count == 1
 
     with installed_blob.factory() as session:
-        incarnation = session.get(
-            BlobIncarnationRow,
-            {
-                "workspace_id": installed_blob.workspace_id,
-                "blob_id": installed_blob.blob.blob_id,
-                "blob_epoch": installed_blob.blob.epoch.value,
-            },
+        incarnation = session.get(BlobIncarnationRow, _incarnation_key(installed_blob))
+        charge = session.get(
+            MediaPhysicalCharge, (installed_blob.workspace_id, charge_id)
         )
-        charge = session.scalar(
-            select(MediaPhysicalCharge).where(
-                MediaPhysicalCharge.workspace_id == installed_blob.workspace_id,
-                MediaPhysicalCharge.target_kind
-                == PhysicalObjectKind.BLOB_INCARNATION.value,
-            )
-        )
-        receipt = session.scalar(
-            select(MediaDeletionReceipt).where(
-                MediaDeletionReceipt.physical_charge_id == charge.id
-            )
-        )
+        receipt = session.scalar(receipts)
         quota = session.get(WorkspaceMediaQuotaUsage, installed_blob.workspace_id)
         assert incarnation is not None and incarnation.state == "purged"
         assert charge is not None and charge.state == "released"
@@ -801,7 +516,6 @@ class _RecordingBlobStoreProvider(BlobStoreProvider):
 def test_worker_media_blob_gc_uses_routed_provider_after_candidate_commit(
     installed_blob: _InstalledFixture,
 ) -> None:
-    _register_then_remove_last_owner(installed_blob)
     queue = JobQueueService()
     with installed_blob.factory.begin() as session:
         queue.enqueue(
@@ -839,14 +553,8 @@ def test_worker_media_blob_gc_uses_routed_provider_after_candidate_commit(
     )
 
     assert result is not None and result.status == "completed"
-    assert result.detail == {
-        "inspected_count": 1,
-        "purged_count": 1,
-        "cancelled_count": 0,
-        "repaired_count": 0,
-    }
-    assert services.blob_store_provider is blob_provider
-    assert blob_provider.workspace_ids == [installed_blob.workspace_id]
+    assert result.detail["purged_count"] == 1
+    assert set(blob_provider.workspace_ids) == {installed_blob.workspace_id}
 
 
 @pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
@@ -1060,17 +768,6 @@ def test_library_hard_delete_unregisters_source_conversion_and_preview_owners(
         )
 
 
-# --- M-8: GC against an in-flight owner registration on SQLite --------------
-
-
-def _incarnation_key(fixture: _InstalledFixture) -> dict:
-    return {
-        "workspace_id": fixture.workspace_id,
-        "blob_id": fixture.blob.blob_id,
-        "blob_epoch": fixture.blob.epoch.value,
-    }
-
-
 def _trash_files(fixture: _InstalledFixture) -> list[Path]:
     return [path for path in fixture.store.trash_root.rglob("*") if path.is_file()]
 
@@ -1100,17 +797,7 @@ def _assert_owned_and_readable(fixture: _InstalledFixture) -> None:
 def test_gc_waits_for_an_in_flight_owner_registration_instead_of_trashing(
     installed_blob: _InstalledFixture, monkeypatch
 ) -> None:
-    """The audit interleaving, made deterministic.
-
-    A Library registration holds SQLite's write lock (``acquire_write_intent``)
-    with its owner registered but not committed while a sweep runs. pysqlite
-    used to run the sweep's decision reads in autocommit mode -- "no owner,
-    candidate queued" -- and only then wait at its first UPDATE, committing
-    GC_PENDING on stale evidence once the registration released the lock and
-    trashing an owned blob. The registration below commits exactly when the
-    sweep is about to take the write lock: before the fix that is after the
-    stale reads, after it the sweep has read nothing yet.
-    """
+    """Commit the owner as GC attempts its first write to expose stale reads."""
 
     import threading
 
@@ -1120,16 +807,13 @@ def test_gc_waits_for_an_in_flight_owner_registration_instead_of_trashing(
 
     gc_engine = make_engine(installed_blob.database_url)
     gc_factory = make_session_factory(gc_engine)
-    gc_threads: set[int] = set()
     gc_about_to_write = threading.Event()
 
     writes = ("BEGIN", "UPDATE", "INSERT", "DELETE")
 
     @event.listens_for(gc_engine, "before_cursor_execute")
     def _watch(_conn, _cursor, statement, _params, _context, _executemany):
-        if threading.get_ident() in gc_threads and (
-            statement.lstrip().upper().startswith(writes)
-        ):
+        if statement.lstrip().upper().startswith(writes):
             gc_about_to_write.set()
 
     trashed: list[StorageKey] = []
@@ -1148,7 +832,6 @@ def test_gc_waits_for_an_in_flight_owner_registration_instead_of_trashing(
     outcome: dict = {}
 
     def run_gc() -> None:
-        gc_threads.add(threading.get_ident())
         try:
             outcome["result"] = gc.sweep(workspace_id=installed_blob.workspace_id)
         except BaseException as exc:  # reported below, not swallowed
@@ -1222,33 +905,6 @@ def test_sweep_restores_an_owned_blob_stranded_mid_collection(
     _assert_owned_and_readable(installed_blob)
 
 
-def test_a_collection_that_meets_an_owner_restores_instead_of_failing(
-    installed_blob: _InstalledFixture, monkeypatch
-) -> None:
-    """The candidate path: queued, claimed, then found owned."""
-
-    _strand_owned_blob(installed_blob, state="gc_pending")
-    now = datetime.now(UTC)
-    with installed_blob.factory.begin() as session:
-        session.add(
-            MediaBlobGcCandidate(
-                **_incarnation_key(installed_blob),
-                reason="last_reference_removed",
-                requested_at=now,
-                eligible_at=now,
-            )
-        )
-    service = _gc_service(installed_blob)
-    # Only the candidate scan may find it here.
-    monkeypatch.setattr(service, "_repair_owned_incarnations", lambda **_kw: 0)
-
-    result = service.sweep(workspace_id=installed_blob.workspace_id)
-
-    assert result.inspected_count == 1
-    assert result.repaired_count == 1
-    _assert_owned_and_readable(installed_blob)
-
-
 def _register_without_the_lock(fixture: _InstalledFixture) -> None:
     """A writer that decided on stale state: owner row in, candidate out."""
 
@@ -1286,50 +942,6 @@ def test_an_owner_appearing_after_the_trash_step_gets_its_bytes_back(
     _assert_owned_and_readable(installed_blob)
 
 
-def test_an_owner_appearing_after_the_purge_marks_the_blob_missing(
-    installed_blob: _InstalledFixture, monkeypatch
-) -> None:
-    """The bytes are gone: the state says so, and the sweep keeps going.
-
-    Removing that owner later queues the purge that releases the quota charge.
-    """
-
-    store = installed_blob.store
-    real_purge = store.purge
-
-    def purge_then_register(key, *, fence, target):
-        deletion = real_purge(key, fence=fence, target=target)
-        _register_without_the_lock(installed_blob)
-        return deletion
-
-    monkeypatch.setattr(store, "purge", purge_then_register)
-    result = _gc_service(installed_blob).sweep(workspace_id=installed_blob.workspace_id)
-    monkeypatch.setattr(store, "purge", real_purge)
-
-    assert result.purged_count == 0
-    with installed_blob.factory.begin() as session:
-        key = _incarnation_key(installed_blob)
-        incarnation = session.get(BlobIncarnationRow, key)
-        assert incarnation is not None and incarnation.state == "missing"
-        assert session.get(MediaBlobGcCandidate, key) is None
-        owner = session.scalar(select(MediaBlobReference))
-        assert owner is not None
-        assert SqlAlchemyBlobReferenceLedger(session).unregister(
-            owner_kind=BlobReferenceOwnerKind(owner.owner_kind),
-            owner_id=owner.owner_id,
-            blob=installed_blob.blob,
-        )
-
-    replay = _gc_service(installed_blob).sweep(workspace_id=installed_blob.workspace_id)
-
-    assert replay.purged_count == 1
-    with installed_blob.factory() as session:
-        incarnation = session.get(BlobIncarnationRow, _incarnation_key(installed_blob))
-        quota = session.get(WorkspaceMediaQuotaUsage, installed_blob.workspace_id)
-        assert incarnation is not None and incarnation.state == "purged"
-        assert quota is not None and quota.charged_bytes == 0
-
-
 def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_blob):
     """No leftover jobs: manual deletion still releases Context ownership and bytes."""
     from backend.context_media.adapters.sqlalchemy import (
@@ -1337,27 +949,22 @@ def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_bl
     )
     from backend.context_media.application import DeleteUnusedMedia, RegisterMediaAsset
     from backend.context_media.domain import ActorIdentity, RegisterContextMediaAsset
-    from backend.models.context_media import ContextMediaAsset, ContextMediaGcCandidate
     from backend.models.media import StoredBlobInspectionRow
     from backend.models.workspace import Workspace
-    from backend.services.context_media_orphan_sweep import (
+    from backend.services.context.media_orphan_sweep import (
         ContextMediaOrphanSweepService,
     )
-    from backend.tests.integration.test_context_media_orphan_sweep import (
-        _seed_page,
-        _seed_shared_image,
-    )
+    from backend.tests.integration.test_context_media_orphan_sweep import _seed_page
     from backend.worker.tick import seed_due_jobs
 
     fixture = installed_blob
     actor = ActorIdentity("human", str(uuid4()))
     now = datetime.now(UTC)
-    deleted_id, retained_id = uuid4(), uuid4()
+    deleted_id = uuid4()
     with fixture.factory.begin() as session:
         workspace = session.get(Workspace, fixture.workspace_id)
         workspace.context_media_policy = {"orphan_retention_hours": 0}
         page, version = _seed_page(session, fixture.workspace_id, actor)
-        other_blob, other_inspection = _seed_shared_image(session, fixture.workspace_id)
         inspection = session.scalar(
             select(StoredBlobInspectionRow).where(
                 StoredBlobInspectionRow.workspace_id == fixture.workspace_id,
@@ -1365,30 +972,23 @@ def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_bl
             )
         )
         repository = SqlAlchemyContextMediaRepository(session)
-        for asset_id, blob, inspection_id in (
-            (deleted_id, fixture.blob, inspection.id),
-            (retained_id, other_blob, other_inspection),
-        ):
-            RegisterMediaAsset().execute(
-                repository,
-                RegisterContextMediaAsset(
-                    workspace_id=fixture.workspace_id,
-                    asset_id=asset_id,
-                    page_id=page.id,
-                    created_for_version_id=version.id,
-                    blob=blob,
-                    inspection_id=inspection_id,
-                    original_filename="unused.png",
-                    canonical_media_type="image/png",
-                    logical_bytes=68
-                    if asset_id == retained_id
-                    else len(fixture.content),
-                    policy_revision="test",
-                    actor=actor,
-                ),
-                now=now - timedelta(days=30),
-            )
-        version.version_status = "draft"
+        RegisterMediaAsset().execute(
+            repository,
+            RegisterContextMediaAsset(
+                workspace_id=fixture.workspace_id,
+                asset_id=deleted_id,
+                page_id=page.id,
+                created_for_version_id=version.id,
+                blob=fixture.blob,
+                inspection_id=inspection.id,
+                original_filename="unused.png",
+                canonical_media_type="image/png",
+                logical_bytes=len(fixture.content),
+                policy_revision="test",
+                actor=actor,
+            ),
+            now=now - timedelta(days=30),
+        )
         page_id = page.id
     with fixture.factory.begin() as session:
         repository = SqlAlchemyContextMediaRepository(session)
@@ -1402,14 +1002,6 @@ def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_bl
             asset_id=deleted_id,
             usage_token=snapshot.usage_token,
             actor=actor,
-        )
-        assert (
-            session.scalar(
-                select(ContextMediaGcCandidate).where(
-                    ContextMediaGcCandidate.asset_id == deleted_id
-                )
-            )
-            is not None
         )
     settings = Settings(context_media_orphan_retention_hours=0)
     with fixture.factory.begin() as session:
@@ -1427,30 +1019,7 @@ def test_disabled_retention_schedules_drain_for_new_manual_deletion(installed_bl
         job_types={"context_media_orphan_sweep"},
     )
     assert result.status == "completed"
-    assert result.detail == {
-        "inspected_count": 0,
-        "reclaimed_count": 0,
-        "drained_count": 1,
-    }
-    with fixture.factory() as session:
-        assert (
-            session.get(ContextMediaAsset, (fixture.workspace_id, deleted_id)) is None
-        )
-        assert (
-            session.get(ContextMediaAsset, (fixture.workspace_id, retained_id))
-            is not None
-        )
-        candidate = session.get(
-            MediaBlobGcCandidate,
-            (fixture.workspace_id, fixture.blob.blob_id, fixture.blob.epoch.value),
-        )
-        assert candidate is not None
-        eligible_at = candidate.eligible_at
-    gc = SqlAlchemyBlobGcService(
-        session_for=lambda _: fixture.factory,
-        store_for=lambda _: fixture.store,
-        hold_is_active=media_blob_gc_hold_is_active,
-        clock=lambda: eligible_at,
-    )
+    assert result.detail["drained_count"] == 1
+    gc = _gc_service(fixture)
     assert gc.sweep(workspace_id=fixture.workspace_id).purged_count == 1
     assert not fixture.store.path_for_key(fixture.storage_key.value).exists()

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from backend.services.context_links import parse_page_input
+from backend.services.context.links import parse_page_input
 from backend.services.entity_ref import normalize_entity_name
 
 SearchIntent = Literal[
@@ -100,15 +100,11 @@ def _classify_intent(
     else:
         return "direct_path"
     normalized_tokens = tuple(normalize_entity_name(token) for token in tokens)
-    if any(
-        marker in query_norm
-        for marker in _OVERVIEW_MARKERS
-    ):
+    if any(marker in query_norm for marker in _OVERVIEW_MARKERS):
         return "overview"
     if (
-        (len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "\"'")
-        or any(_CODE_TOKEN.fullmatch(token) for token in tokens)
-    ):
+        len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "\"'"
+    ) or any(_CODE_TOKEN.fullmatch(token) for token in tokens):
         return "entity_lookup"
     if len(tokens) == 1 and _SLUG_TOKEN.fullmatch(stripped):
         return "direct_path"
@@ -118,10 +114,6 @@ def _classify_intent(
 
 
 def _strip_balanced_quotes(value: str) -> str:
-    if (
-        len(value) >= 2
-        and value[0] == value[-1]
-        and value[0] in "\"'"
-    ):
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1].strip()
     return value

@@ -69,12 +69,18 @@ from backend.schemas.read import RankedResult, SearchPayload
 from backend.services.actor_visible_read import (
     resolve_visible_context_version,
 )
-from backend.services.anchor_resolver import AnchorStatus, resolve_anchor
 from backend.services.client_round_state import (
     QUERY_REWRITE_STATE_KIND,
     RERANK_STATE_KIND,
     ClientRoundStateCodec,
     ClientRoundStateError,
+)
+from backend.services.context.anchor_resolver import AnchorStatus, resolve_anchor
+from backend.services.context.links import (
+    LinkContext,
+    PageLocatorNotFound,
+    parse_page_input,
+    resolve_page_input,
 )
 from backend.services.context_draft_workflow import metadata_for
 from backend.services.context_drafts import (
@@ -83,12 +89,6 @@ from backend.services.context_drafts import (
 from backend.services.context_drafts import (
     project_context_draft,
     project_open_drafts,
-)
-from backend.services.context_links import (
-    LinkContext,
-    PageLocatorNotFound,
-    parse_page_input,
-    resolve_page_input,
 )
 from backend.services.coverage_service import (
     record_coverage_gap,
@@ -900,7 +900,7 @@ def _concept_neighbors(session, ctx, page, actor):
     hydrators, parent folder included for leaf seeds.
     """
     from backend.schemas.mcp.read_tools import ConceptNeighbors, NeighborEntry
-    from backend.services.context_links import escape_link_label
+    from backend.services.context.links import escape_link_label
     from backend.services.entity_ref import EntityKind
 
     graph = ctx.services.graph_service

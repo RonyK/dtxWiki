@@ -1042,7 +1042,7 @@ def test_missing_backlink_rule_batches_many_outbound_targets(
 
         # The save-time link pass uses the same many-link body and must share
         # its resolver snapshot, rather than querying each destination again.
-        from backend.services.context_links import (
+        from backend.services.context.links import (
             LinkContext,
             editor_link_actor,
             rewrite_links_with_report,

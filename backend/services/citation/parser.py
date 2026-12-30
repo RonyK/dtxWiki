@@ -7,7 +7,7 @@ from bisect import bisect_right
 from backend.domain.document_reference import CitationOccurrence
 from backend.domain.input_policy import InputPolicyError
 from backend.domain.rendered_markdown import is_markdown_escaped, rendered_page_body
-from backend.services.context_links import _plain_text_nodes, extract_links
+from backend.services.context.links import _plain_text_nodes, extract_links
 from backend.services.read_errors import ReadValidationError
 from backend.utils.request_markdown_memo import memoize_markdown_analysis
 

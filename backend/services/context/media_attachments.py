@@ -2,7 +2,7 @@
 
 The api layer never imports ``backend.models`` or the context-media domain
 directly; this module is the seam, the same role
-``context_media_orphan_sweep.orphan_read_projection`` plays for the orphan
+``media_orphan_sweep.orphan_read_projection`` plays for the orphan
 listing.
 """
 

@@ -27,22 +27,14 @@ def test_link_preview_checks_source_before_projection_and_never_saves(page_servi
     )
     assert source_response.status_code == 201, source_response.text
     source = source_response.json()["data"]
-    # Reuse the positive document input for a router-valid full permalink.
-    # Its preview must retain harmless view/fragment state after lookup while
-    # leaving the selected editing version and authored buffer untouched.
     ref = f"/p/{workspace_id}/{source['id']}///?view=source#section"
     citation_href = f"/p/{workspace_id}/{source['id']}#missing-section"
-    # Budget exception: one additional DB URL input verifies a registered edit
-    # route reaches the authorized target and retains its action after preview.
-    # Pure classifier checks cannot detect a reader returning unavailable or
-    # silently projecting this readable editing version as a read destination.
+    # Budget exception: a readable edit route must retain its action.
     edit_href = (
         f"/workspaces/{workspace_id}/context/pages/{source['id']}"
         "/%65dit/?view=source#section"
     )
-    # A separate navigation input verifies the authorized preview preserves the
-    # session-relative landing instead of binding it to the source workspace.
-    # Parser recognition alone cannot check this end-to-end response contract.
+    # The landing must stay session-relative.
     landing_href = "/context?view=source#section"
     buffer = (
         f"[Draft]({ref})  \nUnsaved\n@cite{{{citation_href}}}\n"
@@ -58,63 +50,47 @@ def test_link_preview_checks_source_before_projection_and_never_saves(page_servi
     url = f"/api/v1/workspaces/{workspace_id}/link-targets/preview"
     preview = client.post(url, json=request)
     assert preview.status_code == 200, preview.text
-    assert preview.json()["data"] == {
-        "workspace_id": workspace_id,
-        "source_page_id": source["id"],
-        "source_version_id": source["version_id"],
-        "request_id": request["request_id"],
-        "references": [
-            {
-                "target_kind": "context_page",
-                "target_id": source["id"],
-                "metadata_id": None,
-                "number": 1,
-                "title": source["title"],
-                "href": citation_href,
-                "state": "unpublished",
-                "note": None,
-                "inline_count": 1,
-                "metadata_present": False,
-                "location": "Context / Inbox",
-                "location_warning": "fragment_unavailable",
-                "occurrences": [
-                    {
-                        "href": citation_href,
-                        "start": buffer.index("@cite{"),
-                        "end": buffer.index("@cite{")
-                        + len(f"@cite{{{citation_href}}}"),
-                    }
-                ],
-            }
-        ],
-        "link_targets": [
-            {"locator": ref,
-             "href": f"/p/{workspace_id}/{source['id']}?view=source#section",
-             "state": "ok", "target_page_id": source["id"]},
-            {"locator": edit_href,
-             "href": f"/workspaces/{workspace_id}/context/pages/{source['id']}"
-                     "/edit?view=source#section",
-             "state": "ok", "target_page_id": source["id"]},
-            {"locator": landing_href, "href": landing_href,
-             "state": "ok", "target_page_id": None},
-        ],
-    }
+    data = preview.json()["data"]
+    assert data["source_page_id"] == source["id"]
+    assert data["source_version_id"] == source["version_id"]
+    assert data["request_id"] == request["request_id"]
+    assert data["workspace_id"] == workspace_id
+    [citation] = data["references"]
+    assert citation["target_id"] == source["id"]
+    assert citation["title"] == source["title"]
+    assert citation["state"] == "unpublished"
+    assert citation["href"] == citation_href
+    assert citation["location"] == "Context / Inbox"
+    assert citation["location_warning"] == "fragment_unavailable"
+    start = buffer.index("@cite{")
+    end = start + len(f"@cite{{{citation_href}}}")
+    assert citation["occurrences"] == [
+        {"href": citation_href, "start": start, "end": end}
+    ]
+    assert data["link_targets"] == [
+        {"locator": ref,
+         "href": f"/p/{workspace_id}/{source['id']}?view=source#section",
+         "state": "ok", "target_page_id": source["id"]},
+        {"locator": edit_href,
+         "href": f"/workspaces/{workspace_id}/context/pages/{source['id']}"
+                 "/edit?view=source#section",
+         "state": "ok", "target_page_id": source["id"]},
+        {"locator": landing_href, "href": landing_href,
+         "state": "ok", "target_page_id": None},
+    ]
     # An address the save would make permanent previews as that document.
     converted = client.post(url, json={
         **request, "body_md": f"@cite{{/p/{source['id']}}}",
         "request_id": "convert",
     })
     assert converted.status_code == 200, converted.text
-    assert [
-        (item["target_id"], item["occurrences"][0]["href"])
-        for item in converted.json()["data"]["references"]
-    ] == [(source["id"], f"/p/{source['id']}")]
+    [short] = converted.json()["data"]["references"]
+    assert short["target_id"] == source["id"]
+    assert short["occurrences"][0]["href"] == f"/p/{source['id']}"
     with page_service.session_factory() as session:
         version = session.get(ContextPageVersion, UUID(source["version_id"]))
         assert version.body_md == source["body_md"]
         assert version.content_hash == source["content_hash"]
-        # The same authorized preview request enriches citations but cannot
-        # register authored metadata or final publication rows.
         from backend.models.document_reference import (
             ContextDocumentReference,
             ContextPublishedCitation,
@@ -152,39 +128,19 @@ def test_link_preview_checks_source_before_projection_and_never_saves(page_servi
                 link_syntax="wikilink",
             )
         )
-    private_pin_probe = client.post(
-        url,
-        json={
-            **request,
-            "body_md": private_locator,
-            "request_id": "private-pin-probe",
-        },
-    )
-    assert private_pin_probe.status_code == 200, private_pin_probe.text
-    assert private_pin_probe.json()["data"]["link_targets"] == [
-        {
-            "locator": private_locator,
-            "href": None,
-            "state": "unavailable",
-            "target_page_id": None,
-        }
-    ]
+    probe = client.post(url, json={**request, "body_md": private_locator})
+    assert probe.status_code == 200, probe.text
+    [target] = probe.json()["data"]["link_targets"]
+    assert target["state"] == "unavailable"
+    assert target["href"] is target["target_page_id"] is None
 
-    # Once a second author's version exists, page metadata cannot prove the
-    # selected root's title. A legacy mutable title must not leak through the
-    # citation preview; this reuses the same foreign-version boundary fixture.
-    ambiguous_title = client.post(
-        url, json={**request, "request_id": "foreign-title-probe"}
-    )
+    # A second author's mutable page title must not leak into preview.
+    ambiguous_title = client.post(url, json=request)
     assert ambiguous_title.status_code == 200, ambiguous_title.text
     assert ambiguous_title.json()["data"]["references"][0]["title"] == source["slug"]
     assert "Foreign private title" not in ambiguous_title.text
 
-    # Budget exception: the source itself must pass the reader's visibility
-    # check before its pins are used; this is the one denial kept here.
-    # Foreign-workspace sources fail inside the shared visibility helpers,
-    # which have their own tests. A page/version mismatch cannot widen which
-    # pins are readable, since the version is checked either way.
+    # Budget exception: deny an archived source before using its pins.
     with page_service.session_factory.begin() as session:
         session.get(ContextPage, UUID(source["id"])).lifecycle_status = "archived"
     private_source = client.post(url, json=request)

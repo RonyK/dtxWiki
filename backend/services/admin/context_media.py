@@ -29,7 +29,7 @@ from backend.models.workspace import Workspace
 from backend.repositories.actor_display import resolve_actor_display_names
 from backend.repositories.admin_context_media_repo import AdminAttachmentRepository
 from backend.services.audit_service import AuditService
-from backend.services.context_media_attachments import (
+from backend.services.context.media_attachments import (
     attachment_read_projection,
     decode_attachment_cursor,
     encode_attachment_cursor,

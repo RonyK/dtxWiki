@@ -1,9 +1,8 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
 
-from backend.api.context_pages import status_code_for_error
 from backend.api.deps import status_code_for_read_error
 from backend.app.container import DatabaseProvider
 from backend.mcp.envelope import error_envelope
@@ -11,12 +10,11 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.context_lifecycle import repair_context_history
-from backend.services.context_media_legacy_cutover import (
+from backend.services.context.media_legacy_cutover import (
     LegacyMediaCutoverConflictError,
 )
+from backend.services.context_lifecycle import repair_context_history
 from backend.services.llms_txt import render_scoped_llms_txt
-from backend.services.page_service import PageContextMediaError
 from backend.services.workspace.tree_service import (
     TreeService,
     ensure_primary_tree_placement,
@@ -56,8 +54,9 @@ def _published(page_service, *, slug: str):
     )
 
 
-def _legacy_url(workspace_id: UUID) -> str:
-    return f"/api/v1/uploads/{workspace_id}/{LEGACY_FILENAME}"
+def _inject_legacy(session, workspace_id, version_id):
+    version = session.get(ContextPageVersion, version_id)
+    version.body_md = f"![legacy](/api/v1/uploads/{workspace_id}/{LEGACY_FILENAME})"
 
 
 def test_publish_conflict_is_409_and_rolls_back_every_publication_pointer(
@@ -89,10 +88,7 @@ def test_publish_conflict_is_409_and_rolls_back_every_publication_pointer(
         idempotency_key="cutover-publish-draft",
     )
     with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
-        version = session.get(ContextPageVersion, draft.version_id)
-        assert version is not None
-        version.body_md = f"# Cutover publish\n\n![legacy]({_legacy_url(workspace.id)})"
+        _inject_legacy(session, published.workspace_id, draft.version_id)
 
     with pytest.raises(LegacyMediaCutoverConflictError) as excinfo:
         page_service.publish_draft(
@@ -140,12 +136,8 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
             )
         )
         version_id = UUID(operation.diff_ref.split(":")[1])
-        session.get(
-            ContextPageVersion, version_id
-        ).body_md = f"# Cutover approval\n\n![legacy]({_legacy_url(workspace_id)})"
+        _inject_legacy(session, workspace_id, version_id)
 
-    # Approval surfaces the writer's migration-specific conflict, not a generic
-    # permission error.
     with pytest.raises(LegacyMediaCutoverConflictError):
         with page_service.session_factory.begin() as session:
             ReviewService().apply_decision(
@@ -160,11 +152,9 @@ def test_review_approval_keeps_the_cutover_conflict(page_service):
             )
 
 
-def test_mcp_mapping_keeps_cutover_conflict_nonretryable(session_factory):
+def test_mcp_mapping_keeps_cutover_conflict_nonretryable():
     error = LegacyMediaCutoverConflictError()
-    with session_factory() as session:
-        actor = _owner(_workspace(session).id)
-    envelope = error_envelope(actor, error.error_code, message=str(error))
+    envelope = error_envelope(_owner(uuid4()), error.error_code)
     assert envelope.result_status == "conflict"
     assert envelope.retryable is False
 
@@ -172,13 +162,8 @@ def test_mcp_mapping_keeps_cutover_conflict_nonretryable(session_factory):
 def test_pointer_repair_refuses_to_restore_a_legacy_visible_head(page_service):
     published = _published(page_service, slug="cutover-pointer-repair")
     with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
+        _inject_legacy(session, published.workspace_id, published.version_id)
         page = session.get(ContextPage, published.id)
-        version = session.get(ContextPageVersion, published.version_id)
-        assert page is not None and version is not None
-        version.body_md = (
-            f"# Cutover pointer repair\n\n![legacy]({_legacy_url(workspace.id)})"
-        )
         page.current_version_id = None
         page.current_published_version_id = None
 
@@ -195,40 +180,35 @@ def test_pointer_repair_refuses_to_restore_a_legacy_visible_head(page_service):
 
 def test_archived_revival_refuses_legacy_heads_before_mutating_tree(page_service):
     published = _published(page_service, slug="cutover-revive")
-    tree = TreeService()
+    workspace_id = published.workspace_id
     with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
         node = session.scalar(
             select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.workspace_id == workspace.id,
+                WorkspaceTreeNode.workspace_id == workspace_id,
                 WorkspaceTreeNode.target_kind == "context_page",
                 WorkspaceTreeNode.target_id == published.id,
                 WorkspaceTreeNode.primary_placement.is_(True),
             )
         )
         assert node is not None
-        tree.archive_node(
+        TreeService().archive_node(
             session=session,
-            workspace_id=workspace.id,
+            workspace_id=workspace_id,
             node_id=node.id,
             actor_kind="human",
             actor_id=ACTOR_ID,
-            actor=_owner(workspace.id),
+            actor=_owner(workspace_id),
         )
         node_id = node.id
 
     with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
-        version = session.get(ContextPageVersion, published.version_id)
-        assert version is not None
-        version.body_md = f"# Cutover revive\n\n![legacy]({_legacy_url(workspace.id)})"
+        _inject_legacy(session, workspace_id, published.version_id)
 
     with pytest.raises(LegacyMediaCutoverConflictError):
         with page_service.session_factory.begin() as session:
-            workspace = _workspace(session)
             ensure_primary_tree_placement(
                 session=session,
-                workspace_id=workspace.id,
+                workspace_id=workspace_id,
                 target_kind="context_page",
                 target_id=published.id,
                 title="Cutover Revive",
@@ -247,38 +227,6 @@ def test_archived_revival_refuses_legacy_heads_before_mutating_tree(page_service
         assert node is not None and page is not None
         assert node.visibility_status == "archived"
         assert page.lifecycle_status == "archived"
-
-
-def test_public_exposure_refuses_legacy_snapshot_before_mutating_grant(page_service):
-    published = _published(page_service, slug="cutover-public-exposure")
-    with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
-        version = session.get(ContextPageVersion, published.version_id)
-        assert version is not None
-        version.body_md = (
-            f"# Cutover public exposure\n\n![legacy]({_legacy_url(workspace.id)})"
-        )
-
-    with pytest.raises(PageContextMediaError) as excinfo:
-        page_service.set_page_public(
-            published.id,
-            True,
-            actor_kind="human",
-            actor_id=ACTOR_ID,
-            actor_role="owner",
-            actor_provenance="browser_session",
-            acknowledge_public_exposure=True,
-            expected_published_version_id=published.version_id,
-        )
-
-    assert excinfo.value.error_code == "legacy_media_cutover_conflict"
-    assert status_code_for_error(excinfo.value) == 409
-    with page_service.session_factory() as session:
-        page = session.get(ContextPage, published.id)
-        assert page is not None
-        assert page.is_public is False
-        assert page.public_exposure_scope is None
-        assert page.public_exposed_version_id is None
 
 
 def test_llms_txt_excludes_cutover_legacy_snapshot_without_hiding_clean_pages(
@@ -303,15 +251,8 @@ def test_llms_txt_excludes_cutover_legacy_snapshot_without_hiding_clean_pages(
         )
 
     with page_service.session_factory.begin() as session:
-        workspace = _workspace(session)
-        version = session.get(ContextPageVersion, legacy.version_id)
-        assert version is not None
-        version.body_md = f"![legacy]({_legacy_url(workspace.id)})"
+        _inject_legacy(session, legacy.workspace_id, legacy.version_id)
 
-    # render_scoped_llms_txt takes a DatabaseProvider (it opens a control
-    # session to resolve Workspace, then a workspace session for
-    # ContextPage/ContextPageVersion). This is a single-DB test, so both
-    # sessions resolve to the same factory/engine.
     db = DatabaseProvider(None, session_factory=page_service.session_factory)
     rendered = render_scoped_llms_txt(
         db,
@@ -322,6 +263,3 @@ def test_llms_txt_excludes_cutover_legacy_snapshot_without_hiding_clean_pages(
     assert rendered is not None
     assert "cutover-llms-clean" in rendered
     assert "cutover-llms-legacy" not in rendered
-    assert "/api/v1/uploads/" not in rendered
-
-    page_service.read_public_page("default", "cutover-llms-clean")

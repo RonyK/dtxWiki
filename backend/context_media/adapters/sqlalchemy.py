@@ -117,7 +117,7 @@ class SqlAlchemyContextLogicalQuota:
             )
         else:
             # asset_id is the client-supplied marker_uuid
-            # (backend/services/context_image_ingest.py), and the
+            # (backend/services/context/image_ingest.py), and the
             # ContextMediaAsset row this charge originally belonged to may
             # since have been drained (drain_gc_candidate deletes the asset
             # row but deliberately never this charge -- see
@@ -226,14 +226,6 @@ class SqlAlchemyContextMediaRepository:
     def add_asset(self, asset: ContextMediaAssetRecord) -> ContextMediaAssetRecord:
         _lock_context_workspace(self._session, asset.workspace_id)
         self._logical_quota.lock_workspace(asset.workspace_id)
-        if asset.legacy_upload_asset_id is not None:
-            anchored = self.get_asset_by_legacy_upload(
-                asset.workspace_id,
-                asset.legacy_upload_asset_id,
-                for_update=True,
-            )
-            if anchored is not None:
-                raise ValueError("legacy upload asset already has a Context anchor")
         if self.get_asset(asset.workspace_id, asset.asset_id) is not None:
             raise ValueError("Context media asset already exists")
         page = _lock_context_page(
@@ -294,7 +286,6 @@ class SqlAlchemyContextMediaRepository:
                 blob_id=asset.blob.blob_id,
                 blob_epoch=asset.blob.epoch.value,
                 inspection_id=asset.inspection_id,
-                legacy_upload_asset_id=asset.legacy_upload_asset_id,
                 kind="image",
                 original_filename=asset.original_filename,
                 canonical_media_type=asset.canonical_media_type,
@@ -316,22 +307,6 @@ class SqlAlchemyContextMediaRepository:
             ContextMediaAsset,
             {"workspace_id": workspace_id, "id": asset_id},
         )
-        return None if row is None else _asset_record(row)
-
-    def get_asset_by_legacy_upload(
-        self,
-        workspace_id: UUID,
-        legacy_upload_asset_id: UUID,
-        *,
-        for_update: bool = False,
-    ) -> ContextMediaAssetRecord | None:
-        statement = select(ContextMediaAsset).where(
-            ContextMediaAsset.workspace_id == workspace_id,
-            ContextMediaAsset.legacy_upload_asset_id == legacy_upload_asset_id,
-        )
-        if for_update:
-            statement = statement.with_for_update()
-        row = self._session.scalar(statement)
         return None if row is None else _asset_record(row)
 
     def replace_version_usage(
@@ -972,49 +947,10 @@ class SqlAlchemyContextMediaRepository:
             # asset. The caller's outer version-visibility check
             # already decided whether this actor may see page_version_id at
             # all -- authorized uniformly like every other version's usage.
-            #
-            # NOT interchangeable with resolve_asset_content_capability below:
-            # this method proves the asset is actually referenced by the ONE
-            # version being served (via the usage row, or the narrower
-            # uninserted-preview check further down) before ever calling
-            # _content_capability. resolve_asset_content_capability skips
-            # that proof entirely -- it would return content for ANY active
-            # asset on the page, published or not. Do not "simplify" a public
-            # or version-scoped read to call it instead.
             return self._content_capability(asset)
         # Uninserted uploads remain bound to the exact creating version.
         # The caller has already checked that version's read permission.
         if asset.created_for_version_id != page_version_id:
-            return None
-        return self._content_capability(asset)
-
-    def resolve_asset_content_capability(
-        self,
-        *,
-        workspace_id: UUID,
-        page_id: UUID,
-        asset_id: UUID,
-    ) -> ContentCapability | None:
-        # System-level blob-integrity check (e.g. legacy provenance
-        # reconciliation confirming an already-anchored asset's stored
-        # content still matches historical facts) -- not a visibility
-        # decision, so unlike resolve_version_content this takes no actor
-        # or page_version_id, and does NOT check that the asset is actually
-        # referenced by any version's usage. NEVER call this from a REST/MCP
-        # read path or anything else deciding what a caller may see: it
-        # returns content for any ACTIVE asset on the page regardless of
-        # whether it was ever published or inserted. Use
-        # resolve_version_content (above) for
-        # every visibility-scoped read.
-        asset = self._session.get(
-            ContextMediaAsset,
-            {"workspace_id": workspace_id, "id": asset_id},
-        )
-        if (
-            asset is None
-            or asset.page_id != page_id
-            or asset.association_state != AssociationState.ACTIVE.value
-        ):
             return None
         return self._content_capability(asset)
 

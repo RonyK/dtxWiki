@@ -45,7 +45,7 @@ from backend.schemas.mcp.context_tools import (
     UpdateContextEditToolOutput,
 )
 from backend.schemas.page import PagePayload
-from backend.services.context_link_advisory import (
+from backend.services.context.link_advisory import (
     CONTEXT_PAGE_HAS_NO_GRAPH_VISIBLE_LINKS,
     context_link_advisory_state,
 )

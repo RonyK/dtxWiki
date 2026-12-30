@@ -220,7 +220,7 @@ def ensure_app_version_synced(settings: Settings, app=None) -> None:
             stale = session.get(AppMetadata, "search_projections_stale")
             if stale is not None:
                 from backend.app.context_version_storage import build_context_storage
-                from backend.services.context_links import configured_self_origins
+                from backend.services.context.links import configured_self_origins
                 from backend.services.indexing.reindex import (
                     rebuild_local_projections,
                 )

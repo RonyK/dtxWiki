@@ -17,7 +17,7 @@ from backend.schemas.context_edit import (
 )
 from backend.schemas.mcp.context_tools import PatchContextEditInput
 from backend.services import context_editing
-from backend.services.anchor_resolver import AnchorStatus, ResolvedAnchor
+from backend.services.context.anchor_resolver import AnchorStatus, ResolvedAnchor
 from backend.services.context_editing import (
     ContextEditError,
     apply_operations,

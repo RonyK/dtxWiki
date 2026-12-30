@@ -51,7 +51,7 @@ from backend.services.actor_visible_read import (
     context_page_visible,
     library_item_visible,
 )
-from backend.services.context_links import format_stable_url
+from backend.services.context.links import format_stable_url
 from backend.services.entity_ref import (
     EntityKind,
     library_stable_url,

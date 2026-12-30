@@ -118,10 +118,10 @@ from backend.services.auth.user_deletion_service import (
     UserDeletionError,
     UserDeletionService,
 )
-from backend.services.context_media_orphan_sweep import (
+from backend.services.context.media_orphan_sweep import (
     list_orphans as list_context_media_orphans,
 )
-from backend.services.context_media_orphan_sweep import orphan_read_projection
+from backend.services.context.media_orphan_sweep import orphan_read_projection
 from backend.services.jobs.job_queue import (
     JobQueueService,
     JobRetryUnsupportedTypeError,

@@ -1795,7 +1795,7 @@ class McpChatService:
         if resource_kind == McpChatArtifactKind.CONTEXT_MEDIA_ASSET.value:
             # ContextMediaAsset has no title column; original_filename is the
             # only author-controlled label, and it is already sanitized at
-            # write time (context_media_upload.py's _normalized_filename
+            # write time (context/media_upload.py's _normalized_filename
             # strips control characters and path separators before the row is
             # created), so it is as trustworthy as page.title/source.title
             # above -- both are also free-text and rendered the same way.
@@ -1805,7 +1805,7 @@ class McpChatService:
             # alone is not unique across workspaces (its three
             # UniqueConstraints are all workspace-scoped), and it is a
             # caller-supplied value (UploadImageInput.marker_uuid, passed
-            # straight through as asset_id in context_image_ingest.py). A
+            # straight through as asset_id in context/image_ingest.py). A
             # bare `WHERE id = :resource_id` can therefore match rows in TWO
             # workspaces and raise MultipleResultsFound, so the workspace
             # scope has to be part of the lookup, not a check applied after

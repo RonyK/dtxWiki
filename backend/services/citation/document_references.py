@@ -65,7 +65,7 @@ from backend.services.citation.parser import (
     extract_inline_citations,
     is_legacy_citation_key,
 )
-from backend.services.context_links import (
+from backend.services.context.links import (
     classify,
     configured_self_origins,
     format_stable_url,
@@ -1655,7 +1655,7 @@ def _permanent_citation_hrefs(session, *, workspace_id, hrefs, actor, self_origi
     what saving will register; anything else is absent.
     """
     from backend.domain.rendered_markdown import SourceSpan
-    from backend.services.context_links import (
+    from backend.services.context.links import (
         LinkContext,
         LinkOccurrence,
         citation_href_decision,

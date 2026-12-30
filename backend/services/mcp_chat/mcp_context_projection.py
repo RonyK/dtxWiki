@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from backend.app.settings import Settings, get_settings
 from backend.policy.public_origin import resolve_public_origin
-from backend.services.context_links import (
+from backend.services.context.links import (
     escape_link_label,
     format_stable_url,
     link_markdown,

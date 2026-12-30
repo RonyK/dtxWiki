@@ -29,8 +29,14 @@ from backend.schemas.read import (
     SearchFilters,
     SearchPayload,
 )
+from backend.services.context.links import format_stable_url
+from backend.services.context.page_name_lookup import (
+    NAME_KIND_PRIORITY,
+    VisiblePageNameMatch,
+    best_match_per_page,
+    visible_page_name_matches,
+)
 from backend.services.context_draft_workflow import metadata_for
-from backend.services.context_links import format_stable_url
 from backend.services.context_visibility import searchable_context_version_id
 from backend.services.entity_ref import (
     EntityKind,
@@ -39,12 +45,6 @@ from backend.services.entity_ref import (
     ranked_result_entity_ref,
 )
 from backend.services.graph.ppr import context_page_trust_priors
-from backend.services.page_name_lookup import (
-    NAME_KIND_PRIORITY,
-    VisiblePageNameMatch,
-    best_match_per_page,
-    visible_page_name_matches,
-)
 from backend.services.read_errors import UnsupportedRetrievalModeError
 from backend.services.retrieval.fusion import (
     ranked_result_document_key,

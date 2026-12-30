@@ -95,6 +95,12 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
     library_item_visible,
 )
+from backend.services.context.link_targets import (
+    context_link_targets,
+    legacy_wikilink_targets,
+    page_link_target_condition,
+)
+from backend.services.context.links import format_stable_url
 from backend.services.context_draft_workflow import (
     history_merge_parent_ids,
     history_parent_overrides,
@@ -105,12 +111,6 @@ from backend.services.context_lifecycle import (
     combined_context_draft_targets,
     project_context_version,
 )
-from backend.services.context_link_targets import (
-    context_link_targets,
-    legacy_wikilink_targets,
-    page_link_target_condition,
-)
-from backend.services.context_links import format_stable_url
 from backend.services.context_visibility import (
     visible_context_version_expression,
     visible_context_version_id,

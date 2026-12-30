@@ -32,7 +32,7 @@ from backend.schemas.read import (
     AgentPageListResponse,
     AgentPageRestDetail,
 )
-from backend.services.context_link_targets import markdown_link_targets
+from backend.services.context.link_targets import markdown_link_targets
 from backend.services.read_errors import ReadServiceError, RejectedByPolicyError
 
 router = create_workspace_router()

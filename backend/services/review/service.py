@@ -1816,11 +1816,11 @@ class ReviewService:
                 ContextMediaError,
                 validate_markdown_media_policy,
             )
+            from backend.services.context.media_legacy_cutover import (
+                require_no_visible_legacy_media,
+            )
             from backend.services.context_lifecycle import (
                 assert_context_publish_candidate,
-            )
-            from backend.services.context_media_legacy_cutover import (
-                require_no_visible_legacy_media,
             )
             from backend.services.lint import publish_floor_findings
 

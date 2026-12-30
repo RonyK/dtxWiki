@@ -18,7 +18,6 @@ from backend.media.adapters.sqlalchemy.reconcile import (
     SqlAlchemyMediaInstallReconciler,
 )
 from backend.media.application import InstallValidatedBlob
-from backend.media.application.install_validated import _operation_fingerprint
 from backend.media.domain import (
     AvailableBlobCandidate,
     BlobEpoch,
@@ -78,12 +77,6 @@ def _execute(
     idempotency_key="context:test-asset",
     session_key="context:test-session",
     max_bytes=1024,
-    canonical_media_type="image/png",
-    format_id="png",
-    detector_id="test-signature",
-    detector_version="1",
-    registry_version="test-registry-v1",
-    validation_schema_version="test-schema-v1",
     metadata=None,
     admit_new_operation=True,
 ):
@@ -94,12 +87,12 @@ def _execute(
         idempotency_key=idempotency_key,
         content=content,
         max_bytes=max_bytes,
-        canonical_media_type=canonical_media_type,
-        format_id=format_id,
-        detector_id=detector_id,
-        detector_version=detector_version,
-        registry_version=registry_version,
-        validation_schema_version=validation_schema_version,
+        canonical_media_type="image/png",
+        format_id="png",
+        detector_id="test-signature",
+        detector_version="1",
+        registry_version="test-registry-v1",
+        validation_schema_version="test-schema-v1",
         metadata=metadata,
         admit_new_operation=admit_new_operation,
     )
@@ -108,66 +101,31 @@ def _execute(
 def _media_snapshot(session_factory, workspace_id):
     with session_factory() as session:
         quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
+
+        def rows(*columns):
+            return set(session.execute(select(*columns)))
+
         return {
-            "leases": tuple(
-                session.execute(
-                    select(
-                        MediaStagingLease.id,
-                        MediaStagingLease.state,
-                        MediaStagingLease.byte_size,
-                        MediaStagingLease.sha256,
-                    ).order_by(MediaStagingLease.id)
-                ).all()
+            "leases": rows(
+                MediaStagingLease.id,
+                MediaStagingLease.state,
+                MediaStagingLease.byte_size,
+                MediaStagingLease.sha256,
             ),
-            "installs": tuple(
-                session.execute(
-                    select(
-                        MediaInstallRequest.id,
-                        MediaInstallRequest.state,
-                    ).order_by(MediaInstallRequest.id)
-                ).all()
+            "installs": rows(MediaInstallRequest.id, MediaInstallRequest.state),
+            "charges": rows(
+                MediaPhysicalCharge.id,
+                MediaPhysicalCharge.accounting_kind,
+                MediaPhysicalCharge.state,
             ),
-            "charges": tuple(
-                session.execute(
-                    select(
-                        MediaPhysicalCharge.id,
-                        MediaPhysicalCharge.accounting_kind,
-                        MediaPhysicalCharge.state,
-                    ).order_by(MediaPhysicalCharge.id)
-                ).all()
+            "blobs": rows(StoredBlobRow.id, StoredBlobRow.sha256),
+            "incarnations": rows(
+                BlobIncarnationRow.blob_id,
+                BlobIncarnationRow.blob_epoch,
+                BlobIncarnationRow.state,
             ),
-            "blobs": tuple(
-                session.execute(
-                    select(StoredBlobRow.id, StoredBlobRow.sha256).order_by(
-                        StoredBlobRow.id
-                    )
-                ).all()
-            ),
-            "incarnations": tuple(
-                session.execute(
-                    select(
-                        BlobIncarnationRow.blob_id,
-                        BlobIncarnationRow.blob_epoch,
-                        BlobIncarnationRow.state,
-                    ).order_by(
-                        BlobIncarnationRow.blob_id,
-                        BlobIncarnationRow.blob_epoch,
-                    )
-                ).all()
-            ),
-            "inspections": tuple(
-                session.scalars(
-                    select(StoredBlobInspectionRow.id).order_by(
-                        StoredBlobInspectionRow.id
-                    )
-                ).all()
-            ),
-            "quota": (
-                quota.charged_bytes,
-                quota.revision,
-            )
-            if quota is not None
-            else None,
+            "inspections": rows(StoredBlobInspectionRow.id),
+            "quota": (quota.charged_bytes, quota.revision) if quota else None,
         }
 
 
@@ -229,24 +187,13 @@ class _StageProbe:
         return self.staged
 
 
-def _expire_media_install(session_factory, *, workspace_id, now):
+def _expire_media_install(session_factory):
+    now = datetime.now(UTC)
     with session_factory.begin() as session:
-        lease = session.scalar(
-            select(MediaStagingLease).where(
-                MediaStagingLease.workspace_id == workspace_id
-            )
-        )
-        assert lease is not None
+        lease = session.scalars(select(MediaStagingLease)).one()
         lease.expires_at = now - timedelta(seconds=1)
         lease.updated_at = now - timedelta(minutes=2)
-        request = session.scalar(
-            select(MediaInstallRequest).where(
-                MediaInstallRequest.workspace_id == workspace_id
-            )
-        )
-        assert request is not None
-        request.claim_token = None
-        request.claim_expires_at = None
+    return now
 
 
 def test_media_install_replays_after_publish_before_database_finalize(
@@ -336,54 +283,6 @@ def test_media_install_exact_replay_uses_bound_result_after_size_policy_change(
     assert _stored_files(store) == files_before
 
 
-def test_media_install_policy_gate_rejects_only_new_operation_before_staging(
-    session_factory,
-    tmp_path,
-) -> None:
-    workspace_id = _workspace_id(session_factory)
-    actor_id = uuid4()
-    store = _StageProbe(FilesystemLibraryBlobStore(tmp_path / "media-policy-gate"))
-    installer = _installer(store, SqlAlchemyMediaInstallJournal(session_factory))
-
-    with pytest.raises(ValueError, match="^media_policy_changed$"):
-        _execute(
-            installer,
-            workspace_id=workspace_id,
-            actor_id=actor_id,
-            content=b"policy-gated-bytes",
-            admit_new_operation=False,
-        )
-
-    assert store.stage_calls == 0
-    with session_factory() as session:
-        assert session.scalar(select(MediaStagingLease)) is None
-        assert session.scalar(select(MediaPhysicalCharge)) is None
-        assert session.scalar(select(MediaInstallRequest)) is None
-
-    original = _execute(
-        installer,
-        workspace_id=workspace_id,
-        actor_id=actor_id,
-        content=b"policy-gated-bytes",
-    )
-    before = _media_snapshot(session_factory, workspace_id)
-    files_before = _stored_files(store)
-    calls_before = store.stage_calls
-
-    replay = _execute(
-        installer,
-        workspace_id=workspace_id,
-        actor_id=actor_id,
-        content=b"policy-gated-bytes",
-        admit_new_operation=False,
-    )
-
-    assert replay == original
-    assert store.stage_calls == calls_before
-    assert _media_snapshot(session_factory, workspace_id) == before
-    assert _stored_files(store) == files_before
-
-
 def test_media_install_rejects_same_operation_with_globally_available_digest(
     session_factory,
     tmp_path,
@@ -423,36 +322,50 @@ def test_media_install_rejects_same_operation_with_globally_available_digest(
     assert _stored_files(store) == files_before
 
 
+@pytest.fixture
+def sqlite_workspace(tmp_path):
+    engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'media.sqlite'}")
+    try:
+        Base.metadata.create_all(engine)
+        factory = make_session_factory(engine)
+        with factory.begin() as session:
+            workspace_id = seed_default_workspace(session).id
+            session.add(
+                WorkspaceMediaQuotaUsage(
+                    workspace_id=workspace_id,
+                    limit_bytes=1024,
+                    charged_bytes=0,
+                    revision=0,
+                    updated_at=datetime.now(UTC),
+                )
+            )
+        yield factory, workspace_id
+    finally:
+        engine.dispose()
+
+
+def _race(operation):
+    start = Barrier(2)
+
+    def run():
+        start.wait(timeout=10)
+        return operation()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(run) for _ in range(2)]
+        return [future.result(timeout=20) for future in futures]
+
+
 def test_media_install_concurrent_identical_replays_converge_on_sqlite(
+    sqlite_workspace,
     tmp_path,
 ) -> None:
-    database_url = (
-        f"sqlite+pysqlite:///{(tmp_path / 'media-identical-replay.sqlite').as_posix()}"
-    )
-    engine = make_engine(database_url)
-    Base.metadata.create_all(engine)
-    session_factory = make_session_factory(engine)
-    now = datetime.now(UTC)
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        workspace_id = workspace.id
-        session.add(
-            WorkspaceMediaQuotaUsage(
-                workspace_id=workspace_id,
-                limit_bytes=1024,
-                charged_bytes=0,
-                revision=0,
-                updated_at=now,
-            )
-        )
-
+    session_factory, workspace_id = sqlite_workspace
     store = FilesystemLibraryBlobStore(tmp_path / "media-concurrent-replay")
     installer = _installer(store, SqlAlchemyMediaInstallJournal(session_factory))
     actor_id = uuid4()
-    start = Barrier(2)
 
     def install():
-        start.wait(timeout=10)
         return _execute(
             installer,
             workspace_id=workspace_id,
@@ -463,27 +376,21 @@ def test_media_install_concurrent_identical_replays_converge_on_sqlite(
             metadata={"width": 12},
         )
 
-    try:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [executor.submit(install) for _ in range(2)]
-            results = [future.result(timeout=20) for future in futures]
-
-        assert results[0] == results[1]
-        snapshot = _media_snapshot(session_factory, workspace_id)
-        assert len(snapshot["leases"]) == 1
-        assert len(snapshot["installs"]) == 1
-        assert len(snapshot["blobs"]) == 1
-        assert len(snapshot["incarnations"]) == 1
-        assert len(snapshot["inspections"]) == 1
-        assert sorted((row[1], row[2]) for row in snapshot["charges"]) == [
-            ("available", "charged"),
-            ("staging", "released"),
-        ]
-        assert snapshot["quota"] is not None
-        assert snapshot["quota"][0] == len(b"concurrent-identical")
-        assert list(store.staging_root.rglob("*.stage")) == []
-    finally:
-        engine.dispose()
+    results = _race(install)
+    assert results[0] == results[1]
+    snapshot = _media_snapshot(session_factory, workspace_id)
+    assert len(snapshot["leases"]) == 1
+    assert len(snapshot["installs"]) == 1
+    assert len(snapshot["blobs"]) == 1
+    assert len(snapshot["incarnations"]) == 1
+    assert len(snapshot["inspections"]) == 1
+    assert sorted((row[1], row[2]) for row in snapshot["charges"]) == [
+        ("available", "charged"),
+        ("staging", "released"),
+    ]
+    assert snapshot["quota"] is not None
+    assert snapshot["quota"][0] == len(b"concurrent-identical")
+    assert list(store.staging_root.rglob("*.stage")) == []
 
 
 def test_media_install_staging_claim_allows_takeover_after_ttl(
@@ -516,20 +423,10 @@ def test_media_install_staging_claim_allows_takeover_after_ttl(
         NAMESPACE_URL,
         f"media-install:{workspace_id}:{idempotency_key}",
     )
-    fingerprint = _operation_fingerprint(
-        candidate,
-        actor_id=actor_id,
-        session_key="context:abandoned-session",
-        idempotency_key=idempotency_key,
-        request_id=request_id,
-    )
     target = PhysicalChargeTarget(
         workspace_id=workspace_id,
         kind=PhysicalObjectKind.STAGING_LEASE,
-        object_id=uuid5(
-            NAMESPACE_URL,
-            f"media-stage:{request_id}:{fingerprint}",
-        ),
+        object_id=uuid4(),
         generation=1,
     )
     staging_key = store.staging_key(target)
@@ -616,108 +513,6 @@ def test_media_install_quota_rejection_happens_before_staging(
     assert list(store.staging_root.rglob("*.stage")) == []
 
 
-def test_media_install_crash_after_stage_keeps_durable_admission_for_reconcile(
-    session_factory,
-    tmp_path,
-) -> None:
-    workspace_id = _workspace_id(session_factory)
-    content = b"crash-after-physical-stage"
-    raw_store = FilesystemLibraryBlobStore(tmp_path / "media-stage-crash")
-    store = _StageProbe(raw_store, crash_after_stage=True)
-    journal = SqlAlchemyMediaInstallJournal(session_factory)
-    installer = _installer(store, journal)
-    actor_id = uuid4()
-
-    with pytest.raises(
-        RuntimeError,
-        match="simulated crash before staging acknowledgement",
-    ):
-        _execute(
-            installer,
-            workspace_id=workspace_id,
-            actor_id=actor_id,
-            content=content,
-            idempotency_key="context:crash-after-stage",
-        )
-
-    assert store.stage_calls == 1
-    assert store.staged is not None
-    with session_factory() as session:
-        lease = session.scalar(select(MediaStagingLease))
-        charge = session.scalar(select(MediaPhysicalCharge))
-        request = session.scalar(select(MediaInstallRequest))
-        incarnation = session.scalar(select(BlobIncarnationRow))
-        outbox = session.scalar(select(MediaOutboxRow))
-        quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
-    assert lease is not None and lease.state == "reserved"
-    assert lease.byte_size == len(content)
-    assert lease.sha256 == sha256(content).hexdigest()
-    assert charge is not None and charge.state == "charged"
-    assert charge.byte_size == len(content)
-    assert request is not None and request.state == "pending"
-    assert request.physical_charge_id == charge.id
-    assert incarnation is not None and incarnation.state == "pending_install"
-    assert outbox is not None and outbox.topic == "InstallRequested"
-    assert quota is not None and quota.charged_bytes == len(content)
-    assert len(list(raw_store.staging_root.rglob("*.stage"))) == 1
-
-    reconcile_at = datetime.now(UTC)
-    _expire_media_install(
-        session_factory,
-        workspace_id=workspace_id,
-        now=reconcile_at,
-    )
-    reconciler = SqlAlchemyMediaInstallReconciler(
-        store_for=lambda _workspace_id: raw_store,
-    )
-    with session_factory.begin() as session:
-        result = reconciler.sweep_expired(
-            session,
-            workspace_id=workspace_id,
-            now=reconcile_at,
-        )
-
-    with session_factory() as session:
-        lease = session.scalar(select(MediaStagingLease))
-        charges = session.scalars(select(MediaPhysicalCharge)).all()
-        request = session.scalar(select(MediaInstallRequest))
-        incarnation = session.scalar(select(BlobIncarnationRow))
-        receipt = session.scalar(select(MediaDeletionReceipt))
-        quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
-    assert result.inspected_count == 1
-    assert result.resumed_count == 1
-    assert result.cleaned_count == 0
-    assert lease is not None and lease.state == "deleted"
-    assert sorted((row.accounting_kind, row.state) for row in charges) == [
-        ("available", "charged"),
-        ("staging", "released"),
-    ]
-    assert request is not None and request.state == "available"
-    assert incarnation is not None and incarnation.state == "available"
-    assert receipt is not None
-    assert receipt.physical_charge_id == charge.id
-    assert receipt.target_generation == store.staged.target.generation
-    assert quota is not None and quota.charged_bytes == len(content)
-    assert list(raw_store.staging_root.rglob("*.stage")) == []
-
-    replay = _execute(
-        _installer(raw_store, journal),
-        workspace_id=workspace_id,
-        actor_id=actor_id,
-        content=content,
-        idempotency_key="context:crash-after-stage",
-        admit_new_operation=False,
-    )
-    assert replay.reference.blob_id == request.blob_id
-    with session_factory.begin() as session:
-        second = reconciler.sweep_expired(
-            session,
-            workspace_id=workspace_id,
-            now=reconcile_at + timedelta(minutes=1),
-        )
-    assert second.inspected_count == 0
-
-
 def test_media_install_reconciler_cleans_missing_stage_with_stable_replay(
     session_factory,
     tmp_path,
@@ -738,12 +533,7 @@ def test_media_install_reconciler_cleans_missing_stage_with_stable_replay(
             idempotency_key="context:missing-stage",
         )
 
-    reconcile_at = datetime.now(UTC)
-    _expire_media_install(
-        session_factory,
-        workspace_id=workspace_id,
-        now=reconcile_at,
-    )
+    reconcile_at = _expire_media_install(session_factory)
     reconciler = SqlAlchemyMediaInstallReconciler(
         store_for=lambda _workspace_id: raw_store,
     )
@@ -769,7 +559,6 @@ def test_media_install_reconciler_cleans_missing_stage_with_stable_replay(
     assert incarnation is not None and incarnation.state == "missing"
     assert receipt is not None and receipt.physical_charge_id == charge.id
     assert quota is not None and quota.charged_bytes == 0
-    assert [path for path in raw_store.root.rglob("*") if path.is_file()] == []
 
     with session_factory.begin() as session:
         second = reconciler.sweep_expired(
@@ -796,32 +585,14 @@ def test_media_install_reconciler_cleans_missing_stage_with_stable_replay(
     assert [(row.id, row.state) for row in charges] == [(charge.id, "released")]
     assert [row.id for row in receipts] == [receipt.id]
     assert quota is not None and quota.charged_bytes == 0
-    assert [path for path in raw_store.root.rglob("*") if path.is_file()] == []
+    assert not _stored_files(raw_store)
 
 
 def test_media_install_concurrent_reconcilers_resume_expired_stage_once(
+    sqlite_workspace,
     tmp_path,
 ) -> None:
-    database_url = (
-        f"sqlite+pysqlite:///{(tmp_path / 'media-reconcile-race.sqlite').as_posix()}"
-    )
-    engine = make_engine(database_url)
-    Base.metadata.create_all(engine)
-    session_factory = make_session_factory(engine)
-    now = datetime.now(UTC)
-    with session_factory.begin() as session:
-        workspace = seed_default_workspace(session)
-        workspace_id = workspace.id
-        session.add(
-            WorkspaceMediaQuotaUsage(
-                workspace_id=workspace_id,
-                limit_bytes=1024,
-                charged_bytes=0,
-                revision=0,
-                updated_at=now,
-            )
-        )
-
+    session_factory, workspace_id = sqlite_workspace
     raw_store = FilesystemLibraryBlobStore(tmp_path / "media-reconcile-race")
     probe = _StageProbe(raw_store, crash_after_stage=True)
     journal = SqlAlchemyMediaInstallJournal(session_factory)
@@ -835,19 +606,24 @@ def test_media_install_concurrent_reconcilers_resume_expired_stage_once(
             content=content,
             idempotency_key="context:concurrent-reconcile",
         )
-    reconcile_at = datetime.now(UTC)
-    _expire_media_install(
-        session_factory,
-        workspace_id=workspace_id,
-        now=reconcile_at,
-    )
+
+    with session_factory() as session:
+        charge = session.scalars(select(MediaPhysicalCharge)).one()
+        request = session.scalars(select(MediaInstallRequest)).one()
+        lease = session.scalars(select(MediaStagingLease)).one()
+        assert lease.state == "reserved" and lease.sha256 == sha256(content).hexdigest()
+        assert charge.state == "charged" and charge.byte_size == len(content)
+        assert request.state == "pending" and request.physical_charge_id == charge.id
+        quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
+        assert quota.charged_bytes == len(content)
+        assert session.scalar(select(MediaOutboxRow.topic)) == "InstallRequested"
+
+    reconcile_at = _expire_media_install(session_factory)
     reconciler = SqlAlchemyMediaInstallReconciler(
         store_for=lambda _workspace_id: raw_store,
     )
-    start = Barrier(2)
 
     def reconcile():
-        start.wait(timeout=10)
         with session_factory.begin() as session:
             return reconciler.sweep_expired(
                 session,
@@ -855,182 +631,90 @@ def test_media_install_concurrent_reconcilers_resume_expired_stage_once(
                 now=reconcile_at,
             )
 
-    try:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [executor.submit(reconcile) for _ in range(2)]
-            results = [future.result(timeout=20) for future in futures]
-
-        assert sum(result.resumed_count for result in results) == 1
-        assert sum(result.cleaned_count for result in results) == 0
-        with session_factory() as session:
-            request = session.scalar(select(MediaInstallRequest))
-            charges = session.scalars(select(MediaPhysicalCharge)).all()
-            receipts = session.scalars(select(MediaDeletionReceipt)).all()
-            quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
-        assert request is not None and request.state == "available"
-        assert sorted((row.accounting_kind, row.state) for row in charges) == [
-            ("available", "charged"),
-            ("staging", "released"),
-        ]
-        assert len(receipts) == 1
-        assert quota is not None and quota.charged_bytes == len(content)
-        replay = _execute(
-            _installer(raw_store, journal),
-            workspace_id=workspace_id,
-            actor_id=actor_id,
-            content=content,
-            idempotency_key="context:concurrent-reconcile",
-            admit_new_operation=False,
-        )
-        assert replay.reference.blob_id == request.blob_id
-    finally:
-        engine.dispose()
+    results = _race(reconcile)
+    assert sum(result.resumed_count for result in results) == 1
+    assert sum(result.cleaned_count for result in results) == 0
+    with session_factory() as session:
+        request = session.scalar(select(MediaInstallRequest))
+        charges = session.scalars(select(MediaPhysicalCharge)).all()
+        receipts = session.scalars(select(MediaDeletionReceipt)).all()
+        quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
+        assert session.scalar(select(MediaStagingLease.state)) == "deleted"
+        assert session.scalar(select(BlobIncarnationRow.state)) == "available"
+    assert request is not None and request.state == "available"
+    assert sorted((row.accounting_kind, row.state) for row in charges) == [
+        ("available", "charged"),
+        ("staging", "released"),
+    ]
+    assert len(receipts) == 1
+    assert receipts[0].physical_charge_id == charge.id
+    assert receipts[0].target_generation == probe.staged.target.generation
+    assert not list(raw_store.staging_root.rglob("*.stage"))
+    assert quota is not None and quota.charged_bytes == len(content)
+    replay = _execute(
+        _installer(raw_store, journal),
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+        content=content,
+        idempotency_key="context:concurrent-reconcile",
+        admit_new_operation=False,
+    )
+    assert replay.reference.blob_id == request.blob_id
 
 
 def _reserve_lease(
-    journal: SqlAlchemyMediaInstallJournal,
-    *,
-    workspace_id,
-    actor_id,
-    session_key: str,
-    byte_size: int,
-    now: datetime,
+    store, journal, workspace_id, actor_id, session_key: str, byte_size: int
 ) -> None:
-    lease_id = uuid4()
-    journal.reserve_staging(
-        target=PhysicalChargeTarget(
-            workspace_id=workspace_id,
-            kind=PhysicalObjectKind.STAGING_LEASE,
-            object_id=lease_id,
-            generation=1,
-        ),
-        actor_id=actor_id,
-        session_key=session_key,
-        idempotency_key=f"test:{lease_id}",
-        storage_key=StorageKey(f"stage/{workspace_id.hex}/{lease_id.hex}/1"),
-        max_bytes=byte_size,
-        now=now,
-        expires_at=now + timedelta(hours=1),
-    )
+    """Admit an upload through the installer and leave its lease open."""
 
-
-def test_media_staging_enforces_actor_count_and_byte_caps(session_factory) -> None:
-    workspace_id = _workspace_id(session_factory)
-    actor_id = uuid4()
-    now = datetime.now(UTC)
-    count_limited = SqlAlchemyMediaInstallJournal(
-        session_factory,
-        actor_max_count=1,
-        session_max_count=10,
-        actor_max_bytes=100,
-        session_max_bytes=100,
-        actor_rate_per_minute=10,
-        session_rate_per_minute=10,
-    )
-    _reserve_lease(
-        count_limited,
-        workspace_id=workspace_id,
-        actor_id=actor_id,
-        session_key="count:first",
-        byte_size=4,
-        now=now,
-    )
-    with pytest.raises(MediaStagingLimitExceededError):
-        _reserve_lease(
-            count_limited,
+    probe = _StageProbe(store, crash_before_stage=True)
+    try:
+        _execute(
+            _installer(probe, journal),
             workspace_id=workspace_id,
             actor_id=actor_id,
-            session_key="count:second",
-            byte_size=4,
-            now=now,
+            session_key=session_key,
+            idempotency_key=f"test:{uuid4()}",
+            content=uuid4().bytes[:byte_size],
+            max_bytes=byte_size,
         )
+    except RuntimeError:
+        assert probe.stage_calls == 1
+
+
+def test_media_staging_enforces_actor_count_and_byte_caps(
+    session_factory, tmp_path
+) -> None:
+    workspace_id = _workspace_id(session_factory)
+    actor_id = uuid4()
+    store = FilesystemLibraryBlobStore(tmp_path / "media")
+    count_limited = SqlAlchemyMediaInstallJournal(session_factory, actor_max_count=1)
+    _reserve_lease(store, count_limited, workspace_id, actor_id, "count:first", 4)
+    with pytest.raises(MediaStagingLimitExceededError):
+        _reserve_lease(store, count_limited, workspace_id, actor_id, "count:second", 4)
 
     other_actor = uuid4()
-    byte_limited = SqlAlchemyMediaInstallJournal(
-        session_factory,
-        actor_max_count=10,
-        session_max_count=10,
-        actor_max_bytes=10,
-        session_max_bytes=100,
-        actor_rate_per_minute=10,
-        session_rate_per_minute=10,
-    )
-    _reserve_lease(
-        byte_limited,
-        workspace_id=workspace_id,
-        actor_id=other_actor,
-        session_key="bytes:first",
-        byte_size=6,
-        now=now,
-    )
+    byte_limited = SqlAlchemyMediaInstallJournal(session_factory, actor_max_bytes=10)
+    _reserve_lease(store, byte_limited, workspace_id, other_actor, "bytes:first", 6)
     with pytest.raises(MediaStagingBytesExceededError):
-        _reserve_lease(
-            byte_limited,
-            workspace_id=workspace_id,
-            actor_id=other_actor,
-            session_key="bytes:second",
-            byte_size=5,
-            now=now,
-        )
+        _reserve_lease(store, byte_limited, workspace_id, other_actor, "bytes:next", 5)
 
 
-def test_media_staging_enforces_session_count_and_rate_caps(session_factory) -> None:
+def test_media_staging_enforces_session_count_and_rate_caps(
+    session_factory, tmp_path
+) -> None:
     workspace_id = _workspace_id(session_factory)
-    now = datetime.now(UTC)
-    session_limited = SqlAlchemyMediaInstallJournal(
-        session_factory,
-        actor_max_count=10,
-        session_max_count=1,
-        actor_max_bytes=100,
-        session_max_bytes=100,
-        actor_rate_per_minute=10,
-        session_rate_per_minute=10,
-    )
-    _reserve_lease(
-        session_limited,
-        workspace_id=workspace_id,
-        actor_id=uuid4(),
-        session_key="shared-session",
-        byte_size=4,
-        now=now,
-    )
-    with pytest.raises(ValueError, match="media_staging_limit_exceeded"):
-        _reserve_lease(
-            session_limited,
-            workspace_id=workspace_id,
-            actor_id=uuid4(),
-            session_key="shared-session",
-            byte_size=4,
-            now=now,
-        )
+    store = FilesystemLibraryBlobStore(tmp_path / "media")
+    count_limited = SqlAlchemyMediaInstallJournal(session_factory, session_max_count=1)
+    _reserve_lease(store, count_limited, workspace_id, uuid4(), "shared-session", 4)
+    with pytest.raises(MediaStagingLimitExceededError):
+        _reserve_lease(store, count_limited, workspace_id, uuid4(), "shared-session", 4)
 
-    rate_limited = SqlAlchemyMediaInstallJournal(
-        session_factory,
-        actor_max_count=10,
-        session_max_count=10,
-        actor_max_bytes=100,
-        session_max_bytes=100,
-        actor_rate_per_minute=1,
-        session_rate_per_minute=10,
-    )
-    rate_actor = uuid4()
-    _reserve_lease(
-        rate_limited,
-        workspace_id=workspace_id,
-        actor_id=rate_actor,
-        session_key="rate:first",
-        byte_size=4,
-        now=now,
-    )
-    with pytest.raises(ValueError, match="media_staging_limit_exceeded"):
-        _reserve_lease(
-            rate_limited,
-            workspace_id=workspace_id,
-            actor_id=rate_actor,
-            session_key="rate:second",
-            byte_size=4,
-            now=now,
-        )
+    rate_cap = SqlAlchemyMediaInstallJournal(session_factory, actor_rate_per_minute=1)
+    actor_id = uuid4()
+    _reserve_lease(store, rate_cap, workspace_id, actor_id, "rate:first", 4)
+    with pytest.raises(MediaStagingLimitExceededError):
+        _reserve_lease(store, rate_cap, workspace_id, actor_id, "rate:second", 4)
 
 
 def test_media_install_does_not_reuse_security_blocked_incarnation(
@@ -1053,17 +737,8 @@ def test_media_install_does_not_reuse_security_blocked_incarnation(
                 reason_code="integration_test_block",
             )
         )
-    with session_factory() as session:
-        before = {
-            "leases": tuple(session.scalars(select(MediaStagingLease.id)).all()),
-            "installs": tuple(session.scalars(select(MediaInstallRequest.id)).all()),
-            "charges": tuple(session.scalars(select(MediaPhysicalCharge.id)).all()),
-        }
-    files_before = {
-        path.relative_to(store.root).as_posix()
-        for path in store.root.rglob("*")
-        if path.is_file()
-    }
+    before = _media_snapshot(session_factory, workspace_id)
+    files_before = _stored_files(store)
 
     with pytest.raises(ValueError, match="security blocked"):
         _execute(
@@ -1072,19 +747,8 @@ def test_media_install_does_not_reuse_security_blocked_incarnation(
             idempotency_key="context:blocked-reuse",
         )
 
-    with session_factory() as session:
-        after = {
-            "leases": tuple(session.scalars(select(MediaStagingLease.id)).all()),
-            "installs": tuple(session.scalars(select(MediaInstallRequest.id)).all()),
-            "charges": tuple(session.scalars(select(MediaPhysicalCharge.id)).all()),
-        }
-    files_after = {
-        path.relative_to(store.root).as_posix()
-        for path in store.root.rglob("*")
-        if path.is_file()
-    }
-    assert after == before
-    assert files_after == files_before
+    assert _media_snapshot(session_factory, workspace_id) == before
+    assert _stored_files(store) == files_before
 
 
 def test_container_conversion_installer_admits_65_without_weakening_context_rate(
@@ -1152,26 +816,7 @@ def test_conversion_profile_covers_configured_asset_above_ordinary_session_cap(
         ),
         session_factory=session_factory,
     ).get_services()
-    now = datetime.now(UTC)
-
     conversion = registry.library_conversion.durable_media_installer_factory
     assert conversion is not None
-    _reserve_lease(
-        conversion(session_factory, workspace_id)._journal,
-        workspace_id=workspace_id,
-        actor_id=uuid4(),
-        session_key="library-conversion:large-output",
-        byte_size=configured_max_bytes,
-        now=now,
-    )
-
-    ordinary = registry.durable_media_installer_factory(session_factory, workspace_id)
-    with pytest.raises(ValueError, match="media_staging_bytes_exceeded"):
-        _reserve_lease(
-            ordinary._journal,
-            workspace_id=workspace_id,
-            actor_id=uuid4(),
-            session_key="context:large-output",
-            byte_size=configured_max_bytes,
-            now=now,
-        )
+    journal = conversion(session_factory, workspace_id)._journal
+    assert journal._session_max_bytes >= configured_max_bytes

@@ -26,8 +26,8 @@ from backend.repositories.db_write_intent import acquire_write_intent
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.auth.mail_delivery import EmailDeliveryService
 from backend.services.bundle_expiration import BundleExpirationService
-from backend.services.context_media_orphan_sweep import ContextMediaOrphanSweepService
-from backend.services.context_media_policy import read_context_media_policy
+from backend.services.context.media_orphan_sweep import ContextMediaOrphanSweepService
+from backend.services.context.media_policy import read_context_media_policy
 from backend.services.extraction_service import ExtractionService
 from backend.services.feedback.actor_identities import SYSTEM_FEEDBACK_RESOLVER_ACTOR_ID
 from backend.services.feedback.errors import FeedbackItemNotFoundError

@@ -28,7 +28,7 @@ from backend.services.actor_visible_read import (
     context_page_visible,
 )
 from backend.services.client_round_state import ClientRoundStateCodec
-from backend.services.context_links import format_stable_url
+from backend.services.context.links import format_stable_url
 from backend.services.coverage_service import coverage_candidate_visible
 from backend.services.delegated_tasks import (
     expire_stale_leases,
