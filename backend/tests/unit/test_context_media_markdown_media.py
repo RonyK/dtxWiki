@@ -7,11 +7,8 @@ import pytest
 import backend.context_media.domain.markdown_media as markdown_media_module
 from backend.context_media.domain.markdown_media import (
     LegacyMarkdownMediaError,
-    browser_reachable_legacy_upload_identities,
     locate_legacy_markdown_media,
-    replace_legacy_upload_references,
     scan_legacy_upload_references,
-    source_mapped_local_legacy_upload_references,
 )
 from backend.domain.rendered_markdown import markdown_math_mask
 
@@ -20,7 +17,6 @@ DIGEST = "a" * 64
 OTHER_DIGEST = "b" * 64
 LEGACY_URL = f"/api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png"
 OTHER_LEGACY_URL = f"/api/v1/uploads/{WORKSPACE_ID}/{OTHER_DIGEST}.webp"
-LOGICAL_ONE = "dtx-media://asset/22222222-2222-2222-2222-222222222222"
 FOREIGN_WORKSPACE_ID = UUID("99999999-9999-9999-9999-999999999999")
 
 
@@ -217,12 +213,6 @@ def test_raw_html_urls_strip_browser_c0_controls_at_the_edges(
         scan_legacy_upload_references(raw_html, WORKSPACE_ID)
 
     assert raised.value.reason_code == "unsupported_legacy_media_syntax"
-    assert len(
-        source_mapped_local_legacy_upload_references(
-            raw_html,
-            trusted_http_origins=frozenset({"https://wiki.example"}),
-        )
-    ) == 1
 
 
 @pytest.mark.parametrize("source", [f"\ufeff{LEGACY_URL}", f"{LEGACY_URL}\u00a0"])
@@ -507,7 +497,6 @@ def test_service_scan_preserves_gfm_literal_suffixes_kept_in_href(
 )
 def test_service_scan_preserves_raw_gfm_url_spelling(markdown: str) -> None:
     assert scan_legacy_upload_references(markdown, WORKSPACE_ID) == ()
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
 
 
 @pytest.mark.parametrize(
@@ -522,21 +511,6 @@ def test_service_scan_preserves_raw_gfm_url_spelling(markdown: str) -> None:
 )
 def test_service_scan_does_not_decode_url_path_twice(markdown: str) -> None:
     assert scan_legacy_upload_references(markdown, WORKSPACE_ID) == ()
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
-
-
-def test_browser_reachable_detector_excludes_non_destination_mentions() -> None:
-    absolute = f"https://wiki.example{LEGACY_URL}"
-    markdown = (
-        f"`{absolute}`\n\n"
-        f"```text\n{absolute}\n```\n\n"
-        f"![{absolute}](/safe.png)\n"
-        f'[safe](/safe "{absolute}")\n'
-        f"![safe](/safe.png?next={LEGACY_URL})\n"
-        f'<span title="{absolute}">safe</span>\n'
-    )
-
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
 
 
 def test_gfm_literal_in_unquoted_html_attribute_is_browser_visible() -> None:
@@ -546,16 +520,6 @@ def test_gfm_literal_in_unquoted_html_attribute_is_browser_visible() -> None:
         scan_legacy_upload_references(markdown, WORKSPACE_ID)
 
     assert raised.value.reason_code == "unsupported_legacy_media_syntax"
-    identities = browser_reachable_legacy_upload_identities(markdown)
-    assert {(item.workspace_id, item.filename) for item in identities} == {
-        (WORKSPACE_ID, f"{DIGEST}.png")
-    }
-    references = source_mapped_local_legacy_upload_references(
-        markdown,
-        trusted_http_origins=frozenset({"https://wiki.example"}),
-    )
-    assert len(references) == 1
-    assert references[0].destination_span.text(markdown) == LEGACY_URL
 
 
 def test_gfm_detection_keeps_raw_occurrences_position_bound() -> None:
@@ -564,7 +528,6 @@ def test_gfm_detection_keeps_raw_occurrences_position_bound() -> None:
     markdown = f'[safe](/safe "{absolute}")\n\n{encoded_period}'
 
     assert scan_legacy_upload_references(markdown, WORKSPACE_ID) == ()
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
 
 
 def test_dollar_heavy_source_context_uses_bounded_parser_calls(monkeypatch) -> None:
@@ -612,13 +575,10 @@ def _assert_visible_legacy_link(markdown: str) -> None:
         scan_legacy_upload_references(markdown, WORKSPACE_ID)
 
     assert raised.value.reason_code == "unsupported_legacy_media_syntax"
-    assert browser_reachable_legacy_upload_identities(markdown)
 
 
 def _assert_hidden_legacy_media(markdown: str) -> None:
     assert scan_legacy_upload_references(markdown, WORKSPACE_ID) == ()
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
-    assert source_mapped_local_legacy_upload_references(markdown) == ()
 
 
 @pytest.mark.parametrize(
@@ -744,130 +704,6 @@ def test_escaped_dollar_before_inline_math_close_remains_math_content() -> None:
     markdown = f"$![image]({LEGACY_URL})\\$"
 
     assert scan_legacy_upload_references(markdown, WORKSPACE_ID) == ()
-    assert browser_reachable_legacy_upload_identities(markdown) == frozenset()
-
-
-def test_local_source_mapping_returns_only_rendered_root_relative_destinations(
-) -> None:
-    absolute = f"https://external.example{LEGACY_URL}"
-    markdown = (
-        f"![image]({LEGACY_URL})\n"
-        f"[download]({LEGACY_URL})\n"
-        f'<img src="{LEGACY_URL}">\n'
-        f"`{LEGACY_URL}`\n"
-        f"![{LEGACY_URL}](/safe.png)\n"
-        f'[safe](/safe "{LEGACY_URL}")\n'
-        f"![safe](/safe.png?next={LEGACY_URL})\n"
-        f"[external]({absolute})\n"
-    )
-
-    references = source_mapped_local_legacy_upload_references(markdown)
-
-    assert len(references) == 3
-    assert all(
-        reference.destination_span.text(markdown) == LEGACY_URL
-        for reference in references
-    )
-
-
-def test_local_source_mapping_batches_one_megabyte_without_candidate_cap() -> None:
-    rendered_group = (
-        f"![image]({LEGACY_URL})\n"
-        f"https://wiki.example{LEGACY_URL}\n"
-        f"`{LEGACY_URL}`\n"
-        f"[safe](/safe?next={LEGACY_URL})\n"
-    )
-    rendered_group_count = 1_024
-    markdown = f"{'가' * 200_000}\n\n{rendered_group * rendered_group_count}"
-    assert len(markdown.encode("utf-8")) >= 1_000_000
-
-    references = source_mapped_local_legacy_upload_references(
-        markdown,
-        trusted_http_origins=frozenset({"https://wiki.example"}),
-    )
-
-    assert len(references) == rendered_group_count * 2
-    assert len({item.destination_span.char_start for item in references}) == len(
-        references
-    )
-    last_span = references[-1].destination_span
-    assert last_span.byte_start == len(
-        markdown[: last_span.char_start].encode("utf-8")
-    )
-
-
-def test_authorization_mode_does_not_trust_unknown_absolute_authorities() -> None:
-    markdown = f"![external](https://external.example{LEGACY_URL})"
-
-    assert browser_reachable_legacy_upload_identities(markdown)
-    assert (
-        browser_reachable_legacy_upload_identities(
-            markdown,
-            allow_unknown_http_origins=False,
-        )
-        == frozenset()
-    )
-    assert source_mapped_local_legacy_upload_references(markdown) == ()
-
-
-def _assert_trusted_reference(markdown: str, trusted: frozenset[str]) -> None:
-    identities = browser_reachable_legacy_upload_identities(
-        markdown,
-        allow_unknown_http_origins=False,
-        trusted_http_origins=trusted,
-    )
-    references = source_mapped_local_legacy_upload_references(
-        markdown,
-        trusted_http_origins=trusted,
-    )
-
-    assert {(item.workspace_id, item.filename) for item in identities} == {
-        (WORKSPACE_ID, f"{DIGEST}.png")
-    }
-    assert len(references) == 1
-    assert references[0].destination_span.text(markdown) == LEGACY_URL
-
-
-def _assert_untrusted_reference(markdown: str, trusted: frozenset[str]) -> None:
-    assert (
-        browser_reachable_legacy_upload_identities(
-            markdown,
-            allow_unknown_http_origins=False,
-            trusted_http_origins=trusted,
-        )
-        == frozenset()
-    )
-    assert source_mapped_local_legacy_upload_references(
-        markdown, trusted_http_origins=trusted
-    ) == ()
-
-
-@pytest.mark.parametrize(
-    "markdown",
-    [
-        f"[canonical](//wiki.example{LEGACY_URL})",
-        f'<a href="https:///wiki.example{LEGACY_URL}">canonical</a>',
-    ],
-)
-def test_authorization_mode_accepts_only_configured_absolute_origin(
-    markdown: str,
-) -> None:
-    trusted = frozenset({"https://wiki.example"})
-    _assert_trusted_reference(markdown, trusted)
-
-
-@pytest.mark.parametrize(
-    "markdown",
-    [
-        f"[canonical](https://proxy.example.test/dtxwiki{LEGACY_URL})",
-        f"[canonical](/dtxwiki{LEGACY_URL})",
-    ],
-)
-def test_configured_public_base_path_is_stripped_before_asgi_matching(
-    markdown: str,
-) -> None:
-    trusted = frozenset({"https://proxy.example.test/dtxwiki"})
-    _assert_trusted_reference(markdown, trusted)
 
 
 def test_inventory_fails_closed_for_unknown_reverse_proxy_path_prefix() -> None:
@@ -877,192 +713,6 @@ def test_inventory_fails_closed_for_unknown_reverse_proxy_path_prefix() -> None:
         scan_legacy_upload_references(markdown, WORKSPACE_ID)
 
     assert raised.value.reason_code == "unsupported_legacy_media_syntax"
-
-
-def test_configured_public_base_path_does_not_trust_external_authority() -> None:
-    markdown = f"[external](https://external.example/dtxwiki{LEGACY_URL})"
-    trusted = frozenset({"https://proxy.example.test/dtxwiki"})
-    _assert_untrusted_reference(markdown, trusted)
-
-
-@pytest.mark.parametrize(
-    "authority",
-    [
-        "\u00df.example",
-        "%C3%9F.example",
-    ],
-    ids=("unicode-idn", "percent-encoded-idn"),
-)
-def test_configured_origin_does_not_casefold_distinct_idn_authority(
-    authority: str,
-) -> None:
-    markdown = f'<img src="https://{authority}/dtxwiki{LEGACY_URL}">'
-    trusted = frozenset({"https://ss.example/dtxwiki"})
-    _assert_untrusted_reference(markdown, trusted)
-
-
-@pytest.mark.parametrize(
-    ("configured_authority", "source_authority"),
-    [
-        ("\u00df.example", "xn--zca.example"),
-        ("xn--zca.example", "%C3%9F.example"),
-        ("xn--ab-0ea.example", "a\u00b7b.example"),
-        ("127.0.0.1", "127.1"),
-    ],
-)
-def test_configured_origin_accepts_browser_equivalent_authority(
-    configured_authority: str,
-    source_authority: str,
-) -> None:
-    markdown = f'<img src="https://{source_authority}/dtxwiki{LEGACY_URL}">'
-    trusted = frozenset({f"https://{configured_authority}/dtxwiki"})
-    _assert_trusted_reference(markdown, trusted)
-
-
-@pytest.mark.parametrize(
-    ("authority", "canonical"),
-    [
-        ("0177.1", "127.0.0.1"),
-        ("0x7f.1", "127.0.0.1"),
-        ("2130706433", "127.0.0.1"),
-        ("127.0.0.1.", "127.0.0.1"),
-        ("1.0x", "1.0.0.0"),
-        ("-\u00e9.example", "xn----bga.example"),
-        ("foo_bar.example", "foo_bar.example"),
-        ("\u2615..example", "xn--53h..example"),
-        (f"{'a' * 64}.example", f"{'a' * 64}.example"),
-        ("XN--ABC-.example", "xn--abc-.example"),
-    ],
-)
-def test_browser_hostname_uses_whatwg_canonical_form(
-    authority: str,
-    canonical: str,
-) -> None:
-    assert markdown_media_module._browser_ascii_hostname(authority) == canonical
-
-
-@pytest.mark.parametrize(
-    "authority",
-    [
-        "1a.\u05d0\u05d1",
-        "a-.\u05d0\u05d1",
-        "xn--8i7caa.\u2615",
-        "a\x01b.example",
-        "a\x7fb.example",
-        "09",
-        "example.1",
-        "4294967296",
-        "9" * 4_301,
-    ],
-    ids=(
-        "bidi-leading-digit",
-        "bidi-trailing-hyphen",
-        "mapped-a-label",
-        "c0-control",
-        "delete-control",
-        "invalid-octal",
-        "numeric-final-domain-label",
-        "ipv4-overflow",
-        "oversized-ipv4-number",
-    ),
-)
-def test_browser_hostname_rejects_whatwg_invalid_authority(
-    authority: str,
-) -> None:
-    assert markdown_media_module._browser_ascii_hostname(authority) is None
-
-
-@pytest.mark.parametrize(
-    "authority",
-    [
-        "wiki.example.external.test",
-        "wiki.example:444",
-        "user@wiki.example",
-    ],
-)
-def test_configured_origin_does_not_trust_nearby_external_authority(
-    authority: str,
-) -> None:
-    markdown = f"[external](https://{authority}{LEGACY_URL})"
-    _assert_untrusted_reference(markdown, frozenset({"https://wiki.example"}))
-
-
-@pytest.mark.parametrize(
-    "markdown",
-    [
-        f"[relative](../../../api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png)",
-        f'<img src="../../../api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png">',
-    ],
-)
-def test_public_route_relative_alias_is_browser_reachable_and_source_mapped(
-    markdown: str,
-) -> None:
-    base_path = "/w/default/pages/page"
-
-    identities = browser_reachable_legacy_upload_identities(
-        markdown,
-        allow_unknown_http_origins=False,
-        relative_url_base_path=base_path,
-    )
-    references = source_mapped_local_legacy_upload_references(
-        markdown,
-        relative_url_base_path=base_path,
-    )
-
-    assert {(item.workspace_id, item.filename) for item in identities} == {
-        (WORKSPACE_ID, f"{DIGEST}.png")
-    }
-    assert len(references) == 1
-    assert references[0].destination_span.text(markdown) == LEGACY_URL
-
-
-def test_relative_alias_that_misses_public_route_root_is_not_source_mapped() -> None:
-    markdown = f"[relative](../api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png)"
-
-    assert (
-        source_mapped_local_legacy_upload_references(
-            markdown,
-            relative_url_base_path="/w/default/pages/page",
-        )
-        == ()
-    )
-
-
-@pytest.mark.parametrize(
-    "markdown",
-    [
-        f"[relative](api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png)",
-        f'<img src="api/v1/uploads/{WORKSPACE_ID}/{DIGEST}.png">',
-    ],
-)
-def test_omitted_relative_base_path_does_not_guess_a_route(markdown: str) -> None:
-    assert (
-        browser_reachable_legacy_upload_identities(
-            markdown,
-            allow_unknown_http_origins=False,
-        )
-        == frozenset()
-    )
-    assert source_mapped_local_legacy_upload_references(markdown) == ()
-
-
-def test_batched_source_probes_stay_unique_after_identity_collision() -> None:
-    probe_workspace = UUID(int=1)
-    probe_digest = f"{1:064x}"
-    encoded_probe = (
-        "/api%2Fv1%2Fuploads%2F"
-        f"{probe_workspace}%2F{probe_digest}.png"
-    )
-    markdown = (
-        f"[existing alias]({encoded_probe})\n\n"
-        f"`{LEGACY_URL}`\n\n"
-        f"![visible]({LEGACY_URL})"
-    )
-
-    references = source_mapped_local_legacy_upload_references(markdown)
-
-    assert len(references) == 1
-    assert references[0].destination_span.char_start == markdown.rindex(LEGACY_URL)
 
 
 def test_bom_prefixed_known_frontmatter_is_hidden_like_the_page_renderer() -> None:
@@ -1126,17 +776,6 @@ def test_ecmascript_whitespace_keeps_frontmatter_hidden(padding: str) -> None:
     _assert_hidden_legacy_media(markdown)
 
 
-def test_lone_cr_line_endings_preserve_visible_gfm_and_source_offsets() -> None:
-    absolute = f"https://wiki.example{LEGACY_URL}"
-    markdown = f"prefix\r{absolute}\rtail\r![image]({LEGACY_URL})"
-
-    references = source_mapped_local_legacy_upload_references(markdown)
-
-    assert len(references) == 1
-    assert references[0].destination_span.char_start == markdown.rindex(LEGACY_URL)
-    assert references[0].destination_span.text(markdown) == LEGACY_URL
-
-
 def test_service_scan_ignores_gfm_autolinks_in_code_and_safe_url_components(
 ) -> None:
     absolute = f"https://wiki.example{LEGACY_URL}"
@@ -1173,8 +812,3 @@ def test_frontmatter_stripping_rebases_rewrite_spans_to_original_source() -> Non
     assert len(occurrences) == 1
     occurrence = occurrences[0]
     assert occurrence.destination_span.text(markdown) == LEGACY_URL
-    rewritten = replace_legacy_upload_references(
-        markdown,
-        {occurrence: LOGICAL_ONE},
-    )
-    assert rewritten == markdown.replace(LEGACY_URL, LOGICAL_ONE)
