@@ -584,7 +584,7 @@ class SqlAlchemyMediaInstallJournal:
     ) -> None:
         """Enforce caller-scoped staging count, byte, and rate budgets.
 
-        The Workspace media-intent lock is already held by ``reserve_staging``,
+        The Workspace media-intent lock is already held by ``prepare_operation``,
         so each decision is serialized with competing reservations. Reserved
         rows are charged at their declared maximum until their exact byte count
         is recorded; this keeps admission fail-closed before filesystem I/O.
