@@ -11,9 +11,9 @@ from backend.models.workspace import Workspace, default_library_policy
 from backend.policy.auth import ActorContext
 from backend.schemas.read import LibraryCapabilitiesPayload
 from backend.services.conversion.converter_registry import build_converter_registry
-from backend.services.library_capabilities import LibraryCapabilityService
-from backend.services.library_formats import FormatRegistry
-from backend.services.library_policy import (
+from backend.services.library.capabilities import LibraryCapabilityService
+from backend.services.library.formats import FormatRegistry
+from backend.services.library.policy import (
     LibraryFamilyPolicyError,
     LibraryFamilyPolicyService,
 )

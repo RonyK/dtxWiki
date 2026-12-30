@@ -2,7 +2,7 @@ from uuid import UUID
 
 from sqlalchemy.dialects import postgresql
 
-from backend.services.library_service import (
+from backend.services.library.service import (
     library_item_for_version_insert_statement,
 )
 

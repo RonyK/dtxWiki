@@ -23,16 +23,16 @@ from backend.media.domain import MediaStagingError
 from backend.media.ports import MediaInstallInProgressError
 from backend.schemas.common import RESTErrorBody
 from backend.schemas.read import LibraryItemDetailResponse
-from backend.services.library_binary_registration import LibraryUploadPolicyChangedError
-from backend.services.library_blob_storage import (
+from backend.services.library.binary_registration import LibraryUploadPolicyChangedError
+from backend.services.library.blob_storage import (
     LibraryBlobStorageError,
     LibraryBlobTooLargeError,
 )
-from backend.services.library_formats import (
+from backend.services.library.formats import (
     LibraryFormatError,
     normalize_library_filename,
 )
-from backend.services.library_ingest import (
+from backend.services.library.ingest import (
     LibraryFileEmptyError,
     LibraryUploadIdempotencyConflictError,
 )

@@ -11,8 +11,8 @@ from backend.models.library_discovery import (
     LibraryDiscoveryRun,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.library_service import LibraryCandidateInput, LibraryService
-from backend.services.library_storage import INLINE_TEXT_PREFIX
+from backend.services.library.service import LibraryCandidateInput, LibraryService
+from backend.services.library.storage import INLINE_TEXT_PREFIX
 from backend.utils.content_hash import content_hash
 
 

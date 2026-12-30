@@ -20,7 +20,7 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine
 
 from backend.app.bootstrap import resolve_alembic_ini, resolve_migrations_dir
-from backend.services.library_storage import inline_text_ref
+from backend.services.library.storage import inline_text_ref
 from backend.tests.utils.migration_paths import configure_test_repositories
 from backend.utils.content_hash import content_hash as calculate_content_hash
 

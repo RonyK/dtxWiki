@@ -20,8 +20,8 @@ from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.oauth_service import _DCR_BUCKET, challenge_s256
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.page_service import PageService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
@@ -134,8 +134,7 @@ def _remote_smoke_context(
 ) -> SmokeContext:
     if not config.origin.startswith("https://"):
         raise AssertionError(
-            "Phase 5 remote smoke must use an https:// origin, "
-            f"got {config.origin!r}"
+            f"Phase 5 remote smoke must use an https:// origin, got {config.origin!r}"
         )
     verify: bool | str = config.ca_file or True
     client = httpx.Client(base_url=config.origin, verify=verify, timeout=20.0)
@@ -342,6 +341,7 @@ def test_restricted_library_denied_with_keyword(smoke_context: SmokeContext):
         "restricted_library_denied",
     )
 
+
 def _issue_pat(client: Any, scopes: list[str], *, workspace_id: str) -> str:
     # P10.3 T4 (D-01v2): a PAT carries an allowed-workspace SET, and
     # `workspace_grants` is required with at least one entry. Omitting it --
@@ -401,9 +401,10 @@ def _mcp_call(
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["result"]["structuredContent"]["envelope"][
-        "result_status"
-    ] == "succeeded"
+    assert (
+        payload["result"]["structuredContent"]["envelope"]["result_status"]
+        == "succeeded"
+    )
     return payload["result"]["structuredContent"]
 
 
@@ -621,9 +622,7 @@ def _issue_oauth_tokens(
     # the chosen set as repeatable `workspace_ids`, and an empty set is
     # refused outright ("workspace_ids is required").
     consent_form = {
-        key: value
-        for key, value in auth_payload.items()
-        if key != "workspace_id"
+        key: value for key, value in auth_payload.items() if key != "workspace_id"
     }
     authorized = client.post(
         "/oauth/authorize",

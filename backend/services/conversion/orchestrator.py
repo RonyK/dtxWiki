@@ -71,7 +71,7 @@ from backend.services.conversion.result_validator import (
     validate_conversion_result,
 )
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemLibraryBlobStore,
     StagedLibraryBlob,
     StoredLibraryBlob,
@@ -2318,7 +2318,7 @@ class LibraryConversionOrchestrator:
             version.selected_conversion_attempt_id != attempt.id
             and version.selected_semantic_overlay_id is not None
         ):
-            from backend.services.library_semantic_overlay_service import (
+            from backend.services.library.semantic_overlay_service import (
                 invalidate_selected_library_semantic_overlay,
             )
 
@@ -2506,9 +2506,7 @@ class LibraryConversionOrchestrator:
         attempt.status = (
             "timed_out" if is_conversion_timeout_error(error.code) else "failed"
         )
-        attempt.conversion_detail.manual_retry_disposition = (
-            retry_decision.disposition
-        )
+        attempt.conversion_detail.manual_retry_disposition = retry_decision.disposition
         attempt.conversion_detail.disposition_reason = retry_decision.reason
         attempt.finished_at = now
         next_index = attempt.chain_index + 1

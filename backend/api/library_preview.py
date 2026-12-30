@@ -23,7 +23,7 @@ from backend.app.errors import build_rest_error_response
 from backend.media.application import if_none_match_matches
 from backend.schemas.common import RESTErrorBody
 from backend.schemas.preview import LibraryPreviewManifestResponse
-from backend.services.library_content_service import LibraryByteRangeError
+from backend.services.library.content_service import LibraryByteRangeError
 from backend.services.read_errors import ReadServiceError
 
 router = APIRouter(prefix="/workspaces", tags=["library-preview"])

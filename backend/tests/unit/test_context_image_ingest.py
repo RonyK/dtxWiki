@@ -18,7 +18,7 @@ from backend.services.context.image_ingest import (
     ContextImageIngestError,
     ContextImageIngestService,
 )
-from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.library.blob_storage import LibraryBlobStorageError
 
 
 def _png() -> bytes:
@@ -93,9 +93,7 @@ def test_ingest_rejects_before_registration(command, error_code, reason_code) ->
         (ValueError("private marker detail"), "media_state_changed"),
     ),
 )
-def test_ingest_normalizes_registration_failures(
-    failure, error_code
-) -> None:
+def test_ingest_normalizes_registration_failures(failure, error_code) -> None:
     upload = Mock()
     upload.register.side_effect = failure
 

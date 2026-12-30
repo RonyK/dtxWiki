@@ -14,7 +14,7 @@ from backend.catalog.library_family_presets.models import (
     LibraryFamilyPresetCatalogV1,
     LibraryFamilyPresetDefinition,
 )
-from backend.services.library_formats import FormatRegistry
+from backend.services.library.formats import FormatRegistry
 
 CATALOG_RESOURCE = "catalog.v1.json"
 

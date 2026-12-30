@@ -20,9 +20,12 @@ from backend.models.library import (
 )
 from backend.models.tree import WorkspaceTreeNode
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.extraction_service import ExtractionError, ExtractionService
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import (
+    ExtractionError,
+    ExtractionService,
+)
+from backend.services.library.service import LibraryService
 
 
 def make_session_factory():
@@ -123,9 +126,10 @@ def test_extraction_creates_text_artifact_and_completes_job(media_installer_fact
     assert stored_artifact.role == "markdown"
     assert stored_artifact.attempt_id is not None
     assert stored_artifact.blob_id is not None
-    assert stored_artifact.content_sha256 == hashlib.sha256(
-        b"# Extract\n\nBody"
-    ).hexdigest()
+    assert (
+        stored_artifact.content_sha256
+        == hashlib.sha256(b"# Extract\n\nBody").hexdigest()
+    )
     assert extraction_method == "text/markdown"
     assert index_text == "# Extract\n\nBody"
     assert location_model == {

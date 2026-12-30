@@ -462,7 +462,7 @@ def test_purge_workspace_data_runs_only_after_the_grant_row_is_gone(
     from backend.context_versions.adapters.git_libgit2 import GitSnapshotStore
     from backend.context_versions.domain import ContentPayload
     from backend.models.base import utc_now
-    from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+    from backend.services.library.blob_storage import FilesystemLibraryBlobStore
     from backend.services.workspace.content_storage import WorkspaceContentStorage
 
     repositories = GitSnapshotStore(tmp_path / "repositories")

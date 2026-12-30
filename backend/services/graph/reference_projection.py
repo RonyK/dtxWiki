@@ -27,7 +27,7 @@ from backend.repositories.workspace_scoped import (
     select_in_workspace,
     select_projection_in_workspace,
 )
-from backend.services.library_canonical import LEGACY_READY_PROCESSING_STATUSES
+from backend.services.library.canonical import LEGACY_READY_PROCESSING_STATUSES
 
 # Tree placements that are documents. Their children belong to the document.
 DOCUMENT_TREE_TARGET_KINDS = ("context_page", "library_item", "agent_page")

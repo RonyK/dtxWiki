@@ -19,8 +19,8 @@ from backend.schemas.context_write import (
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.services.agent.page_service import AgentPageService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.service import ReviewService
 from backend.services.workspace.tree_read import TreeReadService

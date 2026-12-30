@@ -56,7 +56,7 @@ from backend.services.conversion.orchestrator import (
     LibraryConversionRetryNotAvailableError,
     get_or_create_library_blob,
 )
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 from backend.spi.conversion import (
     CONVERTER_SPI_VERSION,
     ConversionError,

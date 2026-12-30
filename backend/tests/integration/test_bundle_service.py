@@ -13,8 +13,8 @@ from backend.schemas.agent import AgentPageDraftRequest, BuildBundleRequest
 from backend.scripts.seed_dev import DEFAULT_AGENT_PAGE_SLUG
 from backend.services.agent.bundle_service import AgentInputBundleService
 from backend.services.agent.page_service import AgentPageService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"

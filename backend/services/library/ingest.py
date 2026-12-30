@@ -17,7 +17,7 @@ from backend.media.application import InstallValidatedBlob
 from backend.media.application.install_validated import MediaSourceIntegrityError
 from backend.media.domain import AvailableBlobRecord
 from backend.media.ports.contracts import IdempotencyConflictError
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemBlobHandle,
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
@@ -25,7 +25,7 @@ from backend.services.library_blob_storage import (
     StagedLibraryBlob,
     StoredLibraryBlob,
 )
-from backend.services.library_formats import (
+from backend.services.library.formats import (
     DetectionResult,
     FormatDescriptor,
     FormatRegistry,

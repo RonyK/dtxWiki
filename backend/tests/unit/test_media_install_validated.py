@@ -18,7 +18,7 @@ from backend.media.ports.install import (
     PreparedBlobInstall,
     PreparedMediaOperation,
 )
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 
 
 class _Journal:

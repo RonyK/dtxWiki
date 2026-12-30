@@ -12,7 +12,7 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine
 
 from backend.app.bootstrap import resolve_alembic_ini, resolve_migrations_dir
-from backend.services.library_formats import DEFAULT_FORMATS
+from backend.services.library.formats import DEFAULT_FORMATS
 from backend.tests.utils.migration_paths import configure_test_repositories
 
 epic1 = import_module("backend.migrations.versions.v0_1.efcbcf724889_core_schema")

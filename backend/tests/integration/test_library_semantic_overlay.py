@@ -41,12 +41,12 @@ from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.library_semantic import LibrarySemanticMarkdownUpdateRequest
-from backend.services.library_canonical import get_effective_library_markdown
-from backend.services.library_semantic_overlay_service import (
+from backend.services.library.canonical import get_effective_library_markdown
+from backend.services.library.semantic_overlay_service import (
     LibrarySemanticOverlayService,
     invalidate_selected_library_semantic_overlay,
 )
-from backend.services.library_service import LibraryService
+from backend.services.library.service import LibraryService
 from backend.services.preview.manifest_service import LibraryPreviewManifestService
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
 from backend.tests.conftest import authenticate_test_client_in_workspace
@@ -58,7 +58,7 @@ def test_overlay_content_time_changes_only_when_visible_markdown_changes(
     session_factory,
     monkeypatch,
 ):
-    import backend.services.library_semantic_overlay_service as module
+    import backend.services.library.semantic_overlay_service as module
 
     first_time = datetime(2026, 10, 1, tzinfo=UTC)
     clock = {"now": first_time}

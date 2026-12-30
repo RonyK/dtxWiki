@@ -30,8 +30,8 @@ from backend.services.conversion.orchestrator import (
     ScheduledConversion,
     get_or_create_library_blob,
 )
-from backend.services.library_ingest import AcceptedLibraryUpload
-from backend.services.library_service import library_item_for_version_insert_statement
+from backend.services.library.ingest import AcceptedLibraryUpload
+from backend.services.library.service import library_item_for_version_insert_statement
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.preview.orchestrator import (
     LibraryPreviewOrchestrator,

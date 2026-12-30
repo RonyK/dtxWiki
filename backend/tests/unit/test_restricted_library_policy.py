@@ -27,7 +27,7 @@ from backend.models.media import (
     WorkspaceMediaWriteIntent,
 )
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.restricted_library_policy import (
+from backend.services.library.restricted_library_policy import (
     is_restricted_library_target,
     resolve_restricted_library_target,
 )

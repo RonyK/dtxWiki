@@ -60,8 +60,8 @@ from backend.repositories.media_blob_reference import (
 )
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.library_service import LibraryService
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.service import LibraryService
 from backend.services.media_blob_gc_holds import media_blob_gc_hold_is_active
 from backend.worker.runtime import OneShotWorker
 
@@ -118,8 +118,14 @@ def installed_blob(tmp_path: Path):
 
 
 def _install(
-    factory, store, workspace_id, content, *, actor_id,
-    owner_id=None, expires_at=None,
+    factory,
+    store,
+    workspace_id,
+    content,
+    *,
+    actor_id,
+    owner_id=None,
+    expires_at=None,
 ):
     hold = None
     if owner_id is not None:
@@ -181,8 +187,12 @@ def test_expired_context_hold_loses_to_gc_and_late_association_fails_closed(
 
     def install(expires_at):
         return _install(
-            installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
-            installed_blob.content, actor_id=actor_id, owner_id=owner_id,
+            installed_blob.factory,
+            installed_blob.store,
+            installed_blob.workspace_id,
+            installed_blob.content,
+            actor_id=actor_id,
+            owner_id=owner_id,
             expires_at=expires_at,
         )
 
@@ -232,13 +242,19 @@ def test_purged_digest_reinstalls_as_a_new_fenced_incarnation(
     installed_blob: _InstalledFixture,
 ) -> None:
     first = installed_blob.blob
-    assert _gc_service(installed_blob).sweep(
-        workspace_id=installed_blob.workspace_id
-    ).purged_count == 1
+    assert (
+        _gc_service(installed_blob)
+        .sweep(workspace_id=installed_blob.workspace_id)
+        .purged_count
+        == 1
+    )
 
     reinstalled = _install(
-        installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
-        installed_blob.content, actor_id=uuid4(),
+        installed_blob.factory,
+        installed_blob.store,
+        installed_blob.workspace_id,
+        installed_blob.content,
+        actor_id=uuid4(),
     )
     assert reinstalled.reference.blob_id == first.blob_id
     assert reinstalled.reference.epoch.value == first.epoch.value + 1
@@ -275,8 +291,12 @@ def test_context_association_hold_fences_gc_until_owner_registration(
     now = datetime.now(UTC)
     owner_id = uuid4()
     available = _install(
-        installed_blob.factory, installed_blob.store, installed_blob.workspace_id,
-        installed_blob.content, actor_id=uuid4(), owner_id=owner_id,
+        installed_blob.factory,
+        installed_blob.store,
+        installed_blob.workspace_id,
+        installed_blob.content,
+        actor_id=uuid4(),
+        owner_id=owner_id,
         expires_at=now + timedelta(hours=1),
     )
     fenced = _gc_service(installed_blob, now=now + timedelta(minutes=30)).sweep(

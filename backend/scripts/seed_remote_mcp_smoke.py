@@ -39,8 +39,8 @@ from backend.services.auth.session_service import (
 )
 from backend.services.citation.document_references import document_references_hash
 from backend.services.context_draft_workflow import snapshot
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.page_service import (
     PageConflictError,
     PageNotFoundError,

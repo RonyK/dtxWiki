@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-import backend.services.library_blob_storage as blob_storage
+import backend.services.library.blob_storage as blob_storage
 from backend.media.domain import BlobEpoch, BlobReference, Sha256Digest
 from backend.media.ports.contracts import (
     GenerationFence,
@@ -20,7 +20,7 @@ from backend.media.ports.contracts import (
     PhysicalObjectKind,
     PublishDisposition,
 )
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
     LibraryBlobTooLargeError,

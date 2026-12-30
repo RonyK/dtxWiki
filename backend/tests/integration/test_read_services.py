@@ -27,8 +27,8 @@ from backend.scripts.seed_dev import (
     seed_default_workspace,
 )
 from backend.services.domain_read import DomainReadService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.okf_index import IndexCursorError, build_index_nodes
 from backend.services.page_service import PageService
 from backend.services.read_errors import (

@@ -7,13 +7,13 @@ import json
 from typing import Any
 
 from backend.services.conversion.converter_registry import ConverterRegistry
-from backend.services.library_formats import (
+from backend.services.library.formats import (
     SOURCE_PREVIEW_IMAGE_PROFILES,
     SOURCE_PREVIEW_MEDIA_PROFILES,
     FormatDescriptor,
     FormatRegistry,
 )
-from backend.services.library_policy import (
+from backend.services.library.policy import (
     LibraryFamilyPolicyService,
 )
 from backend.services.preview.provider_registry import (

@@ -55,7 +55,7 @@ from backend.services.domain_read import DomainReadService
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.query_service import GraphQueryService, graph_node_id
 from backend.services.graph.service import GraphService
-from backend.services.library_service import LibraryService
+from backend.services.library.service import LibraryService
 from backend.services.mcp_chat.service import McpChatService
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.workspace.tree_projection import TreeProjectionService

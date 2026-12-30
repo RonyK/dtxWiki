@@ -28,7 +28,6 @@ from backend.services.agent.bundle_expiration import BundleExpirationService
 from backend.services.auth.mail_delivery import EmailDeliveryService
 from backend.services.context.media_orphan_sweep import ContextMediaOrphanSweepService
 from backend.services.context.media_policy import read_context_media_policy
-from backend.services.extraction_service import ExtractionService
 from backend.services.feedback.actor_identities import SYSTEM_FEEDBACK_RESOLVER_ACTOR_ID
 from backend.services.feedback.errors import FeedbackItemNotFoundError
 from backend.services.feedback.resolver_service import FeedbackResolverService
@@ -38,7 +37,8 @@ from backend.services.jobs.job_hints import (
     peek_oldest_hinted_workspace,
 )
 from backend.services.jobs.job_queue import DEFAULT_JOB_MAX_ATTEMPTS, JobQueueService
-from backend.services.library_service import LibraryCandidateInput, LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryCandidateInput, LibraryService
 from backend.spi.plugins import (
     JobFailure,
     JobInput,
@@ -1892,7 +1892,7 @@ class OneShotWorker:
     def _business_librarian_tick(
         self, session: Session, job: Job | _ClaimedJob, queue_job: Job | None
     ) -> dict[str, Any]:
-        from backend.services.librarian import run_librarian_tick
+        from backend.services.library.librarian import run_librarian_tick
 
         return run_librarian_tick(
             session,

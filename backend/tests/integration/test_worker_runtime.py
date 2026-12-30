@@ -37,7 +37,6 @@ from backend.services.auth.mail_delivery import (
 )
 from backend.services.auth.password_recovery_service import PasswordRecoveryService
 from backend.services.context.media_policy import ContextMediaPolicy
-from backend.services.extraction_service import ExtractionService
 from backend.services.jobs import job_hints
 from backend.services.jobs.job_hints import record_workspace_job_hint
 from backend.services.jobs.job_queue import (
@@ -45,7 +44,8 @@ from backend.services.jobs.job_queue import (
     JOB_TYPES_WITH_DOMAIN_FAILURE_STATE,
     JobQueueService,
 )
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.lint.service import LintService
 from backend.tests.utils.bootstrapped_sqlite import copy_migrated_sqlite
 from backend.worker import entry as worker_entry

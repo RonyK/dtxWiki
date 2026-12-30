@@ -37,7 +37,7 @@ from backend.services.context.links import (
     extract_links,
     resolve,
 )
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_lookup,
     canonical_library_artifact_lookup_many,
 )

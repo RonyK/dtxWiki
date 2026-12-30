@@ -22,9 +22,9 @@ from backend.services.agent.maintenance_rounds import (
     lease_round,
     submit_answers,
 )
-from backend.services.extraction_service import ExtractionService
 from backend.services.graph.trail_analysis import run_trail_tick
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 
 NOW = datetime(2026, 7, 12, 5, 0, tzinfo=UTC)
 

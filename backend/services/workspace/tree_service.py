@@ -1764,7 +1764,7 @@ def _revived_library_lifecycle(session: Session, item) -> str:
 
     A newer conversion still in flight does not hide the prior ready projection.
     """
-    from backend.services.library_canonical import (
+    from backend.services.library.canonical import (
         get_canonical_library_version,
         list_canonical_library_artifacts,
     )

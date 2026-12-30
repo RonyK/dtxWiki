@@ -31,8 +31,8 @@ from backend.models.library import (
 from backend.models.media import BlobIncarnationRow, SecurityBlockedBlobRow
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.library_content_service import (
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.content_service import (
     HttpByteRange,
     LibraryByteRangeError,
     LibraryContentIntegrityError,

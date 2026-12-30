@@ -29,7 +29,7 @@ from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_ingest import LibraryUploadAdmissionService
+from backend.services.library.ingest import LibraryUploadAdmissionService
 from backend.tests.conftest import (
     authenticate_test_client_in_workspace,
     captured_log_messages,
@@ -441,9 +441,7 @@ def test_preview_schedule_failure_does_not_rollback_conversion_job_or_source(
     assert version["processing_status"] == "queued"
     assert upload_api.client.get(version["original_url"]).status_code == 200
     with upload_api.session_factory() as session:
-        assert (
-            session.scalar(select(func.count()).select_from(LibraryRun)) == 1
-        )
+        assert session.scalar(select(func.count()).select_from(LibraryRun)) == 1
         assert (
             session.scalar(
                 select(func.count())

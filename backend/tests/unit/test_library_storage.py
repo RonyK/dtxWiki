@@ -3,8 +3,8 @@ from urllib.parse import urlparse
 
 import pytest
 
-import backend.services.library_storage as library_storage
-from backend.services.library_storage import (
+import backend.services.library.storage as library_storage
+from backend.services.library.storage import (
     LIBRARY_FILE_ROOTS_ENV,
     LibraryStorageError,
     read_text_ref,

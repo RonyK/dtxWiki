@@ -39,8 +39,8 @@ from backend.services.actor_visible_read import (
     library_item_visible,
 )
 from backend.services.domain_read import DomainReadService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.retrieval.keyword import SEARCH_SCOPES
 from backend.spi.types import SearchResultType

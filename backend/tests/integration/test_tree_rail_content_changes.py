@@ -17,7 +17,7 @@ from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.agent import AgentPageDraftRequest
 from backend.services.agent.page_service import AgentPageService
-from backend.services.library_service import LibraryService
+from backend.services.library.service import LibraryService
 from backend.services.workspace.tree_projection import TreeProjectionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_git import save_then_publish
@@ -268,7 +268,7 @@ def test_library_registration_does_not_renew_for_duplicate_content(
     session_factory,
     monkeypatch,
 ):
-    clock = _clock(monkeypatch, "backend.services.library_service")
+    clock = _clock(monkeypatch, "backend.services.library.service")
     service = LibraryService()
     with session_factory.begin() as session:
         workspace_id = session.scalar(
@@ -301,7 +301,7 @@ def test_binary_source_restore_is_content_change_even_when_version_is_reused(
     tmp_path,
     monkeypatch,
 ):
-    clock = _clock(monkeypatch, "backend.services.library_binary_registration")
+    clock = _clock(monkeypatch, "backend.services.library.binary_registration")
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
         session_secret="test-session-secret",

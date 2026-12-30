@@ -119,7 +119,7 @@ from backend.services.conversion.failure_policy import (
     is_retryable_conversion_failure,
 )
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
     canonical_library_artifact_lookup,
     get_canonical_library_version,
@@ -557,7 +557,7 @@ class DomainReadService:
     ) -> LibraryArtifactPayload:
         # P9.2: conversion and the item's currently selected preview-generation
         # artifact share this one flat metadata surface -- see
-        # ``library_canonical.canonical_library_artifact_lookup``.
+        # ``library.canonical.canonical_library_artifact_lookup``.
         lookup = canonical_library_artifact_lookup(
             session,
             workspace_id=workspace_id,

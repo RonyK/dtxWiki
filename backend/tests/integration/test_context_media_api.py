@@ -39,7 +39,7 @@ from backend.models.media import (
 )
 from backend.models.workspace import Workspace
 from backend.services.context.media_upload import ContextMediaUploadService
-from backend.services.library_ingest import LibraryUploadAdmissionService
+from backend.services.library.ingest import LibraryUploadAdmissionService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_commands import merge_binding

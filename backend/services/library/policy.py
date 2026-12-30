@@ -17,7 +17,7 @@ from backend.catalog.library_family_presets.repository import (
     LibraryFamilyPresetCatalogRepository,
     get_library_family_preset_catalog_repository,
 )
-from backend.services.library_formats import FormatDescriptor, FormatRegistry
+from backend.services.library.formats import FormatDescriptor, FormatRegistry
 
 LIBRARY_POLICY_SCHEMA_VERSION = 5
 MAX_LIBRARY_FORMAT_FAMILIES = 6
@@ -280,9 +280,7 @@ class LibraryFamilyPolicyService:
         builtin_format_overrides: Any,
     ) -> dict[str, tuple[str, ...]]:
         formats: dict[str, list[str]] = {}
-        for descriptor in self.effective_builtin_descriptors(
-            builtin_format_overrides
-        ):
+        for descriptor in self.effective_builtin_descriptors(builtin_format_overrides):
             for extension in descriptor.extensions:
                 formats.setdefault(extension.casefold(), []).append(
                     descriptor.format_id
@@ -317,8 +315,7 @@ class LibraryFamilyPolicyService:
                     str(custom_format["format_id"])
                 )
         return {
-            extension: frozenset(format_ids)
-            for extension, format_ids in owners.items()
+            extension: frozenset(format_ids) for extension, format_ids in owners.items()
         }
 
     def coerce_custom_formats(
@@ -887,9 +884,7 @@ class LibraryFamilyPolicyService:
         retain_preset = False
         if normalized_preset_id is not None:
             existing = (
-                existing_by_id.get(family_id)
-                if existing_by_id is not None
-                else None
+                existing_by_id.get(family_id) if existing_by_id is not None else None
             )
             existing_matches = bool(
                 existing is not None
@@ -1210,10 +1205,7 @@ def _coerce_family_name(value: Any, *, index: int) -> str:
             "Format-family names cannot contain control characters.",
         )
     normalized = " ".join(value.split())
-    if (
-        not normalized
-        or len(normalized) > MAX_LIBRARY_FAMILY_NAME_CHARS
-    ):
+    if not normalized or len(normalized) > MAX_LIBRARY_FAMILY_NAME_CHARS:
         raise LibraryFamilyPolicyError(
             "library_family_name_invalid",
             "Format-family names must contain 1 to "
@@ -1296,10 +1288,7 @@ def _coerce_family_limit(value: Any) -> int | None:
             "library_family_limit_invalid",
             "A format-family limit must be an integer or null.",
         )
-    if (
-        value < MIN_LIBRARY_UPLOAD_BYTES
-        or value > MAX_LIBRARY_FORMAT_UPLOAD_BYTES
-    ):
+    if value < MIN_LIBRARY_UPLOAD_BYTES or value > MAX_LIBRARY_FORMAT_UPLOAD_BYTES:
         raise LibraryFamilyPolicyError(
             "library_family_limit_invalid",
             f"A format-family limit must be between {MIN_LIBRARY_UPLOAD_BYTES} "

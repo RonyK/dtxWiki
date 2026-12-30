@@ -48,7 +48,7 @@ from backend.models.media import (
 )
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 
 
 def _workspace_id(session_factory):

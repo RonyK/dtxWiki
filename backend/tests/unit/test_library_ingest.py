@@ -12,14 +12,14 @@ from backend.media.domain import (
     BlobReference,
     Sha256Digest,
 )
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemBlobHandle,
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
     LibraryBlobTooLargeError,
 )
-from backend.services.library_formats import FormatRegistry, LibraryFormatError
-from backend.services.library_ingest import LibraryUploadAdmissionService
+from backend.services.library.formats import FormatRegistry, LibraryFormatError
+from backend.services.library.ingest import LibraryUploadAdmissionService
 
 
 class AsyncUpload:
