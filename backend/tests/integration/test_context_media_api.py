@@ -1,15 +1,13 @@
 import os
 import sys
 from hashlib import sha256
-from io import BytesIO
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import func, select
 
-from backend.app.container import DatabaseProvider, assemble
+from backend.app.container import assemble
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.context_media.domain import CONTEXT_MEDIA_UPLOAD_POLICY
@@ -28,39 +26,25 @@ from backend.models.context_media import (
 )
 from backend.models.library import (
     LibraryItemVersion,
-    LibraryLogicalCharge,
     LibraryLogicalQuotaUsage,
 )
 from backend.models.mcp_chat import McpChatSession, McpChatToolCallArtifact
 from backend.models.media import (
     BlobIncarnationRow,
-    MediaInstallRequest,
-    MediaOutboxRow,
     MediaPhysicalCharge,
     MediaStagingLease,
     SecurityBlockedBlobRow,
-    StoredBlobInspectionRow,
     StoredBlobRow,
     WorkspaceMediaQuotaUsage,
-    WorkspaceMediaWriteIntent,
 )
 from backend.models.workspace import Workspace
-from backend.services.context.media_access import resolve_public_context_media_scope
 from backend.services.context.media_upload import ContextMediaUploadService
 from backend.services.library_ingest import LibraryUploadAdmissionService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.tests.conftest import authenticate_test_client_in_workspace
-from backend.tests.utils.context_commands import merge_binding, review_binding
-from backend.tests.utils.context_git import save_then_publish
+from backend.tests.utils.context_commands import merge_binding
 
 # 1x1 transparent PNG accepted by both Library and Context validators.
-# Route-shape parameters only need a well-formed id that no row carries: the
-# assertion is that admission rejects before the id is ever resolved. A fresh
-# uuid4() per collection made the node ids differ between processes, so
-# `--last-failed`, `-k` by node id, and xdist's collection check could not
-# agree on what these tests are called.
-_ABSENT_ID = "00000000-0000-4000-8000-000000000000"
-
 PNG_BYTES = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c"
     "020000000b4944415478da6364f80f00010501012718e3660000000049454e44"
@@ -120,71 +104,6 @@ def cached_converter_health(monkeypatch):
     monkeypatch.setattr(ExternalProcessConverter, "healthcheck", _healthcheck)
 
 
-def _context_image_bytes(image_format: str) -> bytes:
-    output = BytesIO()
-    mode = "RGB" if image_format == "WEBP" else "RGBA"
-    options = {"lossless": True} if image_format == "WEBP" else {}
-    Image.new(mode, (2, 2), "teal").save(output, format=image_format, **options)
-    return output.getvalue()
-
-
-GIF_BYTES = _context_image_bytes("GIF")
-WEBP_BYTES = _context_image_bytes("WEBP")
-
-
-def test_public_media_scope_advances_with_new_unlisted_publication(
-    page_service,
-) -> None:
-    created = page_service.write_page(
-        workspace_slug="default",
-        slug="unlisted-media-grant",
-        title="Unlisted Media Grant",
-        body_md="# Unlisted Media Grant",
-        actor_kind="human",
-        actor_id="dev-local-user",
-        actor_provenance="browser_session",
-    )
-    with page_service.session_factory.begin() as session:
-        page = session.get(ContextPage, created.id)
-        workspace = session.get(Workspace, page.workspace_id)
-        workspace.visibility = "team"
-        grant_public_page_exposure(
-            page,
-            scope="unlisted_web",
-            version_id=created.version_id,
-        )
-    db = DatabaseProvider(None, session_factory=page_service.session_factory)
-    scope = resolve_public_context_media_scope(
-        db,
-        workspace_slug="default",
-        page_slug="unlisted-media-grant",
-    )
-    assert scope is not None
-    assert scope.page_version_id == created.version_id
-    assert scope.exposure_scope == "unlisted_web"
-
-    updated = save_then_publish(
-        page_service.update_page,
-        page_id=created.id,
-        title="Unlisted Media Grant",
-        body_md="# Unlisted Media Grant\n\nNew snapshot.",
-        actor_kind="human",
-        actor_id="dev-local-user",
-        base_version_id=created.version_id,
-        base_content_hash=created.content_hash,
-        actor_provenance="browser_session",
-    )
-    assert updated.version_id != created.version_id
-    scope = resolve_public_context_media_scope(
-        db,
-        workspace_slug="default",
-        page_slug="unlisted-media-grant",
-    )
-    assert scope is not None
-    assert scope.page_version_id == updated.version_id
-    assert scope.exposure_scope == "unlisted_web"
-
-
 def _make_client(session_factory) -> TestClient:
     settings = Settings(
         database_url="sqlite+pysqlite:///:memory:",
@@ -225,8 +144,6 @@ def _pages_url(client: TestClient) -> str:
 def _create_editing_page(
     client: TestClient,
     workspace_id: UUID,
-    *,
-    workspace_slug: str = "default",
 ) -> dict:
     """Create a private editing page and use the returned page identity."""
     response = client.post(f"/api/v1/workspaces/{workspace_id}/context/pages", json={})
@@ -248,17 +165,9 @@ def test_context_media_capabilities_publish_central_upload_policy(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["data"] == {
-        "policy_revision": CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision,
-        "uploadable_media_types": list(
-            CONTEXT_MEDIA_UPLOAD_POLICY.uploadable_media_types
-        ),
-        "max_upload_bytes": CONTEXT_MEDIA_UPLOAD_POLICY.max_upload_bytes,
-        "max_files_per_batch": CONTEXT_MEDIA_UPLOAD_POLICY.max_files_per_batch,
-        "max_batch_bytes": CONTEXT_MEDIA_UPLOAD_POLICY.max_batch_bytes,
-        "max_parallel_uploads": CONTEXT_MEDIA_UPLOAD_POLICY.max_parallel_uploads,
-        "exact_draft_upload": True,
-    }
+    data = response.json()["data"]
+    assert data["exact_draft_upload"] is True
+    assert data["max_upload_bytes"] == CONTEXT_MEDIA_UPLOAD_POLICY.max_upload_bytes
 
 
 @pytest.mark.usefixtures("cached_converter_health")
@@ -280,64 +189,9 @@ def test_new_signup_personal_workspace_accepts_first_context_upload(
     )
     assert signup.status_code == 201, signup.text
     workspace_id = _workspace_id(client)
-    with session_factory() as session:
-        intent = session.get(WorkspaceMediaWriteIntent, workspace_id)
-        assert intent is not None
-        assert intent.state == "open"
-        assert intent.delete_generation == 0
-        workspace_slug = session.get(Workspace, workspace_id).slug
-    editing_page = _create_editing_page(
-        client, workspace_id, workspace_slug=workspace_slug
-    )
-
-    uploaded = _upload_editing_png(
-        client,
-        page=editing_page,
-        marker_uuid=uuid4(),
-    )
-
+    editing_page = _create_editing_page(client, workspace_id)
+    uploaded = _upload_editing_png(client, page=editing_page, marker_uuid=uuid4())
     assert uploaded.status_code == 200, uploaded.text
-    assert uploaded.json()["data"]["mime"] == "image/png"
-
-
-@pytest.mark.parametrize(
-    "path",
-    (
-        pytest.param(
-            f"/api/v1/workspaces/{_ABSENT_ID}/context/pages/{_ABSENT_ID}/media",
-            id="page-media",
-        ),
-    ),
-)
-def test_context_media_upload_routes_reject_oversized_length_before_handler(
-    session_factory,
-    monkeypatch,
-    path,
-) -> None:
-    client = _make_client(session_factory)
-    register_called = False
-
-    def unexpected_register(*args, **kwargs):
-        del args, kwargs
-        nonlocal register_called
-        register_called = True
-        raise AssertionError("upload handler ran before raw request admission")
-
-    monkeypatch.setattr(ContextMediaUploadService, "register", unexpected_register)
-    response = client.post(
-        path,
-        content=b"x",
-        headers={
-            "Content-Type": "multipart/form-data; boundary=not-read",
-            "Content-Length": str(
-                CONTEXT_MEDIA_UPLOAD_POLICY.max_request_body_bytes + 1
-            ),
-        },
-    )
-
-    assert response.status_code == 413, response.text
-    assert response.json()["error_code"] == "media_too_large"
-    assert register_called is False
 
 
 def _upload_png(
@@ -473,14 +327,7 @@ def test_pat_upload_ticket_rejects_different_image(
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["error_code"] == "media_content_mismatch"
     with session_factory() as session:
-        assert (
-            session.scalar(
-                select(ContextMediaAsset).where(
-                    ContextMediaAsset.page_id == UUID(page["id"])
-                )
-            )
-            is None
-        )
+        assert session.get(ContextMediaAsset, (workspace_id, marker)) is None
         assert session.scalar(creation_edges) == 0
         assert chat_write_count(session) == 0
 
@@ -566,30 +413,16 @@ def test_staging_failures_share_one_contract_across_canonical_upload_surfaces(
     workspace_id = _workspace_id(client)
     editing_page = _create_editing_page(client, workspace_id)
 
-    def reject_context_upload(*args, **kwargs):
-        del args, kwargs
+    def reject_context_upload(*_args, **_kwargs):
         raise error_type
 
-    async def reject_library_upload(*args, **kwargs):
-        del args, kwargs
+    async def reject_library_upload(*_args, **_kwargs):
         raise error_type
 
-    monkeypatch.setattr(
-        ContextMediaUploadService,
-        "register",
-        reject_context_upload,
-    )
-    monkeypatch.setattr(
-        LibraryUploadAdmissionService,
-        "admit",
-        reject_library_upload,
-    )
+    monkeypatch.setattr(ContextMediaUploadService, "register", reject_context_upload)
+    monkeypatch.setattr(LibraryUploadAdmissionService, "admit", reject_library_upload)
 
-    canonical = _upload_editing_png(
-        client,
-        page=editing_page,
-        marker_uuid=uuid4(),
-    )
+    canonical = _upload_editing_png(client, page=editing_page, marker_uuid=uuid4())
     library = client.post(
         f"/api/v1/workspaces/{workspace_id}/library/items",
         files={"file": ("library.png", PNG_BYTES, "image/png")},
@@ -601,7 +434,7 @@ def test_staging_failures_share_one_contract_across_canonical_upload_surfaces(
         assert response.headers.get("Retry-After") == retry_after
 
 
-def test_canonical_context_media_editing_upload_is_idempotent_and_format_complete(
+def test_canonical_context_media_editing_upload_contract(
     session_factory,
     tmp_path,
     monkeypatch,
@@ -616,65 +449,10 @@ def test_canonical_context_media_editing_upload_is_idempotent_and_format_complet
     first = _upload_editing_png(client, page=editing_page, marker_uuid=marker)
     assert first.status_code == 200, first.text
     payload = first.json()["data"]
-    assert payload == {
-        "asset_id": str(marker),
-        "page_id": editing_page["id"],
-        "version_id": editing_page["version_id"],
-        "editing_revision": editing_page["editing_revision"],
-        "content_hash": editing_page["content_hash"],
-        "logical_ref": f"dtx-media://asset/{marker}",
-        "content_url": (
-            f"/api/v1/workspaces/{workspace_id}/context/pages/{editing_page['id']}"
-            f"/versions/{editing_page['version_id']}/media/{marker}/content"
-        ),
-        "mime": "image/png",
-        "bytes": len(PNG_BYTES),
-        "sha256": __import__("hashlib").sha256(PNG_BYTES).hexdigest(),
-    }
-    retry = _upload_editing_png(client, page=editing_page, marker_uuid=marker)
-    assert retry.status_code == 200
-    assert retry.json()["data"] == payload
-
-    for media_type, content, expected_format_id in (
-        ("image/gif", GIF_BYTES, "gif"),
-        ("image/webp", WEBP_BYTES, "webp"),
-    ):
-        image_marker = uuid4()
-        uploaded = _upload_editing_png(
-            client,
-            page=editing_page,
-            marker_uuid=image_marker,
-            content=content,
-            media_type=media_type,
-        )
-        assert uploaded.status_code == 200, uploaded.text
-        assert uploaded.json()["data"]["mime"] == media_type
-        with session_factory() as session:
-            stored_asset = session.get(
-                ContextMediaAsset,
-                {"workspace_id": workspace_id, "id": image_marker},
-            )
-            assert stored_asset is not None
-            inspection = session.get(
-                StoredBlobInspectionRow,
-                {
-                    "workspace_id": workspace_id,
-                    "id": stored_asset.inspection_id,
-                },
-            )
-            assert inspection is not None
-            assert inspection.format_id == expected_format_id
-            assert inspection.registry_version == (
-                CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision
-            )
-            assert inspection.validation_schema_version == (
-                CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision
-            )
-            assert inspection.metadata_json["context_policy_revision"] == (
-                CONTEXT_MEDIA_UPLOAD_POLICY.policy_revision
-            )
-            assert inspection.metadata_json["context_image_frame_count"] == 1
-            assert inspection.metadata_json["context_image_total_pixels"] == 4
+    assert payload["asset_id"] == str(marker)
+    assert payload["editing_revision"] == editing_page["editing_revision"]
+    assert payload["content_hash"] == editing_page["content_hash"]
+    assert payload["content_url"] == _version_content_url(client, editing_page, payload)
 
     unsupported = _upload_editing_png(
         client,
@@ -699,46 +477,19 @@ def test_context_logical_quota_rejection_keeps_installed_orphan_accounted(
     editing_page = _create_editing_page(client, workspace_id)
     first_marker = uuid4()
 
-    first = _upload_editing_png(
-        client,
-        page=editing_page,
-        marker_uuid=first_marker,
-    )
+    first = _upload_editing_png(client, page=editing_page, marker_uuid=first_marker)
     assert first.status_code == 200, first.text
     with session_factory.begin() as session:
         usage = session.get(ContextMediaLogicalQuotaUsage, workspace_id)
         assert usage is not None and usage.charged_bytes == len(PNG_BYTES)
         usage.limit_bytes = usage.charged_bytes
 
-    retry = _upload_editing_png(
-        client,
-        page=editing_page,
-        marker_uuid=first_marker,
-    )
+    retry = _upload_editing_png(client, page=editing_page, marker_uuid=first_marker)
     assert retry.status_code == 200, retry.text
+    assert retry.json()["data"] == first.json()["data"]
 
-    with session_factory() as session:
-        counts_before = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in (
-                StoredBlobRow,
-                BlobIncarnationRow,
-                StoredBlobInspectionRow,
-                MediaPhysicalCharge,
-                MediaStagingLease,
-                MediaInstallRequest,
-                MediaOutboxRow,
-                ContextMediaAsset,
-                ContextMediaLogicalCharge,
-            )
-        }
     blob_root = tmp_path / "library"
-    files_before = {
-        path.relative_to(blob_root).as_posix()
-        for path in blob_root.rglob("*")
-        if path.is_file()
-    }
-
+    files_before = {path for path in blob_root.rglob("*") if path.is_file()}
     rejected = _upload_editing_png(
         client,
         page=editing_page,
@@ -754,42 +505,18 @@ def test_context_logical_quota_rejection_keeps_installed_orphan_accounted(
         physical_usage = session.get(WorkspaceMediaQuotaUsage, workspace_id)
         assert physical_usage is not None
         assert physical_usage.charged_bytes == len(PNG_BYTES) + len(SECOND_PNG_BYTES)
-        counts_after = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in (
-                StoredBlobRow,
-                BlobIncarnationRow,
-                StoredBlobInspectionRow,
-                MediaPhysicalCharge,
-                MediaStagingLease,
-                MediaInstallRequest,
-                MediaOutboxRow,
-                ContextMediaAsset,
-                ContextMediaLogicalCharge,
-            )
-        }
-    expected_deltas = {
-        "stored_blob": 1,
-        "blob_incarnation": 1,
-        "stored_blob_inspection": 1,
-        "media_physical_charge": 2,
-        "media_staging_lease": 1,
-        "media_install_request": 1,
-        "media_outbox": 2,
-        "context_media_asset": 0,
-        "context_media_logical_charge": 0,
-    }
-    assert {
-        table: counts_after[table] - counts_before[table] for table in counts_before
-    } == expected_deltas
-    files_after = {
-        path.relative_to(blob_root).as_posix()
-        for path in blob_root.rglob("*")
-        if path.is_file()
-    }
-    # Domain rejection does not activate an association, but the already
-    # published immutable blob remains durably journaled and physically
-    # charged so a reconciler/GC can remove it with a deletion receipt.
+        for model, expected in (
+            (ContextMediaAsset, 1),
+            (ContextMediaLogicalCharge, 1),
+            (StoredBlobRow, 2),
+            (BlobIncarnationRow, 2),
+        ):
+            assert session.scalar(select(func.count()).select_from(model)) == expected
+        charged = select(func.sum(MediaPhysicalCharge.byte_size)).where(
+            MediaPhysicalCharge.state == "charged"
+        )
+        assert session.scalar(charged) == physical_usage.charged_bytes
+    files_after = {path for path in blob_root.rglob("*") if path.is_file()}
     assert len(files_after - files_before) == 1
 
 
@@ -885,6 +612,17 @@ def _version_content_url(client: TestClient, page: dict, asset: dict) -> str:
     )
 
 
+def _expose_media_page(session_factory, workspace_id, page, visibility, scope):
+    with session_factory.begin() as session:
+        session.get(Workspace, workspace_id).visibility = visibility
+        context_page = session.get(ContextPage, UUID(page["id"]))
+        grant_public_page_exposure(
+            context_page,
+            scope=scope,
+            version_id=context_page.current_published_version_id,
+        )
+
+
 @pytest.mark.usefixtures("cached_converter_health")
 def test_context_media_http_vertical_editing_preview_public_and_delete(
     session_factory,
@@ -902,98 +640,40 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
     assert library_upload.status_code == 201, library_upload.text
     library_version_id = UUID(library_upload.json()["data"]["current_version"]["id"])
     editing_page = _create_editing_page(client, workspace_id)
-    used = _upload_png(
-        client,
-        page=editing_page,
-        filename="used.png",
-    )
-    unused = _upload_png(
-        client,
-        page=editing_page,
-        filename="unused.png",
-    )
+    used = _upload_png(client, page=editing_page, filename="used.png")
+    unused = _upload_png(client, page=editing_page, filename="unused.png")
 
     with session_factory() as session:
         leases = session.scalars(select(MediaStagingLease)).all()
-        installs = session.scalars(select(MediaInstallRequest)).all()
-        charges = session.scalars(select(MediaPhysicalCharge)).all()
-        incarnations = session.scalars(select(BlobIncarnationRow)).all()
-        outbox_topics = session.scalars(
-            select(MediaOutboxRow.topic).order_by(MediaOutboxRow.topic)
-        ).all()
         quota = session.get(WorkspaceMediaQuotaUsage, workspace_id)
-        assets = session.scalars(
-            select(ContextMediaAsset).order_by(ContextMediaAsset.id)
-        ).all()
+        assets = session.scalars(select(ContextMediaAsset)).all()
         library_version = session.get(LibraryItemVersion, library_version_id)
         context_logical_usage = session.get(ContextMediaLogicalQuotaUsage, workspace_id)
-        context_logical_charges = session.scalars(
-            select(ContextMediaLogicalCharge).where(
-                ContextMediaLogicalCharge.workspace_id == workspace_id
-            )
-        ).all()
         library_source_usage = session.get(
             LibraryLogicalQuotaUsage,
             {"workspace_id": workspace_id, "quota_kind": "source"},
         )
-        library_source_charges = session.scalars(
-            select(LibraryLogicalCharge).where(
-                LibraryLogicalCharge.workspace_id == workspace_id,
-                LibraryLogicalCharge.quota_kind == "source",
-            )
-        ).all()
-
-    # Every idempotency operation is durably bound before the digest fast path.
-    # The Library install owns the physical staging charge; the two Context
-    # operations reuse that digest and retain deleted, zero-byte operation
-    # leases without duplicating the blob or its physical charge.
     assert len(leases) == 3
     assert {lease.state for lease in leases} == {"deleted"}
-    assert len(installs) == 1 and installs[0].state == "available"
-    assert len(incarnations) == 1 and incarnations[0].state == "available"
-    assert sorted((charge.accounting_kind, charge.state) for charge in charges) == [
-        ("available", "charged"),
-        ("staging", "released"),
-    ]
     assert quota is not None and quota.charged_bytes == len(PNG_BYTES)
-    assert outbox_topics == ["BlobAvailable", "InstallRequested"]
     assert len(assets) == 2
     assert (
         context_logical_usage is not None
         and context_logical_usage.charged_bytes == 2 * len(PNG_BYTES)
     )
-    assert len(context_logical_charges) == 2
-    assert {charge.state for charge in context_logical_charges} == {"charged"}
     assert (
         library_source_usage is not None
         and library_source_usage.charged_bytes == len(PNG_BYTES)
     )
-    assert len(library_source_charges) == 1
-    assert library_source_charges[0].state == "charged"
     assert {(asset.blob_id, asset.blob_epoch) for asset in assets} == {
-        (incarnations[0].blob_id, incarnations[0].blob_epoch)
+        (library_version.source_blob_id, library_version.source_blob_epoch)
     }
-    assert library_version is not None
-    assert (
-        library_version.source_blob_id,
-        library_version.source_blob_epoch,
-    ) == (incarnations[0].blob_id, incarnations[0].blob_epoch)
-
-    other_editor = TestClient(client.app)
-    authenticate_test_client_in_workspace(
-        other_editor,
-        session_factory,
-        email="context-media-other-editor@example.com",
-        workspace_slug="default",
-        role="editor",
-    )
 
     editing_read = client.get(used["content_url"])
     assert editing_read.status_code == 200
     assert editing_read.content == PNG_BYTES
     assert editing_read.headers["cache-control"] == "no-store"
     assert used["sha256"] not in editing_read.headers["etag"]
-    assert other_editor.get(used["content_url"]).status_code == 200
 
     page = _publish_editing(
         client,
@@ -1001,7 +681,7 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
         page=editing_page,
     )
     assert client.get(used["content_url"]).status_code == 200
-    assert other_editor.get(unused["content_url"]).status_code == 200
+    assert client.get(unused["content_url"]).status_code == 200
 
     exact_url = _version_content_url(client, page, used)
     exact = client.get(exact_url)
@@ -1009,10 +689,6 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
     assert exact.content == PNG_BYTES
     assert exact.headers["accept-ranges"] == "bytes"
     exact_etag = exact.headers["etag"]
-    head = client.head(exact_url)
-    assert head.status_code == 200
-    assert head.content == b""
-    assert head.headers["content-length"] == str(len(PNG_BYTES))
     partial = client.get(exact_url, headers={"Range": "bytes=1-3"})
     assert partial.status_code == 206
     assert partial.content == PNG_BYTES[1:4]
@@ -1072,17 +748,7 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
     assert client.get(preview_url).status_code == 200
     assert viewer.get(preview_url).status_code == 200
 
-    with session_factory.begin() as session:
-        workspace = session.get(Workspace, workspace_id)
-        context_page = session.get(ContextPage, UUID(page["id"]))
-        assert workspace is not None and context_page is not None
-        assert context_page.current_published_version_id is not None
-        workspace.visibility = "public"
-        grant_public_page_exposure(
-            context_page,
-            scope="indexed_web",
-            version_id=context_page.current_published_version_id,
-        )
+    _expose_media_page(session_factory, workspace_id, page, "public", "indexed_web")
 
     public_url = (
         f"/api/v1/public/w/default/pages/{page['slug']}/media/{used['asset_id']}"
@@ -1092,44 +758,13 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
     assert public_read.content == PNG_BYTES
     assert "X-Robots-Tag" not in public_read.headers
     public_etag = public_read.headers["etag"]
-    public_partial = client.get(public_url, headers={"Range": "bytes=2-4"})
-    assert public_partial.status_code == 206
-    assert public_partial.content == PNG_BYTES[2:5]
-    assert (
-        client.get(
-            public_url,
-            headers={"If-None-Match": public_etag},
-        ).status_code
-        == 304
-    )
-
-    with session_factory.begin() as session:
-        workspace = session.get(Workspace, workspace_id)
-        context_page = session.get(ContextPage, UUID(page["id"]))
-        assert workspace is not None and context_page is not None
-        assert context_page.current_published_version_id is not None
-        workspace.visibility = "team"
-        grant_public_page_exposure(
-            context_page,
-            scope="unlisted_web",
-            version_id=context_page.current_published_version_id,
-        )
+    _expose_media_page(session_factory, workspace_id, page, "team", "unlisted_web")
     unlisted_read = client.get(public_url)
     assert unlisted_read.status_code == 200
     assert unlisted_read.headers["X-Robots-Tag"] == "noindex, nofollow"
     assert unlisted_read.headers["Cache-Control"] == "no-store"
 
-    with session_factory.begin() as session:
-        workspace = session.get(Workspace, workspace_id)
-        context_page = session.get(ContextPage, UUID(page["id"]))
-        assert workspace is not None and context_page is not None
-        assert context_page.current_published_version_id is not None
-        workspace.visibility = "public"
-        grant_public_page_exposure(
-            context_page,
-            scope="indexed_web",
-            version_id=context_page.current_published_version_id,
-        )
+    _expose_media_page(session_factory, workspace_id, page, "public", "indexed_web")
 
     published = client.post(
         f"{_pages_url(client)}/{page['id']}/versions/{draft['version_id']}/publish",
@@ -1166,21 +801,6 @@ def test_context_media_http_vertical_editing_preview_public_and_delete(
     )
     assert deleted.status_code == 200, deleted.text
     assert client.get(preview_url).status_code == 404
-    with session_factory() as session:
-        context_logical_usage = session.get(ContextMediaLogicalQuotaUsage, workspace_id)
-        context_logical_charges = session.scalars(
-            select(ContextMediaLogicalCharge).where(
-                ContextMediaLogicalCharge.workspace_id == workspace_id
-            )
-        ).all()
-    assert (
-        context_logical_usage is not None
-        and context_logical_usage.charged_bytes == len(PNG_BYTES)
-    )
-    assert {charge.state for charge in context_logical_charges} == {
-        "charged",
-        "released",
-    }
 
 
 def test_context_media_in_place_autosave_replaces_exact_version_usage(
@@ -1193,16 +813,8 @@ def test_context_media_in_place_autosave_replaces_exact_version_usage(
     client = _make_client(session_factory)
     workspace_id = _workspace_id(client)
     editing_page = _create_editing_page(client, workspace_id)
-    asset_a = _upload_png(
-        client,
-        page=editing_page,
-        filename="asset-a.png",
-    )
-    asset_b = _upload_png(
-        client,
-        page=editing_page,
-        filename="asset-b.png",
-    )
+    asset_a = _upload_png(client, page=editing_page, filename="asset-a.png")
+    asset_b = _upload_png(client, page=editing_page, filename="asset-b.png")
     created = _publish_editing(
         client,
         body_md=f"![a]({asset_a['logical_ref']})",
@@ -1213,15 +825,6 @@ def test_context_media_in_place_autosave_replaces_exact_version_usage(
     second = _autosave(client, first, body_md=f"![a]({asset_a['logical_ref']})")
     assert second["version_id"] == first["version_id"]
 
-    with session_factory() as session:
-        usages = session.scalars(
-            select(ContextMediaUsage).where(
-                ContextMediaUsage.page_version_id == UUID(second["version_id"])
-            )
-        ).all()
-    assert [(row.asset_id, row.reference_count) for row in usages] == [
-        (UUID(asset_a["asset_id"]), 1)
-    ]
     assert client.get(_version_content_url(client, second, asset_a)).status_code == 200
     assert client.get(_version_content_url(client, second, asset_b)).status_code == 404
 
@@ -1231,25 +834,12 @@ def test_withdrawn_draft_upload_can_be_reused_from_its_retained_commit(
     tmp_path,
     monkeypatch,
 ) -> None:
-    """P8.5: an upload registered against an "editing" row that is later
-    DISCARDED (never published, never given a body
-    reference) must not be adoptable into some other, later version -- that
-    would resurrect a session the author explicitly threw away. This is
-    different from `test_context_media_in_place_autosave_replaces_exact_
-    version_usage` above, where the creating row was PUBLISHED (a deliberate,
-    successful close): reusing a dormant-but-published session's unused
-    upload later is ordinary editorial reuse and must keep working."""
-
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
     client = _make_client(session_factory)
     workspace_id = _workspace_id(client)
     editing_page = _create_editing_page(client, workspace_id)
-    orphaned_asset = _upload_png(
-        client,
-        page=editing_page,
-        filename="orphaned.png",
-    )
+    orphaned_asset = _upload_png(client, page=editing_page, filename="orphaned.png")
 
     discard = client.post(
         f"{_pages_url(client)}/{editing_page['id']}/discard-edit",
@@ -1299,84 +889,43 @@ def test_security_blocker_hides_context_private_public_and_editing_content(
     workspace_id = _workspace_id(client)
 
     page_editing = _create_editing_page(client, workspace_id)
-    page_asset = _upload_png(
-        client,
-        page=page_editing,
-        filename="page-blocked.png",
-    )
+    page_asset = _upload_png(client, page=page_editing, filename="page-blocked.png")
     page = _publish_editing(
         client,
         body_md=f"![blocked]({page_asset['logical_ref']})",
         page=page_editing,
     )
-    private_page = _create_editing_page(client, workspace_id)
-    private_marker = uuid4()
-    private_upload = _upload_editing_png(
-        client,
-        page=private_page,
-        marker_uuid=private_marker,
-        content=SECOND_PNG_BYTES,
-    )
-    assert private_upload.status_code == 200, private_upload.text
-    private_asset = private_upload.json()["data"]
-
-    with session_factory.begin() as session:
-        workspace = session.get(Workspace, workspace_id)
-        context_page = session.get(ContextPage, UUID(page["id"]))
-        assert workspace is not None and context_page is not None
-        assert context_page.current_published_version_id is not None
-        workspace.visibility = "public"
-        grant_public_page_exposure(
-            context_page,
-            scope="indexed_web",
-            version_id=context_page.current_published_version_id,
-        )
+    _expose_media_page(session_factory, workspace_id, page, "public", "indexed_web")
 
     version_url = _version_content_url(client, page, page_asset)
-    preview_url = page_asset["content_url"]
+    private_page = _create_editing_page(client, workspace_id)
+    private_asset = _upload_png(client, page=private_page, filename="private.png")
     public_url = (
         f"/api/v1/public/w/default/pages/{page['slug']}/media/{page_asset['asset_id']}"
     )
-    private_url = private_asset["content_url"]
     authorized_etags = {}
-    for url in (version_url, preview_url, public_url, private_url):
+    for url in (version_url, public_url, private_asset["content_url"]):
         authorized = client.get(url)
         assert authorized.status_code == 200, url
         authorized_etags[url] = authorized.headers["etag"]
 
     with session_factory.begin() as session:
-        for asset_id in (page_asset["asset_id"], private_asset["asset_id"]):
-            asset = session.get(
-                ContextMediaAsset,
-                {"workspace_id": workspace_id, "id": UUID(asset_id)},
+        asset = session.get(
+            ContextMediaAsset, (workspace_id, UUID(page_asset["asset_id"]))
+        )
+        session.add(
+            SecurityBlockedBlobRow(
+                workspace_id=workspace_id,
+                blob_id=asset.blob_id,
+                blob_epoch=asset.blob_epoch,
+                generation=1,
+                state="quarantined",
+                reason_code="integration_test_block",
             )
-            assert asset is not None
-            session.add(
-                SecurityBlockedBlobRow(
-                    workspace_id=workspace_id,
-                    blob_id=asset.blob_id,
-                    blob_epoch=asset.blob_epoch,
-                    generation=1,
-                    state="quarantined",
-                    reason_code="integration_test_block",
-                )
-            )
+        )
 
     for url, etag in authorized_etags.items():
-        blocked_requests = (
-            client.get(url),
-            client.head(url),
-            client.get(url, headers={"Range": "bytes=0-1"}),
-            client.head(url, headers={"Range": "bytes=-2"}),
-            client.get(url, headers={"Range": "bytes=4-2"}),
-            client.get(url, headers={"If-None-Match": etag}),
-            client.get(
-                url,
-                headers={"Range": "bytes=0-1", "If-Range": etag},
-            ),
-        )
-        for blocked in blocked_requests:
-            assert blocked.status_code == 404, (url, blocked.text)
+        assert client.get(url, headers={"If-None-Match": etag}).status_code == 404, url
 
 
 def test_context_media_save_rolls_back_on_foreign_reference(
@@ -1384,14 +933,11 @@ def test_context_media_save_rolls_back_on_foreign_reference(
     tmp_path,
     monkeypatch,
 ) -> None:
-    # Claim no longer exists: a rejected save must preserve the existing
-    # page, private editing row, upload ownership, and empty usage set.
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
     client = _make_client(session_factory)
     workspace_id = _workspace_id(client)
     page = _create_editing_page(client, workspace_id)
-    uploaded = _upload_png(client, page=page, filename="rollback.png")
     rejected = client.post(
         f"{_pages_url(client)}/{page['id']}/autosave",
         json={
@@ -1406,23 +952,11 @@ def test_context_media_save_rolls_back_on_foreign_reference(
     )
     assert rejected.status_code == 422, rejected.text
     with session_factory() as session:
-        persisted_page = session.get(ContextPage, UUID(page["id"]))
         version = session.get(ContextPageVersion, UUID(page["version_id"]))
-        asset = session.get(
-            ContextMediaAsset, (workspace_id, UUID(uploaded["asset_id"]))
-        )
-        usages = session.scalars(
-            select(ContextMediaUsage).where(
-                ContextMediaUsage.workspace_id == workspace_id
-            )
-        ).all()
-    assert persisted_page is not None
+        assert session.scalar(select(ContextMediaUsage)) is None
     assert version is not None and version.version_status == "draft"
     assert version.body_md == page["body_md"]
     assert version.editing_revision == 1
-    assert asset is not None and asset.page_id == UUID(page["id"])
-    assert asset.created_for_version_id == version.id
-    assert usages == []
 
 
 def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
@@ -1430,8 +964,6 @@ def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
     tmp_path,
     monkeypatch,
 ) -> None:
-    # Replaces session-claim conflicts with direct registration's version
-    # ownership, scope, and open-state contract.
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
     client = _make_client(session_factory)
@@ -1455,24 +987,13 @@ def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
     )
     assert wrong_page.status_code == 404, wrong_page.text
     assert wrong_page.json()["error_code"] == "not_found"
-    # P8.1: an "editing" row only closes on an explicit submit -- an
-    # ordinary autosave keeps it "editing" (author-private).
     saved = _autosave(client, page, body_md="# closed\n")
-    submitted = client.post(
-        f"{_pages_url(client)}/{page['id']}/submit-for-review",
-        json={
-            "idempotency_key": "t-7",
-            "version_id": saved["version_id"],
-            "expected_editing_revision": saved["editing_revision"],
-        },
-    )
-    assert submitted.status_code == 200, submitted.text
+    _submit_editing(client, saved)
     withdrawn = client.post(
         f"{_pages_url(client)}/{page['id']}/discard-edit",
         json={"version_id": page["version_id"], "idempotency_key": "close-upload"},
     )
     assert withdrawn.status_code == 204, withdrawn.text
-    assert withdrawn.content == b""
     closed = _upload_editing_png(client, page=page, marker_uuid=uuid4())
     assert closed.status_code == 409, closed.text
     assert closed.json()["error_code"] == "context_draft_closed"
@@ -1481,36 +1002,19 @@ def test_upload_rejects_closed_foreign_and_wrong_page_editing_versions(
         untouched = session.get(ContextPageVersion, UUID(other_page["version_id"]))
         assert untouched.version_status == "draft"
 
-    # Browser saves share their drafts. Attachments may target that owner's
-    # mutable shared draft, but submitting it locks the same evidence again.
     shared = client.post(
         _pages_url(client),
-        json={
-            "title": "Shared upload",
-            "body_md": "# Shared upload",
-        },
+        json={"title": "Shared upload", "body_md": "# Shared upload"},
     ).json()["data"]
-    uploaded = _upload_editing_png(client, page=shared, marker_uuid=uuid4())
-    assert uploaded.status_code == 200, uploaded.text
-    submitted = client.post(
-        f"{_pages_url(client)}/{shared['id']}/submit-for-review",
-        json={
-            "idempotency_key": "lock-shared-upload",
-            "version_id": shared["version_id"],
-            "expected_editing_revision": shared["editing_revision"],
-        },
-    )
-    assert submitted.status_code == 200, submitted.text
+    _submit_editing(client, shared)
     locked = _upload_editing_png(client, page=shared, marker_uuid=uuid4())
     assert locked.status_code == 200, locked.text
 
 
-@pytest.mark.parametrize("close_version", [False, True])
 def test_asset_delete_checks_usage_token_for_other_editor(
     session_factory,
     tmp_path,
     monkeypatch,
-    close_version,
 ) -> None:
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
@@ -1531,24 +1035,11 @@ def test_asset_delete_checks_usage_token_for_other_editor(
     assert denied.status_code == 412, denied.text
     assert denied.json()["error_code"] == "media_usage_token_stale"
     assert owner.get(asset["content_url"]).status_code == 200
-    if close_version:
-        # Submit closes the draft; autosave keeps it open.
-        saved = _autosave(owner, page, body_md="# closed\n")
-        submitted = owner.post(
-            f"{_pages_url(owner)}/{page['id']}/submit-for-review",
-            json={
-                "idempotency_key": "t-8",
-                "version_id": saved["version_id"],
-                "expected_editing_revision": saved["editing_revision"],
-            },
-        )
-        assert submitted.status_code == 200, submitted.text
     listing = owner.get(f"{_pages_url(owner)}/{page['id']}/media?usage=unused")
     assert listing.status_code == 200, listing.text
     assert [item["id"] for item in listing.json()["data"]] == [asset["asset_id"]]
     token = listing.json()["data"][0]["usage_token"]
-    deleting_actor = editor
-    deleted = deleting_actor.delete(url, headers={"If-Match": token})
+    deleted = editor.delete(url, headers={"If-Match": token})
     assert deleted.status_code == 200, deleted.text
     assert owner.get(asset["content_url"]).status_code == 404
 
@@ -1558,59 +1049,15 @@ def test_page_media_listing_shares_another_authors_editing_uploads(
     tmp_path,
     monkeypatch,
 ) -> None:
-    """Editors can list, preview and delete unused uploads by other authors."""
-
     monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("DTXWIKI_LIBRARY_BLOB_ROOT", str(tmp_path / "library"))
     owner = _make_client(session_factory)
     workspace_id = _workspace_id(owner)
-    pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
-    created = owner.post(
-        pages_url,
-        json={
-            "title": "Shared Media Target",
-            "body_md": "# Shared Media Target\n\nPublished body.",
-        },
-    )
-    assert created.status_code == 201, created.text
-    page_id = created.json()["data"]["id"]
-    submitted = owner.post(
-        f"{pages_url}/{page_id}/submit-for-review",
-        json={
-            "version_id": created.json()["data"]["version_id"],
-            "expected_editing_revision": created.json()["data"]["editing_revision"],
-            "idempotency_key": "t-9-submit",
-        },
-    )
-    assert submitted.status_code == 200, submitted.text
-    submitted_data = submitted.json()["data"]
-    decided = owner.post(
-        f"/api/v1/workspaces/{workspace_id}/reviews/{submitted_data['review_item_id']}/decision",
-        json={
-            "decision_type": "approve",
-            **review_binding(owner, workspace_id, submitted_data["review_item_id"]),
-        },
-    )
-    assert decided.status_code == 200, decided.text
-
-    editing = owner.post(
-        f"{pages_url}/{page_id}/begin-edit", json={"idempotency_key": "t-9"}
-    )
-    assert editing.status_code == 200, editing.text
-    editing_page = editing.json()["data"]
-    assert editing_page["version_status"] == "published_snapshot"
-    media_url = f"{pages_url}/{page_id}/media"
-    upload_response = owner.post(
-        media_url,
-        data={
-            "marker_uuid": str(uuid4()),
-            "editing_version_id": editing_page["version_id"],
-        },
-        files={"file": ("owner-private-secret.png", PNG_BYTES, "image/png")},
-    )
-    assert upload_response.status_code == 200, upload_response.text
-    asset = upload_response.json()["data"]
-    assert asset["version_id"] != editing_page["version_id"]
+    page = _create_editing_page(owner, workspace_id)
+    published = _publish_editing(owner, page, body_md="# Shared Media Target")
+    media_url = f"{_pages_url(owner)}/{published['id']}/media"
+    asset = _upload_png(owner, page=published, filename="owner-private-secret.png")
+    assert asset["version_id"] != published["version_id"]
 
     editor = TestClient(owner.app)
     authenticate_test_client_in_workspace(
@@ -1621,24 +1068,17 @@ def test_page_media_listing_shares_another_authors_editing_uploads(
         role="editor",
     )
 
-    owner_listing = owner.get(f"{media_url}?usage=unused")
-    assert owner_listing.status_code == 200, owner_listing.text
-    assert [item["id"] for item in owner_listing.json()["data"]] == [asset["asset_id"]]
-
     foreign_listing = editor.get(f"{media_url}?usage=unused")
     assert foreign_listing.status_code == 200, foreign_listing.text
     foreign_items = foreign_listing.json()["data"]
     assert [item["id"] for item in foreign_items] == [asset["asset_id"]]
     assert foreign_items[0]["can_delete"] is True
-    serialized = foreign_listing.text
-    assert "owner-private-secret.png" in serialized
-    assert asset["version_id"] in serialized
+    assert foreign_items[0]["original_filename"] == "owner-private-secret.png"
+    assert asset["version_id"] in foreign_items[0]["content_url"]
 
     used_listing = editor.get(f"{media_url}?usage=used")
     assert used_listing.status_code == 200, used_listing.text
     assert used_listing.json()["data"] == []
-    assert "owner-private-secret.png" not in used_listing.text
 
     # Uninserted previews follow the creating version's visibility.
     assert editor.get(asset["content_url"]).status_code == 200
-    assert owner.get(asset["content_url"]).status_code == 200

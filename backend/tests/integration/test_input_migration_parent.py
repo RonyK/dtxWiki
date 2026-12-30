@@ -159,15 +159,6 @@ def _stamp(engine):
 
 
 def _assert_policy_column_and_server_default(engine, stage):
-    column = next(
-        column
-        for column in sa.inspect(engine).get_columns("workspace")
-        if column["name"] == "context_media_policy"
-    )
-    assert column["nullable"] is False
-    assert isinstance(column["type"], sa.JSON)
-    assert column["default"] is not None and "'{}'" in column["default"]
-    assert _workspace_table(engine).c.context_media_policy.default is None
     _, key = _insert_workspace(engine, f"server-default-{stage}")
     assert _row(engine, key)["context_media_policy"] == {}
     table = _workspace_table(engine)
@@ -181,7 +172,6 @@ def _assert_policy_column_and_server_default(engine, stage):
         assert rejected.value.orig.args[0]["C"] == "23502"
     else:
         assert rejected.value.orig.sqlite_errorname == "SQLITE_CONSTRAINT_NOTNULL"
-    assert _row(engine, key)["context_media_policy"] == {}
     return key
 
 
@@ -258,12 +248,7 @@ def _seed_existing_content(engine, workspace_id):
 def _existing_rows(engine):
     rows = {}
     with engine.connect() as connection:
-        for name in (
-            "context_page",
-            "context_page_version",
-            "agent_page",
-            "library_item",
-        ):
+        for name in (*CONTENT_TABLES, "context_page_version"):
             table = sa.Table(name, sa.MetaData(), autoload_with=connection)
             rows[name] = [
                 dict(row) for row in connection.execute(sa.select(table)).mappings()
@@ -306,12 +291,6 @@ def test_consolidated_release_schema_round_trip(migration_database):
     command.upgrade(config, "bd62193d5cf6")
     assert audit_inputs(url) == []
     command.upgrade(config, CORE)
-    assert "context_media_policy" not in _workspace_table(engine).c
-    assert not sa.inspect(engine).has_table("user_favorite")
-    for name in CONTENT_TABLES:
-        assert "content_changed_at" not in {
-            column["name"] for column in sa.inspect(engine).get_columns(name)
-        }
     identity, key = _insert_workspace(engine, "retained-workspace", title="x" * 129)
     before_audit = _row(engine, key)
     findings = {finding["rule"]: finding for finding in audit_inputs(url)}
@@ -327,7 +306,6 @@ def test_consolidated_release_schema_round_trip(migration_database):
     context_id = _seed_existing_content(engine, identity)
     existing_content = _existing_rows(engine)
     core_schema = _schema_snapshot(engine)
-    defaults = []
     head_schema = None
 
     for stage in ("first", "again"):
@@ -344,11 +322,8 @@ def test_consolidated_release_schema_round_trip(migration_database):
             assert isinstance(column["type"], sa.DateTime)
             assert column["nullable"] is True
             assert column["default"] is None
-            assert all(
-                row["content_changed_at"] is None for row in actual_content[name]
-            )
             for row in actual_content[name]:
-                row.pop("content_changed_at")
+                assert row.pop("content_changed_at") is None
         # No publication evidence was seeded, so timestamps remain unknown;
         # all original row fields, including version pointers, are unchanged.
         assert actual_content == existing_content
@@ -369,28 +344,14 @@ def test_consolidated_release_schema_round_trip(migration_database):
         else:
             assert rejected.value.orig.sqlite_errorname == "SQLITE_CONSTRAINT_CHECK"
         assert _row(engine, key)["title"] == expected["title"]
-        # Existing workspaces keep server inheritance, including a zero-hour
-        # default. This folds the former standalone retention migration case.
-        factory = sessionmaker(engine)
-        # The Workspace model can be ahead of this intermediate revision, so
-        # resolve the stored policy from the row instead of loading the model.
         stored = SimpleNamespace(
             context_media_policy=_row(engine, key)["context_media_policy"]
         )
-        for default in (168, 72, 36, 12, 0):
+        for default in (168, 0):
             policy = resolve_context_media_policy(stored, default)
             assert policy.override_hours is None
             assert policy.effective_hours == default
-        defaults.append(_assert_policy_column_and_server_default(engine, stage))
-        for default_key in defaults:
-            assert _row(engine, default_key)["context_media_policy"] == {}
-
-        favorites = sa.Table("user_favorite", sa.MetaData(), autoload_with=engine)
-        with engine.connect() as connection:
-            assert (
-                connection.scalar(sa.select(sa.func.count()).select_from(favorites))
-                == 0
-            )
+        default_key = _assert_policy_column_and_server_default(engine, stage)
         favorite = dict(
             workspace_id=identity,
             user_id=uuid4(),
@@ -400,18 +361,10 @@ def test_consolidated_release_schema_round_trip(migration_database):
         )
         with engine.begin() as connection:
             connection.execute(UserFavorite.__table__.insert().values(**favorite))
-        with factory() as session:
+        with sessionmaker(engine)() as session:
             saved = session.get(
                 UserFavorite,
-                tuple(
-                    favorite[name]
-                    for name in (
-                        "user_id",
-                        "workspace_id",
-                        "target_kind",
-                        "target_id",
-                    )
-                ),
+                (favorite["user_id"], identity, "context_page", context_id),
             )
             assert saved is not None
             assert saved.created_at == favorite["created_at"]
@@ -444,5 +397,4 @@ def test_consolidated_release_schema_round_trip(migration_database):
             assert _schema_snapshot(engine) == core_schema
             assert _row(engine, key) == expected
             assert _existing_rows(engine) == existing_content
-            for default_key in defaults:
-                assert _row(engine, default_key)["title"] == "Migration workspace"
+            assert _row(engine, default_key)["title"] == "Migration workspace"

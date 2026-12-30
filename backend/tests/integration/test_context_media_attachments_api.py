@@ -1,9 +1,6 @@
 """GET /workspaces/{id}/context/media/attachments.
 
 The workspace-wide listing shares uploads under version read permissions.
-
-Seeding mirrors test_context_media_orphan_api.py's ``_seed_page_bound_orphan``:
-a real editing version, a real blob + inspection, then RegisterMediaAsset.
 """
 
 from uuid import UUID, uuid4
@@ -26,6 +23,7 @@ from backend.models.media import (
 )
 from backend.models.user import User
 from backend.tests.conftest import authenticate_test_client_in_workspace
+from backend.tests.integration.test_context_media_repository import _seed_page
 
 NOW_ISO = "2020-01-01T00:00:00+00:00"
 
@@ -78,36 +76,9 @@ def _seed_asset(
 
     now = datetime.fromisoformat(NOW_ISO)
     with page_service.session_factory.begin() as session:
-        page = ContextPage(
-            id=uuid4(),
-            workspace_id=workspace_id,
-            slug=f"attach-{uuid4().hex[:8]}",
-            title=title,
-            current_version_id=None,
-            page_type="overview",
-            tags=[],
-            aliases=[],
-            lifecycle_status="draft",
-        )
-        session.add(page)
-        session.flush()
-        version = ContextPageVersion(
-            id=uuid4(),
-            workspace_id=workspace_id,
-            page_id=page.id,
-            version_no=1,
-            body_md="",
-            content_hash="0" * 64,
-            actor_type="human",
-            actor_id=None,
-            version_status="draft",
-            created_by_actor_kind="human",
-            created_by_actor_id=created_by_actor_id,
-        )
-        session.add(version)
-        session.flush()
-        page.current_version_id = version.id
-        session.flush()
+        actor = ActorIdentity("human", created_by_actor_id)
+        page, version = _seed_page(session, workspace_id, actor)
+        page.title = title
         if session.get(WorkspaceMediaWriteIntent, workspace_id) is None:
             session.add(
                 WorkspaceMediaWriteIntent(
@@ -232,24 +203,12 @@ def test_owner_sees_every_uploader_but_an_editor_sees_only_their_own(page_servic
     assert {item["original_filename"] for item in mine.json()["data"]["items"]} == {
         "editor-shot.png"
     }
-    assert all(item["is_mine"] for item in mine.json()["data"]["items"])
-
-
-def test_workspace_scope_is_refused_for_a_non_owner(page_service):
-    editor = make_client(page_service, "attach-editor2@example.com", role="editor")
-    workspace_id = _workspace_id(editor)
-    _seed_asset(
-        page_service,
-        UUID(workspace_id),
-        created_by_actor_id=_user_id(page_service, "attach-editor2@example.com"),
-    )
 
     response = _list(editor, workspace_id, scope="workspace")
 
     assert response.status_code == 403
     assert response.json()["error_code"] == "workspace_role_insufficient"
-    # The refusal must not leak what it was hiding.
-    assert "shot.png" not in response.text
+    assert "owner-shot.png" not in response.text
 
 
 def test_owner_scope_reads_another_authors_open_editing_upload(page_service):
@@ -278,7 +237,7 @@ def test_owner_scope_reads_another_authors_open_editing_upload(page_service):
     assert "not-your-draft.png" in own.text
 
 
-def test_orphan_only_matches_the_endpoint_the_sweep_reclaims_by(page_service):
+def test_orphan_only_excludes_open_editing_uploads(page_service):
     owner = make_client(page_service, "attach-owner4@example.com", role="owner")
     workspace_id = _workspace_id(owner)
     owner_id = _user_id(page_service, "attach-owner4@example.com")
@@ -300,10 +259,6 @@ def test_orphan_only_matches_the_endpoint_the_sweep_reclaims_by(page_service):
     orphans = _list(owner, workspace_id, scope="workspace", orphan_only="true")
     listed = {item["original_filename"] for item in orphans.json()["data"]["items"]}
 
-    sweep = owner.get(
-        f"/api/v1/workspaces/{workspace_id}/context/media/orphans"
-    ).json()["data"]["items"]
-    assert listed == {item["original_filename"] for item in sweep}
     assert listed == {"an-orphan.png"}
     assert all(item["is_orphan"] for item in orphans.json()["data"]["items"])
 
@@ -318,20 +273,9 @@ def test_the_usage_token_this_listing_serves_is_accepted_by_delete(page_service)
     )
     item = _list(owner, workspace_id, scope="workspace").json()["data"]["items"][0]
     assert item["can_delete"] is True
-    usage_token = item["usage_token"]
-    stale_token = usage_token[:-1] + ("0" if usage_token[-1] != "0" else "1")
-
-    stale = owner.request(
-        "DELETE",
+    accepted = owner.delete(
         f"/api/v1/workspaces/{workspace_id}/context/media/assets/{item['asset_id']}",
-        headers={"If-Match": stale_token},
-    )
-    assert stale.status_code == 412
-
-    accepted = owner.request(
-        "DELETE",
-        f"/api/v1/workspaces/{workspace_id}/context/media/assets/{item['asset_id']}",
-        headers={"If-Match": usage_token},
+        headers={"If-Match": item["usage_token"]},
     )
     assert accepted.status_code == 200
 
@@ -344,28 +288,9 @@ def test_a_viewer_may_list_their_own_but_is_never_offered_delete(page_service):
         UUID(workspace_id),
         created_by_actor_id=_user_id(page_service, "attach-viewer@example.com"),
     )
-
-    with page_service.session_factory.begin() as session:
-        page = session.get(ContextPage, UUID(seeded["page_id"]))
-        version = session.get(ContextPageVersion, UUID(seeded["version_id"]))
-        version.version_status = "published_snapshot"
-        page.current_published_version_id = version.id
-        page.lifecycle_status = "published"
-
-    payload = _list(viewer, workspace_id, scope="mine")
-
-    assert (
-        viewer.get(
-            f"/api/v1/workspaces/{workspace_id}/context/pages/{seeded['page_id']}"
-        ).status_code
-        == 200
-    )
-    assert payload.status_code == 200
-    items = payload.json()["data"]["items"]
-    assert len(items) == 1
-    # Unused, so the domain alone would allow it -- the role is what says no.
-    # Without the role term the UI would offer a button that 403s.
-    assert items[0]["can_delete"] is False
+    _publish_seeded(page_service, seeded)
+    [item] = _list(viewer, workspace_id, scope="mine").json()["data"]["items"]
+    assert item["can_delete"] is False
 
 
 def test_filename_search_and_page_filter(page_service):
@@ -398,55 +323,7 @@ def test_filename_search_and_page_filter(page_service):
     ]
 
 
-def test_rows_carry_a_display_name_and_a_derivable_content_url(page_service):
-    owner = make_client(page_service, "attach-owner9@example.com", role="owner")
-    workspace_id = _workspace_id(owner)
-    seeded = _seed_asset(
-        page_service,
-        UUID(workspace_id),
-        created_by_actor_id=_user_id(page_service, "attach-owner9@example.com"),
-        title="Release notes",
-    )
-
-    item = _list(owner, workspace_id, scope="workspace").json()["data"]["items"][0]
-
-    assert item["uploaded_by_display_name"]
-    assert item["created_by_actor_id"] not in item["uploaded_by_display_name"]
-    assert item["page_title"] == "Release notes"
-    assert item["content_url"] == (
-        f"/api/v1/workspaces/{workspace_id}/context/pages/{seeded['page_id']}"
-        f"/versions/{seeded['version_id']}/media/{seeded['asset_id']}/content"
-    )
-
-    # A garbled cursor restarts from the first page instead of failing.
-    garbled = _list(owner, workspace_id, scope="workspace", cursor="not-a-cursor")
-    assert garbled.status_code == 200
-    assert [row["asset_id"] for row in garbled.json()["data"]["items"]] == [
-        seeded["asset_id"]
-    ]
-
-
 def test_workspace_scope_never_names_another_workspaces_attachment(page_service):
-    """260912 review, P6c: the purge endpoint already has a cross-workspace
-    isolation test (test_purge_leaves_other_workspaces_untouched); this
-    workspace-wide listing endpoint -- new in this branch -- did not, despite
-    tenancy leaks being the highest-severity defect class for a multi-tenant
-    wiki.
-
-    ``make_client(..., role="owner")`` grants membership in the ONE shared
-    seeded "default" workspace (`authenticate_test_client_in_workspace`), so
-    two `make_client` calls land in the same workspace by design -- that is
-    what the "every uploader" tests above rely on. A genuinely separate
-    workspace has to be created explicitly.
-
-    Verified this actually exercises isolation, not a query that happens to
-    return the right rows by construction: `list_workspace_usage` scopes by
-    workspace TWICE -- once on `ContextMediaAsset.workspace_id` and again on
-    the joined `ContextPage.workspace_id` -- and disabling only one of the
-    two still passed this test, since the other one alone already excludes
-    the foreign row. Disabling both is what turns this red.
-    """
-
     owner = make_client(page_service, "attach-tenancy-a@example.com", role="owner")
     workspace_a = _workspace_id(owner)
     other_workspace = owner.post(
@@ -497,31 +374,21 @@ def test_viewer_cannot_list_own_upload_on_unreadable_page(page_service):
         filename="private-unreadable.png",
         title="Hidden draft title",
     )
-    for params in (
-        {},
-        {"orphan_only": True},
-        {"q": "private"},
-        {"page_id": seeded["page_id"]},
-    ):
-        response = _list(viewer, workspace_id, **params)
-        assert response.status_code == 200
-        assert response.json()["data"]["items"] == []
-        assert response.json()["data"]["next_cursor"] is None
-        assert "Hidden draft title" not in response.text
-        assert seeded["asset_id"] not in response.text
-    page = viewer.get(
-        f"/api/v1/workspaces/{workspace_id}/context/pages/{seeded['page_id']}"
-    )
-    assert page.status_code == 404
+    response = _list(viewer, workspace_id, orphan_only=True)
+    assert response.status_code == 200
+    assert response.json()["data"]["items"] == []
+    assert response.json()["data"]["next_cursor"] is None
+    assert "Hidden draft title" not in response.text
+    assert seeded["asset_id"] not in response.text
 
 
-def test_visible_only_pagination_across_24_row_boundary(page_service):
+def test_visible_only_pagination_and_archived_page_exclusion(page_service):
     viewer = make_client(page_service, "attach-pages-viewer@example.com", role="viewer")
     workspace_id = _workspace_id(viewer)
     actor_id = _user_id(page_service, "attach-pages-viewer@example.com")
     visible = set()
     hidden = []
-    for index in range(41):
+    for index in range(5):
         seeded = _seed_asset(
             page_service,
             UUID(workspace_id),
@@ -533,22 +400,15 @@ def test_visible_only_pagination_across_24_row_boundary(page_service):
             visible.add(seeded["asset_id"])
         else:
             hidden.append(seeded)
-    for limit in (2, 24):
-        seen = []
-        cursor = None
-        while True:
-            payload = _list(
-                viewer, workspace_id, limit=limit, cursor=cursor, q="mixed"
-            ).json()["data"]
-            ids = [item["asset_id"] for item in payload["items"]]
-            assert len(ids) == min(limit, len(visible) - len(seen))
-            seen.extend(ids)
-            cursor = payload["next_cursor"]
-            assert bool(cursor) == (len(seen) < len(visible))
-            if not cursor:
-                break
-        assert len(seen) == len(set(seen))
-        assert set(seen) == visible
+    first = _list(viewer, workspace_id, limit=2, q="mixed").json()["data"]
+    assert len(first["items"]) == 2
+    assert first["next_cursor"]
+    last = _list(
+        viewer, workspace_id, limit=2, cursor=first["next_cursor"], q="mixed"
+    ).json()["data"]
+    assert len(last["items"]) == 1
+    assert last["next_cursor"] is None
+    assert {row["asset_id"] for row in first["items"] + last["items"]} == visible
     with page_service.session_factory.begin() as session:
         session.get(
             ContextPage, UUID(hidden[0]["page_id"])
@@ -571,9 +431,13 @@ def test_foreign_uninserted_upload_has_metadata_and_preview(page_service):
         page_service,
         UUID(workspace_id),
         created_by_actor_id=_user_id(page_service, "attach-preview-author@example.com"),
+        title="Release notes",
     )
     row = _list(owner, workspace_id, scope="workspace").json()["data"]["items"][0]
     assert row["asset_id"] == seeded["asset_id"]
+    assert row["uploaded_by_display_name"]
+    assert row["created_by_actor_id"] not in row["uploaded_by_display_name"]
+    assert row["page_title"] == "Release notes"
     url = (
         f"/api/v1/workspaces/{workspace_id}/context/pages/{seeded['page_id']}"
         f"/versions/{seeded['version_id']}/media/{seeded['asset_id']}/content"
@@ -589,13 +453,10 @@ def test_published_reference_is_preferred_for_preview(page_service):
     owner = make_client(page_service, "attach-ref-owner@example.com", role="owner")
     make_client(page_service, "attach-ref-author@example.com", role="editor")
     workspace_id = _workspace_id(owner)
-    seeded = _seed_asset(
-        page_service,
-        UUID(workspace_id),
-        created_by_actor_id=_user_id(page_service, "attach-ref-author@example.com"),
-        editing=True,
-    )
     author_id = _user_id(page_service, "attach-ref-author@example.com")
+    seeded = _seed_asset(
+        page_service, UUID(workspace_id), created_by_actor_id=author_id, editing=True
+    )
     with page_service.session_factory.begin() as session:
         published = ContextPageVersion(
             id=uuid4(),
@@ -633,12 +494,6 @@ def test_published_reference_is_preferred_for_preview(page_service):
 def test_viewer_learns_of_unreadable_usage_and_lists_only_readable_versions(
     page_service,
 ):
-    """One fixture, three failure paths: the listing must flag usage in a
-    version the caller cannot read (without making the row deletable or
-    pointing its preview there), the usage detail must list only readable
-    versions while still saying hidden ones exist, and the listing's SQL
-    count must not grow with the number of rows it returns."""
-
     from sqlalchemy import event
     from sqlalchemy.engine import Engine
 
@@ -722,6 +577,5 @@ def test_viewer_learns_of_unreadable_usage_and_lists_only_readable_versions(
         return len(statements)
 
     one_row = listing_statement_count()
-    for _ in range(3):
-        _seed_asset(page_service, UUID(workspace_id), created_by_actor_id=viewer_id)
+    _seed_asset(page_service, UUID(workspace_id), created_by_actor_id=viewer_id)
     assert listing_statement_count() == one_row

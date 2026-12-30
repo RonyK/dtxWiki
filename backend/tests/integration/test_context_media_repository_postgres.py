@@ -10,10 +10,7 @@ from backend.context_media.adapters.sqlalchemy import (
     SqlAlchemyContextMediaRepository,
 )
 from backend.context_media.application import RegisterMediaAsset, SyncVersionUsage
-from backend.context_media.domain import (
-    ActorIdentity,
-    ContextMediaOwnershipError,
-)
+from backend.context_media.domain import ContextMediaOwnershipError
 from backend.models.context_media import (
     ContextMediaAsset,
     ContextMediaLogicalCharge,
@@ -22,9 +19,7 @@ from backend.models.context_media import (
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.tests.integration.test_context_media_repository import (
     NOW,
-    _candidate,
-    _seed_page,
-    _seed_shared_image,
+    _seed_candidate,
 )
 from backend.tests.utils.postgres import (
     create_isolated_postgres_metadata,
@@ -85,24 +80,11 @@ def test_postgres_usage_and_tombstone_serialize_on_page_then_asset_lock(
         tracking_lock_page,
     )
     try:
-        actor = ActorIdentity("human", "postgres-context-media-race")
         with session_factory.begin() as session:
             workspace = seed_default_workspace(session)
-            page, version = _seed_page(session, workspace.id, actor)
-            blob, inspection_id = _seed_shared_image(session, workspace.id)
+            page, version, candidate = _seed_candidate(session)
             repository = SqlAlchemyContextMediaRepository(session)
-            asset = RegisterMediaAsset().execute(
-                repository,
-                _candidate(
-                    workspace.id,
-                    page.id,
-                    version.id,
-                    blob,
-                    inspection_id,
-                    actor,
-                ),
-                now=NOW,
-            )
+            asset = RegisterMediaAsset().execute(repository, candidate, now=NOW)
             unused = repository.get_page_asset_usage(
                 workspace.id, page.id, asset.asset_id
             )
@@ -162,18 +144,9 @@ def test_postgres_usage_and_tombstone_serialize_on_page_then_asset_lock(
                 ContextMediaAsset,
                 {"workspace_id": workspace_id, "id": asset_id},
             )
-            charge = session.scalar(
-                select(ContextMediaLogicalCharge).where(
-                    ContextMediaLogicalCharge.workspace_id == workspace_id,
-                    ContextMediaLogicalCharge.asset_id == asset_id,
-                )
-            )
-            usage = session.scalar(
-                select(ContextMediaUsage).where(
-                    ContextMediaUsage.workspace_id == workspace_id,
-                    ContextMediaUsage.asset_id == asset_id,
-                )
-            )
+            key = {"workspace_id": workspace_id, "asset_id": asset_id}
+            charge = session.scalar(select(ContextMediaLogicalCharge).filter_by(**key))
+            usage = session.scalar(select(ContextMediaUsage).filter_by(**key))
             assert persisted is not None
             assert persisted.association_state == "tombstoned"
             assert charge is not None and charge.state == "released"

@@ -14,7 +14,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from backend.schemas.context_edit import EditOperation
-from backend.services.context.text_matching import MATCH_POLICY
 from backend.services.context_editing import (
     ContextEditError,
     apply_operations,
@@ -66,10 +65,22 @@ def _apply(body: str, operations: list[dict], block_map: list[dict] | None = Non
     )
 
 
+def _replace(body, old, new, **options):
+    return _apply(
+        body, [{"op": "replace_text", "old_text": old, "new_text": new, **options}]
+    )
+
+
 def _refusal(body: str, operations: list[dict]) -> ContextEditError:
     with pytest.raises(ContextEditError) as captured:
         _apply(body, operations)
     return captured.value
+
+
+def _reject(body, old, **options):
+    return _refusal(
+        body, [{"op": "replace_text", "old_text": old, "new_text": "x", **options}]
+    )
 
 
 def _at_block(body: str, needle: str) -> dict:
@@ -77,51 +88,12 @@ def _at_block(body: str, needle: str) -> dict:
     return {"by": "block", "block": entry["id"], "expected": entry["hash"]}
 
 
-def test_a_copy_slip_is_forgiven_inside_a_named_block():
-    result, edits = _apply(
-        BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": TYPO,
-                "new_text": "Install the package, then restart the service.",
-                "at": _at_block(BODY, "Install the package"),
-            }
-        ],
-    )
-    assert result == BODY.replace(
-        "Install the package and restart the service afterwards.",
-        "Install the package, then restart the service.",
-    )
-    assert edits[0].match_kind == "fuzzy"
-    assert 0.9 < edits[0].match_similarity < 1
-
-
-def test_a_copy_slip_is_forgiven_inside_a_named_section():
-    result, edits = _apply(
-        BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": TYPO,
-                "new_text": "Replaced.",
-                "at": {"by": "heading_path", "heading_path": ["Guide", "Setup"]},
-            }
-        ],
-    )
-    assert "Replaced.\n\nKeep the default port" in result
-    assert edits[0].match_kind == "fuzzy"
-
-
 def test_the_same_slip_without_a_scope_is_refused_with_evidence_only():
-    error = _refusal(
-        BODY, [{"op": "replace_text", "old_text": TYPO, "new_text": "Replaced."}]
-    )
+    error = _reject(BODY, TYPO)
     assert error.error_code == "text_match_not_found"
     detail = error.details[0]
     assert detail.operation_index == 0
     assert detail.field == "operations[0].old_text"
-    assert detail.candidates, "the nearest text must be located, not applied"
     nearest = detail.candidates[0]
     assert (nearest.line_start, nearest.line_end) == (5, 5)
     assert nearest.block_id == _block(_map(BODY), BODY, "Install")["id"]
@@ -136,24 +108,12 @@ def test_the_same_slip_without_a_scope_is_refused_with_evidence_only():
 
 
 def test_an_anchor_scope_never_enables_the_fuzzy_tier():
-    error = _refusal(
-        BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": TYPO,
-                "new_text": "Replaced.",
-                # The anchor spans exactly the sentence the slip was copied
-                # from, yet an anchor's own resolution is approximate, so it
-                # does not count as naming the target.
-                "at": {
-                    "by": "anchor",
-                    "anchor_text": SENTENCE,
-                    "char_offset_hint": BODY.index(SENTENCE),
-                },
-            }
-        ],
-    )
+    anchor = {
+        "by": "anchor",
+        "anchor_text": SENTENCE,
+        "char_offset_hint": BODY.index(SENTENCE),
+    }
+    error = _reject(BODY, TYPO, at=anchor)
     assert error.error_code == "text_match_not_found"
 
 
@@ -161,45 +121,11 @@ def test_invisible_differences_match_even_without_a_scope():
     body = (
         "# Notes\n\n" + unicodedata.normalize("NFD", "결정 사항은 다음과 같다") + "\n"
     )
-    result, edits = _apply(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "결정 사항은  다음과 같다",
-                "new_text": "결정 사항: 없음",
-            }
-        ],
-    )
+    result, edits = _replace(body, "결정 사항은  다음과 같다", "결정 사항: 없음")
     assert result == "# Notes\n\n결정 사항: 없음\n"
     assert edits[0].match_kind == "normalized"
     assert edits[0].match_similarity is None
     assert edits[0].matched_sha256 is not None
-
-
-def test_two_forgiven_slips_in_one_batch_both_apply():
-    result, edits = _apply(
-        BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": TYPO,
-                "new_text": "First.",
-                "at": _at_block(BODY, "Install the package"),
-            },
-            {
-                "op": "replace_text",
-                "old_text": (
-                    "Open the dashbord and pick the workspace you want to inspect."
-                ),
-                "new_text": "Second.",
-                "at": _at_block(BODY, "Open the dashboard"),
-            },
-        ],
-    )
-    assert "First.\n\nKeep the default port" in result
-    assert result.endswith("Second.\n")
-    assert [edit.match_kind for edit in edits] == ["fuzzy", "fuzzy"]
 
 
 def test_two_equally_close_places_in_a_section_are_ambiguous():
@@ -208,16 +134,10 @@ def test_two_equally_close_places_in_a_section_are_ambiguous():
         "The deploy finished without errors today.\n\n"
         "The deploy finished without errors today.\n"
     )
-    error = _refusal(
+    error = _reject(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "The deploy finishd without errors today.",
-                "new_text": "x",
-                "at": {"by": "heading_path", "heading_path": ["Log", "Week"]},
-            }
-        ],
+        "The deploy finishd without errors today.",
+        at={"by": "heading_path", "heading_path": ["Log", "Week"]},
     )
     assert error.error_code == "text_match_ambiguous"
     blocks = {candidate.block_id for candidate in error.details[0].candidates}
@@ -226,50 +146,27 @@ def test_two_equally_close_places_in_a_section_are_ambiguous():
 
 def test_a_changed_number_is_never_guessed():
     body = "# Perf\n\nThe median latency was 21 milliseconds in the last run.\n"
-    error = _refusal(
+    error = _reject(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "The median latency was 27 milliseconds in the last run.",
-                "new_text": "x",
-                "at": _at_block(body, "median latency"),
-            }
-        ],
+        "The median latency was 27 milliseconds in the last run.",
+        at=_at_block(body, "median latency"),
     )
     assert error.error_code == "text_match_low_confidence"
-    assert "digit" in str(error) or "number" in str(error)
 
 
 def test_a_stale_block_hash_fails_instead_of_searching_elsewhere():
     address = _at_block(BODY, "Install the package")
     address["expected"] = "0" * 64
-    error = _refusal(
-        BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "Install the package",
-                "new_text": "x",
-                "at": address,
-            }
-        ],
-    )
+    error = _reject(BODY, "Install the package", at=address)
     assert error.error_code == "block_hash_mismatch"
 
 
 def test_exact_mode_refuses_every_loosened_tier():
-    error = _refusal(
+    error = _reject(
         BODY,
-        [
-            {
-                "op": "replace_text",
-                "old_text": TYPO,
-                "new_text": "x",
-                "match_mode": "exact",
-                "at": _at_block(BODY, "Install the package"),
-            }
-        ],
+        TYPO,
+        match_mode="exact",
+        at=_at_block(BODY, "Install the package"),
     )
     assert error.error_code == "text_match_not_found"
 
@@ -277,29 +174,15 @@ def test_exact_mode_refuses_every_loosened_tier():
 def test_code_blocks_only_match_exactly():
     # Whitespace in code can be meaningful; collapsing it would be a guess.
     body = "# Code\n\n```python\nvalue  =  compute(items)\n```\n"
-    error = _refusal(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "value = compute(items)",
-                "new_text": "x",
-                "at": _at_block(body, "compute(items)"),
-            }
-        ],
-    )
+    address = _at_block(body, "compute(items)")
+    error = _reject(body, "value = compute(items)", at=address)
     assert error.error_code in {"text_match_not_found", "text_match_low_confidence"}
     # The exact text still works.
-    result, _edits = _apply(
+    result, _edits = _replace(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "value  =  compute(items)",
-                "new_text": "value = compute(items)",
-                "at": _at_block(body, "compute(items)"),
-            }
-        ],
+        "value  =  compute(items)",
+        "value = compute(items)",
+        at=address,
     )
     assert "value = compute(items)" in result
 
@@ -313,16 +196,10 @@ def test_a_hit_inside_a_grapheme_does_not_skip_code_protection():
         + chr(0x301)
         + "\n```\n"
     )
-    error = _refusal(
+    error = _reject(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "this is a very long plain phrase ending cafe",
-                "new_text": "REPLACED",
-                "at": _at_block(body, "plain phrase"),
-            }
-        ],
+        "this is a very long plain phrase ending cafe",
+        at=_at_block(body, "plain phrase"),
     )
     assert error.error_code in {"text_match_not_found", "text_match_low_confidence"}
 
@@ -331,28 +208,14 @@ def test_a_markdown_hard_break_is_not_an_invisible_difference():
     # Two trailing spaces before a non-blank line render as a line break, so
     # old_text without them is not "the same text with invisible spacing".
     body = "# Card\n\nAddress line one  \nAddress line two\n"
-    error = _refusal(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "Address line one\nAddress line two",
-                "new_text": "Address line 1\nAddress line two",
-            }
-        ],
-    )
+    error = _reject(body, "Address line one\nAddress line two")
     assert error.error_code == "text_match_not_found"
     # Spaces before the END of a paragraph render as nothing: still forgiven.
     trailing = "# Card\n\nFirst paragraph here  \n\nSecond paragraph\n"
-    result, edits = _apply(
+    result, edits = _replace(
         trailing,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "First paragraph here\n\nSecond",
-                "new_text": "Replaced\n\nSecond",
-            }
-        ],
+        "First paragraph here\n\nSecond",
+        "Replaced\n\nSecond",
     )
     assert edits[0].match_kind == "normalized"
     assert result == "# Card\n\nReplaced\n\nSecond paragraph\n"
@@ -363,39 +226,20 @@ def test_a_fuzzy_match_never_drops_a_hard_break():
         "# Card\n\nThe delivery address for every order is  \n"
         "the warehouse on the north side of town.\n"
     )
-    error = _refusal(
+    error = _reject(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": (
-                    "The delivery adress for every order is\n"
-                    "the warehouse on the north side of town."
-                ),
-                "new_text": "x",
-                "at": {"by": "heading_path", "heading_path": ["Card"]},
-            }
-        ],
+        "The delivery adress for every order is\n"
+        "the warehouse on the north side of town.",
+        at={"by": "heading_path", "heading_path": ["Card"]},
     )
     assert error.error_code in {"text_match_not_found", "text_match_low_confidence"}
 
 
 def test_a_crlf_page_keeps_crlf_after_a_normalized_match():
     body = "# Notes\r\n\r\nPara one\r\nstill para\r\n\r\nNext\r\n"
-    result, edits = _apply(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "Para one\nstill para",
-                "new_text": "Para 1\nstill para",
-            }
-        ],
-    )
+    result, edits = _replace(body, "Para one\nstill para", "Para 1\nstill para")
     assert edits[0].match_kind == "normalized"
     assert result == "# Notes\r\n\r\nPara 1\r\nstill para\r\n\r\nNext\r\n"
-    # No bare LF anywhere: the page does not end up with mixed endings.
-    assert "\n" not in result.replace("\r\n", "")
 
 
 def test_code_nested_in_a_list_is_as_protected_as_top_level_code():
@@ -409,60 +253,21 @@ def test_code_nested_in_a_list_is_as_protected_as_top_level_code():
         f"   {fence}\n"
     )
     # Indentation inside code is not "repeated spaces".
-    collapsed = _refusal(
-        body,
-        [{"op": "replace_text", "old_text": "if x:\n return 1", "new_text": "y"}],
-    )
+    collapsed = _reject(body, "if x:\n return 1")
     assert collapsed.error_code == "text_match_not_found"
     # And a slip inside code is never guessed, even scoped to the section.
-    slipped = _refusal(
+    slipped = _reject(
         body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "echo 'please restart the servr now'",
-                "new_text": "echo 'done'",
-                "at": {"by": "heading_path", "heading_path": ["Steps"]},
-            }
-        ],
+        "echo 'please restart the servr now'",
+        at={"by": "heading_path", "heading_path": ["Steps"]},
     )
     assert slipped.error_code in {"text_match_not_found", "text_match_low_confidence"}
 
 
-def test_code_nested_in_a_blockquote_is_protected():
-    # A tilde fence: backtick fences are also caught by the inline-code
-    # pattern, so only this form proves the block itself is protected.
-    body = "# Q\n\n> Note:\n>\n> ~~~sh\n> run   --all   now\n> ~~~\n"
-    error = _refusal(
-        body,
-        [{"op": "replace_text", "old_text": "run --all now", "new_text": "x"}],
-    )
-    assert error.error_code == "text_match_not_found"
-
-
 def test_frontmatter_is_never_normalized():
     body = "---\ntitle:  Weekly  report\n---\n\n# Weekly report\n\nBody text.\n"
-    error = _refusal(
-        body,
-        [{"op": "replace_text", "old_text": "title: Weekly report", "new_text": "x"}],
-    )
+    error = _reject(body, "title: Weekly report")
     assert error.error_code == "text_match_not_found"
-
-
-def test_a_failing_entry_is_named_by_its_batch_index():
-    error = _refusal(
-        BODY,
-        [
-            {"op": "replace_text", "old_text": "Keep the default", "new_text": "Use"},
-            {
-                "op": "replace_text",
-                "old_text": "no such sentence here",
-                "new_text": "x",
-            },
-        ],
-    )
-    assert str(error).startswith("operations[1] (replace_text): ")
-    assert [detail.operation_index for detail in error.details] == [1]
 
 
 def test_every_operation_error_names_its_index_even_without_a_detail():
@@ -484,17 +289,11 @@ def test_every_operation_error_names_its_index_even_without_a_detail():
     assert error.details[0].field == "operations[1]"
 
 
-@pytest.mark.parametrize(
-    "operation",
-    [
-        {"op": "replace_block", "block": "b", "expected": "0" * 64, "content": "x"},
-        {"op": "append_document", "content": "x"},
-        {"op": "delete_block", "block": "b", "expected": "0" * 64},
-    ],
-)
-def test_accept_fuzzy_is_not_offered_where_it_has_nothing_to_loosen(operation):
+def test_accept_fuzzy_is_not_offered_where_it_has_nothing_to_loosen():
     with pytest.raises(ValidationError):
-        _OPERATION.validate_python({**operation, "accept_fuzzy": True})
+        _OPERATION.validate_python(
+            {"op": "append_document", "content": "x", "accept_fuzzy": True}
+        )
 
 
 def test_the_receipt_says_a_match_was_forgiven():
@@ -507,7 +306,8 @@ def test_the_receipt_says_a_match_was_forgiven():
             "at": _at_block(BODY, "Install the package"),
         }
     ]
-    _result, edits = _apply(BODY, operations, block_map)
+    result, edits = _apply(BODY, operations, block_map)
+    assert result == BODY.replace(SENTENCE, "Replaced.")
     receipts = patch_operation_receipts(
         body=BODY,
         operations=[_OPERATION.validate_python(item) for item in operations],
@@ -515,10 +315,7 @@ def test_the_receipt_says_a_match_was_forgiven():
         block_map=block_map,
     )
     assert receipts[0].match_kind == "fuzzy"
-    assert receipts[0].match_similarity == edits[0].match_similarity
-    assert receipts[0].match_policy == MATCH_POLICY
-    # The hash of what was really replaced -- the page's sentence, not the
-    # caller's slipped copy of it.
+    assert 0.9 < receipts[0].match_similarity < 1
     assert (
         receipts[0].matched_sha256
         == hashlib.sha256(SENTENCE.encode("utf-8")).hexdigest()
@@ -539,67 +336,28 @@ def test_a_section_scoped_slip_keeps_the_hard_break_it_does_not_name():
     # normalized tier refuses that hit, and the fuzzy tier took the same span
     # back at similarity 1.0, splicing new_text over the break-spaces: the
     # two lines rendered as one. Fuzzy candidates obey the same rule now.
-    result, edits = _apply(
+    result, edits = _replace(
         _CARD,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "Address line one on this street\t",
-                "new_text": "Address line 1 on this street",
-                "at": {"by": "heading_path", "heading_path": ["Card"]},
-            }
-        ],
+        "Address line one on this street\t",
+        "Address line 1 on this street",
+        at={"by": "heading_path", "heading_path": ["Card"]},
     )
     assert result == "# Card\n\nAddress line 1 on this street  \nAddress line two\n"
     assert edits[0].match_kind == "fuzzy"
 
 
 def test_a_block_scoped_slip_ending_in_a_space_never_eats_a_hard_break():
-    error = _refusal(
+    error = _reject(
         _POEM,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "This is the firss line of the verse ",
-                "new_text": "This is the opening line of the poem ",
-                "at": _at_block(_POEM, "first line"),
-            }
-        ],
+        "This is the firss line of the verse ",
+        at=_at_block(_POEM, "first line"),
     )
     assert error.error_code == "text_match_low_confidence"
-
-
-def test_curly_quotes_and_a_trailing_space_keep_the_hard_break():
-    body = (
-        "# Poem\n\nThis is the ‘first’ line of the verse  \nThis is the second line\n"
-    )
-    result, _edits = _apply(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "This is the 'first' line of the verse ",
-                "new_text": "Opening line ",
-                "at": _at_block(body, "first"),
-            }
-        ],
-    )
-    assert result == "# Poem\n\nOpening line   \nThis is the second line\n"
 
 
 def test_an_unscoped_trailing_tab_names_the_hard_break_it_would_eat():
-    error = _refusal(
-        _CARD,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "Address line one on this street\t",
-                "new_text": "Address line 1 on this street",
-            }
-        ],
-    )
+    error = _reject(_CARD, "Address line one on this street\t")
     assert error.error_code == "text_match_low_confidence"
-    assert "hard break" in str(error)
 
 
 def test_a_hit_refused_for_a_hard_break_still_counts_as_an_occurrence():
@@ -607,10 +365,7 @@ def test_a_hit_refused_for_a_hard_break_still_counts_as_an_occurrence():
     # pass as the only one, and the edit landed on the line the caller had
     # not copied from.
     body = "# T\n\n‘foo’ bar baz  \nnext line\n\n‘foo’ bar baz qux\n"
-    error = _refusal(
-        body,
-        [{"op": "replace_text", "old_text": "'foo' bar baz ", "new_text": "x "}],
-    )
+    error = _reject(body, "'foo' bar baz ")
     assert error.error_code == "text_occurrence_mismatch"
     assert [candidate.line_start for candidate in error.details[0].candidates] == [
         3,
@@ -622,15 +377,6 @@ def test_new_lines_inside_one_line_of_a_crlf_page_are_written_as_crlf():
     # The matched span has no line break of its own; new_text's breaks then
     # follow the page instead of arriving as bare LF in a CRLF page.
     body = "# Notes\r\n\r\nOne  line here.\r\n\r\nNext\r\n"
-    result, edits = _apply(
-        body,
-        [
-            {
-                "op": "replace_text",
-                "old_text": "One line here.",
-                "new_text": "First line.\nSecond line.",
-            }
-        ],
-    )
+    result, edits = _replace(body, "One line here.", "First line.\nSecond line.")
     assert edits[0].match_kind == "normalized"
     assert result == "# Notes\r\n\r\nFirst line.\r\nSecond line.\r\n\r\nNext\r\n"

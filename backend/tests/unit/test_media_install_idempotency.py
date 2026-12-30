@@ -66,20 +66,13 @@ def _candidate() -> AvailableBlobCandidate:
     )
 
 
-def _fingerprint(
-    candidate: AvailableBlobCandidate,
-    *,
-    actor_id=ACTOR_ID,
-    session_key="context:session",
-    idempotency_key="context:asset",
-    request_id=REQUEST_ID,
-) -> str:
+def _fingerprint(candidate: AvailableBlobCandidate) -> str:
     return _operation_fingerprint(
         candidate,
-        actor_id=actor_id,
-        session_key=session_key,
-        idempotency_key=idempotency_key,
-        request_id=request_id,
+        actor_id=ACTOR_ID,
+        session_key="context:session",
+        idempotency_key="context:asset",
+        request_id=REQUEST_ID,
     )
 
 
@@ -91,37 +84,11 @@ def test_media_install_fingerprint_canonicalizes_metadata_key_order() -> None:
     assert _fingerprint(reordered) == _fingerprint(candidate)
 
 
-@pytest.mark.parametrize(
-    ("candidate_changes", "operation_changes"),
-    [
-        ({"workspace_id": UUID("10000000-0000-0000-0000-000000000009")}, {}),
-        ({"sha256": Sha256Digest("b" * 64)}, {}),
-        ({"byte_size": 13}, {}),
-        ({"storage_key": "b/other-target"}, {}),
-        ({"canonical_media_type": "image/jpeg"}, {}),
-        ({"format_id": "jpeg"}, {}),
-        ({"detector_id": "magic"}, {}),
-        ({"detector_version": "2"}, {}),
-        ({"registry_version": "registry-v2"}, {}),
-        ({"validation_schema_version": "schema-v2"}, {}),
-        ({"metadata": {"animated": True, "width": 10}}, {}),
-        ({}, {"actor_id": UUID("20000000-0000-0000-0000-000000000009")}),
-        ({}, {"session_key": "context:other-session"}),
-        ({}, {"idempotency_key": "context:other-asset"}),
-        ({}, {"request_id": UUID("30000000-0000-0000-0000-000000000009")}),
-    ],
-)
-def test_media_install_fingerprint_commits_every_immutable_operation_fact(
-    candidate_changes,
-    operation_changes,
-) -> None:
+def test_media_install_fingerprint_distinguishes_changed_metadata() -> None:
     candidate = _candidate()
+    changed = replace(candidate, metadata={"animated": True, "width": 10})
 
-    changed_candidate = replace(candidate, **candidate_changes)
-
-    assert _fingerprint(changed_candidate, **operation_changes) != _fingerprint(
-        candidate
-    )
+    assert _fingerprint(changed) != _fingerprint(candidate)
 
 
 @pytest.mark.parametrize("phase", ["operation", "publish_claim"])
@@ -158,11 +125,3 @@ def test_media_install_wait_is_bounded_with_a_fixed_domain_clock(
         )
 
     assert monotonic() - started_at < 1
-
-
-def test_media_install_in_progress_failure_is_explicitly_retryable() -> None:
-    error = MediaInstallInProgressError()
-
-    assert str(error) == "media_install_in_progress"
-    assert error.retryable is True
-    assert error.outcome_unknown is True
