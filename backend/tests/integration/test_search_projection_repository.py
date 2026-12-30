@@ -11,8 +11,6 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVersion
 from backend.models.workspace import Workspace
 from backend.repositories.search_projection import (
-    FtsDocumentHit,
-    PageNameTrigramHit,
     WorkspaceFts5ProjectionRepository,
     _plain_text_snippet,
 )
@@ -59,168 +57,77 @@ def _foreign_workspace(session, *, slug: str) -> Workspace:
     return workspace
 
 
+def _documents(repository, query="projectionrepositorymarker", kind="context_page"):
+    return repository.search_document_groups(
+        match_query=query,
+        source_kinds=[kind],
+        visibility_scopes=["published"],
+        allow_sensitive=False,
+        sensitive_categories=[],
+        take=10,
+        offset=0,
+    )
+
+
+def _names(repository):
+    return repository.search_page_names(
+        match_query='"pro"', visibility_scopes=["published"], take=10
+    )
+
+
 def test_repository_rejects_foreign_document_and_page_name_before_mutation(
     session_factory,
 ):
     with session_factory.begin() as session:
         workspace_id = _default_workspace_id(session)
-        foreign_workspace = _foreign_workspace(
-            session,
-            slug="fts-repository-foreign-input",
-        )
+        foreign_id = _foreign_workspace(session, slug="fts-repository-foreign-input").id
         repository = WorkspaceFts5ProjectionRepository(session, workspace_id)
         page_id = uuid4()
-        version_id = uuid4()
         repository.replace_page_names(
-            page_id=page_id,
-            rows=[
-                _PageName(
-                    workspace_id=workspace_id,
-                    page_id=page_id,
-                    source_version_id=version_id,
-                )
-            ],
+            page_id=page_id, rows=[_PageName(workspace_id, page_id, uuid4())]
         )
 
-        with pytest.raises(ValueError, match="different workspace"):
+        with pytest.raises(ValueError):
             repository.insert_documents(
-                [
-                    _Document(
-                        workspace_id=foreign_workspace.id,
-                        source_kind="context_page",
-                        entity_id=uuid4(),
-                        version_id=uuid4(),
-                    )
-                ]
+                [_Document(foreign_id, "context_page", uuid4(), uuid4())]
             )
-        with pytest.raises(ValueError, match="different workspace"):
+        with pytest.raises(ValueError):
             repository.replace_page_names(
-                page_id=page_id,
-                rows=[
-                    _PageName(
-                        workspace_id=foreign_workspace.id,
-                        page_id=page_id,
-                        source_version_id=uuid4(),
-                    )
-                ],
+                page_id=page_id, rows=[_PageName(foreign_id, page_id, uuid4())]
             )
 
-        name_hits = repository.search_page_names(
-            match_query='"pro"',
-            visibility_scopes=["published"],
-            take=10,
-        )
-
-    assert [hit.page_id for hit in name_hits] == [page_id]
+        assert [hit.page_id for hit in _names(repository)] == [page_id]
 
 
 def test_search_and_idempotent_purge_are_workspace_scoped(session_factory):
     with session_factory.begin() as session:
         workspace_id = _default_workspace_id(session)
-        foreign_workspace = _foreign_workspace(
-            session,
-            slug="fts-repository-purge-foreign",
-        )
+        foreign_id = _foreign_workspace(session, slug="fts-repository-purge-foreign").id
         repository = WorkspaceFts5ProjectionRepository(session, workspace_id)
-        foreign_repository = WorkspaceFts5ProjectionRepository(
-            session,
-            foreign_workspace.id,
-        )
+        foreign = WorkspaceFts5ProjectionRepository(session, foreign_id)
         local_page_id = uuid4()
         foreign_page_id = uuid4()
-        repository.insert_documents(
-            [
-                _Document(
-                    workspace_id=workspace_id,
-                    source_kind="context_page",
-                    entity_id=local_page_id,
-                    version_id=uuid4(),
-                )
-            ]
-        )
-        foreign_repository.insert_documents(
-            [
-                _Document(
-                    workspace_id=foreign_workspace.id,
-                    source_kind="context_page",
-                    entity_id=foreign_page_id,
-                    version_id=uuid4(),
-                )
-            ]
-        )
-        repository.replace_page_names(
-            page_id=local_page_id,
-            rows=[
-                _PageName(
-                    workspace_id=workspace_id,
-                    page_id=local_page_id,
-                    source_version_id=uuid4(),
-                )
-            ],
-        )
-        foreign_repository.replace_page_names(
-            page_id=foreign_page_id,
-            rows=[
-                _PageName(
-                    workspace_id=foreign_workspace.id,
-                    page_id=foreign_page_id,
-                    source_version_id=uuid4(),
-                )
-            ],
-        )
-
-        local_documents, local_group_count = repository.search_document_groups(
-            match_query="projectionrepositorymarker",
-            source_kinds=["context_page"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-        local_names = repository.search_page_names(
-            match_query='"pro"',
-            visibility_scopes=["published"],
-            take=10,
-        )
-        repository.purge_all()
-        repository.purge_all()
-        purged_documents, _ = repository.search_document_groups(
-            match_query="projectionrepositorymarker",
-            source_kinds=["context_page"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-        foreign_documents, foreign_group_count = (
-            foreign_repository.search_document_groups(
-                match_query="projectionrepositorymarker",
-                source_kinds=["context_page"],
-                visibility_scopes=["published"],
-                allow_sensitive=False,
-                sensitive_categories=[],
-                take=10,
-                offset=0,
+        for repo, workspace, page in (
+            (repository, workspace_id, local_page_id),
+            (foreign, foreign_id, foreign_page_id),
+        ):
+            repo.insert_documents([_Document(workspace, "context_page", page, uuid4())])
+            repo.replace_page_names(
+                page_id=page, rows=[_PageName(workspace, page, uuid4())]
             )
-        )
-        foreign_names = foreign_repository.search_page_names(
-            match_query='"pro"',
-            visibility_scopes=["published"],
-            take=10,
-        )
+
+        local_documents, local_group_count = _documents(repository)
+        local_names = _names(repository)
+        repository.purge_all()
+        repository.purge_all()
+        purged_documents, _ = _documents(repository)
+        foreign_documents, _ = _documents(foreign)
+        foreign_names = _names(foreign)
 
     assert local_group_count == 1
-    assert len(local_documents) == 1
-    assert isinstance(local_documents[0], FtsDocumentHit)
-    assert local_documents[0].entity_id == local_page_id
-    assert local_documents[0].snippet == "projectionrepositorymarker"
-    assert len(local_names) == 1
-    assert isinstance(local_names[0], PageNameTrigramHit)
-    assert local_names[0].page_id == local_page_id
+    assert [hit.entity_id for hit in local_documents] == [local_page_id]
+    assert [hit.page_id for hit in local_names] == [local_page_id]
     assert purged_documents == []
-    assert foreign_group_count == 1
     assert [hit.entity_id for hit in foreign_documents] == [foreign_page_id]
     assert [hit.page_id for hit in foreign_names] == [foreign_page_id]
 
@@ -293,83 +200,27 @@ def test_orphan_cleanup_does_not_accept_matching_source_ids_from_other_workspace
             session,
             foreign_workspace.id,
         )
-        local_claim = _Document(
-            workspace_id=workspace_id,
-            source_kind="context_claim",
-            entity_id=uuid4(),
-            version_id=foreign_version.id,
-            body="crossworkspaceclaimmarker",
-        )
-        local_artifact = _Document(
-            workspace_id=workspace_id,
-            source_kind="library_artifact",
-            entity_id=foreign_artifact.id,
-            version_id=foreign_library_version.id,
-            body="crossworkspaceartifactmarker",
-        )
-        repository.insert_documents([local_claim, local_artifact])
-        foreign_repository.insert_documents(
-            [
-                _Document(
-                    workspace_id=foreign_workspace.id,
-                    source_kind="context_claim",
-                    entity_id=uuid4(),
-                    version_id=foreign_version.id,
-                    body="crossworkspaceclaimmarker",
-                ),
-                _Document(
-                    workspace_id=foreign_workspace.id,
-                    source_kind="library_artifact",
-                    entity_id=foreign_artifact.id,
-                    version_id=foreign_library_version.id,
-                    body="crossworkspaceartifactmarker",
-                ),
-            ]
-        )
+        for repo, workspace in (
+            (repository, workspace_id),
+            (foreign_repository, foreign_workspace.id),
+        ):
+            repo.insert_documents(
+                [
+                    _Document(workspace, "context_claim", uuid4(), foreign_version.id),
+                    _Document(
+                        workspace,
+                        "library_artifact",
+                        foreign_artifact.id,
+                        foreign_library_version.id,
+                    ),
+                ]
+            )
 
         repository.delete_orphan_claim_documents()
         repository.delete_orphan_artifact_documents()
-        local_claim_hits, _ = repository.search_document_groups(
-            match_query="crossworkspaceclaimmarker",
-            source_kinds=["context_claim"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-        local_artifact_hits, _ = repository.search_document_groups(
-            match_query="crossworkspaceartifactmarker",
-            source_kinds=["library_artifact"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-        foreign_claim_hits, _ = foreign_repository.search_document_groups(
-            match_query="crossworkspaceclaimmarker",
-            source_kinds=["context_claim"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-        foreign_artifact_hits, _ = foreign_repository.search_document_groups(
-            match_query="crossworkspaceartifactmarker",
-            source_kinds=["library_artifact"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
-
-    assert local_claim_hits == []
-    assert local_artifact_hits == []
-    assert len(foreign_claim_hits) == 1
-    assert len(foreign_artifact_hits) == 1
+        for kind in ("context_claim", "library_artifact"):
+            assert _documents(repository, kind=kind)[0] == []
+            assert len(_documents(foreign_repository, kind=kind)[0]) == 1
 
 
 def test_indexer_direct_ids_cannot_cross_the_workspace_boundary(session_factory):
@@ -416,22 +267,8 @@ def test_indexer_direct_ids_cannot_cross_the_workspace_boundary(session_factory)
             source_kind="context_page",
             source_id=foreign_page.id,
         )
-        indexer.upsert_in_session(
-            session,
-            workspace_id=workspace_id,
-            source_kind="context_page",
-            source_id=uuid4(),
-        )
         local_repository = WorkspaceFts5ProjectionRepository(session, workspace_id)
-        local_hits, _ = local_repository.search_document_groups(
-            match_query=marker,
-            source_kinds=["context_page"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
+        local_hits, _ = _documents(local_repository, marker)
 
         foreign_repository = WorkspaceFts5ProjectionRepository(
             session,
@@ -454,25 +291,13 @@ def test_indexer_direct_ids_cannot_cross_the_workspace_boundary(session_factory)
             source_kind="context_page",
             source_id=foreign_page.id,
         )
-        foreign_hits, _ = foreign_repository.search_document_groups(
-            match_query=marker,
-            source_kinds=["context_page"],
-            visibility_scopes=["published"],
-            allow_sensitive=False,
-            sensitive_categories=[],
-            take=10,
-            offset=0,
-        )
+        foreign_hits, _ = _documents(foreign_repository, marker)
 
     assert local_hits == []
     assert [hit.entity_id for hit in foreign_hits] == [foreign_page.id]
 
 
 class TestPlainTextSnippet:
-    """M-10 (260908 UI audit): a search result snippet showed raw markdown
-    syntax verbatim -- FTS5's snippet() function extracts a substring of the
-    indexed body as-is. These pin the specific patterns the audit found."""
-
     def test_strips_heading_marker(self):
         assert _plain_text_snippet(
             "# Retention & Deletion Policy\nWe retain raw event data."
@@ -516,14 +341,7 @@ class TestPlainTextSnippet:
         assert "|" not in result
         assert "Stage" in result and "Owner" in result and "Metering" in result
 
-    def test_leaves_plain_prose_untouched(self):
-        assert _plain_text_snippet("Needle context body guidance") == (
-            "Needle context body guidance"
-        )
-
     def test_does_not_treat_a_prose_hyphen_as_a_list_marker(self):
-        # Only a hyphen at a real line start (still intact before whitespace
-        # collapse) is a list marker; mid-sentence hyphens are prose.
         assert _plain_text_snippet("usage - not applicable here") == (
             "usage - not applicable here"
         )

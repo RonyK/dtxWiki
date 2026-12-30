@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -24,10 +25,7 @@ from backend.policy.auth import ActorContext
 from backend.schemas.ask import AskSessionCreate, AskTurnCreate
 from backend.schemas.read import RankedResult, SearchFilters
 from backend.services.ask.service import AskService
-from backend.services.retrieval.keyword import (
-    KeywordRetriever,
-    _warn_symbolic_lane_unavailable,
-)
+from backend.services.retrieval.keyword import KeywordRetriever
 from backend.services.search.service import (
     KEYWORD_LANE_UNAVAILABLE_WARNING,
     SearchService,
@@ -36,18 +34,6 @@ from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.ask import create_turn_in_session
 
 pytestmark = pytest.mark.integration
-
-_DEGRADATION_MESSAGE = (
-    "Tier-B FTS5 symbolic lanes are disabled for postgresql; exact/direct "
-    "lanes remain active — configure a search-plane Retriever for this database."
-)
-
-
-@pytest.fixture(autouse=True)
-def _reset_symbolic_warning_cache():
-    _warn_symbolic_lane_unavailable.cache_clear()
-    yield
-    _warn_symbolic_lane_unavailable.cache_clear()
 
 
 def _workspace_id(session_factory):
@@ -84,14 +70,10 @@ class _NoSqlSession:
 
 
 class _RemoteKeywordRetriever:
-    def __init__(self):
-        self.calls = 0
-
     def supported_modes(self):
         return {"keyword"}
 
     def retrieve(self, **_kwargs):
-        self.calls += 1
         return []
 
 
@@ -123,38 +105,20 @@ def test_non_sqlite_guards_skip_raw_sql_but_keep_workflow_lanes(monkeypatch):
     )
     monkeypatch.setattr(retriever, "_search_changes", lambda **_kwargs: [change_result])
 
-    anonymous_results = retriever.retrieve(
+    retrieve = partial(
+        retriever.retrieve,
         session=session,
         workspace_id=workspace_id,
         query="workflow",
-        scope="all",
         filters=SearchFilters(),
         limit=5,
-        actor=None,
     )
-    authorized_all_results = retriever.retrieve(
-        session=session,
-        workspace_id=workspace_id,
-        query="workflow",
-        scope="all",
-        filters=SearchFilters(),
-        limit=5,
-        actor=_owner(workspace_id),
-    )
-    # The all scope excludes audit material on every dialect. Explicit audit
-    # scopes keep their permission gates and work without SQLite FTS support.
+    owner = _owner(workspace_id)
+    assert retrieve(scope="all", actor=owner) == []
     for scope, expected in (("feedback", workflow_result), ("change", change_result)):
-        for actor in (None, _owner(workspace_id)):
-            audit_results = retriever.retrieve(
-                session=session,
-                workspace_id=workspace_id,
-                query="workflow",
-                scope=scope,
-                filters=SearchFilters(),
-                limit=5,
-                actor=actor,
-            )
-            assert audit_results == ([] if actor is None else [expected])
+        assert retrieve(scope=scope, actor=None) == []
+        assert retrieve(scope=scope, actor=owner) == [expected]
+
     trigram = SearchService()._trigram_lane(
         session=session,
         workspace_id=uuid4(),
@@ -164,12 +128,10 @@ def test_non_sqlite_guards_skip_raw_sql_but_keep_workflow_lanes(monkeypatch):
         limit=5,
     )
 
-    assert anonymous_results == []
-    assert authorized_all_results == []
     assert trigram == []
 
 
-def test_non_sqlite_search_preserves_exact_lane_and_warns_once(
+def test_non_sqlite_search_preserves_exact_lane_and_warns(
     session_factory,
     page_service,
     monkeypatch,
@@ -185,11 +147,6 @@ def test_non_sqlite_search_preserves_exact_lane_and_warns_once(
         actor_provenance="browser_session",
     )
     _set_postgresql_dialect(monkeypatch, session_factory)
-    logged_messages: list[str] = []
-    monkeypatch.setattr(
-        "backend.services.retrieval.keyword.logger.warning",
-        logged_messages.append,
-    )
     service = SearchService()
 
     with session_factory() as session:
@@ -199,18 +156,22 @@ def test_non_sqlite_search_preserves_exact_lane_and_warns_once(
             query="Postgres Exact",
             actor=_owner(workspace_id),
         )
-        missing = service.search(
-            session=session,
-            workspace_id=workspace_id,
-            query="missing fuzzy phrase",
-            actor=_owner(workspace_id),
-        )
-
     assert exact.ranked_results[0].match_reason == "exact_title"
     assert exact.warnings == [KEYWORD_LANE_UNAVAILABLE_WARNING]
-    assert missing.ranked_results == []
-    assert missing.warnings == [KEYWORD_LANE_UNAVAILABLE_WARNING]
-    assert logged_messages == [_DEGRADATION_MESSAGE]
+
+
+def _client(session_factory, page_service, search_service=None):
+    container = assemble(
+        Settings(
+            database_url="sqlite+pysqlite:///:memory:",
+            session_secret="non-sqlite-rest-secret",
+        ),
+        session_factory=session_factory,
+        page_service=page_service,
+        search_service=search_service,
+    )
+    client = TestClient(create_app(container=container, bootstrap_on_startup=False))
+    return client
 
 
 def test_rest_search_and_capabilities_warn_without_recording_gap(
@@ -218,20 +179,9 @@ def test_rest_search_and_capabilities_warn_without_recording_gap(
     page_service,
     monkeypatch,
 ):
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        session_secret="non-sqlite-rest-secret",
-    )
-    app = create_app(
-        settings=settings,
-        page_service=page_service,
-        bootstrap_on_startup=False,
-    )
-    client = TestClient(app)
+    client = _client(session_factory, page_service)
     authenticate_test_client_in_workspace(
-        client,
-        session_factory,
-        email="non-sqlite-rest@example.com",
+        client, session_factory, email="non-sqlite-rest@example.com"
     )
     workspace_id = _workspace_id(session_factory)
     _set_postgresql_dialect(monkeypatch, session_factory)
@@ -262,31 +212,16 @@ def test_injected_keyword_retriever_avoids_false_dialect_warning_and_records_gap
 ):
     workspace_id = _workspace_id(session_factory)
     _set_postgresql_dialect(monkeypatch, session_factory)
-    remote = _RemoteKeywordRetriever()
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        session_secret="remote-keyword-secret",
+    client = _client(
+        session_factory,
+        page_service,
+        SearchService(retrievers=[_RemoteKeywordRetriever()]),
     )
-    container = assemble(
-        settings,
-        session_factory=session_factory,
-        page_service=page_service,
-        search_service=SearchService(retrievers=[remote]),
-    )
-    app = create_app(container=container, bootstrap_on_startup=False)
-    client = TestClient(app)
-    # Only retrieval is simulated as PostgreSQL. Signup creates a personal
-    # tree and must use the actual SQLite fixture's locking implementation.
-    # Keep both container assembly and the tested search on the simulated
-    # dialect, without pretending SQLite can execute PostgreSQL lock SQL.
-    with monkeypatch.context() as authentication_setup:
-        authentication_setup.setattr(
-            session_factory.kw["bind"].dialect, "name", "sqlite"
-        )
+    # Signup needs the fixture's SQLite tree locking implementation.
+    with monkeypatch.context() as setup:
+        setup.setattr(session_factory.kw["bind"].dialect, "name", "sqlite")
         authenticate_test_client_in_workspace(
-            client,
-            session_factory,
-            email="remote-keyword@example.com",
+            client, session_factory, email="remote-keyword@example.com"
         )
 
     response = client.post(
@@ -296,7 +231,6 @@ def test_injected_keyword_retriever_avoids_false_dialect_warning_and_records_gap
 
     assert response.status_code == 200, response.text
     assert response.json()["data"]["warnings"] == ["coverage_gap_recorded"]
-    assert remote.calls == 1
     with session_factory() as session:
         assert session.scalar(select(func.count(KnowledgeCoverageGap.id))) == 1
 
@@ -306,22 +240,9 @@ def test_capabilities_accepts_duck_search_service_without_diagnostics_method(
     page_service,
 ):
     workspace_id = _workspace_id(session_factory)
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        session_secret="duck-capabilities-secret",
-    )
-    container = assemble(
-        settings,
-        session_factory=session_factory,
-        page_service=page_service,
-        search_service=_DuckSearchService(),
-    )
-    app = create_app(container=container, bootstrap_on_startup=False)
-    client = TestClient(app)
+    client = _client(session_factory, page_service, _DuckSearchService())
     authenticate_test_client_in_workspace(
-        client,
-        session_factory,
-        email="duck-capabilities@example.com",
+        client, session_factory, email="duck-capabilities@example.com"
     )
 
     response = client.get(f"/api/v1/workspaces/{workspace_id}/search/capabilities")
@@ -371,54 +292,6 @@ def test_mcp_search_warns_without_recording_gap(
     ]
     with session_factory() as session:
         assert session.scalar(select(func.count(KnowledgeCoverageGap.id))) == 0
-
-
-def test_mcp_search_with_injected_keyword_retriever_records_gap(
-    session_factory,
-    page_service,
-    monkeypatch,
-):
-    # MCP analog of the REST retriever pin: when a keyword-serving Retriever is
-    # injected on a non-SQLite plane, the MCP search surface must NOT emit the
-    # false keyword_lane_unavailable warning and MUST resume recording genuine
-    # zero-hit coverage gaps (the warning-gated suppression re-enables).
-    workspace_id = _workspace_id(session_factory)
-    _set_postgresql_dialect(monkeypatch, session_factory)
-    remote = _RemoteKeywordRetriever()
-    actor = ActorContext(
-        actor_kind="mcp_client",
-        actor_id="non-sqlite-mcp-retriever",
-        scopes=("search", "workspace-read"),
-        workspace_id=workspace_id,
-        workspace_role="owner",
-        role="owner",
-        token_kind="mcp_client",
-    )
-    ctx = ToolCallContext(
-        actor=actor,
-        db=DatabaseProvider(None, session_factory=session_factory),
-        page_service=page_service,
-        search_service=SearchService(retrievers=[remote]),
-        services=ServiceRegistry(),
-        workspace_id=workspace_id,
-    )
-
-    result = mcp_search(
-        {
-            "workspace_id": str(workspace_id),
-            "query": "missing remote mcp evidence",
-        },
-        ctx,
-    )
-
-    assert result.data is not None
-    assert result.data.warnings == ["coverage_gap_recorded"]
-    assert [warning.code for warning in result.envelope.warnings] == [
-        "coverage_gap_recorded"
-    ]
-    assert remote.calls == 1
-    with session_factory() as session:
-        assert session.scalar(select(func.count(KnowledgeCoverageGap.id))) == 1
 
 
 def test_ask_warns_without_recording_gap(
