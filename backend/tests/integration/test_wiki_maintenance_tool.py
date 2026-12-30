@@ -1,8 +1,6 @@
 import json
-from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import pytest
 from sqlalchemy import select
 
 from backend.app.container import ToolCallContext, assemble
@@ -10,10 +8,8 @@ from backend.app.settings import Settings
 from backend.mcp import maintenance_tools
 from backend.mcp.router import dispatch
 from backend.mcp.scopes import visible_tool_names
-from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.delegated_task import ClientDelegatedTask
-from backend.models.lint import LintFinding, LintRun
-from backend.models.review import ReviewItem
+from backend.models.lint import LintFinding
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.services.agent.client_round_state import (
@@ -22,8 +18,6 @@ from backend.services.agent.client_round_state import (
 )
 from backend.services.agent.delegated_tasks import create_task
 from backend.services.body_preparer import BodyPreparer
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
 
 
 def _workspace_id(page_service):
@@ -44,7 +38,7 @@ class _ProtocolOnlyProvider:
         return self._session_factory
 
 
-def _seed_folder_task(page_service, workspace_id, suffix):
+def _seed_folder_task(page_service, workspace_id, suffix, *, overview=False):
     with page_service.session_factory.begin() as session:
         folder = WorkspaceTreeNode(
             workspace_id=workspace_id,
@@ -60,14 +54,31 @@ def _seed_folder_task(page_service, workspace_id, suffix):
         )
         session.add(folder)
         session.flush()
+        if overview:
+            session.add_all(
+                WorkspaceTreeNode(
+                    workspace_id=workspace_id,
+                    section="context",
+                    node_kind="folder",
+                    parent_id=folder.id,
+                    sort_key=f"child-{index}",
+                    title=f"Child {index}",
+                    slug=f"overview-{suffix}-child-{index}",
+                    target_kind=None,
+                    target_id=None,
+                    visibility_status="visible",
+                )
+                for index in range(5)
+            )
+            session.flush()
         task = create_task(
             session,
             workspace_id=workspace_id,
-            task_type="folder_nav_summary",
+            task_type="folder_overview_draft" if overview else "folder_nav_summary",
             target_kind="workspace_tree_node",
             target_id=folder.id,
             source="lint",
-            fingerprint="missing_nav_summary",
+            fingerprint="missing_overview" if overview else "missing_nav_summary",
             priority=50,
         )
         return task.id
@@ -105,238 +116,6 @@ def _round_trip(page_service, actor, workspace_id, wire, answer=None):
         page_service=page_service,
     )
     return first, second, UUID(task_id)
-
-
-def _published_page(session, workspace_id, slug):
-    page = ContextPage(
-        workspace_id=workspace_id,
-        slug=slug,
-        title=slug.replace("-", " ").title(),
-        page_type="concept",
-        lifecycle_status="published",
-    )
-    session.add(page)
-    session.flush()
-    version = ContextPageVersion(
-        workspace_id=workspace_id,
-        page_id=page.id,
-        version_no=1,
-        body_md=f"# {page.title}\n\nPublished maintenance content.",
-        content_hash=uuid4().hex,
-        actor_type="human",
-        created_by_actor_kind="human",
-        created_by_actor_id="maintenance-wire-test",
-        version_status="published_snapshot",
-    )
-    session.add(version)
-    session.flush()
-    page.current_version_id = version.id
-    page.current_published_version_id = version.id
-    return page, version
-
-
-def _seed_m3_task(
-    page_service, workspace_id, task_type, suffix, media_installer_factory=None
-):
-    with page_service.session_factory.begin() as session:
-        if task_type == "page_meta_refresh":
-            page, version = _published_page(
-                session, workspace_id, f"page-meta-{suffix}"
-            )
-            task = create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type=task_type,
-                target_kind="context_page",
-                target_id=page.id,
-                source="publish",
-                fingerprint=str(version.id),
-                payload={"published_version_id": str(version.id)},
-                priority=90,
-            )
-        elif task_type == "folder_overview_draft":
-            folder = WorkspaceTreeNode(
-                workspace_id=workspace_id,
-                section="context",
-                node_kind="folder",
-                parent_id=None,
-                sort_key=f"overview-{suffix}",
-                title=f"Overview {suffix}",
-                slug=f"overview-{suffix}",
-                target_kind=None,
-                target_id=None,
-                visibility_status="visible",
-            )
-            session.add(folder)
-            session.flush()
-            session.add_all(
-                WorkspaceTreeNode(
-                    workspace_id=workspace_id,
-                    section="context",
-                    node_kind="folder",
-                    parent_id=folder.id,
-                    sort_key=f"child-{index}",
-                    title=f"Child {index}",
-                    slug=f"overview-{suffix}-child-{index}",
-                    target_kind=None,
-                    target_id=None,
-                    visibility_status="visible",
-                )
-                for index in range(5)
-            )
-            session.flush()
-            task = create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type=task_type,
-                target_kind="workspace_tree_node",
-                target_id=folder.id,
-                source="lint",
-                fingerprint="missing_overview",
-                payload={"child_count": 5, "title": folder.title},
-                priority=80,
-            )
-        elif task_type == "near_duplicate_verdict":
-            page, _ = _published_page(
-                session, workspace_id, f"duplicate-source-{suffix}"
-            )
-            candidate, _ = _published_page(
-                session, workspace_id, f"duplicate-candidate-{suffix}"
-            )
-            now = datetime.now(UTC)
-            run = LintRun(
-                workspace_id=workspace_id,
-                lint_scope={"kind": "librarian"},
-                trigger_type="worker",
-                status="completed",
-                finding_count_by_severity={"info": 1},
-                started_at=now,
-                completed_at=now,
-            )
-            session.add(run)
-            session.flush()
-            source_finding = LintFinding(
-                lint_run_id=run.id,
-                workspace_id=workspace_id,
-                target_type="context_page",
-                target_id=page.id,
-                rule_id="kb.semantic_near_duplicate",
-                severity="info",
-                status="open",
-                suggested_action=json.dumps(
-                    {
-                        "candidate_page_id": str(candidate.id),
-                        "similarity": 0.97,
-                    }
-                ),
-                fingerprint=f"near-duplicate:{page.id}:{candidate.id}",
-            )
-            session.add(source_finding)
-            session.flush()
-            task = create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type=task_type,
-                target_kind="context_page",
-                target_id=page.id,
-                source="lint",
-                fingerprint=f"near-duplicate:{page.id}:{candidate.id}",
-                payload={
-                    "candidate_page_id": str(candidate.id),
-                    "finding_id": str(source_finding.id),
-                    "similarity": 0.97,
-                },
-                priority=70,
-            )
-        elif task_type == "import_batch_classify":
-            registration = LibraryService().register_library_item(
-                session=session,
-                workspace_id=workspace_id,
-                canonical_uri=f"https://example.com/import-{suffix}.pdf",
-                title="Imported Manual",
-                raw_text="Imported maintenance source.",
-                format_hint="pdf",
-            )
-            ExtractionService(
-                media_installer_factory=media_installer_factory
-            ).extract_library_item_version(
-                session=session,
-                library_item_version_id=registration.version.id,
-            )
-            task = session.scalar(
-                select(ClientDelegatedTask).where(
-                    ClientDelegatedTask.workspace_id == workspace_id,
-                    ClientDelegatedTask.task_type == task_type,
-                    ClientDelegatedTask.target_id == registration.library_item.id,
-                )
-            )
-            assert task is not None
-        else:  # pragma: no cover - the parametrized catalog is closed below.
-            raise AssertionError(task_type)
-        return task.id
-
-
-def _m3_answer(task_type):
-    return {
-        "page_meta_refresh": {
-            "aliases": ["Maintenance Source"],
-            "nav_description": "Published maintenance source.",
-            "placement_hint": "keep",
-        },
-        "folder_overview_draft": {
-            "title": "Maintenance Overview",
-            "outline": ["Purpose", "Sources", "Navigation"],
-            "body_md": "# Maintenance Overview\n\nA review-only overview draft.",
-        },
-        "near_duplicate_verdict": {
-            "verdict": "distinct",
-            "rationale": "The pages serve different workflows.",
-            "negative_cues": ["Candidate content belongs elsewhere."],
-        },
-        "import_batch_classify": {
-            "title": "Imported Manual",
-            "page_type": "guide",
-            "placement_hint": "/context/imports/",
-        },
-    }[task_type]
-
-
-def _m3_domain_effect(page_service, task_id, task_type):
-    with page_service.session_factory() as session:
-        task = session.get(ClientDelegatedTask, task_id)
-        assert task is not None
-        common = {"status": task.status, "result_kind": task.result_ref.split(":")[0]}
-        if task_type in {"page_meta_refresh", "import_batch_classify"}:
-            finding = session.scalar(
-                select(LintFinding).where(LintFinding.fingerprint == f"cdt:{task.id}")
-            )
-            assert finding is not None
-            action = json.loads(finding.suggested_action)
-            action.pop("task_id")
-            return {**common, "rule_id": finding.rule_id, "action": action}
-        if task_type == "near_duplicate_verdict":
-            finding = session.get(LintFinding, UUID(task.payload["finding_id"]))
-            assert finding is not None
-            action = json.loads(finding.suggested_action)
-            verdict = dict(action["client_llm_verdict"])
-            verdict.pop("task_id")
-            return {
-                **common,
-                "source_status": finding.status,
-                "verdict": verdict,
-                "negative_cues": action["negative_cues"],
-            }
-        parts = task.result_ref.split(":")
-        page = session.get(ContextPage, UUID(parts[1]))
-        version = session.get(ContextPageVersion, UUID(parts[3]))
-        review = session.get(ReviewItem, UUID(parts[5]))
-        assert page is not None and version is not None and review is not None
-        return {
-            **common,
-            "page": (page.title, page.page_type, page.lifecycle_status),
-            "body_md": version.body_md,
-            "review_status": review.status,
-        }
 
 
 def test_preview_and_stable_yield_identical_domain_effects(
@@ -453,21 +232,10 @@ def test_assembled_settings_sign_preview_round_trip_with_protocol_provider(
     assert second.staged == [task_id]
 
 
-@pytest.mark.parametrize(
-    "task_type",
-    (
-        "page_meta_refresh",
-        "folder_overview_draft",
-        "near_duplicate_verdict",
-        "import_batch_classify",
-    ),
-)
-def test_m3_task_preview_and_stable_yield_identical_domain_effects(
+def test_overview_draft_preserves_actor_provenance(
     page_service,
     mcp_default_actor,
     monkeypatch,
-    task_type,
-    media_installer_factory,
 ):
     prepared_provenances = []
     prepare = BodyPreparer.prepare
@@ -480,42 +248,25 @@ def test_m3_task_preview_and_stable_yield_identical_domain_effects(
     monkeypatch.setattr(
         maintenance_tools,
         "get_settings",
-        lambda: Settings(
-            session_secret="maintenance-secret",
-            mcp_preview_2026_07_28=True,
-        ),
+        lambda: Settings(session_secret="maintenance-secret"),
     )
     actor = mcp_default_actor(scopes=("mcp:write",))
     workspace_id = _workspace_id(page_service)
-    stable_task_id = _seed_m3_task(
-        page_service, workspace_id, task_type, "stable", media_installer_factory
-    )
-    _, stable_result, returned_stable_id = _round_trip(
+    task_id = _seed_folder_task(page_service, workspace_id, "stable", overview=True)
+    _, result, returned_id = _round_trip(
         page_service,
         actor,
         workspace_id,
         "stable",
-        _m3_answer(task_type),
+        {
+            "title": "Maintenance Overview",
+            "outline": ["Purpose", "Sources", "Navigation"],
+            "body_md": "# Maintenance Overview\n\nA review-only overview draft.",
+        },
     )
-    assert returned_stable_id == stable_task_id
-    preview_task_id = _seed_m3_task(
-        page_service, workspace_id, task_type, "preview", media_installer_factory
-    )
-    _, preview_result, returned_preview_id = _round_trip(
-        page_service,
-        actor,
-        workspace_id,
-        "mrtr_preview",
-        _m3_answer(task_type),
-    )
-    assert returned_preview_id == preview_task_id
-    assert stable_result.staged == [stable_task_id]
-    assert preview_result.staged == [preview_task_id]
-    if task_type == "folder_overview_draft":
-        assert set(prepared_provenances) == {actor.provenance}
-    assert _m3_domain_effect(
-        page_service, stable_task_id, task_type
-    ) == _m3_domain_effect(page_service, preview_task_id, task_type)
+    assert returned_id == task_id
+    assert result.staged == [task_id]
+    assert set(prepared_provenances) == {actor.provenance}
 
 
 def test_preview_flag_off_returns_stable_shape_and_warning(

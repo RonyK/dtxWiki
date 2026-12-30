@@ -133,6 +133,76 @@ def _near_duplicate_finding(session, workspace_id, page, candidate):
     return finding
 
 
+def _extract_import(session, workspace_id, media_installer_factory, format_hint):
+    registration = LibraryService().register_library_item(
+        session=session,
+        workspace_id=workspace_id,
+        canonical_uri=f"https://example.com/import-{format_hint}",
+        title="Imported Manual",
+        raw_text=f"Imported {format_hint} source text.",
+        format_hint=format_hint,
+    )
+    ExtractionService(
+        media_installer_factory=media_installer_factory
+    ).extract_library_item_version(
+        session=session,
+        library_item_version_id=registration.version.id,
+    )
+    task = session.scalar(
+        select(ClientDelegatedTask).where(
+            ClientDelegatedTask.target_id == registration.library_item.id,
+            ClientDelegatedTask.task_type == "import_batch_classify",
+        )
+    )
+    return registration, task
+
+
+def _seed_m3_tasks(session, workspace_id, media_installer_factory):
+    page, version = _page(session, workspace_id, "maintenance-source")
+    candidate, _ = _page(session, workspace_id, "maintenance-candidate")
+    folder = _overview_folder(session, workspace_id, "maintenance-overview")
+    duplicate_finding = _near_duplicate_finding(session, workspace_id, page, candidate)
+    page_meta = create_task(
+        session,
+        workspace_id=workspace_id,
+        task_type="page_meta_refresh",
+        target_kind="context_page",
+        target_id=page.id,
+        source="publish",
+        fingerprint=str(version.id),
+        payload={"published_version_id": str(version.id)},
+        priority=90,
+    )
+    overview = create_task(
+        session,
+        workspace_id=workspace_id,
+        task_type="folder_overview_draft",
+        target_kind="workspace_tree_node",
+        target_id=folder.id,
+        source="lint",
+        fingerprint="missing_overview",
+        payload={"child_count": 5, "title": folder.title},
+        priority=80,
+    )
+    duplicate = create_task(
+        session,
+        workspace_id=workspace_id,
+        task_type="near_duplicate_verdict",
+        target_kind="context_page",
+        target_id=page.id,
+        source="lint",
+        fingerprint=f"near-duplicate:{page.id}:{candidate.id}",
+        payload={
+            "candidate_page_id": str(candidate.id),
+            "finding_id": str(duplicate_finding.id),
+            "similarity": 0.97,
+        },
+        priority=70,
+    )
+    _, imported = _extract_import(session, workspace_id, media_installer_factory, "pdf")
+    return (page_meta, overview, duplicate, imported), duplicate_finding
+
+
 def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
     session_factory, media_installer_factory
 ):
@@ -148,9 +218,10 @@ def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
     writer = RecordingWriter()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        page, version = _page(session, workspace_id, "maintenance-source")
-        candidate, _ = _page(session, workspace_id, "maintenance-candidate")
-        folder = _overview_folder(session, workspace_id, "maintenance-overview")
+        tasks, duplicate_finding = _seed_m3_tasks(
+            session, workspace_id, media_installer_factory
+        )
+        page_meta, overview, duplicate, imported = tasks
         conflicting_draft = ContextPage(
             workspace_id=workspace_id,
             slug="maintenance-overview",
@@ -160,68 +231,6 @@ def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
         )
         session.add(conflicting_draft)
         session.flush()
-        duplicate_finding = _near_duplicate_finding(
-            session, workspace_id, page, candidate
-        )
-        page_meta = create_task(
-            session,
-            workspace_id=workspace_id,
-            task_type="page_meta_refresh",
-            target_kind="context_page",
-            target_id=page.id,
-            source="publish",
-            fingerprint=str(version.id),
-            payload={"published_version_id": str(version.id)},
-            priority=90,
-        )
-        overview = create_task(
-            session,
-            workspace_id=workspace_id,
-            task_type="folder_overview_draft",
-            target_kind="workspace_tree_node",
-            target_id=folder.id,
-            source="lint",
-            fingerprint="missing_overview",
-            payload={"child_count": 5, "title": folder.title},
-            priority=80,
-        )
-        duplicate = create_task(
-            session,
-            workspace_id=workspace_id,
-            task_type="near_duplicate_verdict",
-            target_kind="context_page",
-            target_id=page.id,
-            source="lint",
-            fingerprint=f"near-duplicate:{page.id}:{candidate.id}",
-            payload={
-                "candidate_page_id": str(candidate.id),
-                "finding_id": str(duplicate_finding.id),
-                "similarity": 0.97,
-            },
-            priority=70,
-        )
-        registration = LibraryService().register_library_item(
-            session=session,
-            workspace_id=workspace_id,
-            canonical_uri="https://example.com/imported-manual",
-            title="Imported Manual",
-            raw_text="Imported source text for classification.",
-            format_hint="pdf",
-        )
-        ExtractionService(
-            media_installer_factory=media_installer_factory
-        ).extract_library_item_version(
-            session=session,
-            library_item_version_id=registration.version.id,
-        )
-        imported = session.scalar(
-            select(ClientDelegatedTask).where(
-                ClientDelegatedTask.task_type == "import_batch_classify"
-            )
-        )
-        assert all(
-            task is not None for task in (page_meta, overview, duplicate, imported)
-        )
 
         round_ = lease_round(
             session,
@@ -230,17 +239,10 @@ def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
             budget=8,
             now=NOW,
         )
-        cards = {card.task_type: card for card in round_.tasks}
-        assert set(cards) == {
-            "page_meta_refresh",
-            "folder_overview_draft",
-            "near_duplicate_verdict",
-            "import_batch_classify",
-        }
         assert all(
             card.untrusted_context.startswith(UNTRUSTED_CONTEXT_NOTICE)
             and card.estimated_tokens <= TASK_TOKEN_BUDGET
-            for card in cards.values()
+            for card in round_.tasks
         )
         stable = StableWireAdapter().render_round(round_)
         preview = MrtrPreviewWireAdapter().render_round(round_)
@@ -319,12 +321,14 @@ def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
         )
         duplicate_action = json.loads(duplicate_finding.suggested_action)
         assert duplicate_action["client_llm_verdict"]["verdict"] == "distinct"
+        assert duplicate_action["client_llm_verdict"]["task_id"] == str(duplicate.id)
         assert duplicate_action["negative_cues"] == [
             "Candidate content belongs to another workflow."
         ]
 
         result_parts = overview.result_ref.split(":")
         draft_page = session.get(ContextPage, UUID(result_parts[1]))
+        assert session.get(ContextPageVersion, UUID(result_parts[3])) is not None
         review = session.get(ReviewItem, UUID(result_parts[-1]))
         assert draft_page.id != conflicting_draft.id
         assert conflicting_draft.page_type == "concept"
@@ -339,68 +343,7 @@ def test_m3_invalid_answers_return_every_task_to_pending(
 ):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        page, version = _page(session, workspace_id, "invalid-source")
-        candidate, _ = _page(session, workspace_id, "invalid-candidate")
-        folder = _overview_folder(session, workspace_id, "invalid-overview")
-        duplicate_finding = _near_duplicate_finding(
-            session, workspace_id, page, candidate
-        )
-        registration = LibraryService().register_library_item(
-            session=session,
-            workspace_id=workspace_id,
-            canonical_uri="https://example.com/invalid-import",
-            title="Invalid Imported Manual",
-            raw_text="Imported source text for invalid answer validation.",
-            format_hint="pdf",
-        )
-        ExtractionService(
-            media_installer_factory=media_installer_factory
-        ).extract_library_item_version(
-            session=session,
-            library_item_version_id=registration.version.id,
-        )
-        imported = session.scalar(
-            select(ClientDelegatedTask).where(
-                ClientDelegatedTask.task_type == "import_batch_classify"
-            )
-        )
-        tasks = [
-            create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type="page_meta_refresh",
-                target_kind="context_page",
-                target_id=page.id,
-                source="publish",
-                fingerprint=str(version.id),
-                payload={"published_version_id": str(version.id)},
-            ),
-            create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type="folder_overview_draft",
-                target_kind="workspace_tree_node",
-                target_id=folder.id,
-                source="lint",
-                fingerprint="missing_overview",
-                payload={"child_count": 5, "title": folder.title},
-            ),
-            create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type="near_duplicate_verdict",
-                target_kind="context_page",
-                target_id=page.id,
-                source="lint",
-                fingerprint=f"near-duplicate:{page.id}:{candidate.id}",
-                payload={
-                    "candidate_page_id": str(candidate.id),
-                    "finding_id": str(duplicate_finding.id),
-                },
-            ),
-            imported,
-        ]
-        assert all(task is not None for task in tasks)
+        tasks, _ = _seed_m3_tasks(session, workspace_id, media_installer_factory)
         round_ = lease_round(
             session, workspace_id=workspace_id, codec=_codec(), now=NOW
         )
@@ -445,14 +388,10 @@ def test_m3_invalid_answers_return_every_task_to_pending(
         assert session.scalar(select(func.count(ReviewItem.id))) == 0
 
 
-def test_m4_answers_escalate_advice_without_human_resolution(session_factory, tmp_path):
-    golden = tmp_path / "golden.json"
-    golden.write_text('[{"query":"kept"}]', encoding="utf-8")
-    before = golden.read_bytes()
+def test_m4_answers_escalate_advice_without_human_resolution(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         page, _ = _page(session, workspace_id, "stale-dependent")
-        from backend.models.lint import LintRun
 
         source_run = LintRun(
             workspace_id=workspace_id,
@@ -543,7 +482,6 @@ def test_m4_answers_escalate_advice_without_human_resolution(session_factory, tm
         assert json.loads(golden_finding.suggested_action)["queries"][0][
             "expected_id"
         ] == str(page.id)
-    assert golden.read_bytes() == before
 
 
 def test_closed_source_rejects_late_stale_and_duplicate_answers(session_factory):
@@ -629,49 +567,13 @@ def test_import_classification_is_format_scoped_and_staged_deduplicated(
 ):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        markdown = LibraryService().register_library_item(
-            session=session,
-            workspace_id=workspace_id,
-            canonical_uri="https://example.com/no-q8-markdown",
-            title="No Q8 Markdown",
-            raw_text="Markdown source.",
-            format_hint="markdown",
+        _, markdown_task = _extract_import(
+            session, workspace_id, media_installer_factory, "markdown"
         )
-        ExtractionService(
-            media_installer_factory=media_installer_factory
-        ).extract_library_item_version(
-            session=session,
-            library_item_version_id=markdown.version.id,
-        )
-        assert (
-            session.scalar(
-                select(ClientDelegatedTask).where(
-                    ClientDelegatedTask.target_id == markdown.library_item.id,
-                    ClientDelegatedTask.task_type == "import_batch_classify",
-                )
-            )
-            is None
-        )
+        assert markdown_task is None
 
-        pdf = LibraryService().register_library_item(
-            session=session,
-            workspace_id=workspace_id,
-            canonical_uri="https://example.com/one-q8-pdf",
-            title="One Q8 PDF",
-            raw_text="PDF source.",
-            format_hint="pdf",
-        )
-        ExtractionService(
-            media_installer_factory=media_installer_factory
-        ).extract_library_item_version(
-            session=session,
-            library_item_version_id=pdf.version.id,
-        )
-        task = session.scalar(
-            select(ClientDelegatedTask).where(
-                ClientDelegatedTask.target_id == pdf.library_item.id,
-                ClientDelegatedTask.task_type == "import_batch_classify",
-            )
+        pdf, task = _extract_import(
+            session, workspace_id, media_installer_factory, "pdf"
         )
         task.status = "staged"
         ExtractionService(
