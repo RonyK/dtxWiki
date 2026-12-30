@@ -37,8 +37,8 @@ from backend.services.library_canonical import (
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.retrieval.identity import ranked_result_document_id
-from backend.services.search_result_metadata import attach_page_properties
-from backend.services.search_service import SearchService
+from backend.services.search.result_metadata import attach_page_properties
+from backend.services.search.service import SearchService
 from backend.utils.uuid import parse_uuid_or_none
 
 # Rows read at a time while looking for the history.

@@ -59,7 +59,7 @@ def grep_wiki(
         .where(ContextPage.workspace_id == workspace_id)
         # An archived page must leave every search/read lane (B-8); the archive
         # cascade leaves current_published_version_id set, so filter here like
-        # search_service._direct_lane rather than rely on the version resolver
+        # SearchService._direct_lane rather than rely on the version resolver
         # (Codex R14).
         .where(ContextPage.lifecycle_status != "archived")
         .order_by(ContextPage.title.asc())

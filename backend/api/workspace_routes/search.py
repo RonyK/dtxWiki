@@ -23,7 +23,7 @@ from backend.services.agent.coverage_service import (
     resolve_coverage_gap,
 )
 from backend.services.read_errors import ReadServiceError
-from backend.services.search_service import KEYWORD_LANE_UNAVAILABLE_WARNING
+from backend.services.search.service import KEYWORD_LANE_UNAVAILABLE_WARNING
 
 router = create_workspace_router()
 

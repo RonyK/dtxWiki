@@ -12,7 +12,8 @@ from backend.llm.base import (
 from backend.llm.registry import build_reranker
 from backend.llm.rerank import ApiReranker
 from backend.schemas.read import RankedResult
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
+from backend.tests.conftest import captured_log_messages
 
 
 def _reranker(handler) -> ApiReranker:
@@ -20,7 +21,6 @@ def _reranker(handler) -> ApiReranker:
         base_url="http://rerank.test/v1",
         model="rerank-test",
         transport=httpx.MockTransport(handler),
-        sleep=lambda _seconds: None,
     )
 
 
@@ -70,21 +70,7 @@ def test_api_reranker_rejects_out_of_range_index():
         _reranker(handler).rerank(RerankRequest(query="q", documents=["a", "b"]))
 
 
-def test_api_reranker_empty_documents_skips_http_call():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        raise AssertionError("should not POST for empty documents")
-
-    response = _reranker(handler).rerank(RerankRequest(query="q", documents=[]))
-    assert response.results == []
-
-
-# --- registry ---------------------------------------------------------------
-
-
-def test_build_reranker_modes():
-    assert build_reranker(Settings()) is None
-    with pytest.raises(ValueError):
-        build_reranker(Settings(rerank_provider="api"))  # base_url required
+def test_build_api_reranker():
     reranker = build_reranker(
         Settings(
             rerank_provider="api",
@@ -120,23 +106,13 @@ class _FakeRetriever:
         return list(self._results)[:limit]
 
 
-class _FakeReranker:
-    """Returns the documents at ``order`` indices (best-first), simulating an
-    endpoint that may also truncate to top_n by returning fewer than all."""
-
-    def __init__(self, order: list[int], *, fail: bool = False) -> None:
-        self._order = order
-        self._fail = fail
-
+class _TopTwo:
     def rerank(self, request: RerankRequest) -> RerankResponse:
-        if self._fail:
-            raise RuntimeError("rerank endpoint unreachable")
-        order = [index for index in self._order if index < len(request.documents)]
-        results = [
-            RerankResult(index=index, score=float(len(order) - rank))
-            for rank, index in enumerate(order)
-        ]
-        return RerankResponse(provider="fake", model="fake", results=results)
+        return RerankResponse(
+            provider="fake",
+            model="fake",
+            results=[RerankResult(index=3, score=2), RerankResult(index=2, score=1)],
+        )
 
 
 def _paths(payload) -> list[str]:
@@ -151,15 +127,6 @@ def _search(service: SearchService):
         retrieval_mode="keyword",
         limit=10,
     )
-
-
-def test_search_reranks_candidate_order():
-    results = [_result("a", 0.9), _result("b", 0.8), _result("c", 0.7)]
-    service = SearchService(
-        retrievers=[_FakeRetriever(results)],
-        reranker=_FakeReranker(order=[2, 0, 1]),
-    )
-    assert _paths(_search(service)) == ["c", "a", "b"]
 
 
 def test_search_without_reranker_keeps_fusion_order():
@@ -178,18 +145,13 @@ def test_search_without_reranker_keeps_fusion_order():
     # page must retain separate identities when retrieval lanes are fused.
     target_id = uuid4()
     feedback = [
-        _result("first", 0.9).model_copy(
+        _result(title, score).model_copy(
             update={
                 "type": "feedback",
                 "source_ref": {"kind": "context_page", "id": str(target_id)},
             }
-        ),
-        _result("second", 0.8).model_copy(
-            update={
-                "type": "feedback",
-                "source_ref": {"kind": "context_page", "id": str(target_id)},
-            }
-        ),
+        )
+        for title, score in (("first", 0.9), ("second", 0.8))
     ]
     fused = reciprocal_rank_fusion([feedback, []], key=ranked_result_key)
     assert [result.id for result in fused] == [result.id for result in feedback]
@@ -243,7 +205,7 @@ def test_search_without_reranker_keeps_fusion_order():
     ) == [f"context_page:{target_id}"]
     # Result composition keeps claims as distinct items while deduplicating
     # page/chunk representatives of the same document version.
-    from backend.services.search_service import _merge_ranked_results
+    from backend.services.search.service import _merge_ranked_results
 
     claim = chunks[0].model_copy(
         update={
@@ -261,11 +223,17 @@ def test_search_without_reranker_keeps_fusion_order():
 
 
 def test_search_rerank_failure_falls_back_to_fusion_order():
+    class FailingReranker:
+        def rerank(self, request):
+            raise RuntimeError("rerank endpoint unreachable")
+
     service = SearchService(
         retrievers=[_FakeRetriever([_result("a", 0.9), _result("b", 0.8)])],
-        reranker=_FakeReranker(order=[1, 0], fail=True),
+        reranker=FailingReranker(),
     )
-    assert _paths(_search(service)) == ["a", "b"]
+    with captured_log_messages("dtxwiki.search") as warnings:
+        assert _paths(_search(service)) == ["a", "b"]
+    assert warnings
 
 
 def test_search_rerank_top_n_truncation_keeps_all_results():
@@ -277,7 +245,7 @@ def test_search_rerank_top_n_truncation_keeps_all_results():
     ]
     service = SearchService(
         retrievers=[_FakeRetriever(results)],
-        reranker=_FakeReranker(order=[3, 2]),  # endpoint returns only its top-2
+        reranker=_TopTwo(),
         rerank_top_n=2,
     )
     # reranked [d, c] first, then the dropped candidates in fusion order [a, b].

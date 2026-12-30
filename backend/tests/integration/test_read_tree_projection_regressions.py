@@ -1471,7 +1471,7 @@ def _agent_page(session, workspace_id, *, category, title, slug, body, active):
 def test_agent_search_lane_gates_drafts_and_sensitive_categories(
     session_factory,
 ):
-    from backend.services.search_service import SearchService
+    from backend.services.search.service import SearchService
 
     search_service = SearchService()
     with session_factory.begin() as session:

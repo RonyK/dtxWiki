@@ -13,7 +13,7 @@ from backend.domain.input_policy import (
     normalize_ask_user_message,
 )
 from backend.models.workspace import Workspace
-from backend.services.search_service import KEYWORD_LANE_UNAVAILABLE_WARNING
+from backend.services.search.service import KEYWORD_LANE_UNAVAILABLE_WARNING
 from backend.utils.uuid import parse_uuid_or_none
 
 USER_MESSAGE_MAX_CHARS = 8000

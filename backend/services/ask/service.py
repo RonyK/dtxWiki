@@ -9,7 +9,7 @@ from backend.services.ask.session_service import AskSessionService
 from backend.services.ask.turn_store import AskTurnStore
 from backend.services.audit_service import AuditService
 from backend.services.graph.service import GraphService
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 from backend.services.workspace.tree_read import TreeReadService
 
 

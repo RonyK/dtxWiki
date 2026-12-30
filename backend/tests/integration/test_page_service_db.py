@@ -33,7 +33,7 @@ from backend.services.page_service import (
     PageService,
 )
 from backend.services.review.service import ReviewService
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 from backend.services.workspace.tree_service import TreeService
 from backend.tests.utils.context_git import (
     configure_test_context_storage,

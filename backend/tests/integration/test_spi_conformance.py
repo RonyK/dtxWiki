@@ -21,7 +21,7 @@ from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 from backend.services.page_service import PageService
 from backend.services.retrieval.protocol import Retriever as CompatRetriever
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 from backend.services.workspace.tree_service import TreeService
 from backend.spi import (
     SPI_VERSION,
