@@ -1909,7 +1909,7 @@ class ReviewService:
                 return "candidate_unavailable"
             if version.version_status != "draft":
                 return "stale_candidate"
-            from backend.services.agent_page_service import AgentPageService
+            from backend.services.agent.page_service import AgentPageService
 
             proposed = AgentPageService._proposed_page_meta(version)
             try:
@@ -2886,7 +2886,7 @@ class ReviewService:
             )
             if operation is None or version_id is None:
                 raise ReadValidationError("AgentPage activation review has no draft")
-            from backend.services.agent_page_service import AgentPageService
+            from backend.services.agent.page_service import AgentPageService
 
             AgentPageService(audit_service=self.audit_service).activate(
                 session=session,

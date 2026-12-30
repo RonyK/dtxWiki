@@ -21,11 +21,11 @@ from backend.app.container import (
 from backend.app.settings import Settings
 from backend.models.job import Job
 from backend.repositories.workspace_scoped import select_in_workspace
+from backend.services.agent.bundle_expiration import BundleExpirationService
 from backend.services.auth.credential_replica_service import (
     has_due_credential_replica_work,
     has_due_credential_replica_work_in_session,
 )
-from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context.media_policy import ContextMediaPolicy
 from backend.services.jobs.job_queue import JobQueueService
 from backend.services.jobs.periodic_job_keys import (

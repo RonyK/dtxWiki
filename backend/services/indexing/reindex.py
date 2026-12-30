@@ -12,8 +12,8 @@ from backend.models.chunk import ContentChunk
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryItem
 from backend.repositories.workspace_scoped import select_in_workspace
+from backend.services.agent.delegated_tasks import produce_folder_summary_tasks
 from backend.services.context.links import configured_self_origins
-from backend.services.delegated_tasks import produce_folder_summary_tasks
 from backend.services.graph.workspace_graph_capability import (
     usage_relation_signals_enabled,
 )

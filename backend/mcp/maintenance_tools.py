@@ -13,12 +13,12 @@ from backend.schemas.mcp.maintenance_tools import (
     WikiMaintenanceInput,
     WikiMaintenanceOutput,
 )
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     ClientRoundStateCodec,
     ClientRoundStateError,
 )
-from backend.services.maintenance_rounds import lease_round, submit_answers
+from backend.services.agent.maintenance_rounds import lease_round, submit_answers
 
 
 def wiki_maintenance(

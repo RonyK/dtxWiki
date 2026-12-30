@@ -27,18 +27,21 @@ from backend.services.actor_visible_read import (
     actor_can_read_library_trust_level,
     context_page_visible,
 )
-from backend.services.client_round_state import ClientRoundStateCodec
-from backend.services.context.links import format_stable_url
-from backend.services.coverage_service import coverage_candidate_visible
-from backend.services.delegated_tasks import (
+from backend.services.agent.client_round_state import ClientRoundStateCodec
+from backend.services.agent.coverage_service import coverage_candidate_visible
+from backend.services.agent.delegated_tasks import (
     expire_stale_leases,
     transition_task,
 )
+from backend.services.agent.maintenance_answer_contracts import (
+    answer_schema,
+    validate_answer,
+)
+from backend.services.context.links import format_stable_url
 from backend.services.library_canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
 )
-from backend.services.maintenance_answer_contracts import answer_schema, validate_answer
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.utils.page_frontmatter import PAGE_TYPE_MAX_LENGTH
 

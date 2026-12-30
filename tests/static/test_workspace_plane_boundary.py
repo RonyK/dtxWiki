@@ -1087,7 +1087,7 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "UNFIXED. insert_version(:328) labels the version author with "
         "resolve_actor_display_name on the writing (workspace) session."
     ),
-    "backend/services/agent_page_service.py": (
+    "backend/services/agent/page_service.py": (
         "UNFIXED. write_draft(:174) labels the draft author with "
         "resolve_actor_display_name on the workspace session."
     ),

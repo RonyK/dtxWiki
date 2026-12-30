@@ -416,7 +416,7 @@ def test_restore_agent_version_rejects_null_body_markdown(page_service, monkeypa
 
     from backend.models.agent import AgentPage, AgentPageVersion
     from backend.models.workspace import Workspace
-    from backend.services.agent_page_service import AgentPageService
+    from backend.services.agent.page_service import AgentPageService
     from backend.services.read_errors import ReadValidationError
 
     service = AgentPageService()
@@ -557,7 +557,7 @@ def test_diff_versions_eager_loads_body_markdown(page_service):
 
     from backend.models.workspace import Workspace
     from backend.schemas.agent import AgentPageDraftRequest
-    from backend.services.agent_page_service import AgentPageService
+    from backend.services.agent.page_service import AgentPageService
 
     service = AgentPageService()
 

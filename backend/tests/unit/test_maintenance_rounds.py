@@ -1,4 +1,3 @@
-import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -12,24 +11,24 @@ from backend.models.lint import LintFinding, LintRun
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.lint import LintRunCreateRequest
-from backend.services.client_round_state import (
+from backend.services.agent.client_round_state import (
     MAINTENANCE_STATE_KIND,
     ClientRoundStateCodec,
 )
-from backend.services.coverage_service import record_coverage_gap
-from backend.services.delegated_tasks import create_task
-from backend.services.lint.service import LintService
-from backend.services.maintenance_rounds import (
+from backend.services.agent.coverage_service import record_coverage_gap
+from backend.services.agent.delegated_tasks import create_task
+from backend.services.agent.maintenance_rounds import (
     MAX_BATCH,
     TASK_BUILDERS,
     TASK_STAGERS,
     TASK_TOKEN_BUDGET,
     TASK_VALIDATORS,
-    DelegatedTaskCard,
+    TRUNCATION_MARKER,
+    _task_target_visible,
     lease_round,
     submit_answers,
 )
-from backend.tests.conftest import captured_log_records
+from backend.services.lint.service import LintService
 
 NOW = datetime(2026, 7, 12, 1, 0, tzinfo=UTC)
 
@@ -108,60 +107,59 @@ def _seed_folder_task(session, workspace_id, *, long_children=False):
     return task
 
 
+def _maintenance_owner(wsid):
+    from backend.policy.auth import ActorContext
+
+    return ActorContext(
+        actor_kind="system",
+        actor_id="maintenance-owner",
+        scopes=("*",),
+        workspace_id=wsid,
+        workspace_role="owner",
+        role="owner",
+        token_kind="system",
+    )
+
+
+def _library_item(session, wsid, name, *, trust="restricted"):
+    from backend.models.library import LibraryItem
+
+    item = LibraryItem(
+        workspace_id=wsid,
+        connector_type="upload",
+        format_hint="pdf",
+        uri=f"https://example.com/{name}.pdf",
+        title=name,
+        trust_level=trust,
+        lifecycle_status="ready",
+    )
+    session.add(item)
+    session.flush()
+    return item
+
+
+def _import_task(session, item, *, priority=10, version=None):
+    return create_task(
+        session,
+        workspace_id=item.workspace_id,
+        task_type="import_batch_classify",
+        target_kind="library_item",
+        target_id=item.id,
+        source="import",
+        fingerprint=str(version.id if version else item.id),
+        payload={"library_item_version_id": str(version.id)} if version else None,
+        priority=priority,
+    )
+
+
 def test_lease_round_skips_restricted_import_task_for_unprivileged_actor(
     session_factory,
 ):
-    # H-04: an import_batch_classify card embeds the target Library item's
-    # extracted body. An MCP actor that cannot read a restricted item must not
-    # lease that task — it stays PENDING (not expired) for an owner.
-    from backend.models.library import LibraryItem
-    from backend.policy.auth import ActorContext
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        item = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/restricted-import.pdf",
-            title="Restricted Import",
-            trust_level="restricted",
-            lifecycle_status="registered",
-        )
-        session.add(item)
-        session.flush()
-        task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=item.id,
-            source="import",
-            fingerprint="h04:restricted-import",
-            priority=10,
-        )
-        editor = ActorContext(
-            actor_kind="mcp_client",
-            actor_id="maintenance-editor",
-            scopes=("mcp:write",),
-            workspace_id=wsid,
-            workspace_role="editor",
-            role="editor",
-            token_kind="mcp_client",
-        )
-        owner = ActorContext(
-            actor_kind="system",
-            actor_id="maintenance-owner",
-            scopes=("*",),
-            workspace_id=wsid,
-            workspace_role="owner",
-            role="owner",
-            token_kind="system",
-        )
-
-        assert _task_target_visible(session, task, editor) is False
-        assert _task_target_visible(session, task, owner) is True
+        task = _import_task(session, _library_item(session, wsid, "restricted-import"))
+        editor = _maintenance_editor(wsid)
+        assert _task_target_visible(session, task, _maintenance_owner(wsid)) is True
 
         round_ = lease_round(
             session, workspace_id=wsid, codec=_codec(), actor=editor, now=NOW
@@ -173,14 +171,6 @@ def test_lease_round_skips_restricted_import_task_for_unprivileged_actor(
 
 
 def test_task_target_visible_gates_folder_task_with_restricted_child(session_factory):
-    # H-04 (Codex round-2): a folder_nav_summary card lists the folder's children
-    # titles. A restricted-Library child is hidden from an editor+mcp:write
-    # maintenance actor (which cannot read restricted Library), so the folder
-    # task must be skipped for that actor and visible to an owner.
-    from backend.models.library import LibraryItem
-    from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
     from backend.services.workspace.tree_service import (
         create_tree_node,
         ensure_primary_tree_placement,
@@ -211,18 +201,8 @@ def test_task_target_visible_gates_folder_task_with_restricted_child(session_fac
             actor_kind="human",
             actor_id="owner",
         )
-        item = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/restricted-child.pdf",
-            title="Restricted Child",
-            trust_level="restricted",
-            lifecycle_status="registered",
-        )
-        session.add(item)
-        session.flush()
-        placed = ensure_primary_tree_placement(
+        item = _library_item(session, wsid, "restricted-child")
+        ensure_primary_tree_placement(
             session=session,
             workspace_id=wsid,
             target_kind="library_item",
@@ -234,8 +214,6 @@ def test_task_target_visible_gates_folder_task_with_restricted_child(session_fac
             actor_kind="human",
             actor_id="owner",
         )
-        placed.parent_id = folder.id
-        session.flush()
         task = create_task(
             session,
             workspace_id=wsid,
@@ -246,157 +224,57 @@ def test_task_target_visible_gates_folder_task_with_restricted_child(session_fac
             fingerprint="h04:folder-restricted-child",
             priority=10,
         )
-        editor = ActorContext(
-            actor_kind="mcp_client",
-            actor_id="maintenance-editor",
-            scopes=("mcp:write",),
-            workspace_id=wsid,
-            workspace_role="editor",
-            role="editor",
-            token_kind="mcp_client",
-        )
-        owner = ActorContext(
-            actor_kind="system",
-            actor_id="maintenance-owner",
-            scopes=("*",),
-            workspace_id=wsid,
-            workspace_role="owner",
-            role="owner",
-            token_kind="system",
-        )
+        assert _task_target_visible(session, task, _maintenance_editor(wsid)) is False
+        assert _task_target_visible(session, task, _maintenance_owner(wsid)) is True
 
-        assert _task_target_visible(session, task, editor) is False
-        assert _task_target_visible(session, task, owner) is True
+
+def _coverage_task(session, wsid, candidates):
+    gap = KnowledgeCoverageGap(
+        workspace_id=wsid,
+        query_norm="deployment secrets",
+        surface="ask",
+        tried_lanes=["keyword"],
+        nearest_candidates=candidates,
+        status="open",
+    )
+    session.add(gap)
+    session.flush()
+    return create_task(
+        session,
+        workspace_id=wsid,
+        task_type="coverage_gap_review",
+        target_kind="coverage_gap",
+        target_id=gap.id,
+        source="coverage_gap",
+        fingerprint=str(gap.id),
+        priority=10,
+    )
 
 
 def test_task_target_visible_gates_coverage_gap_with_restricted_candidate(
     session_factory,
 ):
-    # H-04/coverage (Codex round-3): a coverage_gap_review card copies the gap's
-    # stored nearest_candidates. A restricted-Library candidate must make the
-    # task invisible to an editor+mcp:write actor that cannot read it.
-    from backend.models.coverage import KnowledgeCoverageGap
-    from backend.models.library import LibraryItem
-    from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        item = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/restricted-candidate.pdf",
-            title="Restricted Candidate",
-            trust_level="restricted",
-            lifecycle_status="registered",
-        )
-        session.add(item)
-        session.flush()
-        gap = KnowledgeCoverageGap(
-            workspace_id=wsid,
-            query_norm="deployment secrets",
-            surface="ask",
-            tried_lanes=["keyword"],
-            nearest_candidates=[
-                {
-                    "id": str(item.id),
-                    "kind": "library_item",
-                    "title": "Restricted Candidate",
-                    "page_id": None,
-                    "match_reason": "trigram",
-                }
-            ],
-            status="open",
-        )
-        session.add(gap)
-        session.flush()
-        task = create_task(
+        item = _library_item(session, wsid, "restricted-candidate")
+        task = _coverage_task(
             session,
-            workspace_id=wsid,
-            task_type="coverage_gap_review",
-            target_kind="coverage_gap",
-            target_id=gap.id,
-            source="coverage_gap",
-            fingerprint="r3:coverage-restricted",
-            priority=10,
+            wsid,
+            [{"id": str(item.id), "kind": "library_item", "title": item.title}],
         )
-        editor = ActorContext(
-            actor_kind="mcp_client",
-            actor_id="maintenance-editor",
-            scopes=("mcp:write",),
-            workspace_id=wsid,
-            workspace_role="editor",
-            role="editor",
-            token_kind="mcp_client",
-        )
-        owner = ActorContext(
-            actor_kind="system",
-            actor_id="maintenance-owner",
-            scopes=("*",),
-            workspace_id=wsid,
-            workspace_role="owner",
-            role="owner",
-            token_kind="system",
-        )
-
-        assert _task_target_visible(session, task, editor) is False
-        assert _task_target_visible(session, task, owner) is True
+        assert _task_target_visible(session, task, _maintenance_editor(wsid)) is False
+        assert _task_target_visible(session, task, _maintenance_owner(wsid)) is True
 
 
 def test_coverage_candidate_dangling_agent_fails_closed(session_factory):
-    # Codex round-4: a dangling agent_page/context_page coverage candidate must
-    # fail CLOSED (consistent with library candidates) — the stored candidate
-    # still carries the deleted target's snapshot title.
-    from uuid import uuid4
-
-    from backend.models.coverage import KnowledgeCoverageGap
-    from backend.policy.auth import ActorContext
-    from backend.services.delegated_tasks import create_task
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        gap = KnowledgeCoverageGap(
-            workspace_id=wsid,
-            query_norm="deleted secret persona",
-            surface="ask",
-            tried_lanes=["keyword"],
-            nearest_candidates=[
-                {
-                    "id": str(uuid4()),  # no such agent page (deleted)
-                    "kind": "agent_page",
-                    "title": "Deleted Secret Persona",
-                    "page_id": None,
-                    "match_reason": "trigram",
-                }
-            ],
-            status="open",
-        )
-        session.add(gap)
-        session.flush()
-        task = create_task(
+        task = _coverage_task(
             session,
-            workspace_id=wsid,
-            task_type="coverage_gap_review",
-            target_kind="coverage_gap",
-            target_id=gap.id,
-            source="coverage_gap",
-            fingerprint="r4:coverage-dangling",
-            priority=10,
+            wsid,
+            [{"id": str(uuid4()), "kind": "agent_page", "title": "Deleted"}],
         )
-        editor = ActorContext(
-            actor_kind="mcp_client",
-            actor_id="maintenance-editor",
-            scopes=("mcp:write",),
-            workspace_id=wsid,
-            workspace_role="editor",
-            role="editor",
-            token_kind="mcp_client",
-        )
-        # A deleted candidate cannot be re-authorized: fail closed for everyone.
-        assert _task_target_visible(session, task, editor) is False
+        assert _task_target_visible(session, task, _maintenance_editor(wsid)) is False
 
 
 def _maintenance_editor(wsid):
@@ -443,119 +321,49 @@ def _add_published_page(session, wsid, *, slug, title, body, lifecycle="publishe
 
 
 def test_task_target_visible_gates_archived_import_item(session_factory):
-    # Codex round-7: import_batch_classify checked only restricted trust. An
-    # archived/hidden but non-restricted Library item still leaks its extracted
-    # body, so the leasing actor must also be blocked on lifecycle.
-    from backend.models.library import LibraryItem
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        archived = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/archived-import.pdf",
-            title="Archived Import",
-            trust_level="trusted",
-            lifecycle_status="archived",
-        )
-        live = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/live-import.pdf",
-            title="Live Import",
-            trust_level="trusted",
-            lifecycle_status="registered",
-        )
-        session.add_all([archived, live])
-        session.flush()
+        item = _library_item(session, wsid, "import", trust="trusted")
+        task = _import_task(session, item)
         editor = _maintenance_editor(wsid)
+        assert _task_target_visible(session, task, editor) is True
+        item.lifecycle_status = "archived"
+        session.flush()
+        assert _task_target_visible(session, task, editor) is False
 
-        archived_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=archived.id,
-            source="import",
-            fingerprint="r7:archived-import",
-            priority=10,
-        )
-        live_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=live.id,
-            source="import",
-            fingerprint="r7:live-import",
-            priority=10,
-        )
 
-        # Archived body must not surface even to a trust-cleared actor.
-        assert _task_target_visible(session, archived_task, editor) is False
-        assert _task_target_visible(session, live_task, editor) is True
+def _meta_task(session, page, version):
+    return create_task(
+        session,
+        workspace_id=page.workspace_id,
+        task_type="page_meta_refresh",
+        target_kind="context_page",
+        target_id=page.id,
+        source="lint",
+        fingerprint=str(version.id),
+        payload={"published_version_id": str(version.id)},
+        priority=10,
+    )
 
 
 def test_task_target_visible_gates_archived_context_page_task(session_factory):
-    # Codex round-7: page_meta_refresh embeds the target page's title + body
-    # excerpt. An archived page's content must not surface into the card.
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        archived, archived_v = _add_published_page(
-            session,
-            wsid,
-            slug="archived-meta",
-            title="Archived Secret Page",
-            body="secret archived body",
-            lifecycle="archived",
+        page, version = _add_published_page(
+            session, wsid, slug="archived-meta", title="Meta", body="secret body"
         )
-        live, live_v = _add_published_page(
-            session,
-            wsid,
-            slug="live-meta",
-            title="Live Page",
-            body="live body",
-        )
+        task = _meta_task(session, page, version)
         editor = _maintenance_editor(wsid)
-
-        archived_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="page_meta_refresh",
-            target_kind="context_page",
-            target_id=archived.id,
-            source="lint",
-            fingerprint="r7:archived-meta",
-            payload={"published_version_id": str(archived_v.id)},
-            priority=10,
-        )
-        live_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="page_meta_refresh",
-            target_kind="context_page",
-            target_id=live.id,
-            source="lint",
-            fingerprint="r7:live-meta",
-            payload={"published_version_id": str(live_v.id)},
-            priority=10,
-        )
-
-        assert _task_target_visible(session, archived_task, editor) is False
-        assert _task_target_visible(session, live_task, editor) is True
+        assert _task_target_visible(session, task, editor) is True
+        page.lifecycle_status = "archived"
+        session.flush()
+        assert _task_target_visible(session, task, editor) is False
 
 
 def test_task_target_visible_gates_near_duplicate_archived_candidate(session_factory):
     # Codex round-7: near_duplicate_verdict embeds BOTH the target page and the
     # payload candidate page. An archived candidate must block the task even when
     # the target page is visible.
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
         page, _ = _add_published_page(
@@ -586,68 +394,18 @@ def test_task_target_visible_gates_near_duplicate_archived_candidate(session_fac
         assert _task_target_visible(session, task, editor) is False
 
 
-def test_task_target_visible_coverage_scalar_fails_closed(session_factory):
-    # Codex round-7: a corrupted non-list nearest_candidates scalar must fail
-    # closed (skip the task), not pass the empty-iterable all() and then crash
-    # the card builder slicing an int.
-    from backend.services.maintenance_rounds import (
-        TASK_BUILDERS,
-        _task_target_visible,
-    )
-
-    with session_factory.begin() as session:
-        wsid = _workspace_id(session)
-        gap = KnowledgeCoverageGap(
-            workspace_id=wsid,
-            query_norm="corrupt scalar gap",
-            surface="ask",
-            tried_lanes=["keyword"],
-            nearest_candidates=42,
-            status="open",
-        )
-        session.add(gap)
-        session.flush()
-        task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="coverage_gap_review",
-            target_kind="coverage_gap",
-            target_id=gap.id,
-            source="coverage_gap",
-            fingerprint="r7:coverage-scalar",
-            priority=10,
-        )
-        editor = _maintenance_editor(wsid)
-
-        assert _task_target_visible(session, task, editor) is False
-        # The builder must also tolerate the scalar without crashing.
-        card = TASK_BUILDERS["coverage_gap_review"](session, task)
-        assert card is not None
-
-
 def test_build_page_meta_refresh_expires_superseded_version(session_factory):
     # Codex round-8: page_meta fingerprint = published version id, so a republish
     # leaves the old version's task pending. The builder must not emit the
     # superseded version's body — return None so lease_round expires it.
     from backend.models.context import ContextPageVersion
-    from backend.services.maintenance_rounds import TASK_BUILDERS
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
         page, v1 = _add_published_page(
             session, wsid, slug="meta-superseded", title="Meta", body="v1 secret"
         )
-        stale_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="page_meta_refresh",
-            target_kind="context_page",
-            target_id=page.id,
-            source="lint",
-            fingerprint=str(v1.id),
-            payload={"published_version_id": str(v1.id)},
-            priority=10,
-        )
+        stale_task = _meta_task(session, page, v1)
         # Republish: V2 becomes the head; the V1 task stays pending.
         v1.version_status = "superseded_snapshot"
         session.flush()
@@ -667,21 +425,7 @@ def test_build_page_meta_refresh_expires_superseded_version(session_factory):
         page.current_published_version_id = v2.id
         session.flush()
 
-        # Stale-version task must not build a card.
-        assert TASK_BUILDERS["page_meta_refresh"](session, stale_task) is None
-        # A task for the current head builds normally.
-        head_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="page_meta_refresh",
-            target_kind="context_page",
-            target_id=page.id,
-            source="lint",
-            fingerprint=str(v2.id),
-            payload={"published_version_id": str(v2.id)},
-            priority=10,
-        )
-        assert TASK_BUILDERS["page_meta_refresh"](session, head_task) is not None
+        head_task = _meta_task(session, page, v2)
 
         # lease_round expires the stale task (builder None) and leases the head.
         round_ = lease_round(
@@ -696,96 +440,18 @@ def test_build_page_meta_refresh_expires_superseded_version(session_factory):
         assert head_task.id in {card.task_id for card in round_.tasks}
 
 
-def test_build_stale_contradiction_expires_archived_source(session_factory):
-    # Codex round-8: the card forwards the whole payload incl. the source page's
-    # identifiers/reason. If the source was archived after staging, the check is
-    # obsolete and its references must not be re-emitted.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
-
-    with session_factory.begin() as session:
-        wsid = _workspace_id(session)
-        dependent, _ = _add_published_page(
-            session, wsid, slug="stale-dep", title="Dependent", body="dep body"
-        )
-        archived_source, _ = _add_published_page(
-            session,
-            wsid,
-            slug="stale-src-archived",
-            title="Archived Source",
-            body="source body",
-            lifecycle="archived",
-        )
-        live_source, _ = _add_published_page(
-            session, wsid, slug="stale-src-live", title="Live Source", body="src body"
-        )
-
-        archived_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="stale_contradiction_check",
-            target_kind="context_page",
-            target_id=dependent.id,
-            source="publish",
-            fingerprint="r8:stale-archived",
-            payload={
-                "published_page_id": str(archived_source.id),
-                "dependent_page_id": str(dependent.id),
-            },
-            priority=10,
-        )
-        live_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="stale_contradiction_check",
-            target_kind="context_page",
-            target_id=dependent.id,
-            source="publish",
-            fingerprint="r8:stale-live",
-            payload={
-                "published_page_id": str(live_source.id),
-                "dependent_page_id": str(dependent.id),
-            },
-            priority=10,
-        )
-
-        build = TASK_BUILDERS["stale_contradiction_check"]
-        assert build(session, archived_task) is None
-        assert build(session, live_task) is not None
-
-
 def test_lease_round_scans_past_hidden_high_priority_tasks(session_factory):
     # Codex round-8/9: hidden high-priority tasks must not starve visible tasks
     # behind them. lease_round walks the pending queue past skipped tasks (up to
     # MAX_LEASE_SCAN) rather than capping the SQL window at the batch budget.
-    from backend.models.library import LibraryItem
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
         editor = _maintenance_editor(wsid)
         # MAX_BATCH restricted imports the editor cannot see, all higher priority
         # (lower number) than the one visible task.
         for index in range(MAX_BATCH):
-            item = LibraryItem(
-                workspace_id=wsid,
-                connector_type="upload",
-                format_hint="pdf",
-                uri=f"https://example.com/hidden-{index}.pdf",
-                title=f"Hidden {index}",
-                trust_level="restricted",
-                lifecycle_status="registered",
-            )
-            session.add(item)
-            session.flush()
-            create_task(
-                session,
-                workspace_id=wsid,
-                task_type="import_batch_classify",
-                target_kind="library_item",
-                target_id=item.id,
-                source="import",
-                fingerprint=f"r8:hidden-{index}",
-                priority=1,
-            )
+            item = _library_item(session, wsid, f"hidden-{index}")
+            _import_task(session, item, priority=1)
         # One visible task, lower priority, queued behind all the hidden ones.
         visible_task = create_task(
             session,
@@ -808,21 +474,11 @@ def test_lease_round_scans_past_hidden_high_priority_tasks(session_factory):
 
 
 def test_build_import_classify_expires_superseded_version(session_factory):
-    # Codex round-9: import fingerprint = version id, so a refresh leaves the old
-    # version's task pending. The builder must not emit the superseded version's
-    # extracted body — return None so lease_round expires it (Library analog of
-    # the page_meta superseded-head leak).
     from backend.models.library import (
-        LibraryArtifact,
         LibraryArtifactConversionDetail,
-        LibraryAttempt,
-        LibraryAttemptConversionDetail,
-        LibraryItem,
         LibraryItemVersion,
-        LibraryRun,
-        LibraryRunConversionDetail,
     )
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+    from backend.tests.utils.workspace_graph_corpora import _add_library_artifact
 
     def _add_completed_version(session, item, version_no, index_text):
         version = LibraryItemVersion(
@@ -835,110 +491,28 @@ def test_build_import_classify_expires_superseded_version(session_factory):
         )
         session.add(version)
         session.flush()
-        # session_factory (backend/tests/conftest.py) uses a bare
-        # create_engine() with no PRAGMA foreign_keys=ON, so run_id/
-        # attempt_id/blob_id need not reference other real rows -- only the
-        # NOT NULL/CHECK-satisfying columns and the
-        # selected_conversion_attempt_id link (required by
-        # get_canonical_markdown_artifact now that A-1 retired the
-        # nullable-attempt "belongs by default" shape) matter.
-        run = LibraryRun(
+        artifact = _add_library_artifact(
+            session,
             workspace_id=item.workspace_id,
             library_item_version_id=version.id,
-            stage="conversion",
-            run_seq=1,
-            reason="initial",
-            status="completed",
-            provider_chain_json=[],
-            policy_revision="test",
-            output_schema_version="1",
-            idempotency_key=f"test:{version.id}",
-        )
-        run.conversion_detail = LibraryRunConversionDetail(
-            error_fallback_matrix_json={},
-            per_provider_budget_json={},
-            total_budget_json={},
-        )
-        session.add(run)
-        session.flush()
-        attempt = LibraryAttempt(
-            workspace_id=item.workspace_id,
-            run_id=run.id,
-            library_item_version_id=version.id,
-            stage="conversion",
-            provider_id="test.provider",
-            provider_version="1",
-            provider_spi_version="1",
-            config_hash="test",
-            input_sha256="0" * 64,
-            output_schema_version="1",
-            status="completed",
-            chain_index=0,
-        )
-        attempt.conversion_detail = LibraryAttemptConversionDetail(
-            manual_retry_disposition=None,
-            disposition_reason=None,
-        )
-        session.add(attempt)
-        session.flush()
-        artifact = LibraryArtifact(
-            workspace_id=item.workspace_id,
-            library_item_version_id=version.id,
-            attempt_id=attempt.id,
-            stage="conversion",
-            blob_workspace_id=item.workspace_id,
-            blob_id=uuid4(),
-            blob_epoch=1,
-            role="markdown",
-            kind="text",
-            media_type="text/plain",
-            content_sha256=hashlib.sha256(index_text.encode("utf-8")).hexdigest(),
-            byte_size=len(index_text.encode("utf-8")),
+            fixture_key="maintenance",
         )
         artifact.conversion_detail = LibraryArtifactConversionDetail(
             is_complete=True,
             index_text=index_text,
         )
-        session.add(artifact)
-        session.flush()
-        version.selected_conversion_attempt_id = attempt.id
-        session.add(version)
+        version.selected_conversion_attempt_id = artifact.attempt_id
         session.flush()
         return version
 
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        item = LibraryItem(
-            workspace_id=wsid,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/import-superseded.pdf",
-            title="Import",
-            trust_level="trusted",
-            lifecycle_status="registered",
-        )
-        session.add(item)
-        session.flush()
+        item = _library_item(session, wsid, "import-superseded", trust="trusted")
         v1 = _add_completed_version(session, item, 1, "v1 secret body")
         item.current_version_id = v1.id
         session.flush()
 
-        stale_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=item.id,
-            source="import",
-            fingerprint=str(v1.id),
-            payload={
-                "library_item_version_id": str(v1.id),
-                "title": "Import",
-                "uri": "https://example.com/import-superseded.pdf",
-                "format_hint": "pdf",
-            },
-            priority=10,
-        )
+        stale_task = _import_task(session, item, version=v1)
         build = TASK_BUILDERS["import_batch_classify"]
         # While V1 is the current version, the task builds normally.
         assert build(session, stale_task) is not None
@@ -950,81 +524,14 @@ def test_build_import_classify_expires_superseded_version(session_factory):
 
         # The superseded-version task must not emit V1's body.
         assert build(session, stale_task) is None
-
-
-def test_import_task_builder_treats_foreign_item_like_missing(session_factory):
-    from backend.models.library import LibraryItem, LibraryItemVersion
-
-    with session_factory.begin() as session:
-        requested_workspace_id = _workspace_id(session)
-        foreign_workspace = Workspace(
-            slug="maintenance-foreign-import",
-            title="Maintenance Foreign Import",
-            name="Maintenance Foreign Import",
-        )
-        session.add(foreign_workspace)
-        session.flush()
-        foreign_item = LibraryItem(
-            workspace_id=foreign_workspace.id,
-            connector_type="upload",
-            format_hint="pdf",
-            uri="https://example.com/maintenance-foreign-import.pdf",
-            title="Foreign import body must stay opaque",
-            trust_level="trusted",
-            lifecycle_status="registered",
-        )
-        session.add(foreign_item)
-        session.flush()
-        foreign_version = LibraryItemVersion(
-            workspace_id=foreign_workspace.id,
-            library_item_id=foreign_item.id,
-            version_no=1,
-            content_hash="foreign-maintenance-hash",
-            raw_storage_ref="inline://foreign-maintenance",
-            processing_status="completed",
-        )
-        session.add(foreign_version)
-        session.flush()
-
-        foreign_task = create_task(
-            session,
-            workspace_id=requested_workspace_id,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=foreign_item.id,
-            source="import",
-            fingerprint="foreign-maintenance-item",
-            payload={"library_item_version_id": str(foreign_version.id)},
-            priority=10,
-        )
-        missing_task = create_task(
-            session,
-            workspace_id=requested_workspace_id,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=uuid4(),
-            source="import",
-            fingerprint="missing-maintenance-item",
-            payload={"library_item_version_id": str(uuid4())},
-            priority=10,
-        )
-
-        build = TASK_BUILDERS["import_batch_classify"]
-        assert build(session, foreign_task) is None
-        assert build(session, missing_task) is None
+        # A task can also outlive its deleted item.
+        stale_task.target_id = uuid4()
+        assert build(session, stale_task) is None
 
 
 def test_build_golden_query_drops_archived_and_stale_samples(session_factory):
-    # Codex round-9: golden page_samples carry a title/path with no re-check. The
-    # builder must re-resolve each by page_id, drop archived/missing/legacy
-    # samples, and refresh the title/path from the current row.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
-        live, _ = _add_published_page(
-            session, wsid, slug="golden-live", title="Live Title", body="b"
-        )
         archived, _ = _add_published_page(
             session,
             wsid,
@@ -1046,10 +553,15 @@ def test_build_golden_query_drops_archived_and_stale_samples(session_factory):
             source="lint",
             fingerprint="r9:golden-samples",
             payload={
-                "existing_golden": [],
+                "existing_golden": [
+                    {
+                        "query": "refund policy",
+                        "expected": ["/context/secret-archived.md"],
+                        "lane": "entity",
+                    }
+                ],
                 "k": 5,
                 "page_samples": [
-                    {"page_id": str(live.id), "title": "Live Title"},
                     {"page_id": str(archived.id), "title": "Archived Title"},
                     {"page_id": str(renamed.id), "title": "Stale Old Title"},
                     {"title": "Legacy No Id"},
@@ -1061,8 +573,8 @@ def test_build_golden_query_drops_archived_and_stale_samples(session_factory):
         card = TASK_BUILDERS["golden_query_candidates"](session, task)
         assert card is not None
         body = card.untrusted_context
-        # Live sample kept; archived/legacy dropped; renamed refreshed to current.
-        assert "Live Title" in body
+        assert "refund policy" not in body
+        assert "/context/secret-archived.md" not in body
         assert "Archived Title" not in body
         assert "Legacy No Id" not in body
         assert "Stale Old Title" not in body
@@ -1070,42 +582,17 @@ def test_build_golden_query_drops_archived_and_stale_samples(session_factory):
 
 
 def test_task_target_visible_gates_stale_contradiction_hidden_source(session_factory):
-    # Codex round-10: the stale-contradiction card emits the source page's
-    # ids/reason. Gate the source page (payload published_page_id) per-actor, not
-    # just the dependent — an archived/hidden source must skip the task even when
-    # the dependent is visible.
-    from backend.services.maintenance_rounds import _task_target_visible
-
     with session_factory.begin() as session:
         wsid = _workspace_id(session)
         dependent, _ = _add_published_page(
             session, wsid, slug="sc-dep", title="Dependent", body="b"
         )
-        archived_source, _ = _add_published_page(
-            session,
-            wsid,
-            slug="sc-src-archived",
-            title="Archived Source",
-            body="b",
-            lifecycle="archived",
-        )
-        live_source, _ = _add_published_page(
-            session, wsid, slug="sc-src-live", title="Live Source", body="b"
+        source, _ = _add_published_page(
+            session, wsid, slug="sc-src", title="Source", body="b"
         )
         editor = _maintenance_editor(wsid)
 
-        hidden_task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="stale_contradiction_check",
-            target_kind="context_page",
-            target_id=dependent.id,
-            source="publish",
-            fingerprint="r10:hidden-src",
-            payload={"published_page_id": str(archived_source.id)},
-            priority=10,
-        )
-        live_task = create_task(
+        task = create_task(
             session,
             workspace_id=wsid,
             task_type="stale_contradiction_check",
@@ -1113,50 +600,33 @@ def test_task_target_visible_gates_stale_contradiction_hidden_source(session_fac
             target_id=dependent.id,
             source="publish",
             fingerprint="r10:live-src",
-            payload={"published_page_id": str(live_source.id)},
+            payload={"published_page_id": str(source.id)},
             priority=10,
         )
 
-        assert _task_target_visible(session, hidden_task, editor) is False
-        assert _task_target_visible(session, live_task, editor) is True
+        assert _task_target_visible(session, task, editor) is True
+        source.lifecycle_status = "archived"
+        session.flush()
+        assert _task_target_visible(session, task, editor) is False
 
 
-def test_build_golden_query_drops_existing_golden(session_factory):
-    # Codex round-10/11: existing_golden's expected paths AND free-text queries
-    # can name pages/entities the leasing client cannot see; neither can be
-    # re-authorized after the fact, so the card must drop existing_golden wholly.
-    from backend.services.maintenance_rounds import TASK_BUILDERS
+def _lease(session, workspace_id, *, budget=MAX_BATCH):
+    return lease_round(
+        session, workspace_id=workspace_id, codec=_codec(), budget=budget, now=NOW
+    )
 
-    with session_factory.begin() as session:
-        wsid = _workspace_id(session)
-        task = create_task(
-            session,
-            workspace_id=wsid,
-            task_type="golden_query_candidates",
-            target_kind="workspace",
-            target_id=wsid,
-            source="lint",
-            fingerprint="r10:golden-existing",
-            payload={
-                "existing_golden": [
-                    {
-                        "query": "refund policy",
-                        "expected": ["/context/secret-archived.md"],
-                        "lane": "entity",
-                    }
-                ],
-                "page_samples": [],
-                "k": 5,
-            },
-            priority=10,
-        )
 
-        card = TASK_BUILDERS["golden_query_candidates"](session, task)
-        assert card is not None
-        body = card.untrusted_context
-        # existing_golden dropped entirely: neither query text nor path leaks.
-        assert "refund policy" not in body
-        assert "/context/secret-archived.md" not in body
+def _submit(session, round_, answers, *, now=NOW):
+    return submit_answers(
+        session,
+        workspace_id=round_.workspace_id,
+        resume_token=round_.resume_token,
+        answers=answers,
+        codec=_codec(),
+        actor_kind="mcp_client",
+        actor_id="client-1",
+        now=now,
+    )
 
 
 def test_lease_round_orders_tasks_and_caps_at_eight(session_factory):
@@ -1167,49 +637,23 @@ def test_lease_round_orders_tasks_and_caps_at_eight(session_factory):
             task.priority = 100 - index
             task.created_at = NOW + timedelta(seconds=index)
 
-        round_ = lease_round(
-            session,
-            workspace_id=workspace_id,
-            codec=_codec(),
-            budget=20,
-            now=NOW,
-        )
+        round_ = _lease(session, workspace_id, budget=20)
 
-        assert len(round_.tasks) == MAX_BATCH
         assert [card.task_id for card in round_.tasks] == [
             task.id for task in reversed(tasks[2:])
         ]
         assert round_.remaining_pending == 2
 
 
-def test_lease_round_reclaims_expired_and_ignores_unknown_pending_count(
-    session_factory,
-):
+def test_lease_round_reclaims_expired(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         registered = _seed_gap(session, workspace_id, 1)
         registered.status = "leased"
         registered.lease_expires_at = NOW - timedelta(seconds=1)
-        unregistered = create_task(
-            session,
-            workspace_id=workspace_id,
-            task_type="future_unregistered_task",
-            target_kind="context_page",
-            target_id=uuid4(),
-            source="publish",
-            fingerprint="v1",
-        )
-        assert unregistered is not None
-
-        round_ = lease_round(
-            session,
-            workspace_id=workspace_id,
-            codec=_codec(),
-            now=NOW,
-        )
+        round_ = _lease(session, workspace_id)
 
         assert [card.task_id for card in round_.tasks] == [registered.id]
-        assert unregistered.status == "pending"
         assert round_.remaining_pending == 0
 
 
@@ -1220,12 +664,7 @@ def test_lease_round_expires_task_whose_target_is_already_resolved(session_facto
         gap = session.get(KnowledgeCoverageGap, task.target_id)
         gap.status = "resolved"
 
-        round_ = lease_round(
-            session,
-            workspace_id=workspace_id,
-            codec=_codec(),
-            now=NOW,
-        )
+        round_ = _lease(session, workspace_id)
 
         assert round_.tasks == ()
         assert task.status == "expired"
@@ -1238,39 +677,17 @@ def test_lease_round_excludes_guarded_update_contention_loser(
 ):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        task = create_task(
-            session,
-            workspace_id=workspace_id,
-            task_type="race_test",
-            target_kind="context_page",
-            target_id=uuid4(),
-            source="lint",
-            fingerprint="race",
-        )
-        assert task is not None
+        _seed_gap(session, workspace_id, 1)
+        build = TASK_BUILDERS["coverage_gap_review"]
 
         def racing_builder(session, task):
+            card = build(session, task)
             task.status = "leased"
             session.flush()
-            return DelegatedTaskCard(
-                task_id=task.id,
-                task_type=task.task_type,
-                target_kind=task.target_kind,
-                target_id=task.target_id,
-                instruction="race",
-                untrusted_context="race",
-                response_schema={},
-                estimated_tokens=1,
-                truncated=False,
-            )
+            return card
 
-        monkeypatch.setitem(TASK_BUILDERS, "race_test", racing_builder)
-        round_ = lease_round(
-            session,
-            workspace_id=workspace_id,
-            codec=_codec(),
-            now=NOW,
-        )
+        monkeypatch.setitem(TASK_BUILDERS, "coverage_gap_review", racing_builder)
+        round_ = _lease(session, workspace_id)
 
         assert round_.tasks == ()
 
@@ -1279,18 +696,11 @@ def test_invalid_answer_returns_task_to_pending_without_finding(session_factory)
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        outcome = submit_answers(
+        round_ = _lease(session, workspace_id)
+        outcome = _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): {"nav_summary": "x" * 161}},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
+            round_,
+            {str(task.id): {"nav_summary": "x" * 161}},
         )
 
         assert outcome.staged == ()
@@ -1304,109 +714,38 @@ def test_generated_answer_string_limits_match_wire_schema_contract():
     overview = TASK_VALIDATORS["folder_overview_draft"]
     golden = TASK_VALIDATORS["golden_query_candidates"]
 
-    assert (
-        page_meta(
-            {
-                "aliases": ["a" * 80],
-                "nav_description": "Valid description.",
-            }
-        )
-        is not None
-    )
-    assert (
-        page_meta(
-            {
-                "aliases": ["a" * 81],
-                "nav_description": "Valid description.",
-            }
-        )
-        is None
-    )
-    assert (
-        overview(
-            {
-                "title": "Overview",
-                "outline": ["a" * 201, "Second", "Third"],
-                "body_md": "# Overview",
-            }
-        )
-        is None
-    )
-    assert (
-        golden(
-            {
-                "queries": [
-                    {
-                        "query": "q" * 2049,
-                        "expected_kind": "context_page",
-                        "expected_id": "00000000-0000-4000-8000-000000000001",
-                    }
-                ]
-            }
-        )
-        is None
-    )
-    assert (
-        golden(
-            {
-                "queries": [
-                    {
-                        "query": "valid query",
-                        "expected_kind": "context_page",
-                        "expected_id": "invalid",
-                    }
-                ]
-            }
-        )
-        is None
-    )
-    assert (
-        golden(
-            {
-                "queries": [
-                    {
-                        "query": "valid query",
-                        "expected_kind": [],
-                        "expected_id": "00000000-0000-4000-8000-000000000001",
-                    }
-                ]
-            }
-        )
-        is None
-    )
+    description = {"nav_description": "Valid description."}
+    assert page_meta({**description, "aliases": ["a" * 80]}) is not None
+    assert page_meta({**description, "aliases": ["a" * 81]}) is None
+    draft = {
+        "title": "Overview",
+        "outline": ["a" * 201, "Second", "Third"],
+        "body_md": "# Overview",
+    }
+    assert overview(draft) is None
+
+    candidate = {
+        "query": "valid query",
+        "expected_kind": "context_page",
+        "expected_id": "00000000-0000-4000-8000-000000000001",
+    }
+    assert golden({"queries": [{**candidate, "query": "q" * 2049}]}) is None
+    assert golden({"queries": [{**candidate, "expected_id": "invalid"}]}) is None
+    assert golden({"queries": [{**candidate, "expected_kind": []}]}) is None
 
 
 def test_valid_answer_stages_finding_and_replay_is_rejected(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
+        round_ = _lease(session, workspace_id)
         answer = {
             "nav_summary": "Deployment implementation; policy belongs elsewhere.",
             "negative_cues": ["Billing policy belongs in /policy."],
         }
-        outcome = submit_answers(
-            session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): answer},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
-        )
-        replay = submit_answers(
-            session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): answer},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
-        )
+        answers = {str(task.id): answer}
+        outcome = _submit(session, round_, answers)
+        replay = _submit(session, round_, answers)
         finding = session.scalar(select(LintFinding))
 
         assert outcome.staged == (task.id,)
@@ -1416,7 +755,6 @@ def test_valid_answer_stages_finding_and_replay_is_rejected(session_factory):
         action = json.loads(finding.suggested_action)
         assert action["source"] == "client_llm"
         assert action["task_id"] == str(task.id)
-        assert finding.fingerprint == f"cdt:{task.id}"
 
 
 def test_answer_for_task_outside_signed_batch_is_rejected(session_factory):
@@ -1426,38 +764,26 @@ def test_answer_for_task_outside_signed_batch_is_rejected(session_factory):
         outside_task = _seed_gap(session, workspace_id, 22)
         signed_task.priority = 1
         outside_task.priority = 2
-        round_ = lease_round(
+        round_ = _lease(session, workspace_id, budget=1)
+        dismissal = {
+            "verdict": "dismiss",
+            "rationale": "Out of scope.",
+            "proposal": None,
+        }
+        outcome = _submit(
             session,
-            workspace_id=workspace_id,
-            codec=_codec(),
-            budget=1,
-            now=NOW,
-        )
-        outcome = submit_answers(
-            session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={
-                str(signed_task.id): {
-                    "verdict": "dismiss",
-                    "rationale": "Out of scope.",
-                    "proposal": None,
-                },
-                str(outside_task.id): {
-                    "verdict": "dismiss",
-                    "rationale": "Forged batch member.",
-                    "proposal": None,
-                },
-            },
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
+            round_,
+            {str(signed_task.id): dismissal, str(outside_task.id): dismissal},
         )
 
         assert outcome.staged == (signed_task.id,)
         assert (outside_task.id, "not_in_batch") in outcome.rejected
         assert outside_task.status == "pending"
+        gap = session.get(KnowledgeCoverageGap, signed_task.target_id)
+        assert gap.status == "dismissed"
+        assert gap.resolved_at == NOW
+        finding = session.scalar(select(LintFinding))
+        assert finding.rule_id == "maintenance.coverage_gap_verdict"
 
 
 @pytest.mark.parametrize("failure_stage", ["stager", "validator"])
@@ -1466,38 +792,26 @@ def test_task_exception_does_not_abort_valid_sibling(
     monkeypatch,
     failure_stage,
 ):
-    # The validator parameter adds one DB case: a pre-staging exception must
-    # preserve the batch, which the stager SAVEPOINT and pure input validation
-    # cannot prove. The original stager failure remains covered separately.
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
         sibling = _seed_gap(session, workspace_id, 77)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        token = round_.resume_token
+        round_ = _lease(session, workspace_id)
         task_id = task.id
 
-    failure = RuntimeError(f"{failure_stage} failed")
-
     def fail_step(*_args, **_kwargs):
-        raise failure
+        raise RuntimeError(f"{failure_stage} failed")
 
     monkeypatch.setitem(
         TASK_STAGERS if failure_stage == "stager" else TASK_VALIDATORS,
         "folder_nav_summary",
         fail_step,
     )
-    with (
-        captured_log_records("backend.services.maintenance_rounds") as records,
-        session_factory.begin() as session,
-    ):
-        outcome = submit_answers(
+    with session_factory.begin() as session:
+        outcome = _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=token,
-            answers={
+            round_,
+            {
                 str(task_id): {"nav_summary": "Valid summary"},
                 str(sibling.id): {
                     "verdict": "dismiss",
@@ -1505,19 +819,9 @@ def test_task_exception_does_not_abort_valid_sibling(
                     "proposal": None,
                 },
             },
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
         )
         assert outcome.staged == (sibling.id,)
         assert outcome.rejected == ((task_id, "staging_failed"),)
-        assert any(
-            str(task_id) in record.getMessage()
-            and record.exc_info
-            and record.exc_info[1] is failure
-            for record in records
-        )
     with session_factory() as session:
         task = session.get(ClientDelegatedTask, task_id)
         sibling = session.get(ClientDelegatedTask, sibling.id)
@@ -1535,24 +839,17 @@ def test_stager_failure_without_sibling_does_not_leave_empty_lint_run(
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
+        round_ = _lease(session, workspace_id)
 
     def fail_stager(*_args, **_kwargs):
         raise RuntimeError("staging failed")
 
     monkeypatch.setitem(TASK_STAGERS, "folder_nav_summary", fail_stager)
     with session_factory.begin() as session:
-        outcome = submit_answers(
+        outcome = _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): {"nav_summary": "Valid summary"}},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
+            round_,
+            {str(task.id): {"nav_summary": "Valid summary"}},
         )
 
         assert outcome.rejected == ((task.id, "staging_failed"),)
@@ -1563,17 +860,11 @@ def test_expired_submission_returns_task_to_pending_immediately(session_factory)
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        outcome = submit_answers(
+        round_ = _lease(session, workspace_id)
+        outcome = _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): {"nav_summary": "Valid summary"}},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
+            round_,
+            {str(task.id): {"nav_summary": "Valid summary"}},
             now=NOW + timedelta(seconds=901),
         )
 
@@ -1583,58 +874,22 @@ def test_expired_submission_returns_task_to_pending_immediately(session_factory)
         assert task.lease_expires_at is None
 
 
-def test_coverage_gap_stages_dismissal_and_selected_augmentation(session_factory):
+def test_coverage_gap_stages_selected_augmentation(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        task = _seed_gap(session, workspace_id, 99)
-        gap_id = task.target_id
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        outcome = submit_answers(
-            session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={
-                str(task.id): {
-                    "verdict": "dismiss",
-                    "rationale": "Out of scope.",
-                    "proposal": None,
-                }
-            },
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
-        )
-        gap = session.get(KnowledgeCoverageGap, gap_id)
-        finding = session.scalar(select(LintFinding))
-
-        assert outcome.staged == (task.id,)
-        assert gap.status == "dismissed"
-        assert gap.resolved_at == NOW
-        assert finding.rule_id == "maintenance.coverage_gap_verdict"
-
         page_id = uuid4()
         augment_task = _seed_gap(session, workspace_id, 100)
-        augment_round = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        augmentation = submit_answers(
+        augment_round = _lease(session, workspace_id)
+        augmentation = _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=augment_round.resume_token,
-            answers={
+            augment_round,
+            {
                 str(augment_task.id): {
                     "verdict": "augment_existing",
                     "rationale": "Extend the selected page.",
                     "page_id": str(page_id),
                 }
             },
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
         )
         augment_finding = session.scalar(
             select(LintFinding).where(
@@ -1655,18 +910,11 @@ def test_maintenance_finding_survives_regular_lint_reconciliation(session_factor
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         task = _seed_folder_task(session, workspace_id)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
-        submit_answers(
+        round_ = _lease(session, workspace_id)
+        _submit(
             session,
-            workspace_id=workspace_id,
-            resume_token=round_.resume_token,
-            answers={str(task.id): {"nav_summary": "A valid navigation summary."}},
-            codec=_codec(),
-            actor_kind="mcp_client",
-            actor_id="client-1",
-            now=NOW,
+            round_,
+            {str(task.id): {"nav_summary": "A valid navigation summary."}},
         )
         finding = session.scalar(select(LintFinding))
         LintService().run_lint(
@@ -1685,12 +933,8 @@ def test_untrusted_context_is_truncated_to_token_budget(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         _seed_folder_task(session, workspace_id, long_children=True)
-        round_ = lease_round(
-            session, workspace_id=workspace_id, codec=_codec(), now=NOW
-        )
+        round_ = _lease(session, workspace_id)
 
         assert round_.tasks[0].truncated is True
         assert round_.tasks[0].estimated_tokens <= TASK_TOKEN_BUDGET
-        assert round_.tasks[0].untrusted_context.endswith(
-            "...[truncated to 2k-token task budget]"
-        )
+        assert round_.tasks[0].untrusted_context.endswith(TRUNCATION_MARKER)

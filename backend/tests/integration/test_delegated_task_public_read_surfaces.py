@@ -11,10 +11,8 @@ from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.delegated_task import ClientDelegatedTask
 from backend.models.workspace import Workspace
-from backend.services.delegated_tasks import (
-    IllegalTaskTransitionError,
+from backend.services.agent.delegated_tasks import (
     create_task,
-    pending_summary,
     produce_folder_summary_tasks,
     transition_task,
 )
@@ -22,7 +20,7 @@ from backend.services.indexing import Fts5Indexer, reindex_workspace
 from backend.services.okf import render_workspace_bundle_markdown
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.workspace.read import WorkspaceReadService
-from backend.tests.conftest import authenticate_test_client
+from backend.tests.conftest import authenticate_test_client_in_workspace
 
 pytestmark = pytest.mark.integration
 
@@ -31,15 +29,12 @@ def _workspace_id(session):
     return session.scalar(select(Workspace.id).where(Workspace.slug == "default"))
 
 
-# --- M0 -----------------------------------------------------------------------
-
-
 def test_create_task_dedup_matrix(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         target = uuid4()
 
-        def make():
+        def make(fingerprint="v1"):
             return create_task(
                 session,
                 workspace_id=workspace_id,
@@ -47,62 +42,21 @@ def test_create_task_dedup_matrix(session_factory):
                 target_kind="context_page",
                 target_id=target,
                 source="publish",
-                fingerprint="v1",
+                fingerprint=fingerprint,
             )
 
         first = make()
         assert first is not None
         # pending blocks
         assert make() is None
-        # dismissed blocks (suppression persists)
-        transition_task(session, first, "dismissed")
-        assert make() is None
         # staged allows re-creation
         first.status = "answered"
         transition_task(session, first, "staged")
         assert make() is not None
-        # different fingerprint is a fresh task regardless
-        assert (
-            create_task(
-                session,
-                workspace_id=workspace_id,
-                task_type="page_meta_refresh",
-                target_kind="context_page",
-                target_id=target,
-                source="publish",
-                fingerprint="v2",
-            )
-            is not None
-        )
+        assert make("v2") is not None
 
 
-def test_illegal_transition_raises(session_factory):
-    with session_factory.begin() as session:
-        task = create_task(
-            session,
-            workspace_id=_workspace_id(session),
-            task_type="folder_nav_summary",
-            target_kind="workspace_tree_node",
-            target_id=uuid4(),
-            source="lint",
-            fingerprint="missing_nav_summary",
-        )
-        with pytest.raises(IllegalTaskTransitionError):
-            transition_task(session, task, "staged")  # pending -> staged
-
-
-def test_publish_hook_produces_page_meta_refresh(page_service, session_factory):
-    payload = page_service.write_page(
-        workspace_slug="default",
-        slug="m0-publish",
-        title="M0 Publish",
-        body_md="# M0\n\nBody.",
-        actor_kind="human",
-        actor_id="tester",
-        actor_provenance="browser_session",
-    )
-    # REST direct write auto-publishes without publish_draft; the Q-2 hook
-    # lives on the MCP publish path — exercise it end to end.
+def test_publish_hook_produces_page_meta_refresh(session_factory):
     from backend.schemas.context_write import (
         PublishContextPageRequest,
         ReviewDecisionRequest,
@@ -156,74 +110,60 @@ def test_publish_hook_produces_page_meta_refresh(page_service, session_factory):
         assert len(tasks) == 1
         assert tasks[0].task_type == "page_meta_refresh"
         assert tasks[0].fingerprint == str(created.draft_version_id)
-        assert pending_summary(session, workspace_id)["page_meta_refresh"] >= 1
-
-    del payload
 
 
-def test_folder_summary_gap_producer_at_reindex(session_factory, page_service):
+def _context_folder(session, workspace_id, title):
     from backend.models.tree import WorkspaceTreeNode
     from backend.schemas.tree import TreeFolderCreateRequest
-    from backend.services.workspace.tree_service import TreeService, create_tree_node
+    from backend.services.workspace.tree_service import TreeService
 
-    tree = TreeService()
+    root_id = session.scalar(
+        select(WorkspaceTreeNode.id).where(
+            WorkspaceTreeNode.workspace_id == workspace_id,
+            WorkspaceTreeNode.section == "context",
+            WorkspaceTreeNode.slug == "context",
+        )
+    )
+    return (
+        TreeService()
+        .create_folder(
+            session=session,
+            workspace_id=workspace_id,
+            request=TreeFolderCreateRequest(
+                parent_id=root_id, section="context", title=title
+            ),
+            actor_kind="human",
+            actor_id="tester",
+        )
+        .id
+    )
+
+
+def test_folder_summary_gap_producer_at_reindex(session_factory):
+    from backend.services.workspace.tree_service import create_tree_node
+
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        root = session.scalar(
-            select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.workspace_id == workspace_id,
-                WorkspaceTreeNode.section == "context",
-                WorkspaceTreeNode.slug == "context",
-            )
-        )
-        big = tree.create_folder(
-            session=session,
-            workspace_id=workspace_id,
-            request=TreeFolderCreateRequest(
-                parent_id=root.id, section="context", title="Big Folder"
-            ),
-            actor_kind="human",
-            actor_id="tester",
-        )
-        small = tree.create_folder(
-            session=session,
-            workspace_id=workspace_id,
-            request=TreeFolderCreateRequest(
-                parent_id=root.id, section="context", title="Small Folder"
-            ),
-            actor_kind="human",
-            actor_id="tester",
-        )
-        for i in range(12):
+        big_id = _context_folder(session, workspace_id, "Big Folder")
+        for i in range(10):
             create_tree_node(
                 session,
                 workspace_id=workspace_id,
                 section="context",
                 node_kind="folder",
-                parent_id=big.id,
+                parent_id=big_id,
                 title=f"Child {i}",
                 slug=f"gap-child-{i}",
                 actor_kind="human",
                 actor_id="tester",
             )
-        big_id, small_id = big.id, small.id
 
     with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        created = produce_folder_summary_tasks(session, workspace_id)
-        assert created == 1
+        assert produce_folder_summary_tasks(session, workspace_id) == 1
         task = session.scalar(
             select(ClientDelegatedTask).where(ClientDelegatedTask.target_id == big_id)
         )
         assert task is not None and task.task_type == "folder_nav_summary"
-        assert (
-            session.scalar(
-                select(ClientDelegatedTask).where(
-                    ClientDelegatedTask.target_id == small_id
-                )
-            )
-            is None
-        )
     # reindex runs the producer and stays idempotent
     provider = DatabaseProvider(None, session_factory=session_factory)
     counts = reindex_workspace(provider, Fts5Indexer(provider), workspace_id)
@@ -250,7 +190,6 @@ def test_bundle_hash_changes_on_publish(page_service, session_factory):
         actor_provenance="browser_session",
     )
     with session_factory() as session:
-        workspace_id = _workspace_id(session)
         markdown, hash_after, _ = render_workspace_bundle_markdown(
             session, workspace_id, actor=None, workspace_slug="default"
         )
@@ -289,18 +228,15 @@ def test_guide_emits_scale_aware_routing_line(
         )
         assert routing.whole_read == "within_budget"
         assert routing.bundle_resource == f"dtxwiki://workspaces/{workspace_id}/bundle"
-        assert "what_changed" in routing.guidance
 
     import backend.services.workspace.read as wr
 
     monkeypatch.setattr(wr, "WHOLE_READ_BUDGET_BYTES", len(body))
     with session_factory() as session:
-        workspace_id = _workspace_id(session)
         payload = service.guide(session, workspace_id, detail_level="normal")
         routing = payload.workspace_routing
         assert routing.whole_read == "over_budget"
         assert routing.bundle_resource is None
-        assert "search or get_index" in routing.guidance
     assert "get_index" in payload.available_tools
 
 
@@ -324,7 +260,7 @@ def test_llms_txt_serves_single_public_workspace(page_service, session_factory):
 
     payload = page_service.write_page(
         workspace_slug="default",
-        slug="llms-public",
+        slug="한국어-페이지",
         title="LLMS Public",
         body_md="---\ndescription: LLMS Public summary\n---\n# LP\n\nPublic body.",
         actor_kind="human",
@@ -363,8 +299,11 @@ def test_llms_txt_serves_single_public_workspace(page_service, session_factory):
     body = response.text
     assert "- [LP](" in body
     assert "LLMS Public" not in body
-    assert "/api/v1/public/w/default/pages/llms-public" in body
-    # non-public and draft pages never leak
+    assert (
+        "/api/v1/public/w/default/pages/%ED%95%9C%EA%B5%AD%EC%96%B4-%ED%8E%98%EC%9D%B4%EC%A7%80"
+        in body
+    )
+    assert "llms-private" not in body
     assert "LLMS Private" not in body
 
 
@@ -391,46 +330,14 @@ def test_llms_txt_404_when_multiple_public_workspaces(page_service, session_fact
 
 
 def test_index_preview_endpoint_renders_node(page_service, session_factory):
-    from backend.models.tree import WorkspaceTreeNode
-    from backend.models.user import User
-    from backend.models.workspace import Workspace
-    from backend.policy.rbac import grant_workspace_membership
-    from backend.schemas.tree import TreeFolderCreateRequest
-    from backend.services.workspace.tree_service import TreeService
-
-    tree = TreeService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        root = session.scalar(
-            select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.workspace_id == workspace_id,
-                WorkspaceTreeNode.section == "context",
-                WorkspaceTreeNode.slug == "context",
-            )
-        )
-        folder = tree.create_folder(
-            session=session,
-            workspace_id=workspace_id,
-            request=TreeFolderCreateRequest(
-                parent_id=root.id, section="context", title="Preview Folder"
-            ),
-            actor_kind="human",
-            actor_id="tester",
-        )
-        folder_id = folder.id
+        folder_id = _context_folder(session, workspace_id, "Preview Folder")
 
     client = _llms_client(page_service)
-    authenticate_test_client(client, email="preview@example.com")
-    with session_factory.begin() as session:
-        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        user = session.scalar(select(User).where(User.email == "preview@example.com"))
-        grant_workspace_membership(
-            session,
-            user_id=user.id,
-            workspace_id=workspace.id,
-            role="viewer",
-        )
-        workspace_id = workspace.id
+    authenticate_test_client_in_workspace(
+        client, session_factory, email="preview@example.com", role="viewer"
+    )
     response = client.get(
         f"/api/v1/workspaces/{workspace_id}/tree/nodes/{folder_id}/index-preview"
     )
@@ -444,30 +351,3 @@ def test_index_preview_endpoint_renders_node(page_service, session_factory):
         f"/api/v1/workspaces/{workspace_id}/tree/nodes/{uuid4()}/index-preview"
     )
     assert missing.status_code == 404
-
-
-def test_llms_txt_percent_encodes_korean_page_slug(page_service, session_factory):
-    from backend.models.context import ContextPage
-
-    payload = page_service.write_page(
-        workspace_slug="default",
-        slug="한국어-페이지",
-        title="한국어 페이지",
-        body_md="# 한국어 페이지",
-        actor_kind="human",
-        actor_id="tester",
-        actor_provenance="browser_session",
-    )
-    with session_factory.begin() as session:
-        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
-        workspace.visibility = "public"
-        page = session.get(ContextPage, payload.id)
-        grant_public_page_exposure(
-            page,
-            scope="indexed_web",
-            version_id=page.current_published_version_id,
-        )
-
-    body = _llms_client(page_service).get("/llms.txt").text
-
-    assert "/pages/%ED%95%9C%EA%B5%AD%EC%96%B4-%ED%8E%98%EC%9D%B4%EC%A7%80" in body

@@ -15,7 +15,7 @@ from backend.policy.auth import ActorContext
 from backend.schemas.agent import AgentPageDraftRequest
 from backend.schemas.context_write import WriteDraftRequest
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService

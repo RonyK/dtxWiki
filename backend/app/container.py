@@ -1028,13 +1028,13 @@ class ServiceRegistry:
 
     @cached_property
     def agent_page(self):
-        from backend.services.agent_page_service import AgentPageService
+        from backend.services.agent.page_service import AgentPageService
 
         return AgentPageService()
 
     @cached_property
     def bundle(self):
-        from backend.services.bundle_service import AgentInputBundleService
+        from backend.services.agent.bundle_service import AgentInputBundleService
 
         return AgentInputBundleService()
 

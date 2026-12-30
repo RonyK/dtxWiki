@@ -27,6 +27,7 @@ from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.schemas.lint import LintRunCreateRequest
 from backend.scripts.seed_dev import seed_default_workspace
+from backend.services.agent.bundle_expiration import BundleExpirationService
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.auth.mail_delivery import (
     EmailDeliveryService,
@@ -35,7 +36,6 @@ from backend.services.auth.mail_delivery import (
     SMTPMailProvider,
 )
 from backend.services.auth.password_recovery_service import PasswordRecoveryService
-from backend.services.bundle_expiration import BundleExpirationService
 from backend.services.context.media_policy import ContextMediaPolicy
 from backend.services.extraction_service import ExtractionService
 from backend.services.jobs import job_hints

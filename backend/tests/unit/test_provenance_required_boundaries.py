@@ -2,7 +2,7 @@ import inspect
 
 import pytest
 
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.page_service import PageService
 from backend.services.review.change_review_audit import ChangeReviewAuditRecorder

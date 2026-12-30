@@ -174,7 +174,7 @@ def eval_command(
         )
         proposal_queued = False
         if propose:
-            from backend.services.delegated_tasks import create_task
+            from backend.services.agent.delegated_tasks import create_task
 
             existing_golden = [
                 {

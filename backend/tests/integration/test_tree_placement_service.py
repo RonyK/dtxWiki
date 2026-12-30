@@ -17,7 +17,7 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
-from backend.services.agent_page_service import AgentPageService
+from backend.services.agent.page_service import AgentPageService
 from backend.services.context_write_service import ContextWriteService
 from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService

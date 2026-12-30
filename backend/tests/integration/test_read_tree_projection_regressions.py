@@ -41,7 +41,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.tree import TreeFolderCreateRequest, TreeMoveRequest
-from backend.services.delegated_tasks import produce_folder_summary_tasks
+from backend.services.agent.delegated_tasks import produce_folder_summary_tasks
 from backend.services.entity_ref import EntityKind
 from backend.services.graph.service import GraphService
 from backend.services.indexing.edge_registry import (

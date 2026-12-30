@@ -46,16 +46,16 @@ from backend.schemas.graph import (
     GraphTimeQuery,
 )
 from backend.services.actor_visible_read import library_item_visible
-from backend.services.bundle_service import AgentInputBundleService
+from backend.services.agent.bundle_service import AgentInputBundleService
+from backend.services.agent.coverage_service import coverage_candidate_visible
+from backend.services.agent.maintenance_rounds import TASK_BUILDERS
 from backend.services.citation.evidence import CitationEvidenceService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.coverage_service import coverage_candidate_visible
 from backend.services.domain_read import DomainReadService
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.query_service import GraphQueryService, graph_node_id
 from backend.services.graph.service import GraphService
 from backend.services.library_service import LibraryService
-from backend.services.maintenance_rounds import TASK_BUILDERS
 from backend.services.mcp_chat.service import McpChatService
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.workspace.tree_projection import TreeProjectionService
