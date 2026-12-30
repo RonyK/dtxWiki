@@ -401,11 +401,11 @@ def test_tilde_fenced_code_block_does_not_create_false_headings():
 def test_page_properties_are_chunks_of_their_own():
     header = (
         '---\ntype: Runbook\nstatus: deprecated\n"C:\\01": Emerald\n'
-        "review: {id: 007}\nstatus: active\n---\n"
+        "review: {id: 007}  # draft\nstatus: active\n---\n"
     )
     markdown = header + "# Launch\n\nBody text.\n"
 
-    properties = page_properties(markdown, page_type="Runbook", tags=[])
+    properties = page_properties(markdown, page_type="Runbook", tags=[], aliases=[])
     body, stated = chunk_page(markdown, title="Launch", properties=properties)
 
     # The last value of a repeated key counts, and values stay as written.
@@ -416,7 +416,7 @@ def test_page_properties_are_chunks_of_their_own():
     assert markdown[body.char_start : body.char_end] == body.text
     assert "Runbook" not in body.text
     # A type alone is a property; the default type is not.
-    only_type = page_properties("", page_type="Postmortem", tags=[])
+    only_type = page_properties("", page_type="Postmortem", tags=[], aliases=["PM"])
     [stated] = chunk_page("", title="", properties=only_type)
-    assert stated.text == "type: Postmortem"
-    assert page_properties("", page_type="document", tags=[]) == {}
+    assert stated.text == "type: Postmortem\naliases: PM"
+    assert page_properties("", page_type="document", tags=[], aliases=[]) == {}

@@ -1077,11 +1077,14 @@ def _prepared(retrieved) -> PreparedTurn:
 
 class _NoPolicySession:
     """All the retrieval asks a session for: this workspace's retrieval policy
-    and answer language. These tests are about the composer, so there are none
-    and Ask uses its defaults."""
+    and answer language, and the pages' properties. These tests are about the
+    composer, so there are none and Ask uses its defaults."""
 
     def scalar(self, *_args, **_kwargs):
         return None
+
+    def execute(self, *_args, **_kwargs):
+        return ()
 
 
 class FakeSearchService:

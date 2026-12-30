@@ -269,21 +269,25 @@ def parse_page_frontmatter(markdown: str) -> PageFrontmatter:
     )
 
 
-# Named elsewhere wherever a page's properties are listed, or of no meaning.
+# From the page itself, its title, or of no meaning.
 _NOT_PROPERTIES = {"title", "slug", "aliases", "icon", "type", "tags"}
 
 
 def page_properties(
-    markdown: str, *, page_type: str, tags: list[str]
+    markdown: str, *, page_type: str, tags: list[str], aliases: list[str]
 ) -> dict[str, str]:
     """What the author states about a page, each value as one line of text.
 
-    Type and tags come from the page: one saved before its header stated them
-    has them all the same. The other keys exist in the header alone.
+    Type, tags and aliases come from the page: one saved before its header stated
+    them has them all the same. The other keys exist in the header alone.
     """
     # The default type says nothing.
     stated_type = "" if page_type == DEFAULT_PAGE_TYPE else page_type
-    found = {"type": stated_type, "tags": ", ".join(tags)}
+    found = {
+        "type": stated_type,
+        "tags": ", ".join(tags),
+        "aliases": ", ".join(aliases),
+    }
     span = header_span(markdown)
     text = "" if span is None else markdown[span[0] : span[1]]
     # The last entry counts when a key is written twice, as in Header.get().
@@ -291,22 +295,19 @@ def page_properties(
         key = _one_line(entry.key)
         if key not in _NOT_PROPERTIES:
             # Keys that differ only in their blanks are one property here.
-            values = (found.get(key), _entry_line(text, entry))
+            values = (found.get(key), _entry_line(entry))
             found[key] = ", ".join(value for value in values if value)
     return {key: value for key, value in found.items() if key and value}
 
 
-def _entry_line(header: str, entry: HeaderEntry) -> str:
+def _entry_line(entry: HeaderEntry) -> str:
     if entry.value is None:
         return ""
-    line = entry.text
-    if entry.broken or line is None:
-        # A nested value as it is written: `000054` stays what it is.
-        line = header[entry.value_start : entry.value_end]
-        items = [] if entry.broken else entry.items or []
-        if items and not any(item.nested for item in items):
-            line = ", ".join(item.text for item in items if item.text)
-    return _one_line(line)
+    if entry.broken:
+        return _one_line(str(entry.value))
+    if entry.items and not any(item.nested for item in entry.items):
+        return _one_line(entry.line[1:-1])  # a plain list needs no brackets
+    return _one_line(entry.line if entry.text is None else entry.text)
 
 
 def _one_line(text: str) -> str:

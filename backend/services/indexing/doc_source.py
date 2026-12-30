@@ -48,7 +48,26 @@ def context_page_properties(
         version.body_md,
         page_type=metadata.get("page_type", page.page_type),
         tags=metadata.get("tags", page.tags) or [],
+        aliases=metadata.get("aliases", page.aliases) or [],
     )
+
+
+def properties_excerpt(properties: dict[str, str], limit: int) -> str:
+    """The properties as one short text for a model that answers or ranks."""
+    room = limit * 3 // 10  # for one value
+    stated = [
+        f"{key}: {text[:room]}{'…' * (len(text) > room)}"
+        for key, text in properties.items()
+    ]
+    # Short ones first: a long text must not crowd out `status: deprecated`.
+    kept: set[str] = set()
+    size = 0
+    for item in sorted(stated, key=len):
+        size += len(item) + 2
+        if size > limit:
+            break
+        kept.add(item)
+    return "; ".join(item for item in stated if item in kept)
 
 
 def compose_context_doc_source(
@@ -159,8 +178,9 @@ def _properties_line(properties: dict[str, str], header: str) -> str:
     parts = [
         text if key in {"type", "tags"} else f"{key}: {text}"
         for key, text in properties.items()
-        # The summary line holds a short description already.
-        if key != "description" or f"Summary: {text}" not in header.splitlines()
+        # The header has a line for aliases, and one for a short description.
+        if key != "aliases"
+        and (key != "description" or f"Summary: {text}" not in header.splitlines())
     ]
     # One line that cannot be taken for one of the header's own fields.
     return f"\n- {'; '.join(parts)}" if parts else ""

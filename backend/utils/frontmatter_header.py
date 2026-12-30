@@ -160,6 +160,8 @@ class HeaderEntry:
     raw: str | None = None
     # The value is not YAML and was read as text.
     broken: bool = False
+    # A list or a mapping in one line, each scalar as written; else "".
+    line: str = ""
 
 
 @dataclass(frozen=True)
@@ -206,6 +208,7 @@ class _Node:
     size: int
     items: tuple[HeaderItem, ...] | None = None
     entries: tuple[tuple[_Node, _Node], ...] = ()
+    parts: tuple[_Node, ...] = ()
     block: bool = False
     is_mapping: bool = False
     plain: bool = False
@@ -363,6 +366,7 @@ class _Reader:
                 items=value.items,
                 block=value.block,
                 raw=self.text[value.start : value.end] if value.plain else None,
+                line=self._line(value) if value.text is None else "",
             )
             for key, value in root.entries
         )
@@ -391,6 +395,33 @@ class _Reader:
             broken=True,
         )
 
+    def _line(self, node: _Node) -> str:
+        words: list[str] = []
+        # Aliases can repeat a long text: never more than twice the header.
+        room = 2 * len(self.text)
+
+        def add(node: _Node) -> None:
+            nonlocal room
+            if room <= 0:
+                return
+            if node.text is not None:
+                words.append(node.text)
+                room -= len(node.text) + 1
+                return
+            words.append("{" if node.is_mapping else "[")
+            for index, part in enumerate(node.entries or node.parts):
+                if index:
+                    words.append(", ")
+                if node.is_mapping:
+                    key, part = part
+                    add(key)
+                    words.append(": ")
+                add(part)
+            words.append("}" if node.is_mapping else "]")
+
+        add(node)
+        return "".join(words)
+
     def _next(self) -> yaml.Event:
         return next(self.events)
 
@@ -409,6 +440,9 @@ class _Reader:
                 event.end_mark.index,
                 target.size,
                 items=target.items,
+                entries=target.entries,
+                parts=target.parts,
+                is_mapping=target.is_mapping,
             )
         if isinstance(event, yaml.ScalarEvent):
             end = event.end_mark.index
@@ -446,6 +480,7 @@ class _Reader:
             nodes[-1].end if block and nodes else part.end_mark.index,
             1 + self._size(nodes, start),
             items=tuple(self._item(node) for node in nodes),
+            parts=tuple(nodes),
             block=block,
         )
 

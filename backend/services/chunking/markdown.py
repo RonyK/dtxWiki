@@ -106,18 +106,23 @@ def chunk_page(
     """
     text = markdown.replace("\r\n", "\n").replace("\r", "\n")
     body = parse_page_frontmatter(text).body
-    shift = len(text) - len(body)
+    # From the line break before the body: one that opens with `---` has no
+    # second header.
+    shift = max(len(text) - len(body) - 1, 0)
     chunks = [
         replace(
             chunk,
             char_start=chunk.char_start + shift,
             char_end=chunk.char_end + shift,
         )
-        for chunk in chunk_markdown(body, title=title)
+        for chunk in (chunk_markdown(text[shift:], title=title) if body else ())
     ]
-    if not properties:
-        return chunks
     stated = "\n".join(f"{key}: {value}" for key, value in properties.items())
+    if not stated:
+        # A page of a title alone is still found by it.
+        stated = "" if chunks else title or ""
+    if not stated:
+        return chunks
     windows = _windows(stated, DEFAULT_TARGET_CHARS, DEFAULT_OVERLAP_CHARS)
     for index, (start, end) in enumerate(windows, start=1):
         part = stated[start:end]
