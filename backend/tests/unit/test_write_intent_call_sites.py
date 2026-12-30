@@ -44,7 +44,7 @@ from backend.services.agent.page_service import AgentPageService
 from backend.services.ask.service import AskService
 from backend.services.ask.turn_store import AskTurnStore
 from backend.services.context_write_service import ContextWriteService
-from backend.services.library_service import LibraryService
+from backend.services.library.service import LibraryService
 from backend.services.page_service import PageService
 
 ANY_ID = UUID("00000000-0000-0000-0000-0000000000ff")
@@ -334,7 +334,7 @@ def test_submit_turn_holds_write_intent(db, probe):
         )
 
 
-# --- library_service: version_no allocation -----------------------------------
+# --- library.service: version_no allocation -----------------------------------
 
 
 def test_register_library_item_holds_write_intent(db, probe):

@@ -31,7 +31,7 @@ from backend.services.actor_visible_read import (
     library_item_visible,
 )
 from backend.services.audit_service import AuditService
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
 )
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES

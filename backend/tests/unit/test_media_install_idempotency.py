@@ -20,7 +20,7 @@ from backend.media.ports.install import (
     PreparedBlobInstall,
     PreparedMediaOperation,
 )
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 
 WORKSPACE_ID = UUID("10000000-0000-0000-0000-000000000001")
 ACTOR_ID = UUID("20000000-0000-0000-0000-000000000002")

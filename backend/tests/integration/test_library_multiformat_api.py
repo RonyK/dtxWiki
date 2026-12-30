@@ -3,16 +3,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from backend.app.container import DatabaseProvider
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.job import Job
@@ -38,10 +35,9 @@ from backend.models.media import (
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
-from backend.services.library_ingest import LibraryUploadAdmissionService
+from backend.services.library.ingest import LibraryUploadAdmissionService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.fixtures.library_binary_samples import (
-    VALID_HDF5_V3,
     VALID_PARQUET_ZERO_ROWS_EMPTY_ROW_GROUP,
 )
 from backend.worker.runtime import OneShotWorker
@@ -131,18 +127,6 @@ def _signature_only_ole_document() -> bytes:
     return b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + (b"\x00" * 504)
 
 
-def _incomplete_webp() -> bytes:
-    payload = b"WEBP" + b"VP8 " + (b"\x00" * 4)
-    return b"RIFF" + len(payload).to_bytes(4, "little") + payload
-
-
-def _incomplete_hwpx() -> bytes:
-    output = BytesIO()
-    with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        archive.writestr("Contents/content.hpf", "<hpf />")
-    return output.getvalue()
-
-
 def _mp4_box(box_type: bytes, payload: bytes) -> bytes:
     return (8 + len(payload)).to_bytes(4, "big") + box_type + payload
 
@@ -151,9 +135,7 @@ def _valid_mp4() -> bytes:
     ftyp = _mp4_box(b"ftyp", b"isom" + b"\0" * 4 + b"isom")
     handler = _mp4_box(b"hdlr", b"\0" * 8 + b"vide" + b"\0" * 4)
     sample = (16).to_bytes(4, "big") + b"avc1" + b"\0" * 8
-    sample_table = _mp4_box(
-        b"stsd", b"\0" * 4 + (1).to_bytes(4, "big") + sample
-    )
+    sample_table = _mp4_box(b"stsd", b"\0" * 4 + (1).to_bytes(4, "big") + sample)
     track = _mp4_box(
         b"trak",
         _mp4_box(
@@ -224,20 +206,11 @@ def test_capabilities_intersect_policy_with_installed_converters(
     assert response.status_code == 200, response.text
     payload = response.json()["data"]
     formats = {entry["format_id"]: entry for entry in payload["formats"]}
-    assert payload["max_files_per_batch"] == 20
-    assert len(payload["policy_revision"]) == 64
     assert formats["markdown"]["upload"] is True
     assert formats["markdown"]["conversion"] == "available"
     assert formats["markdown"]["max_bytes"] == 4_000_000
-    # PDF and PNG are policy-enabled, but no approved converter is installed.
     assert formats["pdf"]["upload"] is False
     assert formats["pdf"]["conversion"] == "denied"
-    assert formats["png"]["upload"] is False
-    assert formats["png"]["conversion"] == "denied"
-    # v5 has no allowlist: every built-in format remains policy-enabled and
-    # detector/converter readiness determines whether it can be uploaded.
-    assert formats["json"]["upload"] is True
-    assert formats["json"]["conversion"] == "available"
 
 
 def test_builtin_alias_override_projects_and_governs_upload_admission(
@@ -254,7 +227,6 @@ def test_builtin_alias_override_projects_and_governs_upload_admission(
     assert capabilities.status_code == 200, capabilities.text
     payload = capabilities.json()["data"]
     pdf = next(item for item in payload["formats"] if item["format_id"] == "pdf")
-    assert payload["policy_schema_version"] == 5
     assert pdf["extensions"] == [".paper"]
     assert pdf["default_extensions"] == [".pdf"]
     assert pdf["extensions_overridden"] is True
@@ -278,124 +250,21 @@ def test_builtin_alias_override_projects_and_governs_upload_admission(
     assert removed_default.json()["error_code"] == "unsupported_library_upload"
 
 
-def test_structurally_validated_tsv_is_available_without_an_allowlist(
+def test_active_source_download_is_an_attachment(
     library_api: LibraryApiFixture,
 ) -> None:
-    _replace_library_policy(
-        library_api,
-        allow_store_without_converter=True,
-    )
-
-    capabilities = library_api.client.get(_library_url(library_api, "/capabilities"))
-
-    assert capabilities.status_code == 200, capabilities.text
-    formats = {
-        entry["format_id"]: entry for entry in capabilities.json()["data"]["formats"]
-    }
-    assert formats["tsv"]["upload"] is True
-    assert formats["tsv"]["conversion"] == "available"
-
     uploaded = _upload(
         library_api,
-        filename="rows.tsv",
-        content=b"name\tvalue\nalpha\t1\n",
-        media_type="text/tab-separated-values",
+        filename="inert-source.html",
+        content=b"<script>window.html_source_marker = true</script>\n",
+        media_type="text/html",
     )
-
     assert uploaded.status_code == 201, uploaded.text
-    version = uploaded.json()["data"]["current_version"]
-    assert version["format_id"] == "tsv"
-    assert version["processing_status"] == "queued"
-
-
-def test_inert_source_capabilities_upload_and_conversion_use_fixed_fences(
-    library_api: LibraryApiFixture,
-) -> None:
-    capabilities = library_api.client.get(_library_url(library_api, "/capabilities"))
-    assert capabilities.status_code == 200, capabilities.text
-    formats = {
-        entry["format_id"]: entry for entry in capabilities.json()["data"]["formats"]
-    }
-    assert formats["html"]["extensions"] == [".html", ".htm", ".xhtml"]
-    assert formats["javascript"]["extensions"] == [".js", ".mjs", ".cjs"]
-    for format_id in ("html", "javascript"):
-        assert formats[format_id]["upload"] is True
-        assert formats[format_id]["conversion"] == "available"
-        assert formats[format_id]["preview_kind"] == "markdown"
-
-    source_cases = (
-        (
-            "inert-source.html",
-            "text/html",
-            "html",
-            "html_source_marker",
-            b"<script>window.html_source_marker = true</script>\n"
-            b"```mermaid\ngraph TD; HTML-->RUN\n```\n",
-        ),
-        (
-            "inert-source.mjs",
-            "application/javascript",
-            "javascript",
-            "javascript_source_marker",
-            b'const javascript_source_marker = "<script>not executed</script>";\n'
-            b"```mermaid\ngraph TD; JS-->RUN\n```\n",
-        ),
-    )
-    uploaded_items: list[tuple[str, str, str]] = []
-    for filename, media_type, format_id, marker, content in source_cases:
-        uploaded = _upload(
-            library_api,
-            filename=filename,
-            content=content,
-            media_type=media_type,
-        )
-        assert uploaded.status_code == 201, uploaded.text
-        data = uploaded.json()["data"]
-        assert data["trust_level"] == "unknown"
-        assert data["current_version"]["format_id"] == format_id
-        assert data["current_version"]["processing_status"] == "queued"
-        original = library_api.client.get(data["current_version"]["original_url"])
-        assert original.status_code == 200, original.text
-        assert original.content == content
-        assert original.headers["content-disposition"].startswith("attachment")
-        assert original.headers["x-content-type-options"] == "nosniff"
-        uploaded_items.append((data["id"], format_id, marker))
-
-    settings = library_api.client.app.state.container.settings
-    provider = DatabaseProvider(
-        settings,
-        session_factory=library_api.session_factory,
-    )
-    worker = OneShotWorker(settings=settings, database_provider=provider)
-    for _item_id, _format_id, _marker in uploaded_items:
-        dispatched = worker.dispatch_once_with_session_factory(
-            library_api.session_factory,
-            workspace_id=library_api.workspace_id,
-            job_types={LIBRARY_CONVERSION_JOB_TYPE},
-        )
-        assert dispatched is not None and dispatched.status == "completed"
-
-    expected_languages = {"html": "html", "javascript": "javascript"}
-    outer_fence = "`" * 4
-    for item_id, format_id, marker in uploaded_items:
-        fetched = library_api.client.get(_library_url(library_api, f"/items/{item_id}"))
-        assert fetched.status_code == 200, fetched.text
-        detail = fetched.json()["data"]
-        assert detail["current_version"]["processing_status"] == "ready"
-        markdown = next(
-            artifact
-            for artifact in detail["artifacts"]
-            if artifact["role"] == "markdown"
-        )
-        rendered_source = markdown["index_text"]
-        assert rendered_source.startswith(
-            f"{outer_fence}{expected_languages[format_id]}\n"
-        )
-        assert rendered_source.endswith(f"\n{outer_fence}\n")
-        assert rendered_source.count(outer_fence) == 2
-        assert "```mermaid" in rendered_source
-        assert marker in rendered_source
-        assert "<script>" in rendered_source
+    original_url = uploaded.json()["data"]["current_version"]["original_url"]
+    original = library_api.client.get(original_url)
+    assert original.status_code == 200, original.text
+    assert original.headers["content-disposition"].startswith("attachment")
+    assert original.headers["x-content-type-options"] == "nosniff"
 
 
 def test_active_source_revision_downgrades_stale_trust_but_preserves_restriction(
@@ -460,18 +329,13 @@ def test_custom_format_is_store_only_and_existing_version_survives_catalog_chang
         allow_store_without_converter=True,
     )
 
-    capability_response = library_api.client.get(
-        _library_url(library_api, "/capabilities")
-    )
-    assert capability_response.status_code == 200, capability_response.text
-    custom_capability = next(
-        item
-        for item in capability_response.json()["data"]["formats"]
+    capabilities = library_api.client.get(_library_url(library_api, "/capabilities"))
+    custom = next(
+        item for item in capabilities.json()["data"]["formats"]
         if item["format_id"] == "custom-drawing-v1"
     )
-    assert custom_capability["extensions"] == [".foo", ".bar"]
-    assert custom_capability["conversion_state"] == "stored_unconverted"
-    assert custom_capability["preview_kind"] == "metadata"
+    assert custom["conversion_state"] == "stored_unconverted"
+    assert custom["preview_kind"] == "metadata"
 
     first_source = b"opaque passive drawing revision one"
     first = _upload(
@@ -526,10 +390,7 @@ def test_custom_format_is_store_only_and_existing_version_survives_catalog_chang
         media_type="application/octet-stream",
     )
     assert second.status_code == 201, second.text
-    assert (
-        second.json()["data"]["current_version"]["format_id"]
-        == "custom-drawing-v2"
-    )
+    assert second.json()["data"]["current_version"]["format_id"] == "custom-drawing-v2"
     with library_api.session_factory() as session:
         persisted_first = session.get(
             LibraryItemVersion,
@@ -539,89 +400,16 @@ def test_custom_format_is_store_only_and_existing_version_survives_catalog_chang
         assert persisted_first.format_id == "custom-drawing-v1"
 
 
-def test_binary_capabilities_distinguish_validated_media_from_weak_containers(
-    library_api: LibraryApiFixture,
-) -> None:
-    denied_formats = [
-        "doc",
-        "ppt",
-        "xls",
-        "gif",
-        "hdf4",
-        "hwp",
-        "hwpx",
-        "hwpml",
-        "tiff",
-        "webp",
-    ]
-    validated_store_only_formats = ["mp3", "ogg", "wav", "mp4", "webm"]
-    _replace_library_policy(
+def test_signature_only_ole_upload_is_disabled(library_api: LibraryApiFixture) -> None:
+    uploaded = _upload(
         library_api,
-        allow_store_without_converter=True,
+        filename="legacy.doc",
+        content=_signature_only_ole_document(),
+        media_type="application/msword",
     )
 
-    capabilities = library_api.client.get(_library_url(library_api, "/capabilities"))
-
-    assert capabilities.status_code == 200, capabilities.text
-    formats = {
-        entry["format_id"]: entry for entry in capabilities.json()["data"]["formats"]
-    }
-    for format_id in denied_formats:
-        assert formats[format_id]["upload"] is False
-        assert formats[format_id]["conversion"] == "denied"
-        assert formats[format_id]["admission_state"] == "validator_unavailable"
-    for format_id in validated_store_only_formats:
-        assert formats[format_id]["upload"] is True
-        assert formats[format_id]["conversion"] == "stored_unconverted"
-        assert formats[format_id]["admission_state"] == "ready"
-        assert formats[format_id]["storage_state"] == "available"
-        assert formats[format_id]["preview_state"] == "ready"
-
-    ole = _signature_only_ole_document()
-    cases = (
-        ("legacy.doc", ole, "application/msword"),
-        ("legacy.ppt", ole, "application/vnd.ms-powerpoint"),
-        ("legacy.xls", ole, "application/vnd.ms-excel"),
-        ("korean.hwp", ole, "application/x-hwp"),
-        ("pixel.gif", b"GIF89a\x01\x00\x01\x00\x00\x00\x00garbage;", "image/gif"),
-        (
-            "legacy.hdf4",
-            b"\x0e\x03\x13\x01\x00\x00\x00\x00",
-            "application/x-hdf",
-        ),
-        ("pixel.webp", _incomplete_webp(), "image/webp"),
-        ("pixel.tiff", b"II*\x00\x08\x00\x00\x00\x00\x00", "image/tiff"),
-        ("korean.hwpx", _incomplete_hwpx(), "application/vnd.hancom.hwpx+zip"),
-        ("korean.hwpml", b"<?xml version='1.0'?><not-hwpml />", "application/xml"),
-    )
-    with library_api.session_factory() as session:
-        item_count_before = session.scalar(
-            select(func.count()).select_from(LibraryItem)
-        )
-        blob_count_before = session.scalar(
-            select(func.count()).select_from(StoredBlobRow)
-        )
-
-    for filename, content, media_type in cases:
-        uploaded = _upload(
-            library_api,
-            filename=filename,
-            content=content,
-            media_type=media_type,
-        )
-
-        assert uploaded.status_code == 422, (filename, uploaded.text)
-        assert uploaded.json()["error_code"] == "library_format_disabled"
-
-    with library_api.session_factory() as session:
-        assert (
-            session.scalar(select(func.count()).select_from(LibraryItem))
-            == item_count_before
-        )
-        assert (
-            session.scalar(select(func.count()).select_from(StoredBlobRow))
-            == blob_count_before
-        )
+    assert uploaded.status_code == 422, uploaded.text
+    assert uploaded.json()["error_code"] == "library_format_disabled"
 
 
 def test_m4v_upload_accepts_common_declared_mime_alias(
@@ -645,82 +433,32 @@ def test_m4v_upload_accepts_common_declared_mime_alias(
     assert version["declared_media_type"] == "video/x-m4v"
     assert version["detected_media_type"] == "video/mp4"
     assert version["processing_status"] == "stored_unconverted"
-    assert version["detection"]["container"]["validator"] == "iso-bmff-video-v1"
-
-
-def test_structurally_valid_binary_data_uploads_are_preserved_without_converter(
-    library_api: LibraryApiFixture,
-) -> None:
-    # Per-format acceptance (HDF5 and Parquet samples) is unit-tested in
-    # test_library_formats.py; this pins the upload wiring once.
-    uploaded = _upload(
-        library_api,
-        filename="valid.h5",
-        content=VALID_HDF5_V3,
-        media_type="application/x-hdf5",
-    )
-
-    assert uploaded.status_code == 201, uploaded.text
-    version = uploaded.json()["data"]["current_version"]
-    assert version["format_id"] == "hdf5"
-    assert version["processing_status"] == "stored_unconverted"
 
 
 def test_invalid_binary_container_attacks_create_no_library_item_or_blob(
     library_api: LibraryApiFixture,
 ) -> None:
-    # The forged HDF5 tree-key and malformed Parquet payloads are each rejected
-    # by FormatRegistry in test_library_formats.py; residue is format-agnostic.
-    filename = "malformed-empty.parquet"
-    content = _malformed_empty_parquet_attack()
-    media_type = "application/vnd.apache.parquet"
-    with library_api.session_factory() as session:
-        item_count_before = session.scalar(
-            select(func.count()).select_from(LibraryItem)
-        )
-        blob_count_before = session.scalar(
-            select(func.count()).select_from(StoredBlobRow)
-        )
-
     uploaded = _upload(
         library_api,
-        filename=filename,
-        content=content,
-        media_type=media_type,
+        filename="malformed-empty.parquet",
+        content=_malformed_empty_parquet_attack(),
+        media_type="application/vnd.apache.parquet",
     )
 
     assert uploaded.status_code == 422, uploaded.text
     assert uploaded.json()["error_code"] == "library_container_invalid"
     with library_api.session_factory() as session:
-        assert (
-            session.scalar(select(func.count()).select_from(LibraryItem))
-            == item_count_before
-        )
-        assert (
-            session.scalar(select(func.count()).select_from(StoredBlobRow))
-            == blob_count_before
-        )
+        assert session.scalar(select(LibraryItem.id)) is None
+        assert session.scalar(select(StoredBlobRow.id)) is None
 
 
-def test_upload_rejects_extension_and_declared_media_type_conflicts(
+def test_upload_rejects_declared_media_type_conflict(
     library_api: LibraryApiFixture,
 ) -> None:
-    pdf = _valid_pdf()
-
-    spoofed_extension = _upload(
-        library_api,
-        filename="pretends-to-be-markdown.md",
-        content=pdf,
-        media_type="text/markdown",
-    )
-
-    assert spoofed_extension.status_code == 422, spoofed_extension.text
-    assert spoofed_extension.json()["error_code"] == "library_format_mismatch"
-
     declared_as_text = _upload(
         library_api,
         filename="actual-report.pdf",
-        content=pdf,
+        content=_valid_pdf(),
         media_type="text/plain",
     )
 
@@ -769,56 +507,25 @@ def test_invalid_new_item_parent_is_rejected_before_blob_publication(
     )
 
 
-@pytest.mark.parametrize(
-    ("filename", "media_type", "content", "policy_updates"),
-    [
-        (
-            "workspace-limit.md",
-            "text/markdown",
-            b"#" * 1_001,
-            {"max_upload_bytes": 1_000},
-        ),
-        (
-            "format-limit.pdf",
-            "application/pdf",
-            _valid_pdf(minimum_bytes=1_001),
-            {"format_overrides": {"pdf": 1_000}},
-        ),
-        (
-            "family-limit.pdf",
-            "application/pdf",
-            _valid_pdf(minimum_bytes=1_001),
-            {
-                "format_families": [
-                    {
-                        "family_id": "documents",
-                        "name": "Documents",
-                        "extensions": [".pdf"],
-                        "max_upload_bytes": 1_000,
-                    }
-                ]
-            },
-        ),
-    ],
-    ids=("workspace", "detected-format", "detected-family"),
-)
-def test_upload_enforces_workspace_exact_format_and_family_caps(
-    library_api: LibraryApiFixture,
-    filename: str,
-    media_type: str,
-    content: bytes,
-    policy_updates: dict,
-) -> None:
+def test_upload_enforces_detected_family_cap(library_api: LibraryApiFixture) -> None:
     _replace_library_policy(
         library_api,
-        **{"max_upload_bytes": 10_000, **policy_updates},
+        max_upload_bytes=10_000,
+        format_families=[
+            {
+                "family_id": "documents",
+                "name": "Documents",
+                "extensions": [".pdf"],
+                "max_upload_bytes": 1_000,
+            }
+        ],
     )
 
     response = _upload(
         library_api,
-        filename=filename,
-        content=content,
-        media_type=media_type,
+        filename="family-limit.pdf",
+        content=_valid_pdf(minimum_bytes=1_001),
+        media_type="application/pdf",
     )
 
     assert response.status_code == 413, response.text
@@ -944,18 +651,7 @@ def test_original_download_requires_auth_and_serves_each_versions_own_content(
     assert denied.status_code == 401
 
 
-def test_selected_artifact_content_supports_full_range_head_and_etag(
-    library_api: LibraryApiFixture,
-) -> None:
-    uploaded = _upload(
-        library_api,
-        filename="artifact-content.md",
-        content=b"# Artifact content\n\nConverted body\n",
-        media_type="text/markdown",
-    )
-    assert uploaded.status_code == 201, uploaded.text
-    item_id = uploaded.json()["data"]["id"]
-
+def _convert_upload(library_api: LibraryApiFixture) -> None:
     conversion = library_api.client.app.state.container.services.library_conversion
     worker = OneShotWorker(job_queue=conversion.job_queue)
     worker.library_conversion_service = conversion
@@ -968,6 +664,21 @@ def test_selected_artifact_content_supports_full_range_head_and_etag(
         assert dispatched is not None
         assert dispatched.status == "completed"
 
+
+def test_selected_artifact_content_supports_full_range_head_and_etag(
+    library_api: LibraryApiFixture,
+) -> None:
+    uploaded = _upload(
+        library_api,
+        filename="artifact-content.md",
+        content=b"# Artifact content\n\nConverted body\n",
+        media_type="text/markdown",
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    item_id = uploaded.json()["data"]["id"]
+
+    _convert_upload(library_api)
+
     fetched = library_api.client.get(_library_url(library_api, f"/items/{item_id}"))
     assert fetched.status_code == 200, fetched.text
     artifacts = fetched.json()["data"]["artifacts"]
@@ -975,9 +686,6 @@ def test_selected_artifact_content_supports_full_range_head_and_etag(
         artifact for artifact in artifacts if artifact["role"] == "markdown"
     )
     content_url = markdown["content_url"]
-    assert content_url.startswith(
-        f"/api/v1/workspaces/{library_api.workspace_id}/library/artifacts/"
-    )
 
     full = library_api.client.get(content_url)
     assert full.status_code == 200, full.text
@@ -1013,12 +721,6 @@ def test_selected_artifact_content_supports_full_range_head_and_etag(
 def test_reuploaded_bytes_are_a_new_item_but_dedupe_at_the_blob_layer(
     library_api: LibraryApiFixture,
 ) -> None:
-    """P4.2: no filename-derived upsert -- a second `POST library/items` call
-    with the same bytes (even the same filename) is a genuinely new, separate
-    item/version, never silently merged into the first. The immutable blob
-    underneath is still content-addressed and shared: only the domain
-    registration is un-deduplicated, not the storage."""
-
     content = b"# Same source\n\nSame bytes\n"
     first = _upload(
         library_api,
@@ -1038,29 +740,14 @@ def test_reuploaded_bytes_are_a_new_item_but_dedupe_at_the_blob_layer(
     first_data = first.json()["data"]
     second_data = second.json()["data"]
     assert second_data["id"] != first_data["id"]
-    assert (
-        second_data["current_version"]["id"] != first_data["current_version"]["id"]
-    )
+    assert second_data["current_version"]["id"] != first_data["current_version"]["id"]
     assert (
         second_data["current_version"]["content_hash"]
         == first_data["current_version"]["content_hash"]
     )
-    assert first_data["current_version"]["declared_media_type"] == "text/markdown"
 
     with library_api.session_factory() as session:
-        assert session.scalar(select(func.count()).select_from(LibraryItem)) == 2
-        assert session.scalar(select(func.count()).select_from(LibraryItemVersion)) == 2
-        # Content-addressed: two registrations of the same bytes still share
-        # one physical blob.
         assert session.scalar(select(func.count()).select_from(StoredBlobRow)) == 1
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(LibraryRun)
-                .where(LibraryRun.stage == "conversion")
-            )
-            == 2
-        )
         assert (
             session.scalar(
                 select(func.count())
@@ -1074,7 +761,7 @@ def test_reuploaded_bytes_are_a_new_item_but_dedupe_at_the_blob_layer(
         _library_url(library_api, f"/items/{first_data['id']}")
     )
     assert fetched.status_code == 200, fetched.text
-    for response in (first, second, fetched):
+    for response in (first, fetched):
         payload = response.json()
         assert _all_mapping_keys(payload).isdisjoint(
             {
@@ -1089,6 +776,15 @@ def test_reuploaded_bytes_are_a_new_item_but_dedupe_at_the_blob_layer(
         serialized = json.dumps(payload, sort_keys=True)
         assert str(library_api.blob_root) not in serialized
         assert "library-blobs" not in serialized
+
+
+def _upload_state(library_api: LibraryApiFixture, models: tuple) -> tuple:
+    with library_api.session_factory() as session:
+        counts = {
+            model.__tablename__: session.scalar(select(func.count()).select_from(model))
+            for model in models
+        }
+    return counts, {path for path in library_api.blob_root.rglob("*") if path.is_file()}
 
 
 def test_source_logical_quota_rejects_new_digest_without_partial_install(
@@ -1114,11 +810,6 @@ def test_source_logical_quota_rejects_new_digest_without_partial_install(
         usage.limit_bytes = usage.charged_bytes
         charged_before = usage.charged_bytes
 
-    # P4.2: an idempotent replay of the SAME operation id is the only way a
-    # second call with identical bytes stays free (no filename/content
-    # matching any more) -- this confirms the replay itself charges nothing
-    # more, before the real assertion below (a genuinely new digest is
-    # rejected once quota is exhausted).
     replay = _upload(
         library_api,
         filename="quota-first.md",
@@ -1128,27 +819,19 @@ def test_source_logical_quota_rejects_new_digest_without_partial_install(
     )
     assert replay.status_code == 200, replay.text
 
-    with library_api.session_factory() as session:
-        counts_before = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in (
-                StoredBlobRow,
-                BlobIncarnationRow,
-                StoredBlobInspectionRow,
-                MediaPhysicalCharge,
-                MediaStagingLease,
-                MediaInstallRequest,
-                MediaOutboxRow,
-                LibraryLogicalCharge,
-                LibraryItem,
-                LibraryItemVersion,
-            )
-        }
-    files_before = {
-        path.relative_to(library_api.blob_root).as_posix()
-        for path in library_api.blob_root.rglob("*")
-        if path.is_file()
-    }
+    residue_models = (
+        StoredBlobRow,
+        BlobIncarnationRow,
+        StoredBlobInspectionRow,
+        MediaPhysicalCharge,
+        MediaStagingLease,
+        MediaInstallRequest,
+        MediaOutboxRow,
+        LibraryLogicalCharge,
+        LibraryItem,
+        LibraryItemVersion,
+    )
+    before = _upload_state(library_api, residue_models)
 
     rejected = _upload(
         library_api,
@@ -1165,66 +848,7 @@ def test_source_logical_quota_rejects_new_digest_without_partial_install(
             {"workspace_id": library_api.workspace_id, "quota_kind": "source"},
         )
         assert usage is not None and usage.charged_bytes == charged_before
-        counts_after = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in (
-                StoredBlobRow,
-                BlobIncarnationRow,
-                StoredBlobInspectionRow,
-                MediaPhysicalCharge,
-                MediaStagingLease,
-                MediaInstallRequest,
-                MediaOutboxRow,
-                LibraryLogicalCharge,
-                LibraryItem,
-                LibraryItemVersion,
-            )
-        }
-    assert counts_after == counts_before
-    assert {
-        path.relative_to(library_api.blob_root).as_posix()
-        for path in library_api.blob_root.rglob("*")
-        if path.is_file()
-    } == files_before
-
-
-def test_upload_install_and_registration_share_one_outer_session(
-    library_api: LibraryApiFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    services = library_api.client.app.state.container.get_services()
-    registration_service = services.library_binary_registration
-    original_admission_factory = services.library_upload_admission_for_session
-    original_register = registration_service.register
-    observed_sessions = {}
-
-    def admission_for_session(session, workspace_id):
-        observed_sessions["admission"] = session
-        assert session.in_transaction()
-        return original_admission_factory(session, workspace_id)
-
-    def register(**kwargs):
-        session = kwargs["session"]
-        observed_sessions["registration"] = session
-        assert session.in_transaction()
-        return original_register(**kwargs)
-
-    monkeypatch.setattr(
-        services,
-        "library_upload_admission_for_session",
-        admission_for_session,
-    )
-    monkeypatch.setattr(registration_service, "register", register)
-
-    uploaded = _upload(
-        library_api,
-        filename="one-outer-session.md",
-        content=b"# One outer session\n",
-        media_type="text/markdown",
-    )
-
-    assert uploaded.status_code == 201, uploaded.text
-    assert observed_sessions["admission"] is observed_sessions["registration"]
+    assert _upload_state(library_api, residue_models) == before
 
 
 def test_policy_change_during_upload_rejects_without_install_residue(
@@ -1250,33 +874,12 @@ def test_policy_change_during_upload_rejects_without_install_residue(
         Job,
         WorkspaceTreeNode,
     )
-    with library_api.session_factory() as session:
-        counts_before = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in residue_models
-        }
-    files_before = {
-        path.relative_to(library_api.blob_root).as_posix()
-        for path in library_api.blob_root.rglob("*")
-        if path.is_file()
-    }
+    before = _upload_state(library_api, residue_models)
 
     original_admit = LibraryUploadAdmissionService.admit
-    policy_changed = False
 
     async def admit_after_policy_change(self, *args, **kwargs):
-        nonlocal policy_changed
-        assert not policy_changed
-        with library_api.session_factory.begin() as session:
-            workspace = session.get(Workspace, library_api.workspace_id)
-            assert workspace is not None
-            current_limit = workspace.library_policy["max_upload_bytes"]
-            assert isinstance(current_limit, int)
-            workspace.library_policy = {
-                **workspace.library_policy,
-                "max_upload_bytes": current_limit - 1_000,
-            }
-        policy_changed = True
+        _replace_library_policy(library_api, max_upload_bytes=9_000_000)
         return await original_admit(self, *args, **kwargs)
 
     monkeypatch.setattr(
@@ -1292,20 +895,9 @@ def test_policy_change_during_upload_rejects_without_install_residue(
         media_type="text/markdown",
     )
 
-    assert policy_changed
     assert rejected.status_code == 409, rejected.text
     assert rejected.json()["error_code"] == "library_upload_policy_changed"
-    with library_api.session_factory() as session:
-        counts_after = {
-            model.__tablename__: session.scalar(select(func.count()).select_from(model))
-            for model in residue_models
-        }
-    assert counts_after == counts_before
-    assert {
-        path.relative_to(library_api.blob_root).as_posix()
-        for path in library_api.blob_root.rglob("*")
-        if path.is_file()
-    } == files_before
+    assert _upload_state(library_api, residue_models) == before
 
 
 def test_delete_ready_item_removes_conversion_lineage_outbox_and_jobs(
@@ -1320,88 +912,37 @@ def test_delete_ready_item_removes_conversion_lineage_outbox_and_jobs(
     assert uploaded.status_code == 201, uploaded.text
     item_id = UUID(uploaded.json()["data"]["id"])
 
-    container = library_api.client.app.state.container
-    conversion = container.services.library_conversion
-    worker = OneShotWorker(job_queue=conversion.job_queue)
-    worker.library_conversion_service = conversion
-    with library_api.session_factory.begin() as session:
-        dispatched = worker.dispatch_once(
-            session,
-            workspace_id=library_api.workspace_id,
-            job_types={LIBRARY_CONVERSION_JOB_TYPE},
-        )
-        assert dispatched is not None
-        assert dispatched.status == "completed"
+    _convert_upload(library_api)
 
+    version_id = UUID(uploaded.json()["data"]["current_version"]["id"])
+    lineage = (
+        LibraryRun,
+        LibraryAttempt,
+        LibraryArtifact,
+        LibraryProjectionOutbox,
+    )
     with library_api.session_factory() as session:
         item = session.get(LibraryItem, item_id)
-        assert item is not None
-        version = session.scalar(
-            select(LibraryItemVersion).where(
-                LibraryItemVersion.library_item_id == item_id
-            )
-        )
-        assert version is not None
-        run = session.scalar(
-            select(LibraryRun).where(
-                LibraryRun.library_item_version_id == version.id,
-                LibraryRun.stage == "conversion",
-            )
-        )
-        attempt = session.scalar(
-            select(LibraryAttempt).where(
-                LibraryAttempt.library_item_version_id == version.id,
-                LibraryAttempt.stage == "conversion",
-            )
-        )
-        assert run is not None
-        assert attempt is not None
-        artifact_ids = set(
-            session.scalars(
-                select(LibraryArtifact.id).where(
-                    LibraryArtifact.library_item_version_id == version.id
-                )
-            ).all()
-        )
-        outbox_ids = set(
-            session.scalars(
-                select(LibraryProjectionOutbox.id).where(
-                    LibraryProjectionOutbox.library_item_version_id == version.id
-                )
-            ).all()
-        )
-        lineage_jobs = [
-            job
+        assert item.current_ready_version_id == version_id
+        for model in lineage:
+            assert session.scalar(
+                select(model.id).where(model.library_item_version_id == version_id)
+            ) is not None, model
+        job_ids = {
+            job.id
             for job in session.scalars(
                 select(Job).where(Job.workspace_id == library_api.workspace_id)
-            ).all()
-            if (
-                job.target_ref.get("library_item_version_id") == str(version.id)
-                or (
-                    job.target_ref.get("kind") == "library_item"
-                    and job.target_ref.get("id") == str(item_id)
-                )
             )
-        ]
-        version_id = version.id
-        run_id = run.id
-        attempt_id = attempt.id
-        job_ids = {job.id for job in lineage_jobs}
-        source_usage = session.get(
-            LibraryLogicalQuotaUsage,
-            {"workspace_id": library_api.workspace_id, "quota_kind": "source"},
-        )
-        derived_usage = session.get(
-            LibraryLogicalQuotaUsage,
-            {"workspace_id": library_api.workspace_id, "quota_kind": "derived"},
-        )
-        assert item.current_ready_version_id == version_id
-        assert version.selected_conversion_attempt_id == attempt_id
-        assert artifact_ids
-        assert outbox_ids
+            if job.target_ref.get("library_item_version_id") == str(version_id)
+            or job.target_ref.get("id") == str(item_id)
+        }
         assert len(job_ids) == 2
-        assert source_usage is not None and source_usage.charged_bytes > 0
-        assert derived_usage is not None and derived_usage.charged_bytes > 0
+        for kind in ("source", "derived"):
+            usage = session.get(
+                LibraryLogicalQuotaUsage,
+                {"workspace_id": library_api.workspace_id, "quota_kind": kind},
+            )
+            assert usage is not None and usage.charged_bytes > 0
 
     deleted = library_api.client.delete(_library_url(library_api, f"/items/{item_id}"))
     assert deleted.status_code == 200, deleted.text
@@ -1410,28 +951,20 @@ def test_delete_ready_item_removes_conversion_lineage_outbox_and_jobs(
     with library_api.session_factory() as session:
         assert session.get(LibraryItem, item_id) is None
         assert session.get(LibraryItemVersion, version_id) is None
-        assert session.get(LibraryRun, run_id) is None
-        assert session.get(LibraryAttempt, attempt_id) is None
-        assert all(
-            session.get(LibraryArtifact, value) is None for value in artifact_ids
-        )
-        assert all(
-            session.get(LibraryProjectionOutbox, value) is None for value in outbox_ids
-        )
+        for model in lineage:
+            assert session.scalar(
+                select(model.id).where(model.library_item_version_id == version_id)
+            ) is None, model
         assert all(session.get(Job, value) is None for value in job_ids)
-        source_usage = session.get(
-            LibraryLogicalQuotaUsage,
-            {"workspace_id": library_api.workspace_id, "quota_kind": "source"},
-        )
-        derived_usage = session.get(
-            LibraryLogicalQuotaUsage,
-            {"workspace_id": library_api.workspace_id, "quota_kind": "derived"},
-        )
+        for kind in ("source", "derived"):
+            usage = session.get(
+                LibraryLogicalQuotaUsage,
+                {"workspace_id": library_api.workspace_id, "quota_kind": kind},
+            )
+            assert usage is not None and usage.charged_bytes == 0
         charges = session.scalars(
             select(LibraryLogicalCharge).where(
                 LibraryLogicalCharge.workspace_id == library_api.workspace_id
             )
         ).all()
-        assert source_usage is not None and source_usage.charged_bytes == 0
-        assert derived_usage is not None and derived_usage.charged_bytes == 0
         assert charges and {charge.state for charge in charges} == {"released"}

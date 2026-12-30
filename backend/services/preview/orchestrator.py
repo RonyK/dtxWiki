@@ -52,7 +52,7 @@ from backend.repositories.media_blob_reference import (
 )
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemBlobHandle,
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
@@ -1451,8 +1451,7 @@ class LibraryPreviewOrchestrator:
                 or artifact.stage != "conversion"
                 or artifact.library_item_version_id != version.id
                 or version.selected_conversion_attempt_id is None
-                or artifact.attempt_id
-                != version.selected_conversion_attempt_id
+                or artifact.attempt_id != version.selected_conversion_attempt_id
                 or artifact.content_sha256 is None
                 or artifact.byte_size is None
                 or artifact.media_type is None

@@ -28,7 +28,7 @@ from backend.services.body_preparer import (
     PageMetadataInput,
     WriteContext,
 )
-from backend.services.library_semantic_overlay_service import (
+from backend.services.library.semantic_overlay_service import (
     LibrarySemanticOverlayService,
 )
 from backend.services.page_service import PageService

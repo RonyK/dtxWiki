@@ -140,11 +140,11 @@ from backend.services.jobs.job_queue import (
     JobQueueService,
     context_page_embed_idempotency_key,
 )
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,
 )
-from backend.services.library_storage import INLINE_TEXT_PREFIX
+from backend.services.library.storage import INLINE_TEXT_PREFIX
 from backend.services.lint import publish_floor_findings
 from backend.services.lint.rules_format import (
     body_relative_message,
@@ -3959,7 +3959,7 @@ class ContextWriteService:
                 Job.idempotency_key == str(version.id),
             )
         )
-        from backend.services.extraction_service import (
+        from backend.services.library.extraction_service import (
             ExtractionError,
             ExtractionService,
         )

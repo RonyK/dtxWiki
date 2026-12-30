@@ -17,9 +17,9 @@ from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.oauth_service import _DCR_BUCKET, challenge_s256
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.library_service import LibraryService
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 
@@ -111,8 +111,7 @@ def seed_viewer_target_with_restricted_library_item(page_service) -> UUID:
         slug="cross-transport-control",
         title="Cross Transport Control",
         body_md=(
-            "# Cross Transport Control\n\n"
-            "Needle cross transport positive control body."
+            "# Cross Transport Control\n\nNeedle cross transport positive control body."
         ),
         actor_kind="system",
         actor_id="fix6-cross-transport-control",

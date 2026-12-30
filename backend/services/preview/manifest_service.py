@@ -32,24 +32,24 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import check_actor_can_access
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.actor_visible_read import actor_can_read_library_trust_level
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
 )
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     get_canonical_library_version,
     get_effective_library_markdown,
     library_original_content_url,
     list_canonical_library_artifacts,
     preview_generation_dependency_matches,
 )
-from backend.services.library_content_service import (
+from backend.services.library.content_service import (
     LibraryByteRangeError,
     LibraryContentIntegrityError,
     LibraryContentService,
     LibraryOriginalContent,
 )
-from backend.services.library_formats import (
+from backend.services.library.formats import (
     MAX_SOURCE_PREVIEW_IMAGE_DIMENSION,
     MAX_SOURCE_PREVIEW_IMAGE_PIXELS,
     SOURCE_PREVIEW_IMAGE_PROFILES,
@@ -355,9 +355,7 @@ class LibraryPreviewManifestService:
                 clamp_open_ended=source_media,
             )
         except ByteRangeNotSatisfiable as exc:
-            raise LibraryByteRangeError(
-                complete_length=exc.complete_length
-            ) from exc
+            raise LibraryByteRangeError(complete_length=exc.complete_length) from exc
         return replace(content, etag=etag, byte_range=byte_range)
 
     @staticmethod
@@ -522,9 +520,7 @@ class LibraryPreviewManifestService:
                     page_count=None,
                     source="semantic",
                     authored_overlay=True,
-                    content_revision=(
-                        f"{overlay.revision}:{overlay.content_sha256}"
-                    ),
+                    content_revision=(f"{overlay.revision}:{overlay.content_sha256}"),
                 )
             )
         for artifact in list_canonical_library_artifacts(session, version):
@@ -564,8 +560,7 @@ class LibraryPreviewManifestService:
                     PreviewVariantProjection(
                         id=artifact.id,
                         kind="markdown",
-                        media_type=artifact.media_type
-                        or "application/octet-stream",
+                        media_type=artifact.media_type or "application/octet-stream",
                         delivery="text",
                         content_url=_artifact_content_url(workspace_id, artifact.id),
                         renderer_contract="core.markdown.v1",
@@ -589,11 +584,15 @@ class LibraryPreviewManifestService:
         version: LibraryItemVersion,
     ) -> PreviewVariantProjection | None:
         presentation = _source_preview_presentation(version)
-        if presentation is None or self._source_blob_if_available(
-            session,
-            workspace_id=workspace_id,
-            version=version,
-        ) is None:
+        if (
+            presentation is None
+            or self._source_blob_if_available(
+                session,
+                workspace_id=workspace_id,
+                version=version,
+            )
+            is None
+        ):
             return None
         return PreviewVariantProjection(
             id=None,
@@ -706,11 +705,15 @@ class LibraryPreviewManifestService:
         ):
             raise LibraryContentIntegrityError()
         try:
-            expected_key = self._store_for(workspace_id).blob_key(
-                blob.reference,
-                blob.sha256,
-                publish_generation=1,
-            ).value
+            expected_key = (
+                self._store_for(workspace_id)
+                .blob_key(
+                    blob.reference,
+                    blob.sha256,
+                    publish_generation=1,
+                )
+                .value
+            )
         except LibraryBlobStorageError as exc:
             raise LibraryContentIntegrityError() from exc
         if blob.storage_key != expected_key:
@@ -989,9 +992,7 @@ def _source_content_etag(
                 "format_id": version.format_id,
                 "media_type": media_type,
                 "current_version_id": _str_or_none(item.current_version_id),
-                "current_ready_version_id": _str_or_none(
-                    item.current_ready_version_id
-                ),
+                "current_ready_version_id": _str_or_none(item.current_ready_version_id),
                 "current_preview_version_id": _str_or_none(
                     item.current_preview_version_id
                 ),
@@ -1057,7 +1058,7 @@ def _source_content_url(workspace_id, version_id):
 def _artifact_content_url(workspace_id, artifact_id):
     # P9.2: conversion, preview-generation and semantic-artifact content all
     # unify onto this one flat family -- see
-    # ``library_canonical.canonical_library_artifact_lookup``.
+    # ``library.canonical.canonical_library_artifact_lookup``.
     return f"/api/v1/workspaces/{workspace_id}/library/artifacts/{artifact_id}/content"
 
 

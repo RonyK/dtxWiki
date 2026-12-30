@@ -30,8 +30,8 @@ from backend.services.conversion.orchestrator import (
     ScheduledConversion,
     get_or_create_library_blob,
 )
-from backend.services.library_ingest import AcceptedLibraryUpload
-from backend.services.library_service import library_item_for_version_insert_statement
+from backend.services.library.ingest import AcceptedLibraryUpload
+from backend.services.library.service import library_item_for_version_insert_statement
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.preview.orchestrator import (
     LibraryPreviewOrchestrator,
@@ -51,8 +51,6 @@ from backend.spi.preview import PreviewLimits
 class BinaryLibraryRegistration:
     library_item: LibraryItem
     version: LibraryItemVersion
-    conversion: ScheduledConversion | None
-    preview: ScheduledPreview | None
     created_library_item: bool
     created_version: bool
 
@@ -176,14 +174,11 @@ class LibraryBinaryRegistrationService:
         session: Session,
         workspace_id: UUID,
         accepted: AcceptedLibraryUpload,
-        workspace_policy: dict | None,
-        limits: ConversionLimits,
         actor_kind: str,
         actor_id: str,
         upload_operation_id: UUID,
         existing_item_id: UUID | None = None,
         parent_node_id: UUID | None = None,
-        schedule_optional_processing: bool = True,
     ) -> BinaryLibraryRegistration:
         """Register an admitted upload's bytes as a Library item version.
 
@@ -346,11 +341,7 @@ class LibraryBinaryRegistrationService:
                 format_id=detection.format_id,
                 byte_size=accepted.blob.byte_size,
                 detection_json=detection.as_json(),
-                processing_status=(
-                    accepted.processing_disposition
-                    if schedule_optional_processing
-                    else "stored_unconverted"
-                ),
+                processing_status="stored_unconverted",
                 previous_version_id=item.current_version_id,
             )
             SqlAlchemyBlobReferenceLedger(session).register(
@@ -389,27 +380,6 @@ class LibraryBinaryRegistrationService:
         session.add_all([item, version])
         session.flush()
 
-        scheduled = None
-        preview = None
-        if schedule_optional_processing:
-            scheduled = self.schedule_conversion(
-                session=session,
-                workspace_id=workspace_id,
-                version_id=version.id,
-                workspace_policy=workspace_policy,
-                limits=limits,
-                actor_kind=actor_kind,
-                actor_id=actor_id,
-                allow_conversion=accepted.processing_disposition == "queued",
-            )
-            preview = self.schedule_preview(
-                session=session,
-                workspace_id=workspace_id,
-                version_id=version.id,
-                limits=limits,
-                actor_kind=actor_kind,
-                actor_id=actor_id,
-            )
         self.audit_service.emit(
             session=session,
             workspace_id=workspace_id,
@@ -431,8 +401,6 @@ class LibraryBinaryRegistrationService:
         return BinaryLibraryRegistration(
             library_item=item,
             version=version,
-            conversion=scheduled,
-            preview=preview,
             created_library_item=created_item,
             created_version=created_version,
         )

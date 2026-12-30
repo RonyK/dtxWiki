@@ -29,7 +29,7 @@ from backend.services.ask.types import (
     _workspace_answer_language,
 )
 from backend.services.ask.visibility import ask_evidence_visible
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,
     get_canonical_markdown_artifact,

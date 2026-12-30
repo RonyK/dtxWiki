@@ -33,7 +33,7 @@ from backend.services.chunking import (
 )
 from backend.services.entity_ref import EntityKind
 from backend.services.indexing.doc_source import context_page_properties
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
     get_effective_library_markdown,

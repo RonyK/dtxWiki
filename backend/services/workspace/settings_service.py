@@ -58,11 +58,11 @@ from backend.services.context.media_policy import (
     validate_retention_hours,
 )
 from backend.services.db_read_snapshot import acquire_consistent_read_snapshot
-from backend.services.library_formats import (
+from backend.services.library.formats import (
     LIBRARY_FORMAT_POLICY_ALIASES,
     LIBRARY_SUPPORTED_POLICY_FORMAT_IDS,
 )
-from backend.services.library_policy import (
+from backend.services.library.policy import (
     LIBRARY_POLICY_SCHEMA_VERSION,
     MAX_LIBRARY_FORMAT_UPLOAD_BYTES,
     MAX_LIBRARY_WORKSPACE_UPLOAD_BYTES,

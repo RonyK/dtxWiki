@@ -16,7 +16,7 @@ from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.policy.rbac import grant_workspace_membership
 from backend.services.activity.service import _decode_activity_cursor
-from backend.services.library_service import LibraryService
+from backend.services.library.service import LibraryService
 from backend.tests.conftest import (
     authenticate_test_client,
     authenticate_test_client_in_workspace,

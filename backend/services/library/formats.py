@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import codecs
 import json
-import math
 import mimetypes
 import posixpath
 import re
@@ -21,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Literal, Protocol
+from typing import BinaryIO, Literal
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
@@ -31,9 +30,7 @@ from backend.utils.xml_security import contains_forbidden_xml_declaration
 
 Category = Literal["text", "document", "image", "audio", "video", "data"]
 Admission = Literal["convert", "store_only", "deny"]
-PreviewKind = Literal[
-    "markdown", "pdf", "image", "audio", "video", "table", "metadata"
-]
+PreviewKind = Literal["markdown", "pdf", "image", "audio", "video", "table", "metadata"]
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028\u2029]")
 _HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
@@ -361,60 +358,6 @@ class DetectionResult:
             "warnings": list(self.warnings),
             "container": dict(self.container),
         }
-
-
-@dataclass(frozen=True, slots=True)
-class DetectorMatch:
-    """A bounded admission-detector result.
-
-    Detector instances are composed explicitly by the application.  They are
-    never discovered from uploaded files, Python entry points, or arbitrary
-    directories because detector code runs on the upload trust boundary.
-    """
-
-    format_id: str | None
-    detector_id: str
-    confidence: float
-    container: Mapping[str, object] = field(default_factory=dict)
-
-
-class FormatDetector(Protocol):
-    """Trusted, instance-allowlisted extension point for new binary formats."""
-
-    detector_id: str
-    priority: int
-
-    def detect(
-        self, path: Path, *, prefix: bytes, tail: bytes
-    ) -> DetectorMatch | None: ...
-
-
-class BuiltinSignatureDetector:
-    detector_id = "dtxwiki-signature-v1"
-    priority = 1_000
-
-    def detect(self, path: Path, *, prefix: bytes, tail: bytes) -> DetectorMatch | None:
-        format_id, container = _detect_builtin_signature(path, prefix, tail)
-        if format_id is None and not container:
-            return None
-        return DetectorMatch(
-            format_id=format_id,
-            detector_id=self.detector_id,
-            confidence=1.0 if format_id is not None else 0.9,
-            container=container,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class FormatCapability:
-    format_id: str
-    category: Category
-    extensions: tuple[str, ...]
-    media_types: tuple[str, ...]
-    upload: bool
-    conversion: Literal["available", "stored_unconverted", "denied"]
-    preview_kind: PreviewKind
-    max_bytes: int
 
 
 DEFAULT_FORMATS: tuple[FormatDescriptor, ...] = (
@@ -757,45 +700,10 @@ LIBRARY_SUPPORTED_POLICY_FORMAT_IDS = frozenset(
 
 
 class FormatRegistry:
-    def __init__(
-        self,
-        descriptors: tuple[FormatDescriptor, ...] = DEFAULT_FORMATS,
-        *,
-        detectors: tuple[FormatDetector, ...] = (),
-    ):
-        by_id: dict[str, FormatDescriptor] = {}
-        by_extension: dict[str, list[FormatDescriptor]] = {}
-        by_media_type: dict[str, list[FormatDescriptor]] = {}
-        for descriptor in descriptors:
-            if descriptor.format_id in by_id:
-                raise ValueError(f"duplicate format id: {descriptor.format_id}")
-            by_id[descriptor.format_id] = descriptor
-            for extension in descriptor.extensions:
-                normalized = extension.lower()
-                by_extension.setdefault(normalized, []).append(descriptor)
-            for media_type in descriptor.media_types:
-                by_media_type.setdefault(media_type.lower(), []).append(descriptor)
-        self._descriptors = by_id
-        self._by_extension = by_extension
-        self._by_media_type = by_media_type
-        configured_detectors: tuple[FormatDetector, ...] = (
-            BuiltinSignatureDetector(),
-            *detectors,
-        )
-        detector_ids: set[str] = set()
-        detector_priorities: set[int] = set()
-        for detector in configured_detectors:
-            if not detector.detector_id or detector.detector_id in detector_ids:
-                raise ValueError(f"duplicate format detector: {detector.detector_id}")
-            if detector.priority in detector_priorities:
-                raise ValueError(
-                    f"duplicate format detector priority: {detector.priority}"
-                )
-            detector_ids.add(detector.detector_id)
-            detector_priorities.add(detector.priority)
-        self._detectors = tuple(
-            sorted(configured_detectors, key=lambda item: item.priority, reverse=True)
-        )
+    def __init__(self) -> None:
+        self._descriptors = {
+            descriptor.format_id: descriptor for descriptor in DEFAULT_FORMATS
+        }
 
     def descriptor(
         self,
@@ -841,45 +749,6 @@ class FormatRegistry:
                 built_in_descriptors=self._descriptors,
             ).values()
         )
-
-    def accepted_extensions(self) -> tuple[str, ...]:
-        return tuple(sorted(self._by_extension))
-
-    def accepted_media_types(self) -> tuple[str, ...]:
-        return tuple(sorted(self._by_media_type))
-
-    def capabilities(
-        self,
-        *,
-        converter_formats: set[str],
-        max_bytes: int,
-    ) -> tuple[FormatCapability, ...]:
-        capabilities = []
-        for descriptor in self._descriptors.values():
-            if descriptor.admission == "deny":
-                conversion: Literal["available", "stored_unconverted", "denied"] = (
-                    "denied"
-                )
-            elif (
-                descriptor.admission == "convert"
-                and descriptor.format_id in converter_formats
-            ):
-                conversion = "available"
-            else:
-                conversion = "stored_unconverted"
-            capabilities.append(
-                FormatCapability(
-                    format_id=descriptor.format_id,
-                    category=descriptor.category,
-                    extensions=descriptor.extensions,
-                    media_types=descriptor.media_types,
-                    upload=descriptor.admission != "deny",
-                    conversion=conversion,
-                    preview_kind=descriptor.preview_kind,
-                    max_bytes=max_bytes,
-                )
-            )
-        return tuple(capabilities)
 
     def detect(
         self,
@@ -931,9 +800,8 @@ class FormatRegistry:
                 prefix,
                 declared_media_type=custom_declared_media_type,
             )
-        detector_match = self._detect_with_allowlisted_detectors(path, prefix, tail)
-        signature_format = detector_match.format_id if detector_match else None
-        container = dict(detector_match.container) if detector_match else {}
+        signature_format, container = _detect_builtin_signature(path, prefix, tail)
+        _require_bounded_container_evidence(container)
         if custom_descriptor is not None:
             if extension_candidates:
                 raise ValueError(
@@ -961,7 +829,9 @@ class FormatRegistry:
                 },
             )
         detector_id = (
-            detector_match.detector_id if detector_match else "dtxwiki-text-v1"
+            "dtxwiki-signature-v1"
+            if signature_format is not None or container
+            else "dtxwiki-text-v1"
         )
         extension_ids = {candidate.format_id for candidate in extension_candidates}
 
@@ -976,7 +846,7 @@ class FormatRegistry:
                 signature_format,
                 builtin_descriptor_overrides=builtin_descriptor_overrides,
             )
-            confidence = detector_match.confidence if detector_match else 1.0
+            confidence = 1.0
         elif container.get("validator") == "ole" and all(
             item.container_validator == "ole" for item in extension_candidates
         ):
@@ -1026,55 +896,16 @@ class FormatRegistry:
             container=container,
         )
 
-    def _detect_with_allowlisted_detectors(
-        self, path: Path, prefix: bytes, tail: bytes
-    ) -> DetectorMatch | None:
-        collected: list[DetectorMatch] = []
-        for detector in self._detectors:
-            match = detector.detect(path, prefix=prefix, tail=tail)
-            if match is None:
-                continue
-            if (
-                match.detector_id != detector.detector_id
-                or not math.isfinite(match.confidence)
-                or not 0.0 <= match.confidence <= 1.0
-            ):
-                raise LibraryFormatError(
-                    "library_detector_invalid",
-                    "A configured format detector returned invalid evidence.",
-                )
-            try:
-                container_payload = json.dumps(
-                    dict(match.container),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    allow_nan=False,
-                ).encode("utf-8")
-            except (TypeError, ValueError) as exc:
-                raise LibraryFormatError(
-                    "library_detector_invalid",
-                    "A configured format detector returned invalid evidence.",
-                ) from exc
-            if len(container_payload) > 32 * 1024:
-                raise LibraryFormatError(
-                    "library_detector_invalid",
-                    "A configured format detector returned excessive evidence.",
-                )
-            collected.append(match)
-        matches = tuple(collected)
-        detected_formats = {
-            match.format_id for match in matches if match.format_id is not None
-        }
-        if len(detected_formats) > 1:
-            raise LibraryFormatError(
-                "library_format_conflict",
-                "Multiple format detectors reported conflicting file contents.",
-            )
-        if not matches:
-            return None
-        if detected_formats:
-            return next(match for match in matches if match.format_id is not None)
-        return matches[0]
+
+def _require_bounded_container_evidence(container: Mapping[str, object]) -> None:
+    payload = json.dumps(
+        container, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    if len(payload) > 32 * 1024:
+        raise LibraryFormatError(
+            "library_detector_invalid",
+            "A configured format detector returned excessive evidence.",
+        )
 
 
 def normalize_library_filename(filename: str) -> str:
@@ -1123,8 +954,7 @@ def _validated_builtin_descriptor_overrides(
             or not descriptor.extensions
             or len(descriptor.extensions) != len(set(descriptor.extensions))
             or any(
-                not extension.startswith(".")
-                or extension != extension.casefold()
+                not extension.startswith(".") or extension != extension.casefold()
                 for extension in descriptor.extensions
             )
             or descriptor
@@ -1209,10 +1039,10 @@ def _validate_custom_store_only_content(
             "library_custom_format_archive",
             "Archive content cannot be registered as a custom Library format.",
         )
-    if any(prefix.startswith(magic) for magic in _CUSTOM_ARCHIVE_MAGICS) or (
-        len(prefix) >= 262 and prefix[257:262] == b"ustar"
-    ) or (
-        len(prefix) >= 32_774 and prefix[32_769:32_774] == b"CD001"
+    if (
+        any(prefix.startswith(magic) for magic in _CUSTOM_ARCHIVE_MAGICS)
+        or (len(prefix) >= 262 and prefix[257:262] == b"ustar")
+        or (len(prefix) >= 32_774 and prefix[32_769:32_774] == b"CD001")
     ):
         raise LibraryFormatError(
             "library_custom_format_archive",
@@ -2051,8 +1881,15 @@ def _validate_webm(path: Path) -> dict[str, object]:
         saw_cluster = False
         element_count = 0
         allowed_top_level = {
-            0x114D9B74, 0x1549A966, 0x1654AE6B, 0x1F43B675,
-            0x1C53BB6B, 0x1043A770, 0x1254C367, 0xEC, 0xBF,
+            0x114D9B74,
+            0x1549A966,
+            0x1654AE6B,
+            0x1F43B675,
+            0x1C53BB6B,
+            0x1043A770,
+            0x1254C367,
+            0xEC,
+            0xBF,
         }
         while stream.tell() < segment_end:
             element_id, _ = _read_ebml_vint(stream, identifier=True)
@@ -3144,7 +2981,6 @@ class _Hdf5DatatypeInfo:
 
 @dataclass(frozen=True, slots=True)
 class _Hdf5LayoutInfo:
-    storage_class: Literal["compact", "contiguous"]
     storage_address: int | None
     storage_size: int
 
@@ -3447,7 +3283,7 @@ def _validate_hdf5_layout_message(
             _raise_invalid_hdf5()
         storage_size = int.from_bytes(data[2:4], "little")
         _hdf5_message_payload(data, required_size=4 + storage_size, padded=padded)
-        return _Hdf5LayoutInfo("compact", None, storage_size)
+        return _Hdf5LayoutInfo(None, storage_size)
     required_size = 2 + offset_width + length_width
     payload = _hdf5_message_payload(data, required_size=required_size, padded=padded)
     address = _hdf5_address(payload, 2, offset_width)
@@ -3466,7 +3302,7 @@ def _validate_hdf5_layout_message(
         )
     else:
         storage_address = None
-    return _Hdf5LayoutInfo("contiguous", storage_address, storage_size)
+    return _Hdf5LayoutInfo(storage_address, storage_size)
 
 
 def _parse_hdf5_global_heap_collection(
@@ -3927,7 +3763,6 @@ def _read_hdf5_group_tree_header(
     address_space_size: int,
     signature_offset: int,
     stored_eof: int,
-    group_leaf_node_k: int,
     group_internal_node_k: int,
 ) -> bytes:
     fixed_size = 8 + (2 * offset_width)
@@ -4032,7 +3867,6 @@ def _collect_hdf5_symbol_table_links(
             address_space_size=address_space_size,
             signature_offset=signature_offset,
             stored_eof=stored_eof,
-            group_leaf_node_k=group_leaf_node_k,
             group_internal_node_k=group_internal_node_k,
         )
         physical_address = signature_offset + node_address
@@ -6305,9 +6139,6 @@ def _validate_xml_member(
 __all__ = [
     "DEFAULT_FORMATS",
     "DetectionResult",
-    "DetectorMatch",
-    "FormatDetector",
-    "FormatCapability",
     "FormatDescriptor",
     "FormatRegistry",
     "LibraryFormatError",

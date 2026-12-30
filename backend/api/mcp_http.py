@@ -85,11 +85,11 @@ from backend.services.auth.request_actor import (
     authenticate_bearer_token,
     public_base_url_from_request,
 )
-from backend.services.page_service import PageService
-from backend.services.read_errors import RejectedByPolicyError
-from backend.services.restricted_library_policy import (
+from backend.services.library.restricted_library_policy import (
     resolve_restricted_library_target,
 )
+from backend.services.page_service import PageService
+from backend.services.read_errors import RejectedByPolicyError
 
 logger = logging.getLogger("dtxwiki.mcp.http")
 

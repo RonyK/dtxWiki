@@ -24,7 +24,7 @@ from backend.services.actor_visible_read import (
 )
 from backend.services.agent.delegated_tasks import produce_coverage_gap_task
 from backend.services.entity_ref import normalize_entity_name
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     canonical_library_artifact_belongs_to_item,
     get_canonical_library_version,
 )

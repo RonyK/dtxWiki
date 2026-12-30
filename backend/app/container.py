@@ -325,7 +325,7 @@ class BlobStoreProvider:
     def default_store(self):
         if self._store is not None:
             return self._store
-        from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+        from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 
         root = (
             Path(self.settings.library_blob_root)
@@ -468,7 +468,7 @@ class ServiceRegistry:
 
     @cached_property
     def library(self):
-        from backend.services.library_service import LibraryService
+        from backend.services.library.service import LibraryService
 
         return LibraryService(
             logical_quota_factory=self.library_logical_quota_factory,
@@ -476,7 +476,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_format_registry(self):
-        from backend.services.library_formats import FormatRegistry
+        from backend.services.library.formats import FormatRegistry
 
         return FormatRegistry()
 
@@ -494,7 +494,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_family_policy(self):
-        from backend.services.library_policy import LibraryFamilyPolicyService
+        from backend.services.library.policy import LibraryFamilyPolicyService
 
         return LibraryFamilyPolicyService(
             format_registry=self.library_format_registry,
@@ -795,7 +795,7 @@ class ServiceRegistry:
         session_factory: sessionmaker[Session],
         workspace_id: UUID,
     ):
-        from backend.services.library_ingest import LibraryUploadAdmissionService
+        from backend.services.library.ingest import LibraryUploadAdmissionService
 
         return LibraryUploadAdmissionService(
             store_for=self.blob_store_provider.store_for,
@@ -808,7 +808,7 @@ class ServiceRegistry:
     def library_upload_admission_for_session(
         self, session: Session, workspace_id: UUID
     ):
-        from backend.services.library_ingest import LibraryUploadAdmissionService
+        from backend.services.library.ingest import LibraryUploadAdmissionService
 
         return LibraryUploadAdmissionService(
             store_for=self.blob_store_provider.store_for,
@@ -820,7 +820,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_capabilities(self):
-        from backend.services.library_capabilities import LibraryCapabilityService
+        from backend.services.library.capabilities import LibraryCapabilityService
 
         settings = self._require_settings_for_library()
         return LibraryCapabilityService(
@@ -835,7 +835,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_content(self):
-        from backend.services.library_content_service import LibraryContentService
+        from backend.services.library.content_service import LibraryContentService
 
         return LibraryContentService(
             store_for=self.blob_store_provider.store_for,
@@ -844,7 +844,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_semantic_overlay(self):
-        from backend.services.library_semantic_overlay_service import (
+        from backend.services.library.semantic_overlay_service import (
             LibrarySemanticOverlayService,
         )
 
@@ -978,7 +978,7 @@ class ServiceRegistry:
 
     @cached_property
     def library_binary_registration(self):
-        from backend.services.library_binary_registration import (
+        from backend.services.library.binary_registration import (
             LibraryBinaryRegistrationService,
         )
 

@@ -38,11 +38,11 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import check_actor_can_access
 from backend.repositories.workspace_scoped import get_in_workspace
 from backend.services.actor_visible_read import actor_can_read_library_trust_level
-from backend.services.library_blob_storage import (
+from backend.services.library.blob_storage import (
     FilesystemLibraryBlobStore,
     LibraryBlobStorageError,
 )
-from backend.services.library_canonical import canonical_library_artifact_lookup
+from backend.services.library.canonical import canonical_library_artifact_lookup
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import (
     ReadNotFoundError,
@@ -315,7 +315,7 @@ class LibraryContentService:
         """Authorize and resolve one artifact -- conversion or the item's
         currently selected preview-generation artifact alike (P9.2 unifies
         both onto this one flat transport; see
-        ``library_canonical.canonical_library_artifact_lookup``).
+        ``library.canonical.canonical_library_artifact_lookup``).
         """
 
         check_actor_can_access(actor, workspace_id, "read", session=session)
@@ -656,9 +656,7 @@ def _artifact_filename(
     elif artifact.conversion_detail is not None:
         location_model = artifact.conversion_detail.location_model
         candidate = (
-            location_model.get("filename")
-            if isinstance(location_model, dict)
-            else None
+            location_model.get("filename") if isinstance(location_model, dict) else None
         )
     if not isinstance(candidate, str) or not candidate.strip():
         role = artifact.role or artifact.kind or "artifact"

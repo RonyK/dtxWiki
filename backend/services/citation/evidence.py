@@ -30,7 +30,7 @@ from backend.services.citation.document_references import (
     legacy_citation_owner_condition,
 )
 from backend.services.citation.visibility import context_visibility_options
-from backend.services.library_canonical import get_canonical_library_version
+from backend.services.library.canonical import get_canonical_library_version
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 
 

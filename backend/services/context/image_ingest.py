@@ -24,7 +24,7 @@ from backend.services.context.image_validation import (
     validate_context_image,
 )
 from backend.services.context.media_upload import ContextMediaUploadService
-from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.library.blob_storage import LibraryBlobStorageError
 from backend.services.page_service import (
     PageContextMediaError,
     PageNotFoundError,

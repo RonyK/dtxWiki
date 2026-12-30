@@ -34,7 +34,7 @@ from backend.services.entity_ref import (
     context_page_entity_ref,
     library_item_entity_ref,
 )
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
     get_effective_library_markdown,

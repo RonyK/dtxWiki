@@ -329,7 +329,7 @@ def media_installer_factory(tmp_path):
 
     from backend.media.adapters.sqlalchemy import SqlAlchemyMediaInstallJournal
     from backend.media.application import InstallValidatedBlob
-    from backend.services.library_blob_storage import FilesystemLibraryBlobStore
+    from backend.services.library.blob_storage import FilesystemLibraryBlobStore
 
     store = FilesystemLibraryBlobStore(tmp_path / "library-blobs")
 

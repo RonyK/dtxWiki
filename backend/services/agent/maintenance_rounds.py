@@ -38,7 +38,7 @@ from backend.services.agent.maintenance_answer_contracts import (
     validate_answer,
 )
 from backend.services.context.links import format_stable_url
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,
 )

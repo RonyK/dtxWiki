@@ -115,7 +115,7 @@ def default_signup_enabled(app_mode: str) -> bool:
 
 # Operational env vars read directly via os.environ by free functions OUTSIDE
 # Settings (e.g. backend.app.data_dir.data_dir and
-# backend.services.library_storage). They are NOT pydantic Settings fields but ARE
+# backend.services.library.storage). They are NOT pydantic Settings fields but ARE
 # legitimate in production, so the unknown-DTXWIKI_ typo guard (guard (h)) must
 # not reject them. DTXWIKI_DEV_TOKEN is deliberately excluded — guard (f) rejects
 # it on purpose.

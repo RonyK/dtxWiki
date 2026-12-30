@@ -54,7 +54,10 @@ from backend.services.indexing.edge_registry import (
     CO_ACCESS_MAX_PAIRS_PER_SEGMENT,
     CO_ACCESS_MIN_SESSIONS,
 )
-from backend.services.librarian import _stage_misplaced_pages, run_librarian_tick
+from backend.services.library.librarian import (
+    _stage_misplaced_pages,
+    run_librarian_tick,
+)
 from backend.services.page_service import PageService
 from backend.services.search.service import SearchService
 
@@ -1599,10 +1602,10 @@ def test_librarian_caps_recent_pages_and_avoids_pairwise_sql(
             return 0
 
         monkeypatch.setattr(
-            "backend.services.librarian._stage_near_duplicates", no_duplicates
+            "backend.services.library.librarian._stage_near_duplicates", no_duplicates
         )
         monkeypatch.setattr(
-            "backend.services.librarian._stage_misplaced_pages", no_misplaced
+            "backend.services.library.librarian._stage_misplaced_pages", no_misplaced
         )
         query_count = 0
 

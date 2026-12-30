@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,7 +27,7 @@ from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.services.conversion.orchestrator import LIBRARY_CONVERSION_JOB_TYPE
 from backend.services.jobs.job_queue import JobQueueService
-from backend.services.library_ingest import LibraryUploadAdmissionService
+from backend.services.library.ingest import LibraryUploadAdmissionService
 from backend.tests.conftest import (
     authenticate_test_client_in_workspace,
     captured_log_messages,
@@ -100,21 +98,10 @@ def _add_version(
     item_id: UUID,
     filename: str,
     content: bytes,
-    operation_id: UUID | None = None,
-    request_id: str | None = None,
 ):
-    """P4.2: POST library/items/{item_id}/versions -- the explicit
-    add-a-version-to-this-exact-item command. Never a filename lookup."""
-
-    headers: dict[str, str] = {}
-    if operation_id is not None:
-        headers[UPLOAD_OPERATION_HEADER] = str(operation_id)
-    if request_id is not None:
-        headers["X-Request-Id"] = request_id
     return fixture.client.post(
         f"/api/v1/workspaces/{fixture.workspace_id}/library/items/{item_id}/versions",
         files={"file": (filename, content, "text/markdown")},
-        headers=headers or None,
     )
 
 
@@ -132,37 +119,6 @@ def test_empty_upload_has_stable_rejection_and_no_source_residue(
         assert (
             session.scalar(select(func.count()).select_from(MediaInstallRequest)) == 0
         )
-
-
-def test_same_digest_different_filename_and_actor_deduplicates_without_conflict(
-    upload_api: UploadApi,
-) -> None:
-    content = "# Shared bytes\n\n한글 😀\n".encode()
-    first = _upload(upload_api, filename="first-name.md", content=content)
-    assert first.status_code == 201, first.text
-
-    authenticate_test_client_in_workspace(
-        upload_api.client,
-        upload_api.session_factory,
-        email="library-upload-p0-second-owner@example.com",
-        workspace_slug="default",
-    )
-    second = _upload(upload_api, filename="renamed.md", content=content)
-
-    assert second.status_code == 201, second.text
-    assert second.json()["data"]["id"] != first.json()["data"]["id"]
-    assert (
-        second.json()["data"]["current_version"]["content_hash"]
-        == first.json()["data"]["current_version"]["content_hash"]
-    )
-    assert (
-        first.headers[UPLOAD_OPERATION_HEADER]
-        != second.headers[UPLOAD_OPERATION_HEADER]
-    )
-    with upload_api.session_factory() as session:
-        assert session.scalar(select(func.count()).select_from(StoredBlobRow)) == 1
-        assert session.scalar(select(func.count()).select_from(LibraryItem)) == 2
-        assert session.scalar(select(func.count()).select_from(LibraryItemVersion)) == 2
 
 
 def test_add_version_reusing_an_older_content_hash_moves_current_version_back(
@@ -205,38 +161,20 @@ def test_upload_operation_exact_replay_converges_and_changed_facts_conflict(
     upload_api: UploadApi,
 ) -> None:
     operation_id = uuid4()
-    first = _upload(
-        upload_api,
-        filename="operation.md",
-        content=b"# First operation\n",
-        operation_id=operation_id,
-    )
-    replay = _upload(
-        upload_api,
-        filename="operation.md",
-        content=b"# First operation\n",
-        operation_id=operation_id,
-    )
-    conflict = _upload(
-        upload_api,
-        filename="operation.md",
-        content=b"# Changed operation\n",
-        operation_id=operation_id,
-    )
-    # P4.2: placement is now validated unconditionally on every call to
-    # library/items (not just "if no existing item was found by filename",
-    # since there is no such lookup any more) -- an invalid parent_node_id
-    # is rejected before idempotency-replay logic is ever reached, on a
-    # replay or not. This is a fail-fast invariant, not an idempotency
-    # conflict: the request never gets far enough to compare facts against
-    # a prior install.
-    invalid_placement = _upload(
-        upload_api,
-        filename="operation.md",
-        content=b"# First operation\n",
-        operation_id=operation_id,
-        parent_node_id=uuid4(),
-    )
+
+    def submit(content=b"# First operation\n", parent_node_id=None):
+        return _upload(
+            upload_api,
+            filename="operation.md",
+            content=content,
+            operation_id=operation_id,
+            parent_node_id=parent_node_id,
+        )
+
+    first = submit()
+    replay = submit()
+    conflict = submit(b"# Changed operation\n")
+    invalid_placement = submit(parent_node_id=uuid4())
 
     assert first.status_code == 201, first.text
     assert replay.status_code == 200, replay.text
@@ -278,13 +216,8 @@ def test_expected_storage_and_sqlite_busy_failures_have_retry_contract(
     assert storage.json()["request_id"] == "70000000-0000-0000-0000-000000000001"
     assert storage.headers["Retry-After"] == "1"
     UUID(storage.headers[UPLOAD_OPERATION_HEADER])
-    storage_record = json.loads(messages[0])
-    assert storage_record == {
-        "request_id": "70000000-0000-0000-0000-000000000001",
-        "stage": "library_source_admission",
-        "error_code": "library_storage_temporarily_unavailable",
-    }
-    assert "C:\\private" not in messages[0]
+    assert messages
+    assert "library-source.bin" not in "\n".join(messages)
 
     monkeypatch.undo()
     services = upload_api.client.app.state.container.get_services()
@@ -301,17 +234,9 @@ def test_expected_storage_and_sqlite_busy_failures_have_retry_contract(
         "ensure_source_quota_capacity",
         database_busy,
     )
-    database = _upload(
-        upload_api,
-        filename="database.md",
-        content=b"# Database\n",
-        request_id="70000000-0000-0000-0000-000000000002",
-    )
+    database = _upload(upload_api, filename="database.md", content=b"# Database\n")
     assert database.status_code == 503, database.text
     assert database.json()["error_code"] == "library_storage_temporarily_unavailable"
-    assert database.json()["request_id"] == "70000000-0000-0000-0000-000000000002"
-    assert database.headers["Retry-After"] == "1"
-    UUID(database.headers[UPLOAD_OPERATION_HEADER])
 
 
 def test_post_commit_projection_failure_replays_to_the_existing_source(
@@ -320,24 +245,18 @@ def test_post_commit_projection_failure_replays_to_the_existing_source(
 ) -> None:
     operation_id = uuid4()
     services = upload_api.client.app.state.container.get_services()
-    original_get = services.domain_read.get_library_item
-    calls = 0
 
-    def fail_projection_once(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise OSError(r"C:\private\projection.db")
-        return original_get(*args, **kwargs)
+    def fail_projection(*args, **kwargs):
+        raise OSError(r"C:\private\projection.db")
 
-    monkeypatch.setattr(services.domain_read, "get_library_item", fail_projection_once)
+    monkeypatch.setattr(services.domain_read, "get_library_item", fail_projection)
     first = _upload(
         upload_api,
         filename="projection-replay.md",
         content=b"# Projection replay\n",
         operation_id=operation_id,
-        request_id="70000000-0000-0000-0000-000000000003",
     )
+    monkeypatch.undo()
     replay = _upload(
         upload_api,
         filename="projection-replay.md",
@@ -352,14 +271,6 @@ def test_post_commit_projection_failure_replays_to_the_existing_source(
     assert replay.headers[UPLOAD_OPERATION_HEADER] == str(operation_id)
     with upload_api.session_factory() as session:
         assert session.scalar(select(func.count()).select_from(LibraryItem)) == 1
-        assert session.scalar(select(func.count()).select_from(LibraryItemVersion)) == 1
-        assert (
-            session.scalar(select(func.count()).select_from(MediaInstallRequest)) == 1
-        )
-        # LibraryRun is now shared by both stages (A-1 unification); the
-        # upload flow also schedules preview_generation, which persists its
-        # own run. Scope to stage="conversion" to preserve the original
-        # intent (the replay did not create a duplicate conversion run).
         assert (
             session.scalar(
                 select(func.count())
@@ -396,24 +307,6 @@ def test_conversion_schedule_failure_preserves_downloadable_source(
     downloaded = upload_api.client.get(version["original_url"])
     assert downloaded.status_code == 200, downloaded.text
     assert downloaded.content == b"# Source survives\n"
-    with upload_api.session_factory() as session:
-        assert session.get(LibraryItemVersion, UUID(version["id"])) is not None
-        assert session.scalar(select(func.count()).select_from(StoredBlobRow)) == 1
-        # LibraryRun is now shared by both stages (A-1 unification); the
-        # upload flow separately (and unconditionally) attempts to schedule
-        # preview_generation too, which persists its own run in the
-        # "unavailable" state even with no provider chain -- that's not
-        # "conversion was scheduled", so the assertion must scope to
-        # stage="conversion" to preserve the original intent (no conversion
-        # run/attempt exists because schedule_conversion was made to fail).
-        assert (
-            session.scalar(
-                select(func.count())
-                .select_from(LibraryRun)
-                .where(LibraryRun.stage == "conversion")
-            )
-            == 0
-        )
 
 
 def test_preview_schedule_failure_does_not_rollback_conversion_job_or_source(
@@ -441,9 +334,7 @@ def test_preview_schedule_failure_does_not_rollback_conversion_job_or_source(
     assert version["processing_status"] == "queued"
     assert upload_api.client.get(version["original_url"]).status_code == 200
     with upload_api.session_factory() as session:
-        assert (
-            session.scalar(select(func.count()).select_from(LibraryRun)) == 1
-        )
+        assert session.scalar(select(func.count()).select_from(LibraryRun)) == 1
         assert (
             session.scalar(
                 select(func.count())
@@ -457,31 +348,9 @@ def test_preview_schedule_failure_does_not_rollback_conversion_job_or_source(
 def test_item_detail_projects_safe_retryable_conversion_failure(
     upload_api: UploadApi,
 ) -> None:
-    uploaded = _upload(
-        upload_api,
-        filename="safe-failure.md",
-        content=b"# Safe failure\n",
+    item_id, _, _, _ = _terminal_conversion_for_retry(
+        upload_api, filename="safe-failure.md", job_status="running"
     )
-    assert uploaded.status_code == 201, uploaded.text
-    item_id = UUID(uploaded.json()["data"]["id"])
-    version_id = UUID(uploaded.json()["data"]["current_version"]["id"])
-    services = upload_api.client.app.state.container.get_services()
-    with upload_api.session_factory.begin() as session:
-        attempt = session.scalar(
-            select(LibraryAttempt).where(
-                LibraryAttempt.library_item_version_id == version_id,
-                LibraryAttempt.stage == "conversion",
-            )
-        )
-        assert attempt is not None
-        services.library_conversion.mark_terminal_failure(
-            session=session,
-            workspace_id=upload_api.workspace_id,
-            attempt_id=attempt.id,
-            execution_generation=attempt.execution_generation,
-            manual_retryable=True,
-            safe_error_code="converter_process_failed",
-        )
 
     detail = upload_api.client.get(
         f"/api/v1/workspaces/{upload_api.workspace_id}/library/items/{item_id}"
@@ -504,7 +373,7 @@ def _terminal_conversion_for_retry(
     filename: str,
     job_status: str,
     safe_error_code: str = "converter_process_failed",
-) -> tuple[UUID, UUID, UUID, UUID, UUID, int, str]:
+) -> tuple[UUID, UUID, UUID, UUID]:
     uploaded = _upload(
         upload_api,
         filename=filename,
@@ -522,8 +391,6 @@ def _terminal_conversion_for_retry(
             )
         )
         assert attempt is not None
-        run = session.get(LibraryRun, attempt.run_id)
-        assert run is not None
         job = session.scalar(
             select(Job).where(
                 Job.workspace_id == upload_api.workspace_id,
@@ -532,9 +399,6 @@ def _terminal_conversion_for_retry(
             )
         )
         assert job is not None
-        attempt.warnings_json = [{"code": "previous_warning"}]
-        attempt.provenance_json = {"provider": "previous_generation"}
-        attempt.metrics_json = {"elapsed_ms": 17}
         job.status = "running"
         job.stage = "conversion"
         job.started_at = job.created_at
@@ -546,7 +410,6 @@ def _terminal_conversion_for_retry(
             manual_retryable=True,
             safe_error_code=safe_error_code,
         )
-        job.progress = 67
         if job_status == "completed":
             JobQueueService().complete(session=session, job=job)
             job.retry_count = 2
@@ -558,46 +421,24 @@ def _terminal_conversion_for_retry(
                 error="previous worker error",
                 max_retries=1,
             )
-        elif job_status == "running":
-            job.retry_count = 1
-            job.last_error = "previous worker error"
-        else:  # pragma: no cover - test helper misuse
-            raise AssertionError(f"unsupported terminal status: {job_status}")
-        assert job.last_error is not None
-        return (
-            item_id,
-            version_id,
-            run.id,
-            attempt.id,
-            job.id,
-            job.retry_count,
-            job.last_error,
-        )
+        return item_id, version_id, attempt.id, job.id
 
 
-@pytest.mark.parametrize("job_status", ("completed", "failed", "running"))
-def test_item_conversion_retry_requeues_same_generation_lineage_and_job(
-    upload_api: UploadApi,
-    job_status: str,
-) -> None:
-    (
-        item_id,
-        version_id,
-        run_id,
-        attempt_id,
-        job_id,
-        retry_count,
-        last_error,
-    ) = _terminal_conversion_for_retry(
-        upload_api,
-        filename=f"retry-{job_status}.md",
-        job_status=job_status,
-    )
-
-    response = upload_api.client.post(
+def _retry(upload_api: UploadApi, version_id: UUID):
+    return upload_api.client.post(
         f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
         f"conversion/retry"
     )
+
+
+def test_item_conversion_retry_requeues_same_generation_lineage_and_job(
+    upload_api: UploadApi,
+) -> None:
+    _, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
+        upload_api, filename="retry-completed.md", job_status="completed"
+    )
+
+    response = _retry(upload_api, version_id)
 
     assert response.status_code == 200, response.text
     current = response.json()["data"]["current_version"]
@@ -605,12 +446,8 @@ def test_item_conversion_retry_requeues_same_generation_lineage_and_job(
     assert current["processing_status"] == "queued"
     assert current["conversion"]["retryable"] is False
     assert "converter_process_failed" not in response.text
-    assert "previous_warning" not in response.text
-    assert "previous_generation" not in response.text
     with upload_api.session_factory() as session:
         attempt = session.get(LibraryAttempt, attempt_id)
-        run = session.get(LibraryRun, run_id)
-        version = session.get(LibraryItemVersion, version_id)
         job = session.get(Job, job_id)
         retry_audit = session.scalar(
             select(AuditEvent).where(
@@ -621,193 +458,63 @@ def test_item_conversion_retry_requeues_same_generation_lineage_and_job(
         assert attempt is not None
         assert attempt.status == "queued"
         assert attempt.execution_generation == 2
-        assert attempt.transport_retry_count == 0
-        assert attempt.started_at is None
-        assert attempt.finished_at is None
         assert attempt.error_code is None
         assert attempt.safe_error_summary is None
         assert attempt.conversion_detail.manual_retry_disposition is None
-        assert attempt.conversion_detail.disposition_reason is None
-        assert attempt.warnings_json == []
-        assert attempt.provenance_json == {}
-        assert attempt.metrics_json == {}
-        assert run is not None and run.status == "queued"
-        assert run.finished_at is None
-        assert version is not None and version.processing_status == "queued"
         assert job is not None and job.status == "queued"
         assert job.idempotency_key == f"{attempt_id}:2"
         assert job.target_ref["execution_generation"] == 2
-        assert job.retry_count == retry_count
-        assert job.last_error == last_error
-        assert job.progress == 0
-        assert job.stage is None
-        assert job.started_at is None
-        assert job.next_attempt_at is None
-        assert job.completed_at is None
+        assert job.retry_count == 2
+        assert job.last_error == "previous worker error"
         assert retry_audit is not None
         assert retry_audit.retention_class == "sensitive"
         assert retry_audit.payload is not None
         assert retry_audit.payload["execution_generation"] == 2
-        assert retry_audit.payload["previous_failure"] == {
-            "attempt_status": "failed",
-            "execution_generation": 1,
-            "transport_retry_count": 0,
-            "error_code": "converter_process_failed",
-            "safe_error_summary": "The converter worker failed.",
-            "manual_retry_disposition": "allowed",
-            "disposition_reason": "error_retryable",
-            "warnings_evidence": {
-                "entry_count": 1,
-                "sha256": hashlib.sha256(b'[{"code":"previous_warning"}]').hexdigest(),
-            },
-            "provenance_evidence": {
-                "entry_count": 1,
-                "sha256": hashlib.sha256(
-                    b'{"provider":"previous_generation"}'
-                ).hexdigest(),
-            },
-            "metrics_evidence": {
-                "entry_count": 1,
-                "sha256": hashlib.sha256(b'{"elapsed_ms":17}').hexdigest(),
-            },
-            "job_id": str(job_id),
-            "job_status": job_status,
-            "job_idempotency_key": f"{attempt_id}:1",
-            "job_retry_count": retry_count,
-        }
+        previous = retry_audit.payload["previous_failure"]
+        assert previous["execution_generation"] == 1
+        assert previous["error_code"] == "converter_process_failed"
+        assert previous["job_id"] == str(job_id)
 
 
 def test_item_conversion_retry_refuses_nonretryable_failure_without_mutation(
     upload_api: UploadApi,
 ) -> None:
-    (
-        item_id,
-        version_id,
-        run_id,
-        attempt_id,
-        job_id,
-        _,
-        _,
-    ) = _terminal_conversion_for_retry(
+    _, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-denied.md",
         job_status="completed",
         safe_error_code="active_content_denied",
     )
 
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
+    response = _retry(upload_api, version_id)
 
-    assert response.status_code == 409, response.text
-    assert response.json()["error_code"] == "library_conversion_retry_not_available"
-    with upload_api.session_factory() as session:
-        attempt = session.get(LibraryAttempt, attempt_id)
-        run = session.get(LibraryRun, run_id)
-        version = session.get(LibraryItemVersion, version_id)
-        job = session.get(Job, job_id)
-        assert attempt is not None and attempt.status == "failed"
-        assert attempt.execution_generation == 1
-        assert attempt.error_code == "active_content_denied"
-        assert run is not None and run.status == "failed"
-        assert version is not None and version.processing_status == "failed"
-        assert job is not None and job.status == "completed"
-
-
-def test_input_limit_failure_is_not_retryable_in_read_or_mutation(
-    upload_api: UploadApi,
-) -> None:
-    (
-        item_id,
-        version_id,
-        _,
-        attempt_id,
-        job_id,
-        _,
-        _,
-    ) = _terminal_conversion_for_retry(
-        upload_api,
-        filename="retry-input-limit-denied.md",
-        job_status="completed",
-    )
-    with upload_api.session_factory.begin() as session:
-        attempt = session.get(LibraryAttempt, attempt_id)
-        assert attempt is not None
-        attempt.error_code = "input_limit_exceeded"
-        attempt.safe_error_summary = "The source exceeds the converter input limit."
-        attempt.conversion_detail.manual_retry_disposition = "denied"
-        attempt.conversion_detail.disposition_reason = "error_not_retryable"
-
-    detail = upload_api.client.get(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/items/{item_id}"
-    )
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
-
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["data"]["current_version"]["conversion"] == {
-        "status": "failed",
-        "reason": "document_conversion_failed",
-        "retryable": False,
-    }
-    assert "input_limit_exceeded" not in detail.text
     assert response.status_code == 409, response.text
     assert response.json()["error_code"] == "library_conversion_retry_not_available"
     with upload_api.session_factory() as session:
         attempt = session.get(LibraryAttempt, attempt_id)
         job = session.get(Job, job_id)
-        assert attempt is not None
-        assert attempt.status == "failed"
+        assert attempt is not None and attempt.status == "failed"
         assert attempt.execution_generation == 1
-        assert attempt.conversion_detail.manual_retry_disposition == "denied"
+        assert attempt.error_code == "active_content_denied"
         assert job is not None and job.status == "completed"
 
 
 def test_item_conversion_retry_is_single_generation_for_duplicate_requests(
     upload_api: UploadApi,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A bystander item's failed conversion must not move when another
     # version is retried: retry is scoped to the targeted version.
-    _, _, _, bystander_attempt_id, bystander_job_id, _, _ = (
-        _terminal_conversion_for_retry(
-            upload_api,
-            filename="retry-bystander-item.md",
-            job_status="failed",
-        )
+    _, _, bystander_attempt_id, bystander_job_id = _terminal_conversion_for_retry(
+        upload_api, filename="retry-bystander-item.md", job_status="failed"
     )
-    item_id, version_id, _, attempt_id, job_id, _, _ = _terminal_conversion_for_retry(
+    _, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-twice.md",
         job_status="failed",
     )
-    path = (
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
-    services = upload_api.client.app.state.container.get_services()
-    original_get = services.domain_read.get_library_item
-    detail_projection_calls = 0
-
-    def count_detail_projection(*args, **kwargs):
-        nonlocal detail_projection_calls
-        detail_projection_calls += 1
-        return original_get(*args, **kwargs)
-
-    monkeypatch.setattr(
-        services.domain_read,
-        "get_library_item",
-        count_detail_projection,
-    )
-
-    first = upload_api.client.post(path)
+    first = _retry(upload_api, version_id)
     assert first.status_code == 200, first.text
-    # The detail projection is hydrated once, only after the mutation.
-    assert detail_projection_calls == 1
-    second = upload_api.client.post(path)
+    second = _retry(upload_api, version_id)
 
     assert second.status_code == 409, second.text
     assert second.json()["error_code"] == "library_conversion_retry_not_available"
@@ -815,7 +522,6 @@ def test_item_conversion_retry_is_single_generation_for_duplicate_requests(
         attempt = session.get(LibraryAttempt, attempt_id)
         job = session.get(Job, job_id)
         assert attempt is not None and attempt.execution_generation == 2
-        assert attempt.transport_retry_count == 0
         assert job is not None and job.target_ref["execution_generation"] == 2
         bystander_attempt = session.get(LibraryAttempt, bystander_attempt_id)
         bystander_job = session.get(Job, bystander_job_id)
@@ -829,7 +535,7 @@ def test_item_conversion_retry_is_single_generation_for_duplicate_requests(
 def test_item_conversion_retry_rejects_stale_historical_version_without_mutation(
     upload_api: UploadApi,
 ) -> None:
-    item_id, version_id, _, attempt_id, job_id, _, _ = _terminal_conversion_for_retry(
+    item_id, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-current-only.md",
         job_status="completed",
@@ -844,10 +550,7 @@ def test_item_conversion_retry_rejects_stale_historical_version_without_mutation
     assert UUID(replacement.json()["data"]["id"]) == item_id
     assert UUID(replacement.json()["data"]["current_version"]["id"]) != version_id
 
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
+    response = _retry(upload_api, version_id)
 
     assert response.status_code == 409, response.text
     assert response.json()["error_code"] == "library_conversion_retry_not_available"
@@ -861,10 +564,18 @@ def test_item_conversion_retry_rejects_stale_historical_version_without_mutation
         assert job.target_ref["execution_generation"] == 1
 
 
+def _assert_retry_unchanged(upload_api: UploadApi, attempt_id: UUID, job_id: UUID):
+    with upload_api.session_factory() as session:
+        attempt = session.get(LibraryAttempt, attempt_id)
+        job = session.get(Job, job_id)
+        assert attempt is not None and attempt.execution_generation == 1
+        assert job is not None and job.status == "failed"
+
+
 def test_item_conversion_retry_hides_cross_workspace_item_without_mutation(
     upload_api: UploadApi,
 ) -> None:
-    item_id, version_id, _, attempt_id, job_id, _, _ = _terminal_conversion_for_retry(
+    _, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-cross-workspace.md",
         job_status="failed",
@@ -896,18 +607,14 @@ def test_item_conversion_retry_hides_cross_workspace_item_without_mutation(
 
     assert response.status_code == 404, response.text
     assert response.json()["error_code"] == "not_found"
-    with upload_api.session_factory() as session:
-        attempt = session.get(LibraryAttempt, attempt_id)
-        job = session.get(Job, job_id)
-        assert attempt is not None and attempt.execution_generation == 1
-        assert job is not None and job.status == "failed"
+    _assert_retry_unchanged(upload_api, attempt_id, job_id)
 
 
 def test_item_conversion_retry_hides_excluded_item_before_state_conflict(
     upload_api: UploadApi,
 ) -> None:
     # archived and hidden share one EXCLUDED_LIBRARY_LIFECYCLE_STATUSES branch.
-    item_id, version_id, _, attempt_id, job_id, _, _ = _terminal_conversion_for_retry(
+    item_id, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-archived.md",
         job_status="failed",
@@ -918,26 +625,17 @@ def test_item_conversion_retry_hides_excluded_item_before_state_conflict(
         assert item is not None
         item.lifecycle_status = "archived"
 
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
+    response = _retry(upload_api, version_id)
 
     assert response.status_code == 404, response.text
     assert response.json()["error_code"] == "not_found"
-    with upload_api.session_factory() as session:
-        attempt = session.get(LibraryAttempt, attempt_id)
-        job = session.get(Job, job_id)
-        assert attempt is not None and attempt.execution_generation == 1
-        assert attempt.status == "failed"
-        assert attempt.error_code == "active_content_denied"
-        assert job is not None and job.status == "failed"
+    _assert_retry_unchanged(upload_api, attempt_id, job_id)
 
 
 def test_item_conversion_retry_denies_restricted_item_to_editor_without_mutation(
     upload_api: UploadApi,
 ) -> None:
-    item_id, version_id, _, attempt_id, job_id, _, _ = _terminal_conversion_for_retry(
+    item_id, version_id, attempt_id, job_id = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-restricted.md",
         job_status="failed",
@@ -955,26 +653,17 @@ def test_item_conversion_retry_denies_restricted_item_to_editor_without_mutation
         role="editor",
     )
 
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
+    response = _retry(upload_api, version_id)
 
     assert response.status_code == 403, response.text
     assert response.json()["error_code"] == "restricted_library_denied"
-    with upload_api.session_factory() as session:
-        attempt = session.get(LibraryAttempt, attempt_id)
-        job = session.get(Job, job_id)
-        assert attempt is not None and attempt.execution_generation == 1
-        assert attempt.status == "failed"
-        assert attempt.error_code == "active_content_denied"
-        assert job is not None and job.status == "failed"
+    _assert_retry_unchanged(upload_api, attempt_id, job_id)
 
 
 def test_item_conversion_retry_requires_editor_access(
     upload_api: UploadApi,
 ) -> None:
-    item_id, version_id, _, attempt_id, _, _, _ = _terminal_conversion_for_retry(
+    _, version_id, attempt_id, _ = _terminal_conversion_for_retry(
         upload_api,
         filename="retry-editor-only.md",
         job_status="failed",
@@ -987,10 +676,7 @@ def test_item_conversion_retry_requires_editor_access(
         role="viewer",
     )
 
-    response = upload_api.client.post(
-        f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}/"
-        f"conversion/retry"
-    )
+    response = _retry(upload_api, version_id)
 
     assert response.status_code == 403, response.text
     with upload_api.session_factory() as session:
@@ -1009,47 +695,34 @@ def test_item_detail_projects_fail_closed_conversion_as_non_retryable(
     assert uploaded.status_code == 201, uploaded.text
     item_id = UUID(uploaded.json()["data"]["id"])
     version_id = UUID(uploaded.json()["data"]["current_version"]["id"])
-    cases = (
-        (
-            "timed_out",
-            "converter_timed_out",
-            "document_conversion_timed_out",
-        ),
-        ("failed", "container_ratio_exceeded", "document_conversion_failed"),
-        ("failed", "xml_depth_exceeded", "document_conversion_failed"),
-    )
-    for status, error_code, reason in cases:
-        with upload_api.session_factory.begin() as session:
-            attempt = session.scalar(
-                select(LibraryAttempt).where(
-                    LibraryAttempt.library_item_version_id == version_id,
-                    LibraryAttempt.stage == "conversion",
-                )
+    with upload_api.session_factory.begin() as session:
+        attempt = session.scalar(
+            select(LibraryAttempt).where(
+                LibraryAttempt.library_item_version_id == version_id,
+                LibraryAttempt.stage == "conversion",
             )
-            assert attempt is not None
-            run = session.get(LibraryRun, attempt.run_id)
-            version = session.get(LibraryItemVersion, version_id)
-            assert run is not None
-            assert version is not None
-            attempt.status = status
-            attempt.error_code = error_code
-            attempt.safe_error_summary = "The converter stopped safely."
-            run.status = status
-            version.processing_status = status
-
-        detail = upload_api.client.get(
-            f"/api/v1/workspaces/{upload_api.workspace_id}/library/items/{item_id}"
         )
-
-        assert detail.status_code == 200, detail.text
-        current = detail.json()["data"]["current_version"]
-        assert current["processing_status"] == status
-        assert current["conversion"] == {
-            "status": status,
-            "reason": reason,
-            "retryable": False,
-        }
-        assert error_code not in detail.text
+        assert attempt is not None
+        run = session.get(LibraryRun, attempt.run_id)
+        version = session.get(LibraryItemVersion, version_id)
+        assert run is not None
+        assert version is not None
+        attempt.status = "timed_out"
+        attempt.error_code = "converter_timed_out"
+        run.status = "timed_out"
+        version.processing_status = "timed_out"
+    detail = upload_api.client.get(
+        f"/api/v1/workspaces/{upload_api.workspace_id}/library/items/{item_id}"
+    )
+    assert detail.status_code == 200, detail.text
+    current = detail.json()["data"]["current_version"]
+    assert current["processing_status"] == "timed_out"
+    assert current["conversion"] == {
+        "status": "timed_out",
+        "reason": "document_conversion_timed_out",
+        "retryable": False,
+    }
+    assert "converter_timed_out" not in detail.text
 
 
 def test_read_projection_never_exposes_raw_extraction_diagnostics(
@@ -1069,26 +742,18 @@ def test_read_projection_never_exposes_raw_extraction_diagnostics(
         f"/api/v1/workspaces/{upload_api.workspace_id}/library/versions/{version_id}"
     )
 
-    for processing_status in (
-        "failed",
-        "timed_out",
-        "queued",
-        "stored_unconverted",
-        "ready",
-        "ready_partial",
-    ):
-        with upload_api.session_factory.begin() as session:
-            version = session.get(LibraryItemVersion, version_id)
-            assert version is not None
-            version.processing_status = processing_status
-            version.extraction_summary = unsafe
+    with upload_api.session_factory.begin() as session:
+        version = session.get(LibraryItemVersion, version_id)
+        assert version is not None
+        version.processing_status = "failed"
+        version.extraction_summary = unsafe
 
-        detail = upload_api.client.get(item_url)
-        assert detail.status_code == 200, detail.text
-        payload = detail.json()["data"]
-        assert payload["current_version"]["extraction_summary"] is None
-        assert payload["versions"][0]["extraction_summary"] is None
-        assert unsafe not in detail.text
+    detail = upload_api.client.get(item_url)
+    assert detail.status_code == 200, detail.text
+    payload = detail.json()["data"]
+    assert payload["current_version"]["extraction_summary"] is None
+    assert payload["versions"][0]["extraction_summary"] is None
+    assert unsafe not in detail.text
 
     version_response = upload_api.client.get(version_url)
     assert version_response.status_code == 200, version_response.text

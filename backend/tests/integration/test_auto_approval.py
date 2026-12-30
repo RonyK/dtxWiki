@@ -7,8 +7,8 @@ from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import CitationInput, WriteDraftRequest
 from backend.services.context_write_service import ContextWriteService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.review.auto_approval import evaluate_context_write
 from backend.services.review.risk_policy import (
     ReviewRiskResolver,

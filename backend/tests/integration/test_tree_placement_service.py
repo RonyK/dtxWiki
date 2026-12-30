@@ -19,8 +19,8 @@ from backend.schemas.context_write import (
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.services.agent.page_service import AgentPageService
 from backend.services.context_write_service import ContextWriteService
-from backend.services.extraction_service import ExtractionService
-from backend.services.library_service import LibraryService
+from backend.services.library.extraction_service import ExtractionService
+from backend.services.library.service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.service import ReviewService
 from backend.services.workspace.tree_read import TreeReadService
@@ -589,7 +589,6 @@ def test_source_and_artifact_create_primary_tree_nodes(
         artifact = extraction_service.extract_library_item_version(
             session=session,
             library_item_version_id=registration.version.id,
-            raw_text="Tree source body.",
             actor_type="human",
         )
         source = session.get(LibraryItem, registration.library_item.id)

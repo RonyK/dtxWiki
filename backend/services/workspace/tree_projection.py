@@ -34,7 +34,7 @@ from backend.services.actor_visible_read import (
     agent_page_requires_sensitive_access,
     library_item_visible,
 )
-from backend.services.library_canonical import get_canonical_library_version
+from backend.services.library.canonical import get_canonical_library_version
 
 
 @dataclass

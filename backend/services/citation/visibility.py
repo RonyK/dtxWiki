@@ -10,7 +10,7 @@ from backend.services.actor_visible_read import (
     context_version_is_visible,
     library_item_visible,
 )
-from backend.services.library_canonical import canonical_library_artifact_lookup_many
+from backend.services.library.canonical import canonical_library_artifact_lookup_many
 
 _VERSION_COLUMNS = (
     ContextPageVersion.id,

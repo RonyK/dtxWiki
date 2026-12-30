@@ -87,7 +87,7 @@ from backend.services.context.media_ticket import (
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
 )
-from backend.services.library_blob_storage import LibraryBlobStorageError
+from backend.services.library.blob_storage import LibraryBlobStorageError
 from backend.services.mcp_chat.mcp_trace_capture import (
     record_context_media_ticket_upload,
 )

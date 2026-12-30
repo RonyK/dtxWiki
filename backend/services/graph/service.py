@@ -68,7 +68,7 @@ from backend.services.graph.rank import (
 )
 from backend.services.graph.reference_projection import document_edge_projection
 from backend.services.graph.semantics import EDGE_SEMANTICS
-from backend.services.library_canonical import (
+from backend.services.library.canonical import (
     LEGACY_READY_PROCESSING_STATUSES,
     get_canonical_library_version,
 )

@@ -8,7 +8,7 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.library import LibraryItem
 from backend.repositories.context_visibility import visible_context_version_ids
 from backend.repositories.workspace_scoped import select_in_workspace_by_ids
-from backend.services.library_canonical import effective_library_markdown_many
+from backend.services.library.canonical import effective_library_markdown_many
 from backend.utils.markdown_anchors import markdown_fragment_statuses
 
 

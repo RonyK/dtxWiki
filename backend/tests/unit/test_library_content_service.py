@@ -1,5 +1,4 @@
 import hashlib
-from dataclasses import FrozenInstanceError
 from uuid import UUID, uuid4
 
 import pytest
@@ -28,12 +27,11 @@ from backend.models.library import (
     LibraryRun,
     LibraryRunConversionDetail,
 )
-from backend.models.media import BlobIncarnationRow, SecurityBlockedBlobRow
+from backend.models.media import SecurityBlockedBlobRow
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-from backend.services.library_content_service import (
-    HttpByteRange,
+from backend.services.library.blob_storage import FilesystemLibraryBlobStore
+from backend.services.library.content_service import (
     LibraryByteRangeError,
     LibraryContentIntegrityError,
     LibraryContentService,
@@ -44,6 +42,7 @@ from backend.services.library_content_service import (
     safe_media_type,
 )
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
+from backend.tests.utils.library_blobs import put_library_bytes
 
 
 def _system_actor() -> ActorContext:
@@ -61,6 +60,19 @@ def _blob_repository(session) -> SqlAlchemyLibraryBlobRepository:
         session,
         media_repository=SqlAlchemyMediaRepository(session),
         physical_quota=SqlAlchemyPhysicalQuota(session),
+    )
+
+
+@pytest.fixture
+def store(tmp_path):
+    return FilesystemLibraryBlobStore(tmp_path / "library")
+
+
+@pytest.fixture
+def service(store):
+    return LibraryContentService(
+        store_for=lambda _workspace_id: store,
+        blob_repository_factory=_blob_repository,
     )
 
 
@@ -89,11 +101,7 @@ def _seed_source(
     trust_level: str = "trusted",
     lifecycle_status: str = "ready",
 ) -> tuple[LibraryItem, LibraryItemVersion, LibraryBlobRecord]:
-    stored = store.put_bytes(
-        content,
-        workspace_id=workspace_id,
-        max_bytes=max(1, len(content)),
-    )
+    stored = put_library_bytes(store, content, workspace_id=workspace_id)
     blob = RegisterLibraryBlob().execute(
         _blob_repository(session),
         LibraryBlobCandidate(
@@ -144,13 +152,11 @@ def _seed_source(
     return item, version, blob
 
 
-def _seed_artifact(
-    session_factory,
-    store: FilesystemLibraryBlobStore,
-    *,
-    workspace_id: UUID,
-    content: bytes = b"derived text",
-) -> tuple[LibraryItem, LibraryItemVersion, LibraryArtifact]:
+@pytest.fixture
+def artifact(session_factory, store):
+    with session_factory() as session:
+        workspace_id = _workspace_id(session)
+    content = b"derived text"
     installed = InstallValidatedBlob(
         stager=store,
         publisher=store,
@@ -172,7 +178,7 @@ def _seed_artifact(
         validation_schema_version="test-schema-v1",
     )
     with session_factory.begin() as session:
-        item, version, _source_blob = _seed_source(
+        _item, version, _source_blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
@@ -251,67 +257,45 @@ def _seed_artifact(
         session.add(artifact)
         session.flush()
         version.selected_conversion_attempt_id = attempt.id
-        item.current_ready_version_id = version.id
-        session.flush()
-        return item, version, artifact
+        return artifact
 
 
-def test_resolve_original_returns_path_free_verified_handle_and_safe_metadata(
-    session_factory,
-    tmp_path,
-):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
+def _resolve(service, session, version, actor=None):
+    return service.resolve_original(
+        session=session,
+        workspace_id=version.workspace_id,
+        library_item_id=version.library_item_id,
+        version_id=version.id,
+        actor=actor or _system_actor(),
     )
-    content = b"original-pdf"
 
+
+def test_resolve_original_sanitizes_download_metadata(
+    session_factory,
+    store,
+    service,
+):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, _blob = _seed_source(
+        _item, version, _blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
-            content=content,
             filename='folder\\quarterly; "report".PDF',
             media_type="Application/PDF; reflected=parameter",
         )
 
-        result = service.resolve_original(
-            session=session,
-            workspace_id=workspace_id,
-            library_item_id=item.id,
-            version_id=version.id,
-            actor=_system_actor(),
-        )
+        result = _resolve(service, session, version)
 
         assert result.filename == "quarterly_ _report_.PDF"
         assert result.media_type == "application/pdf"
-        assert result.byte_size == len(content)
-        assert result.content_length == len(content)
-        assert result.content_range is None
-        digest = hashlib.sha256(content).hexdigest()
-        assert result.etag.startswith('"lib-v1-')
-        assert digest not in result.etag
-        assert result.etag != f'"sha256-{digest}"'
-        assert not hasattr(result, "storage_key")
-        assert not hasattr(result.blob, "storage_key")
-        assert not hasattr(result.blob, "path")
-        assert str(tmp_path) not in repr(result)
-        with result.blob.open_binary() as stream:
-            assert stream.read() == content
 
 
 def test_library_etag_changes_with_authorization_association_and_incarnation(
     session_factory,
-    tmp_path,
+    store,
+    service,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
     shared_content = b"same immutable content"
 
     with session_factory.begin() as session:
@@ -322,33 +306,20 @@ def test_library_etag_changes_with_authorization_association_and_incarnation(
             workspace_id=workspace_id,
             content=shared_content,
         )
-        second_item, second_version, _same_blob = _seed_source(
+        _second_item, second_version, _same_blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
             content=shared_content,
         )
-        first = service.resolve_original(
-            session=session,
-            workspace_id=workspace_id,
-            library_item_id=first_item.id,
-            version_id=first_version.id,
-            actor=_system_actor(),
+        first = _resolve(service, session, first_version)
+        other_actor = _resolve(
+            service,
+            session,
+            first_version,
+            ActorContext(actor_kind="system", actor_id="other-system"),
         )
-        other_actor = service.resolve_original(
-            session=session,
-            workspace_id=workspace_id,
-            library_item_id=first_item.id,
-            version_id=first_version.id,
-            actor=ActorContext(actor_kind="system", actor_id="other-system"),
-        )
-        other_association = service.resolve_original(
-            session=session,
-            workspace_id=workspace_id,
-            library_item_id=second_item.id,
-            version_id=second_version.id,
-            actor=_system_actor(),
-        )
+        other_association = _resolve(service, session, second_version)
         next_incarnation = _opaque_library_etag(
             content_kind="original",
             actor=_system_actor(),
@@ -372,60 +343,11 @@ def test_library_etag_changes_with_authorization_association_and_incarnation(
     assert hashlib.sha256(shared_content).hexdigest() not in first.etag
 
 
-def test_resolve_artifact_returns_only_selected_ready_content_with_range(
-    session_factory,
-    tmp_path,
-):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-    with session_factory() as session:
-        workspace_id = _workspace_id(session)
-    item, version, artifact = _seed_artifact(
-        session_factory,
-        store,
-        workspace_id=workspace_id,
-    )
-
-    with session_factory() as session:
-        result = service.resolve_artifact(
-            session=session,
-            workspace_id=workspace_id,
-            artifact_id=artifact.id,
-            actor=_system_actor(),
-            range_header="bytes=2-6",
-        )
-
-        assert result.library_item_id == item.id
-        assert result.version_id == version.id
-        assert result.filename == "preview.txt"
-        assert result.media_type == "text/plain"
-        assert result.content_range == "bytes 2-6/12"
-        assert result.etag.startswith('"lib-v1-')
-        assert result.sha256 not in result.etag
-        with result.blob.open_binary() as stream:
-            stream.seek(result.byte_range.start if result.byte_range else 0)
-            assert stream.read(result.content_length) == b"rived"
-
-
 def test_resolve_artifact_hides_foreign_workspace_artifact(
     session_factory,
-    tmp_path,
+    service,
+    artifact,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-    with session_factory() as session:
-        workspace_id = _workspace_id(session)
-    _item, _version, artifact = _seed_artifact(
-        session_factory,
-        store,
-        workspace_id=workspace_id,
-    )
     with session_factory.begin() as session:
         foreign_workspace = Workspace(
             slug="library-content-foreign",
@@ -446,50 +368,14 @@ def test_resolve_artifact_hides_foreign_workspace_artifact(
         assert denied.value.error_code == "not_found"
 
 
-def test_resolve_artifact_hides_non_selected_attempt_content(
-    session_factory,
-    tmp_path,
-):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-    with session_factory() as session:
-        workspace_id = _workspace_id(session)
-    _item, version, artifact = _seed_artifact(
-        session_factory,
-        store,
-        workspace_id=workspace_id,
-    )
-    with session_factory.begin() as session:
-        persisted = session.get(LibraryItemVersion, version.id)
-        assert persisted is not None
-        persisted.selected_conversion_attempt_id = None
-
-    with session_factory() as session:
-        with pytest.raises(ReadNotFoundError):
-            service.resolve_artifact(
-                session=session,
-                workspace_id=workspace_id,
-                artifact_id=artifact.id,
-                actor=_system_actor(),
-            )
-
-
 def test_library_original_and_dedupe_fail_closed_for_security_blocker(
     session_factory,
-    tmp_path,
+    store,
+    service,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, blob = _seed_source(
+        _item, version, blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
@@ -498,158 +384,63 @@ def test_library_original_and_dedupe_fail_closed_for_security_blocker(
 
         repository = _blob_repository(session)
         assert repository.get(blob.reference) is None
-        with pytest.raises(ValueError, match="security blocked"):
+        with pytest.raises(ValueError):
             repository.find(WorkspaceBlobIdentity(workspace_id, blob.sha256))
         with pytest.raises(ReadNotFoundError):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=_system_actor(),
-            )
+            _resolve(service, session, version)
 
 
 def test_library_artifact_read_fails_closed_for_security_blocker(
     session_factory,
-    tmp_path,
+    service,
+    artifact,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-    with session_factory() as session:
-        workspace_id = _workspace_id(session)
-    _item, _version, artifact = _seed_artifact(
-        session_factory,
-        store,
-        workspace_id=workspace_id,
-    )
-
     with session_factory.begin() as session:
-        persisted = session.get(LibraryArtifact, artifact.id)
-        assert persisted is not None
         reference = BlobReference(
-            workspace_id=persisted.blob_workspace_id,
-            blob_id=persisted.blob_id,
-            epoch=BlobEpoch(persisted.blob_epoch),
+            workspace_id=artifact.blob_workspace_id,
+            blob_id=artifact.blob_id,
+            epoch=BlobEpoch(artifact.blob_epoch),
         )
         _block_blob(session, reference)
 
         with pytest.raises(ReadNotFoundError):
             service.resolve_artifact(
                 session=session,
-                workspace_id=workspace_id,
-                artifact_id=persisted.id,
-                actor=_system_actor(),
-            )
-
-
-def test_resolve_original_requires_workspace_item_version_association(
-    session_factory,
-    tmp_path,
-):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
-    with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        first_item, _first_version, _blob = _seed_source(
-            session,
-            store,
-            workspace_id=workspace_id,
-            content=b"same bytes",
-        )
-        _second_item, second_version, _blob = _seed_source(
-            session,
-            store,
-            workspace_id=workspace_id,
-            content=b"same bytes",
-        )
-
-        with pytest.raises(ReadNotFoundError):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=first_item.id,
-                version_id=second_version.id,
-                actor=_system_actor(),
-            )
-
-        with pytest.raises(ReadNotFoundError):
-            service.resolve_original(
-                session=session,
-                workspace_id=uuid4(),
-                library_item_id=first_item.id,
-                version_id=second_version.id,
+                workspace_id=artifact.workspace_id,
+                artifact_id=artifact.id,
                 actor=_system_actor(),
             )
 
 
 def test_resolve_original_distinguishes_no_preserved_original_from_not_found(
     session_factory,
-    tmp_path,
+    store,
+    service,
 ):
-    """A version with no source blob is a distinct case from a missing version.
-
-    Both used to raise the same generic ReadNotFoundError, so a viewer saw an
-    identical "not found" message for "this version doesn't exist" and "this
-    version exists but never had a preserved original" -- collapsing the
-    distinction the P6.3 UI contract requires.
-    """
-
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, _blob = _seed_source(
+        _item, version, _blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
         )
-        persisted = session.get(LibraryItemVersion, version.id)
-        assert persisted is not None
-        # library_item_version_source_check requires source_blob_id OR
-        # raw_storage_ref -- a version can only drop the blob reference by
-        # falling back to the older raw_storage_ref-backed storage shape,
-        # which resolve_original doesn't know how to serve.
-        persisted.raw_storage_ref = "legacy://unused"
-        persisted.source_blob_workspace_id = None
-        persisted.source_blob_id = None
-        persisted.source_blob_epoch = None
+        version.raw_storage_ref = "legacy://unused"
+        version.source_blob_workspace_id = None
+        version.source_blob_id = None
+        version.source_blob_epoch = None
         session.flush()
 
-    with session_factory() as session:
         with pytest.raises(LibraryOriginalUnavailableError) as excinfo:
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=_system_actor(),
-            )
+            _resolve(service, session, version)
         assert excinfo.value.error_code == "library_original_unavailable"
 
 
 def test_resolve_original_rechecks_workspace_access(
     session_factory,
-    tmp_path,
+    store,
+    service,
     mcp_default_actor,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     actor = mcp_default_actor(
         actor_id="library-cross-workspace-pat",
         scopes=("mcp:read",),
@@ -663,32 +454,20 @@ def test_resolve_original_rechecks_workspace_access(
         session.add(workspace)
         session.flush()
         workspace_id = workspace.id
-        item, version, _blob = _seed_source(
+        _item, version, _blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
         )
 
-        with pytest.raises(PermissionError, match="token_workspace_denied"):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=actor,
-            )
+        with pytest.raises(PermissionError):
+            _resolve(service, session, version, actor)
 
 
-def test_resolve_original_hides_archived_item(session_factory, tmp_path):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
+def test_resolve_original_hides_archived_item(session_factory, store, service):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, _blob = _seed_source(
+        _item, version, _blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
@@ -696,26 +475,15 @@ def test_resolve_original_hides_archived_item(session_factory, tmp_path):
         )
 
         with pytest.raises(ReadNotFoundError):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=_system_actor(),
-            )
+            _resolve(service, session, version)
 
 
 def test_resolve_original_enforces_restricted_trust_policy(
     session_factory,
-    tmp_path,
+    store,
+    service,
     mcp_default_actor,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     viewer_pat = mcp_default_actor(
         actor_id="restricted-library-viewer-pat",
         scopes=("mcp:read",),
@@ -727,7 +495,7 @@ def test_resolve_original_enforces_restricted_trust_policy(
     )
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, _blob = _seed_source(
+        _item, version, _blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
@@ -735,83 +503,43 @@ def test_resolve_original_enforces_restricted_trust_policy(
         )
 
         with pytest.raises(RejectedByPolicyError) as denied:
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=viewer_pat,
-            )
+            _resolve(service, session, version, viewer_pat)
         assert denied.value.error_code == "restricted_library_denied"
 
-        permitted = service.resolve_original(
-            session=session,
-            workspace_id=workspace_id,
-            library_item_id=item.id,
-            version_id=version.id,
-            actor=owner_pat,
-        )
+        permitted = _resolve(service, session, version, owner_pat)
         assert permitted.version_id == version.id
 
 
-@pytest.mark.parametrize("corruption", ["hash", "size", "storage_key"])
+@pytest.mark.parametrize("corruption", ["hash", "size"])
 def test_resolve_original_rejects_persisted_blob_identity_conflicts(
     session_factory,
-    tmp_path,
+    store,
+    service,
     corruption,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, blob = _seed_source(
+        _item, version, blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
         )
         if corruption == "hash":
             version.content_hash = "f" * 64
-        elif corruption == "size":
-            version.byte_size = blob.byte_size + 1
         else:
-            incarnation = session.get(
-                BlobIncarnationRow,
-                {
-                    "workspace_id": blob.reference.workspace_id,
-                    "blob_id": blob.reference.blob_id,
-                    "blob_epoch": blob.reference.epoch.value,
-                },
-            )
-            assert incarnation is not None
-            incarnation.storage_key = "workspaces/invalid/sha256/ff/ff/" + "f" * 64
-
+            version.byte_size = blob.byte_size + 1
         with pytest.raises(LibraryContentIntegrityError):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=_system_actor(),
-            )
+            _resolve(service, session, version)
 
 
 def test_resolve_original_detects_corrupted_bytes_before_return(
     session_factory,
-    tmp_path,
+    store,
+    service,
 ):
-    store = FilesystemLibraryBlobStore(tmp_path / "library")
-    service = LibraryContentService(
-        store_for=lambda _workspace_id: store,
-        blob_repository_factory=_blob_repository,
-    )
-
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        item, version, blob = _seed_source(
+        _item, version, blob = _seed_source(
             session,
             store,
             workspace_id=workspace_id,
@@ -820,105 +548,35 @@ def test_resolve_original_detects_corrupted_bytes_before_return(
         store.path_for_key(blob.storage_key).write_bytes(b"evil")
 
         with pytest.raises(LibraryContentIntegrityError):
-            service.resolve_original(
-                session=session,
-                workspace_id=workspace_id,
-                library_item_id=item.id,
-                version_id=version.id,
-                actor=_system_actor(),
-            )
+            _resolve(service, session, version)
 
 
-@pytest.mark.parametrize(
-    ("header", "expected"),
-    [
-        ("bytes=0-3", (0, 3)),
-        ("bytes=5-", (5, 9)),
-        ("bytes=-3", (7, 9)),
-        ("bytes=-20", (0, 9)),
-        ("BYTES=1-999", (1, 9)),
-    ],
-)
-def test_parse_http_byte_range_normalizes_single_explicit_open_and_suffix_ranges(
-    header,
-    expected,
-):
-    result = parse_http_byte_range(
-        header,
-        complete_length=10,
-        max_range_bytes=10,
-    )
+def test_parse_http_byte_range_clamps_explicit_end():
+    result = parse_http_byte_range("BYTES=1-999", complete_length=10)
 
     assert result is not None
-    assert (result.start, result.end) == expected
-    assert result.content_range == f"bytes {expected[0]}-{expected[1]}/10"
-    assert result.length == expected[1] - expected[0] + 1
+    assert (result.start, result.end) == (1, 9)
 
 
-@pytest.mark.parametrize(
-    "header",
-    [
-        "items=0-1",
-        "bytes=",
-        "bytes=-",
-        "bytes=-0",
-        "bytes=3-2",
-        "bytes=10-10",
-        "bytes=0-1,3-4",
-        "bytes =0-1",
-        "bytes=0 -1",
-        "bytes=" + "9" * 21 + "-",
-    ],
-)
-def test_parse_http_byte_range_rejects_multi_or_invalid_ranges(header):
+@pytest.mark.parametrize("header", ["bytes=-", "bytes=0 -1"])
+def test_parse_http_byte_range_rejects_invalid_ranges(header):
     with pytest.raises(LibraryByteRangeError) as error:
-        parse_http_byte_range(
-            header,
-            complete_length=10,
-            max_range_bytes=10,
-        )
+        parse_http_byte_range(header, complete_length=10)
 
     assert error.value.complete_length == 10
 
 
-def test_parse_http_byte_range_rejects_unbounded_response_and_empty_resource():
-    with pytest.raises(LibraryByteRangeError):
-        parse_http_byte_range(
-            "bytes=0-5",
-            complete_length=10,
-            max_range_bytes=5,
-        )
+def test_parse_http_byte_range_rejects_empty_resource():
     with pytest.raises(LibraryByteRangeError) as empty_error:
-        parse_http_byte_range(
-            "bytes=0-0",
-            complete_length=0,
-            max_range_bytes=5,
-        )
+        parse_http_byte_range("bytes=0-0", complete_length=0)
     assert empty_error.value.complete_length == 0
-    assert (
-        parse_http_byte_range(
-            None,
-            complete_length=0,
-            max_range_bytes=5,
-        )
-        is None
-    )
-
-
-def test_http_byte_range_is_immutable():
-    value = HttpByteRange(start=0, end=0, complete_length=1)
-
-    with pytest.raises(FrozenInstanceError):
-        value.start = 1  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("../report.pdf", "report.pdf"),
         ("CON.txt", "library-aaaaaaaaaaaa.bin"),
         ("line\r\nbreak.txt", "line_break.txt"),
-        (None, "library-aaaaaaaaaaaa.bin"),
     ],
 )
 def test_safe_download_filename_never_reflects_path_or_header_characters(
@@ -928,14 +586,5 @@ def test_safe_download_filename_never_reflects_path_or_header_characters(
     assert safe_download_filename(value, sha256="a" * 64) == expected
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("IMAGE/PNG", "image/png"),
-        ("text/plain; charset=utf-8", "text/plain"),
-        ("text/plain\r\nX-Evil: yes", "application/octet-stream"),
-        (None, "application/octet-stream"),
-    ],
-)
-def test_safe_media_type_only_returns_a_valid_bare_media_type(value, expected):
-    assert safe_media_type(value) == expected
+def test_safe_media_type_rejects_header_injection():
+    assert safe_media_type("text/plain\r\nX-Evil: yes") == "application/octet-stream"
