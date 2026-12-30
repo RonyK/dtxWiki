@@ -601,11 +601,13 @@ def test_upgrade_refreshes_what_search_stores_of_existing_pages(
         slug="rollout",
         title="Rollout",
         body_md="---\nowner: 김하은\n---\n# Rollout\n\nSteps.\n",
+        page_type="guide",
         actor_kind="human",
         actor_id="upgrade-test",
         actor_provenance="browser_session",
     )
-    command.downgrade(_alembic_config(sqlite_settings), "b2574b6ec240")
+    # The schema and the page type of 0.3.2, whose search rows have no properties.
+    command.downgrade(_alembic_config(sqlite_settings), "002398e0fcdc")
     _execute(sqlite_settings, "DELETE FROM search_doc_fts", "DELETE FROM job")
 
     ensure_app_version_synced(sqlite_settings)

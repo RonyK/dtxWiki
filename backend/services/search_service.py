@@ -61,7 +61,11 @@ from backend.services.retrieval.keyword import (
 from backend.services.retrieval.protocol import Retriever
 from backend.services.search_query import QueryPlan
 from backend.services.search_result_metadata import enrich_search_result_metadata
-from backend.utils.page_frontmatter import is_page_type
+from backend.utils.page_frontmatter import (
+    is_page_type,
+    page_properties,
+    parse_page_frontmatter,
+)
 
 # Re-exported for backward-compatible imports, including the workspace
 # Library routes. The canonical definitions live in retrieval.keyword.
@@ -1020,9 +1024,7 @@ class SearchService:
             return ranked
         candidates = ranked[: self._rerank_candidate_k]
         tail = ranked[self._rerank_candidate_k :]
-        documents = [
-            f"{result.title}\n{result.snippet}".strip() for result in candidates
-        ]
+        documents = [_rerank_text(result) for result in candidates]
         try:
             response = self._reranker.rerank(
                 RerankRequest(
@@ -1271,3 +1273,16 @@ def _unsupported_filter_warnings(filters: SearchFilters) -> list[str]:
     if filters.date_from is not None or filters.date_to is not None:
         warnings.append("unsupported_filter_date")
     return warnings
+
+
+def _rerank_text(result: RankedResult) -> str:
+    """What the reranker judges: a page may match on its properties alone."""
+    parts = [result.title, result.snippet]
+    if result.type == "context_page" and result._summary_markdown is not None:
+        properties = page_properties(
+            result._summary_markdown,
+            page_type=result.concept_type or "",
+            tags=parse_page_frontmatter(result._summary_markdown).tags or [],
+        )
+        parts.extend(f"{key}: {value}" for key, value in properties.items())
+    return "\n".join(part for part in parts if part)
