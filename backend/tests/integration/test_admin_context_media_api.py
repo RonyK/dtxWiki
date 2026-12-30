@@ -78,6 +78,7 @@ def test_admin_lists_nonmember_workspaces_without_preview_and_preserves_normal_a
     orphan = rows["orphan.png"]
     assert orphan["can_delete"] is True
     assert orphan["content_url"] is None
+    assert orphan["workspace_title"] == "Other team"
     assert (
         admin.get(f"/api/v1/workspaces/{wid}/context/media/attachments").status_code
         == 404

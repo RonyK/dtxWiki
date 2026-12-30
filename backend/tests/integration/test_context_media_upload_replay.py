@@ -481,6 +481,11 @@ def test_association_failure_keeps_full_context_fingerprint_bound_before_retry(
     assert failed[StoredBlobRow] == before_failure[StoredBlobRow] + 1
     files_after_failure = _stored_files(tmp_path / "library")
     assert len(files_after_failure) == 1
+    # A retry after an upgrade must match the facts a released version stored.
+    with session_factory() as session:
+        facts = session.scalar(select(StoredBlobInspectionRow.metadata_json))
+    assert facts["context_image_frame_count"] == 1
+    assert facts["context_image_total_pixels"] == 1
 
     with pytest.raises(IdempotencyConflictError):
         service.register(**{**arguments, "original_filename": "changed.png"})
