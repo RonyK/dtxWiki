@@ -128,6 +128,7 @@ from backend.services.retrieval.outline_location import (
     outline_for_body,
     raw_body_sha256,
 )
+from backend.services.search_result_metadata import attach_page_properties
 from backend.services.search_service import (
     KEYWORD_LANE_UNAVAILABLE_WARNING,
     group_context_version_results,
@@ -531,6 +532,8 @@ def search(payload: dict, ctx: ToolCallContext) -> SearchOutput:
             input_required = _borrowed_query_rewrite_request(data, state)
         elif _should_offer_borrowed_rerank(request, data, settings):
             candidates = data.ranked_results[:20]
+            with session_factory() as session:
+                attach_page_properties(session, ctx.workspace_id, candidates, limit=300)
             state = rerank_codec.issue(
                 workspace_id=ctx.workspace_id,
                 task_ids=[
@@ -714,7 +717,10 @@ def _borrowed_rerank_request(
                     {
                         "id": str(_borrowed_candidate_id(candidate)),
                         "title": candidate.title,
-                        "snippet": candidate.snippet[:160],
+                        # A page may match on its properties alone.
+                        "snippet": (
+                            f"{candidate.snippet[:160]} {candidate._properties}"
+                        ).strip(),
                     }
                     for candidate in candidates
                 ],

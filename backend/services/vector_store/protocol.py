@@ -38,7 +38,8 @@ class VectorStore(Protocol):
         content_scopes: set[str] | None = None,
     ) -> list[tuple[UUID, float]]:
         """Return up to ``limit`` (chunk_id, cosine_similarity) for the active
-        (provider, model) within the workspace, highest similarity first.
+        (provider, model) within the workspace, highest similarity first, with
+        only the best chunk of each document version.
 
         ``content_scopes`` restricts to published/draft scopes; per-actor
         restricted/draft authorization is applied by the caller (SemanticRetriever)

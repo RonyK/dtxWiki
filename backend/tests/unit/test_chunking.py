@@ -5,8 +5,10 @@ import pytest
 
 from backend.services.chunking.markdown import (
     chunk_markdown,
+    chunk_page,
     embedding_input,
 )
+from backend.utils.page_frontmatter import page_properties
 
 pytestmark = pytest.mark.unit
 
@@ -394,3 +396,27 @@ def test_tilde_fenced_code_block_does_not_create_false_headings():
     # The fenced "# not a heading" line must not become its own section.
     assert not any("not a heading" in (p or "") for p in paths)
     _assert_offsets(body, chunks)
+
+
+def test_page_properties_are_chunks_of_their_own():
+    header = (
+        '---\ntype: Runbook\nstatus: deprecated\n"C:\\01": Emerald\n'
+        "review: {id: 007}  # draft\nstatus: active\n---\n"
+    )
+    markdown = header + "# Launch\n\nBody text.\n"
+
+    properties = page_properties(markdown, page_type="Runbook", tags=[], aliases=[])
+    body, stated = chunk_page(markdown, title="Launch", properties=properties)
+
+    # The last value of a repeated key counts, and values stay as written.
+    assert stated.text == (
+        "type: Runbook\nstatus: active\nC: 1: Emerald\nreview: {id: 007}"
+    )
+    assert stated.ordinal < 0
+    assert markdown[body.char_start : body.char_end] == body.text
+    assert "Runbook" not in body.text
+    # A type alone is a property; the default type is not.
+    only_type = page_properties("", page_type="Postmortem", tags=[], aliases=["PM"])
+    [stated] = chunk_page("", title="", properties=only_type)
+    assert stated.text == "type: Postmortem\naliases: PM"
+    assert page_properties("", page_type="document", tags=[], aliases=[]) == {}

@@ -571,6 +571,62 @@ def test_mismatch_runs_alembic_and_updates_row(sqlite_settings, sqlite_templates
     assert row.value == sqlite_settings.app_version
 
 
+def test_upgrade_refreshes_what_search_stores_of_existing_pages(
+    sqlite_settings, sqlite_templates, tmp_path, monkeypatch
+):
+    """Pages saved by an earlier release are found by their header properties."""
+    from alembic import command
+    from sqlalchemy import select
+
+    from backend.app.bootstrap import ensure_app_version_synced
+    from backend.app.context_version_storage import build_context_storage
+    from backend.app.db import make_session_factory_from_settings
+    from backend.models.job import Job
+    from backend.schemas.read import SearchFilters
+    from backend.services.page_service import PageService
+    from backend.services.retrieval.keyword import KeywordRetriever
+    from backend.services.workspace_provisioning import seed_default_workspace
+
+    monkeypatch.setenv("DTXWIKI_DATA_DIR", str(tmp_path))
+    _clone(sqlite_templates, sqlite_settings, "head")
+    factory = make_session_factory_from_settings(sqlite_settings)
+    store, writer = build_context_storage()
+    factory.configure(
+        info={"context_snapshot_store": store, "context_version_writer": writer}
+    )
+    with factory.begin() as session:
+        seed_default_workspace(session)
+    page = PageService(factory).write_page(
+        workspace_slug="default",
+        slug="rollout",
+        title="Rollout",
+        body_md="---\nowner: 김하은\n---\n# Rollout\n\nSteps.\n",
+        page_type="guide",
+        actor_kind="human",
+        actor_id="upgrade-test",
+        actor_provenance="browser_session",
+    )
+    # The schema and the page type of 0.3.2, whose search rows have no properties.
+    command.downgrade(_alembic_config(sqlite_settings), "002398e0fcdc")
+    _execute(sqlite_settings, "DELETE FROM search_doc_fts", "DELETE FROM job")
+
+    ensure_app_version_synced(sqlite_settings)
+
+    with factory() as session:
+        hits = KeywordRetriever().retrieve(
+            session=session,
+            workspace_id=page.workspace_id,
+            query="김하은",
+            scope="context_page",
+            filters=SearchFilters(),
+            limit=5,
+            actor=None,
+        )
+        queued = session.scalars(select(Job.target_ref)).all()
+    assert [hit.id for hit in hits] == [page.id]
+    assert queued == [{"kind": "context_page", "id": str(page.id)}]
+
+
 @pytest.fixture
 def served_app(tmp_path_factory, monkeypatch):
     """A stand-in served app whose runtime lock lands in its own data dir.

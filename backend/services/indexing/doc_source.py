@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy import select
@@ -22,6 +22,7 @@ from backend.services.library_canonical import (
 from backend.services.page_service import title_from_markdown_heading
 from backend.utils.page_frontmatter import (
     derive_nav_description,
+    page_properties,
     parse_page_frontmatter,
 )
 
@@ -36,6 +37,37 @@ class DocSource:
     category: str
     context_header: str
     body: str
+
+
+def context_page_properties(
+    page: ContextPage, version: ContextPageVersion
+) -> dict[str, str]:
+    """The properties of one version, for search and for Ask."""
+    metadata = version.page_metadata or {}
+    return page_properties(
+        version.body_md,
+        page_type=metadata.get("page_type", page.page_type),
+        tags=metadata.get("tags", page.tags) or [],
+        aliases=metadata.get("aliases", page.aliases) or [],
+    )
+
+
+def properties_excerpt(properties: dict[str, str], limit: int) -> str:
+    """The properties as one short text for a model that answers or ranks."""
+    room = limit * 3 // 10  # for one value
+    stated = [
+        f"{key}: {text[:room]}{'…' * (len(text) > room)}"
+        for key, text in properties.items()
+    ]
+    # Short ones first: a long text must not crowd out `status: deprecated`.
+    kept: set[int] = set()
+    size = 0
+    for index in sorted(range(len(stated)), key=lambda index: len(stated[index])):
+        size += len(stated[index]) + 2
+        if size > limit:
+            break
+        kept.add(index)
+    return "; ".join(stated[index] for index in sorted(kept))
 
 
 def compose_context_doc_source(
@@ -111,13 +143,19 @@ def compose_context_page_doc_sources(
         version = session.get(ContextPageVersion, version_id)
         if version is None:
             continue
+        source = compose_context_doc_source(
+            session,
+            page=page,
+            version=version,
+            visibility_scope=scope,
+        )
+        # Claims repeat the page's header, but not its properties: they would
+        # count once for every claim.
+        properties = _properties_line(
+            context_page_properties(page, version), source.context_header
+        )
         documents.append(
-            compose_context_doc_source(
-                session,
-                page=page,
-                version=version,
-                visibility_scope=scope,
-            )
+            replace(source, context_header=source.context_header + properties)
         )
         claims = session.scalars(
             select(ContextClaim).where(ContextClaim.page_version_id == version.id)
@@ -133,6 +171,19 @@ def compose_context_page_doc_sources(
             for claim in claims
         )
     return documents
+
+
+def _properties_line(properties: dict[str, str], header: str) -> str:
+    """Properties as search text, after the header they are added to."""
+    parts = [
+        text if key in {"type", "tags"} else f"{key}: {text}"
+        for key, text in properties.items()
+        # The header has a line for aliases, and one for a short description.
+        if key != "aliases"
+        and (key != "description" or f"Summary: {text}" not in header.splitlines())
+    ]
+    # One line that cannot be taken for one of the header's own fields.
+    return f"\n- {'; '.join(parts)}" if parts else ""
 
 
 def compose_library_item_doc_source(

@@ -52,6 +52,7 @@ CONSTRAINED_REVISIONS = frozenset(
         "a73ab6a2ef86",
         "07e771bac1ce",
         "b2574b6ec240",
+        "520675d35953",
     }
 )
 SUPPORTED = CONSTRAINED_REVISIONS | frozenset(
@@ -73,6 +74,7 @@ _OPTIONAL_NATIVE_EMAIL_REVISIONS = frozenset(
         "a73ab6a2ef86",
         "07e771bac1ce",
         "b2574b6ec240",
+        "520675d35953",
     }
 )
 FIELDS = {

@@ -16,6 +16,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from backend.models.chunk import ChunkEmbedding, ContentChunk
+from backend.repositories.workspace_scoped import (
+    join_in_workspace,
+    select_in_workspace,
+)
+
+
+def _rank(found: tuple[UUID, float]) -> tuple[float, str]:
+    """Highest similarity first; chunk_id is a stable tiebreaker."""
+    return -found[1], str(found[0])
 
 
 def pack_vector(vector: list[float]) -> bytes:
@@ -101,24 +110,33 @@ class BruteForceVectorStore:
         limit: int,
         content_scopes: set[str] | None = None,
     ) -> list[tuple[UUID, float]]:
-        statement = (
-            select(ChunkEmbedding.chunk_id, ChunkEmbedding.embedding)
-            .join(ContentChunk, ChunkEmbedding.chunk_id == ContentChunk.id)
-            .where(
-                ContentChunk.workspace_id == workspace_id,
-                ChunkEmbedding.provider == provider,
-                ChunkEmbedding.model == model,
-            )
-        )
+        conditions = [
+            ChunkEmbedding.provider == provider,
+            ChunkEmbedding.model == model,
+        ]
         if content_scopes is not None:
-            statement = statement.where(
-                ContentChunk.content_scope.in_(content_scopes)
-            )
-        scored: list[tuple[UUID, float]] = []
-        for chunk_id, blob in session.execute(statement).all():
-            scored.append(
-                (chunk_id, cosine_similarity(query_vector, unpack_vector(blob)))
-            )
-        # Highest similarity first; chunk_id is a stable tiebreaker.
-        scored.sort(key=lambda item: (-item[1], str(item[0])))
-        return scored[:limit]
+            conditions.append(ContentChunk.content_scope.in_(content_scopes))
+        statement = join_in_workspace(
+            select_in_workspace(
+                ContentChunk, workspace_id=workspace_id, conditions=conditions
+            ),
+            ContentChunk,
+            ChunkEmbedding,
+            workspace_id=workspace_id,
+            on=ChunkEmbedding.chunk_id == ContentChunk.id,
+        ).with_only_columns(
+            ContentChunk.id,
+            ChunkEmbedding.embedding,
+            ContentChunk.document_kind,
+            ContentChunk.document_id,
+            ContentChunk.source_version_id,
+        )
+        # The best chunk speaks for its document: otherwise long documents fill
+        # the result, and rank fusion counts them once for every chunk.
+        best: dict[tuple, tuple[UUID, float]] = {}
+        for chunk_id, blob, *document in session.execute(statement):
+            found = (chunk_id, cosine_similarity(query_vector, unpack_vector(blob)))
+            known = best.setdefault(tuple(document), found)
+            if _rank(found) < _rank(known):
+                best[tuple(document)] = found
+        return sorted(best.values(), key=_rank)[:limit]

@@ -57,6 +57,8 @@ _BLOCK_INDICATOR = re.compile(r"[|>][-+0-9]*[ \t]*")
 # YAML takes no longer key in front of a colon.
 _MAX_KEY = 1000
 _MAX_NODES = 20_000
+# What aliases may add in any header, however short.
+_ALIAS_ROOM = 10_000
 _MAX_DEPTH = 64
 
 _CORE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("null", "bool", "int", "float")}
@@ -160,6 +162,9 @@ class HeaderEntry:
     raw: str | None = None
     # The value is not YAML and was read as text.
     broken: bool = False
+    # The value as text, a list or a mapping in one line. Cut where aliases
+    # repeat too much. Only read_header_lines() fills it.
+    line: str = ""
 
 
 @dataclass(frozen=True)
@@ -206,6 +211,8 @@ class _Node:
     size: int
     items: tuple[HeaderItem, ...] | None = None
     entries: tuple[tuple[_Node, _Node], ...] = ()
+    parts: tuple[_Node, ...] = ()
+    is_alias: bool = False
     block: bool = False
     is_mapping: bool = False
     plain: bool = False
@@ -220,17 +227,30 @@ class _HeaderError(ValueError):
 @lru_cache(maxsize=256)
 def read_header(text: str) -> Header:
     """Read one header. The same text always gives the same (shared) result."""
-    header = _read(text, text)
+    return _read_or_recover(text)
+
+
+def read_header_lines(text: str) -> Header:
+    """Read one header with ``HeaderEntry.line``, for search and for models.
+
+    Apart from read_header(), which every use of a page goes through: these
+    texts can be several times the header, so they are not made or kept there.
+    """
+    return _read_or_recover(text, lines=True)
+
+
+def _read_or_recover(text: str, *, lines: bool = False) -> Header:
+    header = _read(text, text, lines=lines)
     if header.problem is None or header.entries:
         return header
     masked = _mask(text)
-    recovered = _read(masked, text)
+    recovered = _read(masked, text, lines=lines)
     return replace(recovered, problem=header.problem) if recovered.entries else header
 
 
-def _read(readable: str, text: str) -> Header:
+def _read(readable: str, text: str, *, lines: bool) -> Header:
     try:
-        return _Reader(readable, text).read()
+        return _Reader(readable, text, lines=lines).read()
     except _HeaderError as exc:
         problem = HeaderProblem(_row(text, exc.index), exc.code, exc.detail)
     except yaml.MarkedYAMLError as exc:
@@ -326,12 +346,17 @@ class _Reader:
         readable: str,
         text: str | None = None,
         anchors: dict[str, _Node] | None = None,
+        *,
+        lines: bool = False,
     ) -> None:
         self.readable = readable
         self.text = readable if text is None else text
         self.events = yaml.parse(readable, Loader=_loader(readable))
         self.anchors = {} if anchors is None else anchors
         self.repeated: HeaderProblem | None = None
+        self.lines = lines
+        # Aliases can repeat a long text: how much they may add to all lines.
+        self.room = _ALIAS_ROOM + 2 * len(self.text)
 
     def read(self) -> Header:
         document = self._next()
@@ -363,6 +388,7 @@ class _Reader:
                 items=value.items,
                 block=value.block,
                 raw=self.text[value.start : value.end] if value.plain else None,
+                line=self._line(value) if self.lines else "",
             )
             for key, value in root.entries
         )
@@ -391,6 +417,38 @@ class _Reader:
             broken=True,
         )
 
+    def _line(self, node: _Node) -> str:
+        """What is written in place is always whole; only aliases are cut."""
+        words: list[str] = []
+        # Not recursive: aliases can nest deeper than what is written.
+        todo: list[tuple[_Node | str, bool]] = [(node, False)]
+        while todo:
+            part, repeated = todo.pop()
+            if isinstance(part, str):
+                text: str | None = part
+            else:
+                text = part.text
+                repeated = repeated or part.is_alias
+            if repeated:
+                if self.room <= 0:
+                    continue
+                text = text and text[: self.room]
+                self.room -= len(text or "") + 1
+            if text is not None:
+                words.append(text)
+            elif isinstance(part, _Node):
+                words.append("{" if part.is_mapping else "[")
+                inside: list[tuple[_Node | str, bool]] = []
+                for key, value in part.entries:
+                    inside += [(", ", repeated), (key, repeated)]
+                    inside += [(": ", repeated), (value, repeated)]
+                for item in part.parts:
+                    inside += [(", ", repeated), (item, repeated)]
+                # What was opened is closed, with or without room.
+                todo.append(("}" if part.is_mapping else "]", False))
+                todo += reversed(inside[1:])
+        return "".join(words)
+
     def _next(self) -> yaml.Event:
         return next(self.events)
 
@@ -409,6 +467,10 @@ class _Reader:
                 event.end_mark.index,
                 target.size,
                 items=target.items,
+                entries=target.entries,
+                parts=target.parts,
+                is_alias=True,
+                is_mapping=target.is_mapping,
             )
         if isinstance(event, yaml.ScalarEvent):
             end = event.end_mark.index
@@ -446,6 +508,7 @@ class _Reader:
             nodes[-1].end if block and nodes else part.end_mark.index,
             1 + self._size(nodes, start),
             items=tuple(self._item(node) for node in nodes),
+            parts=tuple(nodes),
             block=block,
         )
 

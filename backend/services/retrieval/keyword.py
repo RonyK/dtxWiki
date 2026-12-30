@@ -953,26 +953,30 @@ def _source_kinds_for_scope(scope: str) -> set[str]:
     return {scope} if scope in _KNOWLEDGE_SOURCE_KINDS else set()
 
 
+def _fts_term(forms: list[str]) -> str:
+    quoted = [f'"{form.replace(chr(34), chr(34) * 2)}"' for form in forms]
+    return quoted[0] if len(quoted) == 1 else f"({' OR '.join(quoted)})"
+
+
 def _fts_match_query(query: str) -> str:
-    terms = _lexical_query_terms(query)
+    terms = [_fts_term(forms) for forms in _lexical_query_terms(query)]
     # BM25 is the lexical fallback for a natural-language question. Requiring
     # every surface token made interrogatives and Korean particles turn a real
     # hit into a false coverage gap. Meaningful terms use OR; BM25 naturally
     # rewards documents matching several of them.
-    escaped = [f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms]
-    if len(escaped) <= 2:
-        return " OR ".join(escaped)
+    if len(terms) <= 2:
+        return " OR ".join(terms)
 
     # One incidental surface match is too weak once a query has several
     # meaningful terms (for example a hidden draft title sharing one word with
     # the published body). FTS5 has no minimum-should-match operator, so encode
     # a bounded two-of-N query. This remains less strict than the old all-token
     # AND while preventing a single common term from manufacturing a hit.
-    escaped = escaped[:16]
+    terms = terms[:16]
     return " OR ".join(
         f"({left} AND {right})"
-        for index, left in enumerate(escaped)
-        for right in escaped[index + 1 :]
+        for index, left in enumerate(terms)
+        for right in terms[index + 1 :]
     )
 
 
@@ -1070,19 +1074,24 @@ _KOREAN_QUERY_SUFFIXES = tuple(
 )
 
 
-def _lexical_query_terms(query: str) -> list[str]:
-    terms: list[str] = []
+def _lexical_query_terms(query: str) -> list[list[str]]:
+    """The words that mean something, each without its particle and as written.
+
+    A name such as 김하은 ends like a word with a particle.
+    """
+    terms: dict[str, list[str]] = {}
     for raw in _LEXICAL_TOKEN_RE.findall(query.casefold()):
         term = _strip_korean_query_suffix(raw)
         if (
             not term
             or term in _ENGLISH_QUERY_STOPWORDS
             or term in _KOREAN_QUERY_STOPWORDS
-            or term in terms
         ):
             continue
-        terms.append(term)
-    return terms
+        forms = terms.setdefault(term, [term])
+        if raw not in forms:
+            forms.append(raw)
+    return list(terms.values())
 
 
 def _strip_korean_query_suffix(term: str) -> str:

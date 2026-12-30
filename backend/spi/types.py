@@ -138,6 +138,8 @@ class RankedResult(BaseModel):
     # the dispatcher paginates, so summary cleanup needs no additional reads.
     _summary_markdown: str | None = PrivateAttr(default=None)
     _location_fallback: tuple[str, UUID] | None = PrivateAttr(default=None)
+    # What the author states about a Context page, for a model that reads it.
+    _properties: str = PrivateAttr(default="")
 
     model_config = ConfigDict(extra="forbid")
 

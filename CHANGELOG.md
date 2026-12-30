@@ -62,6 +62,13 @@
   not YAML, and `frontmatter` is null only when nothing could be read.
   `version_status` and the page address are no longer repeated inside
   `frontmatter`.
+- Search finds a page by any property in its header, such as `owner: Kim`, and
+  Ask tells the model the properties of each page it cites. Vector search keeps
+  them apart from the body text. Migration `520675d35953` follows
+  `b2574b6ec240`: the upgrade refreshes the search rows of existing pages and
+  queues their vectors for the worker.
+- Hybrid search counts a document once, however many of its parts match, and
+  keyword search finds Korean names that end like a particle, such as `김하은`.
 - Migration `07e771bac1ce` follows `a73ab6a2ef86` and removes the database
   rule on page types. Back up the database first: a downgrade stops once a
   page or any of its versions uses a type outside the former list.

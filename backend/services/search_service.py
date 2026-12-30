@@ -60,7 +60,10 @@ from backend.services.retrieval.keyword import (
 )
 from backend.services.retrieval.protocol import Retriever
 from backend.services.search_query import QueryPlan
-from backend.services.search_result_metadata import enrich_search_result_metadata
+from backend.services.search_result_metadata import (
+    attach_page_properties,
+    enrich_search_result_metadata,
+)
 from backend.utils.page_frontmatter import is_page_type
 
 # Re-exported for backward-compatible imports, including the workspace
@@ -603,6 +606,11 @@ class SearchService:
                     ),
                 )
                 if use_rerank:
+                    attach_page_properties(
+                        session,
+                        workspace_id,
+                        fallback_ranked[: self._rerank_candidate_k],
+                    )
                     fallback_ranked = self._maybe_rerank(
                         query=plan.raw_query,
                         ranked=fallback_ranked,
@@ -1020,8 +1028,10 @@ class SearchService:
             return ranked
         candidates = ranked[: self._rerank_candidate_k]
         tail = ranked[self._rerank_candidate_k :]
+        # A page may match on its properties alone.
         documents = [
-            f"{result.title}\n{result.snippet}".strip() for result in candidates
+            f"{result.title}\n{result.snippet}\n{result._properties}".strip()
+            for result in candidates
         ]
         try:
             response = self._reranker.rerank(

@@ -10,6 +10,7 @@ from backend.utils.frontmatter_header import (
     header_end_line,
     header_span,
     read_header,
+    read_header_lines,
     split_labels,
 )
 from backend.utils.markdown_fence import fence_opener, is_fence_closer
@@ -267,6 +268,52 @@ def parse_page_frontmatter(markdown: str) -> PageFrontmatter:
         type_ignored=header.get("type") is not None and page_type is None,
         header=header,
     )
+
+
+# From the page itself, its title, or of no meaning.
+_NOT_PROPERTIES = {"title", "slug", "aliases", "icon", "type", "tags"}
+
+
+def page_properties(
+    markdown: str, *, page_type: str, tags: list[str], aliases: list[str]
+) -> dict[str, str]:
+    """What the author states about a page, each value as one line of text.
+
+    Type, tags and aliases come from the page: one saved before its header stated
+    them has them all the same. The other keys exist in the header alone.
+    """
+    # The default type says nothing.
+    stated_type = "" if page_type == DEFAULT_PAGE_TYPE else page_type
+    found = {
+        "type": stated_type,
+        "tags": ", ".join(tags),
+        "aliases": ", ".join(aliases),
+    }
+    span = header_span(markdown)
+    text = "" if span is None else markdown[span[0] : span[1]]
+    # The last entry counts when a key is written twice, as in Header.get().
+    entries = {entry.key: entry for entry in read_header_lines(text).entries}
+    for entry in entries.values():
+        key = _one_line(entry.key)
+        if key not in _NOT_PROPERTIES:
+            # Keys that differ only in their blanks are one property here.
+            values = (found.get(key), _entry_line(entry))
+            found[key] = ", ".join(value for value in values if value)
+    return {key: value for key, value in found.items() if key and value}
+
+
+def _entry_line(entry: HeaderEntry) -> str:
+    if entry.value is None:
+        return ""
+    if entry.broken:
+        return _one_line(str(entry.value))
+    if entry.items and not any(item.nested for item in entry.items):
+        return _one_line(entry.line[1:-1])  # a plain list needs no brackets
+    return _one_line(entry.line)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.replace("\0", " ").split())
 
 
 def _dedupe_tags(tags) -> list[str]:

@@ -11,9 +11,10 @@ boundaries. Tuning is two settings (target/overlap); no heuristic framework.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from backend.utils.markdown_outline import parse_outline
+from backend.utils.page_frontmatter import parse_page_frontmatter
 
 _BREADCRUMB = " › "  # " › "
 
@@ -91,6 +92,41 @@ def chunk_markdown(
         chunks.append(
             Chunk(0, title or "", 0, len(body), body, len(body.split()))
         )
+    return chunks
+
+
+def chunk_page(
+    markdown: str, *, title: str | None, properties: dict[str, str]
+) -> list[Chunk]:
+    """Chunks of a page's body, and separate ones of its properties.
+
+    The YAML header is not prose: its text would blur the vector of the first
+    section. Offsets point into the whole document. Property chunks have
+    negative ordinals and no place in the body.
+    """
+    text = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    body = parse_page_frontmatter(text).body
+    # From the line break before the body: one that opens with `---` has no
+    # second header.
+    shift = max(len(text) - len(body) - 1, 0)
+    chunks = [
+        replace(
+            chunk,
+            char_start=chunk.char_start + shift,
+            char_end=chunk.char_end + shift,
+        )
+        for chunk in (chunk_markdown(text[shift:], title=title) if body else ())
+    ]
+    stated = "\n".join(f"{key}: {value}" for key, value in properties.items())
+    if not stated:
+        # A page of a title alone is still found by it.
+        stated = "" if chunks else title or ""
+    if not stated:
+        return chunks
+    windows = _windows(stated, DEFAULT_TARGET_CHARS, DEFAULT_OVERLAP_CHARS)
+    for index, (start, end) in enumerate(windows, start=1):
+        part = stated[start:end]
+        chunks.append(Chunk(-index, title or "", 0, 0, part, len(part.split())))
     return chunks
 
 

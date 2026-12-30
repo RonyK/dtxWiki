@@ -37,6 +37,7 @@ from backend.services.library_canonical import (
 )
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.retrieval.identity import ranked_result_document_id
+from backend.services.search_result_metadata import attach_page_properties
 from backend.services.search_service import SearchService
 from backend.utils.uuid import parse_uuid_or_none
 
@@ -289,9 +290,11 @@ class AskRetriever:
                 [*search_warnings, *library_payload.warnings]
             )
         pack: list[str] = []
+        properties: list[str] = []
         context_refs: dict[UUID, UUID | None] = {}
         artifact_ids: list[UUID] = []
         trace: list[dict[str, str]] = []
+        attach_page_properties(session, workspace_id, results)
         for result in results:
             evidence_id = self._result_document_id(result) or result.id
             if result.type == "context_page":
@@ -312,6 +315,7 @@ class AskRetriever:
             else:
                 continue
             pack.append(f"{len(pack) + 1}. {result.title}: {result.snippet}")
+            properties.append(result._properties)
             evidence_trace = {
                 "id": str(evidence_id),
                 "type": result.type,
@@ -330,6 +334,7 @@ class AskRetriever:
         return RetrievedEvidence(
             language=_workspace_answer_language(session, workspace_id),
             pack=tuple(pack),
+            properties=tuple(properties),
             context_ids=tuple(context_refs),
             artifact_ids=tuple(artifact_ids),
             evidence=AskEvidence(

@@ -14,6 +14,10 @@ from backend.models.chunk import ChunkEmbedding, ContentChunk
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.lint import LintFinding, LintRun
 from backend.models.tree import WorkspaceTreeNode
+from backend.repositories.workspace_scoped import (
+    join_in_workspace,
+    select_in_workspace,
+)
 from backend.services.delegated_tasks import create_task
 from backend.services.entity_ref import EntityKind
 
@@ -150,19 +154,26 @@ def _page_vectors(
     if not page_ids:
         return {}
     rows = session.execute(
-        select(
-            ContentChunk.document_id,
-            ChunkEmbedding.dim,
-            ChunkEmbedding.embedding,
-        )
-        .join(ChunkEmbedding, ChunkEmbedding.chunk_id == ContentChunk.id)
-        .where(
-            ContentChunk.workspace_id == workspace_id,
-            ContentChunk.document_id.in_(page_ids),
-            ContentChunk.document_kind == EntityKind.CONTEXT_PAGE.value,
-            ContentChunk.content_scope == "published",
-            ChunkEmbedding.provider == provider,
-            ChunkEmbedding.model == model,
+        join_in_workspace(
+            select_in_workspace(
+                ContentChunk,
+                workspace_id=workspace_id,
+                conditions=(
+                    ContentChunk.document_id.in_(page_ids),
+                    ContentChunk.document_kind == EntityKind.CONTEXT_PAGE.value,
+                    ContentChunk.content_scope == "published",
+                    # Shared properties do not make two pages alike.
+                    ContentChunk.ordinal >= 0,
+                    ChunkEmbedding.provider == provider,
+                    ChunkEmbedding.model == model,
+                ),
+            ),
+            ContentChunk,
+            ChunkEmbedding,
+            workspace_id=workspace_id,
+            on=ChunkEmbedding.chunk_id == ContentChunk.id,
+        ).with_only_columns(
+            ContentChunk.document_id, ChunkEmbedding.dim, ChunkEmbedding.embedding
         )
     ).all()
     grouped: dict[UUID, list[list[float]]] = defaultdict(list)
