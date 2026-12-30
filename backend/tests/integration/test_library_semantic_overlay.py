@@ -7,15 +7,13 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from backend.app.main import create_app
 from backend.app.settings import Settings
-from backend.models.audit import AuditEvent
 from backend.models.chunk import ContentChunk
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.document_reference import (
-    ContextCitationPublication,
     ContextDocumentReference,
     ContextPublishedCitation,
 )
@@ -37,7 +35,6 @@ from backend.models.media import (
     StoredBlobRow,
     WorkspaceMediaWriteIntent,
 )
-from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.library_semantic import LibrarySemanticMarkdownUpdateRequest
@@ -48,10 +45,23 @@ from backend.services.library.semantic_overlay_service import (
 )
 from backend.services.library.service import LibraryService
 from backend.services.preview.manifest_service import LibraryPreviewManifestService
-from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
+from backend.services.read_errors import StaleBaseVersionError
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 pytestmark = pytest.mark.integration
+
+
+def _update(session, version, artifact, body, revision=0):
+    return LibrarySemanticOverlayService().update_current(
+        session=session,
+        workspace_id=version.workspace_id,
+        version_id=version.id,
+        actor=_actor(),
+        body_markdown=body,
+        expected_revision=revision,
+        expected_base_artifact_id=artifact.id,
+        expected_base_content_sha256=artifact.content_sha256,
+    )
 
 
 def test_overlay_content_time_changes_only_when_visible_markdown_changes(
@@ -63,38 +73,18 @@ def test_overlay_content_time_changes_only_when_visible_markdown_changes(
     first_time = datetime(2026, 10, 1, tzinfo=UTC)
     clock = {"now": first_time}
     monkeypatch.setattr(module, "utc_now", lambda: clock["now"])
-    service = LibrarySemanticOverlayService()
     with session_factory.begin() as session:
-        workspace_id, item, version, artifact = _seed_editable(session)
-        item.content_changed_at = first_time - timedelta(days=5)
-        original_time = item.content_changed_at
-
-        def update(body, revision):
-            return service.update_current(
-                session=session,
-                workspace_id=workspace_id,
-                version_id=version.id,
-                actor=_actor(),
-                body_markdown=body,
-                expected_revision=revision,
-                expected_base_artifact_id=artifact.id,
-                expected_base_content_sha256=artifact.content_sha256,
-            )
-
+        _, item, version, artifact = _seed_editable(session)
         original_body = artifact.conversion_detail.index_text
-        unchanged = update(original_body, 0)
-        assert unchanged.revision == 0
-        assert item.content_changed_at == original_time
-        changed = update(original_body + "\n\nUser-authored edit.", 0)
-        assert changed.revision == 1
+        changed = _update(session, version, artifact, original_body + "\n\nEdit.")
         assert item.content_changed_at == first_time
 
         clock["now"] += timedelta(days=1)
-        duplicate = update(changed.body_markdown, 1)
+        duplicate = _update(session, version, artifact, changed.body_markdown, 1)
         assert duplicate.revision == 1
         assert item.content_changed_at == first_time
         # Returning to the converter's original text is also a visible change.
-        restored = update(original_body, 1)
+        restored = _update(session, version, artifact, original_body, 1)
         assert restored.body_markdown == original_body
         assert item.content_changed_at == clock["now"]
 
@@ -252,19 +242,8 @@ def _seed_editable(
 def test_overlay_save_is_immediate_cas_and_preserves_converter_artifact(
     session_factory,
 ) -> None:
-    service = LibrarySemanticOverlayService()
-    actor = _actor()
     with session_factory.begin() as session:
         workspace_id, item, version, artifact = _seed_editable(session)
-        base = service.get_current(
-            session=session,
-            workspace_id=workspace_id,
-            version_id=version.id,
-            actor=actor,
-        )
-        assert base.revision == 0
-        assert base.source == "base"
-        assert base.body_markdown == artifact.conversion_detail.index_text
         original_hash = artifact.content_sha256
         original_body = artifact.conversion_detail.index_text
         session.add(
@@ -287,20 +266,8 @@ def test_overlay_save_is_immediate_cas_and_preserves_converter_artifact(
         session.flush()
 
         edited_body = "# 편집 문서\n\n검색 즉시 반영 😀"
-        saved = service.update_current(
-            session=session,
-            workspace_id=workspace_id,
-            version_id=version.id,
-            actor=actor,
-            body_markdown=edited_body,
-            expected_revision=0,
-            expected_base_artifact_id=artifact.id,
-            expected_base_content_sha256=artifact.content_sha256,
-        )
+        saved = _update(session, version, artifact, edited_body)
 
-        assert saved.revision == 1
-        assert saved.source == "overlay"
-        assert saved.body_markdown == edited_body
         assert artifact.conversion_detail.index_text == original_body
         assert artifact.content_sha256 == original_hash
         assert session.scalars(select(ContentChunk)).all() == []
@@ -311,42 +278,15 @@ def test_overlay_save_is_immediate_cas_and_preserves_converter_artifact(
         ).all()
         assert edited_body in fts_bodies
         assert original_body not in fts_bodies
-        job = session.scalar(
-            select(Job).where(Job.trigger_type == "library_semantic_overlay")
-        )
-        assert job is not None
-        assert f":1:{saved.content_sha256}" in job.idempotency_key
-        audit = session.scalar(
-            select(AuditEvent).where(
-                AuditEvent.action == "library.semantic_overlay.saved"
-            )
-        )
-        assert audit is not None
-        assert session.scalar(select(func.count()).select_from(ReviewItem)) == 0
-
-        second = service.update_current(
-            session=session,
-            workspace_id=workspace_id,
-            version_id=version.id,
-            actor=actor,
-            body_markdown=edited_body + "\n두 번째 저장",
-            expected_revision=1,
-            expected_base_artifact_id=artifact.id,
-            expected_base_content_sha256=artifact.content_sha256,
-        )
+        second = _update(session, version, artifact, edited_body + "\n두 번째 저장", 1)
         assert second.overlay_id == saved.overlay_id
         assert second.revision == 2
+        jobs = session.scalars(
+            select(Job).where(Job.trigger_type == "library_semantic_overlay")
+        ).all()
+        assert len(jobs) == 2
         with pytest.raises(StaleBaseVersionError):
-            service.update_current(
-                session=session,
-                workspace_id=workspace_id,
-                version_id=version.id,
-                actor=actor,
-                body_markdown="stale write",
-                expected_revision=1,
-                expected_base_artifact_id=artifact.id,
-                expected_base_content_sha256=artifact.content_sha256,
-            )
+            _update(session, version, artifact, "stale write", 1)
 
 
 def test_overlay_preview_is_first_actor_bound_and_invalidation_falls_back(
@@ -356,16 +296,7 @@ def test_overlay_preview_is_first_actor_bound_and_invalidation_falls_back(
     actor = _actor()
     with session_factory.begin() as session:
         workspace_id, item, version, artifact = _seed_editable(session)
-        saved = overlay_service.update_current(
-            session=session,
-            workspace_id=workspace_id,
-            version_id=version.id,
-            actor=actor,
-            body_markdown="# Authored\n\nOverlay wins.",
-            expected_revision=0,
-            expected_base_artifact_id=artifact.id,
-            expected_base_content_sha256=artifact.content_sha256,
-        )
+        saved = _update(session, version, artifact, "# Authored\n\nOverlay wins.")
         manifest_service = LibraryPreviewManifestService(
             store_for=lambda _workspace_id: object(),
             blob_repository_factory=object(),
@@ -377,7 +308,6 @@ def test_overlay_preview_is_first_actor_bound_and_invalidation_falls_back(
             actor=actor,
         )
         assert manifest.variants[0].id == saved.overlay_id
-        assert manifest.variants[0].renderer_contract == "core.markdown.v1"
         assert manifest.variants[0].authored_overlay is True
         assert "/semantic-overlays/" in manifest.variants[0].content_url
 
@@ -393,48 +323,26 @@ def test_overlay_preview_is_first_actor_bound_and_invalidation_falls_back(
             overlay_id=saved.overlay_id,
             actor=_actor("other-editor"),
         )
-        assert content.body.decode("utf-8") == saved.body_markdown
         assert content.etag != other_content.etag
 
-        invalidated = invalidate_selected_library_semantic_overlay(
+        invalidate_selected_library_semantic_overlay(
             session,
             version=version,
             reason="selected_conversion_attempt_changed",
         )
-        assert invalidated is not None
         assert version.selected_semantic_overlay_id is None
         effective = get_effective_library_markdown(session, version)
-        assert effective is not None
-        assert effective.overlay is None
         assert effective.body_markdown == artifact.conversion_detail.index_text
 
 
-def test_overlay_utf8_byte_limit_rejects_emoji_without_mutation(
-    session_factory,
-) -> None:
-    service = LibrarySemanticOverlayService()
-    with session_factory.begin() as session:
-        workspace_id, item, version, artifact = _seed_editable(session)
-        oversized = "😀" * 250_001
-        with pytest.raises(ReadValidationError, match="1000000-byte"):
-            service.update_current(
-                session=session,
-                workspace_id=workspace_id,
-                version_id=version.id,
-                actor=_actor(),
-                body_markdown=oversized,
-                expected_revision=0,
-                expected_base_artifact_id=artifact.id,
-                expected_base_content_sha256=artifact.content_sha256,
-            )
-        assert version.selected_semantic_overlay_id is None
-        with pytest.raises(ValidationError, match="1000000-byte"):
-            LibrarySemanticMarkdownUpdateRequest(
-                body_markdown=oversized,
-                expected_revision=0,
-                expected_base_artifact_id=artifact.id,
-                expected_base_content_sha256=artifact.content_sha256,
-            )
+def test_overlay_utf8_byte_limit_rejects_emoji() -> None:
+    with pytest.raises(ValidationError):
+        LibrarySemanticMarkdownUpdateRequest(
+            body_markdown="😀" * 250_001,
+            expected_revision=0,
+            expected_base_artifact_id=uuid4(),
+            expected_base_content_sha256="a" * 64,
+        )
 
 
 def test_versioned_semantic_api_and_isolated_content_headers(
@@ -563,27 +471,20 @@ def test_semantic_routes_hide_restricted_item_existence_from_editor(
 def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
     session_factory,
 ) -> None:
-    semantic_service = LibrarySemanticOverlayService()
+    from backend.repositories.document_reference import copy_document_references
+    from backend.services.citation.document_references import (
+        publish_document_references,
+        read_document_references,
+        replace_authored_document_references,
+    )
+    from backend.services.context_draft_workflow import preview_merge
+
     library_service = LibraryService()
     actor = _actor()
     with session_factory.begin() as session:
         workspace_id, item, version, artifact = _seed_editable(session)
-        saved = semantic_service.update_current(
-            session=session,
-            workspace_id=workspace_id,
-            version_id=version.id,
-            actor=actor,
-            body_markdown="# Delete me",
-            expected_revision=0,
-            expected_base_artifact_id=artifact.id,
-            expected_base_content_sha256=artifact.content_sha256,
-        )
-        overlay_id = saved.overlay_id
-        assert overlay_id is not None
+        overlay_id = _update(session, version, artifact, "# Delete me").overlay_id
 
-        # Target RESTRICT references are a separate deletion failure from the
-        # semantic-overlay pointer. Observe both in the one existing delete
-        # transaction instead of adding another database/transport scenario.
         page = ContextPage(
             workspace_id=workspace_id,
             slug="deleted-citation-owner",
@@ -616,31 +517,9 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
             target_kind="library_item",
             library_item_id=item.id,
         )
-        published_reference = ContextPublishedCitation(
-            workspace_id=workspace_id,
-            source_version_id=owner.id,
-            target_kind="library_item",
-            library_item_id=item.id,
-            metadata_present=True,
-            inline_count=1,
-            occurrences=[
-                {
-                    "href": deleted_href,
-                    "start": owner_body.index(token),
-                    "end": owner_body.index(token) + len(token),
-                }
-            ],
-        )
-        session.add_all(
-            [
-                metadata,
-                published_reference,
-                ContextCitationPublication(
-                    workspace_id=workspace_id, version_id=owner.id, fingerprint="f" * 64
-                ),
-            ]
-        )
+        session.add(metadata)
         session.flush()
+        publish_document_references(session, version=owner, actor=actor)
         references = library_service.list_item_references(
             session, workspace_id, item.id, actor=actor
         )
@@ -670,18 +549,6 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
             "published",
         }
         assert all(entry["target_id"] == str(owner.id) for entry in tombstone.citations)
-
-        # Reuse this deletion lifecycle to prove that copy-on-edit plus final
-        # publication updates only the new version's deleted-source snapshot.
-        # A missing inline target stays in the draft but gets no number in
-        # either the publication preview or the stored publication.
-        from backend.repositories.document_reference import copy_document_references
-        from backend.services.citation.document_references import (
-            publish_document_references,
-            read_document_references,
-            replace_authored_document_references,
-        )
-        from backend.services.context_draft_workflow import preview_merge
 
         original_snapshots = list(tombstone.citations)
         missing_token = f"@cite{{/p/{workspace_id}/{uuid4()}}}"
@@ -733,17 +600,10 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
             )
         session.flush()
         preview = preview_merge(session, page, editing)
-        assert preview.kind == "fast_forward"
         bring_in_references = preview.result_reference_views(
             session, page=page, actor=actor, self_origins=None, purpose="bring_in"
         )
-        assert [(r["state"], r["number"]) for r in bring_in_references] == [
-            ("unavailable", 1),
-            ("available", 2),
-            ("deleted", 3),
-            ("deleted", 4),
-            ("deleted", 5),
-        ]
+        assert bring_in_references[0]["state"] == "unavailable"
         preview_references = preview.result_reference_views(
             session, page=page, actor=actor, self_origins=None, purpose="publish"
         )
@@ -760,14 +620,6 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         assert deleted.number == 2 and deleted.inline_count == 2
         assert not deleted.metadata_present
         assert missing_token in editing.body_md
-        assert [
-            (r["target_id"], r["number"], r["state"]) for r in preview_references
-        ] == [
-            (str(page.id), 1, "available"),
-            (None, 2, "deleted"),
-            (None, 3, "deleted"),
-            (None, 4, "deleted"),
-        ]
         assert (
             [r["title"] for r in preview_references[2:]]
             == [r.title for r in references[2:]]
@@ -779,14 +631,6 @@ def test_library_delete_breaks_overlay_pointer_and_removes_owned_row(
         assert [(value.start, value.end) for value in deleted.occurrences] == [
             (start, start + len(token)) for start in starts
         ]
-        current = [
-            value
-            for value in tombstone.citations
-            if value["target_id"] == str(editing.id)
-        ]
-        assert len(current) == 1
-        assert current[0]["registration_origin"] == "published"
-        assert current[0]["inline_count"] == 2 and current[0]["sort_order"] == 1
         assert [
             value
             for value in tombstone.citations

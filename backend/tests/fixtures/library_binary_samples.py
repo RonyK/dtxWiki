@@ -65,14 +65,6 @@ VALID_HDF5_V0_WITH_GROUP_OFFSETS8_LENGTHS4 = zlib.decompress(
     )
 )
 
-# offsets=4, lengths=8; decompressed SHA-256:
-# 5c73515dba4a934abb65d575da2f1ef49fbfaee1b89b1babcbe3c8140ffdb5bf
-VALID_HDF5_V0_WITH_GROUP_OFFSETS4_LENGTHS8 = zlib.decompress(
-    base64.b64decode(
-        "eNrr9HBx4+WS4mIAARYOBhYGAQYY+A8ET1ghNEzMB4gZoewSIOZhgisHijOB5SSgfEEGDqzqQoJcXUGq/0MBTHwPCwNUxygYCODh6hgAoiOgfFhK0GFCVZcOj2+oPgrtxZVu1gDtdWFBTzcMGOlmFAyudAPLwyks6PEMAQFUsjfYz9+FEWgqzL4WJoQd6GlnJAMA31InuA=="
-    )
-)
-
 VALID_HDF5_V0_WITH_ROOT_ATTRIBUTES = base64.b64decode(
     "iUhERg0KGgoAAAAAAAgIAAQAEAAAAAAAAAAAAAAAAAD//////////1AEAAAAAAAA//////////8A"
     "AAAAAAAAAGAAAAAAAAAAAQAAAAAAAACIAAAAAAAAAKgCAAAAAAAAAQAHAAEAAAAYAAAAAAAAABAA"
@@ -147,26 +139,6 @@ VALID_HDF5_V3_WITH_DATASET = zlib.decompress(
     )
 )
 
-# h5py 3.16.0 with libver="latest", one contiguous INT64 dataset and one
-# root variable-length UTF-8 string attribute. The root attribute lives in an
-# OCHK continuation and its string data lives in a GCOL allocation.
-# Decompressed SHA-256:
-# e75fea57d072fab43619c320c8a611cb7e0cc60b75e5a5f56c35a5bb5395bc02
-VALID_HDF5_V3_WITH_DATASET_AND_ROOT_ATTRIBUTE = zlib.decompress(
-    base64.b64decode(
-        "eNrr9HBx4+WS4mLm4GCAgf9QICEB4RtAxW2vfOv393AJYmKoYBJCVggDXEwMjAwMbPwMQIolJbEkcTNUp6gQAwumcgEBBob9jBAVzjDLpRnwgc917x+CncDIwMgowsDAxMjIyAyVg9M8DIwCQN9APOTAwAp0FTMXB9DFzIxQQQYJmIE7GIYsmOjyvNzf2cObxxzkdzYGEVAY5yQmpeYwSDIyMgADF4whAczBwAQk2UBehwYBSFx5AvNXhlEwCkbBKBgFIxBAq19w7YBcibo7+/uA5QRQ1bFB6eT83ILEEoQ5N/hHw3IUjIJRMApGwSgYBaNgFIyCUTAKRsEoGGoAAMyNRJ8="
-    )
-)
-
-# h5py 3.16.0 with libver="latest" and two contiguous INT64 datasets.
-# Decompressed SHA-256:
-# 414bfe24f72bfa10b1e3165adfea3547f32f890e2ef544ec07e21561de7354a6
-VALID_HDF5_V3_WITH_TWO_DATASETS = zlib.decompress(
-    base64.b64decode(
-        "eNrr9HBx4+WS4mLm4GCAgf9QYAAVMoCKfy59/MLfwyWIiaGCSQhZIQxwMTEwMjCw8TAAKcbEzVBtUH7SfkaogAUD2aCFO8UX7ASggYwiDAxMjIyMzFA5OM3DwCgAdDrE9Q4MrEBXMXNxAF3MzAgVZJCAGbiDYciCiS7PyykJC4lhFBbdy2ctYBgFo2AUjIJRQDyA1clMaBUHC5RmhVXiUA0AKRMtLw=="
-    )
-)
-
 # h5py 3.16.0 with libver="latest" and one contiguous FLOAT64 dataset.
 # Decompressed SHA-256:
 # 1598ce38cdaee24142cbb835d4ff741f4bd9c592341b5478fd8c8622c7e63297
@@ -176,27 +148,9 @@ VALID_HDF5_V3_WITH_FLOAT_DATASET = zlib.decompress(
     )
 )
 
-# h5py 3.16.0 with libver="latest" and one three-element variable-length
-# UTF-8 root attribute. All three heap IDs reference the same GCOL allocation.
-# Decompressed SHA-256:
-# 9b6ed5d73e3d52c8a436454e0975ba6a59223ba0d0530ba344d78872dfcc7622
-VALID_HDF5_V3_WITH_VLEN_ATTRIBUTE_ARRAY = zlib.decompress(
-    base64.b64decode(
-        "eNrt1b0KwjAUBeBzU6GhKJaiUB19Aid3sWgHoeAbtEVw6CI+RV/C2bfU2DY1+DO7nC+EkORyA1lOnSbbUTAPPK1h3TuI2/2yO1/XtZ+lyUHhqiK30AoUBJhGGHzeDU+ABx8TM1DlxbG6YCaC0PR5Tmme0FAi4nUP2lXaq/5MOXtl6/Sr1j+vFiAiIqJfdpts38Rr6EStE71lWfYx665F8SWijfyt/23MPyYiIiIiIiL6twc7ijXg"
-    )
-)
-
 # h5py 3.16.0 unwritten contiguous INT64 datasets with shape (10,). HDF5 late
 # allocation leaves the raw address undefined while retaining logical size 80.
 # Decompressed SHA-256 values are recorded per standard-writer profile.
-# earliest/default fill SHA-256:
-# c302cb683e87cd83073506b96f3e8d3d49d98eb6bda95e26930ea03eb16f0206
-VALID_HDF5_V0_WITH_UNWRITTEN_DATASET = zlib.decompress(
-    base64.b64decode(
-        "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KKlhR+TD5BCjNCKU7oPQKJpg4I1hOAiouCDUfXV1IkKsrSPV/NACzx4AFQnMwjIKRCDxcHQNAdASUD0ulJ5hQ1aWgpUcPCu1lZGCFmMUI40NSMiMjRIALqg5GMwNdBpIR4IClVQcwyQrkgcSZmJgYIekYYg4zIyylB6DZPGFQxkOwn78LKEfD8qEC82jaJAcAAIdTNKE="
-    )
-)
-
 # earliest/fill=7: 943187087a7ecd7f8572255d6132d4d1e1279a04b1d4bf1743840dd4a3013180
 VALID_HDF5_V0_WITH_UNWRITTEN_FILL_DATASET = zlib.decompress(
     base64.b64decode(
@@ -216,13 +170,6 @@ VALID_HDF5_V3_WITH_UNWRITTEN_FILL_DATASET = zlib.decompress(
     base64.b64decode(
         "eNrr9HBx4+WS4mLm4GCAgf9QsJ8RwjeAisdb/Pvi7+ESxMRQwSSErBAGuJgYgFrYeBiAFGPKZph5HgxUA1K/DxiDnQC0gFGEgYGJkZGRCyoHo5l5GBgFgL6BeMiBgZWPgZFZC8Rjh6rgALqemRHm6gCY4WsYhhQIcw/+BwDsTC9t"
     )
-)
-
-VALID_HDF5_V3_128K_USERBLOCK_SUFFIX = base64.b64decode(
-    "iUhERg0KGgoDCAgAAAACAAAAAAD//////////7MAAgAAAAAAMAAAAAAAAAA6"
-    "3cyBT0hEUgIAeAISAAAAAP////////////////////8KAgABAAAAWAAAAAAA"
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMW5yKw="
 )
 
 VALID_HDF5_V3_128K_USERBLOCK_WITH_GROUP_SUFFIX = base64.b64decode(

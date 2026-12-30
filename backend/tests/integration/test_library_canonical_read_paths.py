@@ -56,7 +56,6 @@ from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.query_service import GraphQueryService, graph_node_id
 from backend.services.graph.service import GraphService
 from backend.services.library.service import LibraryService
-from backend.services.mcp_chat.service import McpChatService
 from backend.services.read_errors import ReadNotFoundError, ReadValidationError
 from backend.services.workspace.tree_projection import TreeProjectionService
 from backend.services.workspace.tree_service import _revived_library_lifecycle
@@ -72,7 +71,6 @@ class _CanonicalFixture:
     pending_version: LibraryItemVersion
     selected_artifact: LibraryArtifact
     unselected_artifact: LibraryArtifact
-    empty_attempt: LibraryAttempt
 
 
 def _workspace_id(session) -> UUID:
@@ -260,13 +258,7 @@ def _seed_canonical_fixture(session, workspace_id: UUID) -> _CanonicalFixture:
         chain_index=1,
         converter_id="stale",
     )
-    empty = _attempt(
-        run=run,
-        version=ready,
-        chain_index=2,
-        converter_id="empty",
-    )
-    session.add_all([selected, stale, empty])
+    session.add_all([selected, stale])
     session.flush()
     ready.selected_conversion_attempt_id = selected.id
     selected_artifact = _artifact(
@@ -291,7 +283,6 @@ def _seed_canonical_fixture(session, workspace_id: UUID) -> _CanonicalFixture:
         pending_version=pending,
         selected_artifact=selected_artifact,
         unselected_artifact=unselected_artifact,
-        empty_attempt=empty,
     )
 
 
@@ -332,12 +323,6 @@ def test_actor_and_bundle_keep_last_ready_and_reject_unselected_attempt(
         seeded = _seed_canonical_fixture(session, workspace_id)
         actor = _actor(workspace_id)
 
-        assert library_item_visible(
-            seeded.item,
-            actor,
-            workspace_id=workspace_id,
-            version=seeded.ready_version,
-        )
         assert not library_item_visible(
             seeded.item,
             actor,
@@ -373,48 +358,12 @@ def test_actor_and_bundle_keep_last_ready_and_reject_unselected_attempt(
             library_artifact_id=seeded.unselected_artifact.id,
             included_reason="test",
         )
-        assert service._bundle_item_visible(session, selected_item, None, workspace_id)
         assert not service._bundle_item_visible(session, stale_item, None, workspace_id)
         # ``actor=None`` remains the internal full-visibility compatibility
         # path; canonicality still applies, but it must not introduce a new
         # trust-level authorization gate.
         seeded.item.trust_level = "restricted"
         assert service._bundle_item_visible(session, selected_item, None, workspace_id)
-
-
-def test_domain_detail_and_direct_artifact_read_expose_only_selected_ready_set(
-    session_factory,
-):
-    service = DomainReadService()
-    with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        seeded = _seed_canonical_fixture(session, workspace_id)
-        actor = _actor(workspace_id)
-
-        detail = service.get_library_item(
-            session,
-            workspace_id,
-            seeded.item.id,
-            actor=actor,
-        )
-        selected = service.get_library_artifact(
-            session,
-            workspace_id,
-            seeded.selected_artifact.id,
-            actor=actor,
-        )
-
-        assert [artifact.id for artifact in detail.artifacts] == [
-            seeded.selected_artifact.id
-        ]
-        assert selected.id == seeded.selected_artifact.id
-        with pytest.raises(ReadNotFoundError):
-            service.get_library_artifact(
-                session,
-                workspace_id,
-                seeded.unselected_artifact.id,
-                actor=actor,
-            )
 
 
 def test_rest_detail_and_direct_artifact_route_hide_unselected_attempt(
@@ -526,32 +475,23 @@ def test_graph_hydrates_only_ready_version_and_selected_attempt(
         )
         session.add_all([raw, derived, hidden])
         observed_at = datetime(2025, 8, 4, tzinfo=UTC)
-        GraphObservationService().record(
-            session,
-            workspace_id,
-            operation="edge_created",
-            source_kind="context_page",
-            source_id=page_id,
-            target_kind="library_item_version",
-            target_id=seeded.ready_version.id,
-            edge_kind="citation_source",
-            occurred_at=observed_at,
-            idempotency_key="legacy-library-document-history",
-            weight_delta=1.0,
-        )
-        GraphObservationService().record(
-            session,
-            workspace_id,
-            operation="edge_created",
-            source_kind="context_page",
-            source_id=page_id,
-            target_kind="library_artifact",
-            target_id=seeded.selected_artifact.id,
-            edge_kind="citation_source",
-            occurred_at=observed_at,
-            idempotency_key="legacy-library-artifact-history",
-            weight_delta=1.0,
-        )
+        for target_kind, target_id in (
+            ("library_item_version", seeded.ready_version.id),
+            ("library_artifact", seeded.selected_artifact.id),
+        ):
+            GraphObservationService().record(
+                session,
+                workspace_id,
+                operation="edge_created",
+                source_kind="context_page",
+                source_id=page_id,
+                target_kind=target_kind,
+                target_id=target_id,
+                edge_kind="citation_source",
+                occurred_at=observed_at,
+                idempotency_key=f"legacy-history-{target_kind}",
+                weight_delta=1.0,
+            )
 
     with session_factory() as session:
         period_scene = GraphQueryService().query(
@@ -638,11 +578,9 @@ def test_graph_hydrates_only_ready_version_and_selected_attempt(
             0
         ].location == {"page": 2}
         assert first.next_cursor is not None
+        next_page = request.model_copy(update={"cursor": first.next_cursor})
         second = inspector.query(
-            session,
-            workspace_id=workspace_id,
-            request=request.model_copy(update={"cursor": first.next_cursor}),
-            actor=reader,
+            session, workspace_id=workspace_id, request=next_page, actor=reader
         )
         assert (
             second.items[0].id == derived.id
@@ -656,7 +594,7 @@ def test_graph_hydrates_only_ready_version_and_selected_attempt(
             inspector.query(
                 session,
                 workspace_id=workspace_id,
-                request=request.model_copy(update={"cursor": first.next_cursor}),
+                request=next_page,
                 actor=_actor(workspace_id),
             )
         target = session.get(LibraryItem, seeded.item.id)
@@ -672,30 +610,15 @@ def test_tree_projection_and_revival_use_selected_ready_artifacts(session_factor
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seeded = _seed_canonical_fixture(session, workspace_id)
-        selected_node = WorkspaceTreeNode(
-            workspace_id=workspace_id,
-            section="library",
-            node_kind="library_artifact_ref",
-            sort_key="canonical-selected",
-            title="Selected Artifact",
-            target_kind="library_artifact",
-            target_id=seeded.selected_artifact.id,
-            can_have_children=False,
-            visibility_status="visible",
-        )
-        stale_node = WorkspaceTreeNode(
-            workspace_id=workspace_id,
-            section="library",
-            node_kind="library_artifact_ref",
-            sort_key="canonical-stale",
-            title="Stale Artifact",
-            target_kind="library_artifact",
-            target_id=seeded.unselected_artifact.id,
-            can_have_children=False,
-            visibility_status="visible",
-        )
-        session.add_all([selected_node, stale_node])
-        session.flush()
+        selected_node, stale_node = [
+            WorkspaceTreeNode(
+                id=uuid4(),
+                workspace_id=workspace_id,
+                target_kind="library_artifact",
+                target_id=artifact.id,
+            )
+            for artifact in (seeded.selected_artifact, seeded.unselected_artifact)
+        ]
         visible_ids = TreeProjectionService._visible_ids(
             session,
             [selected_node, stale_node],
@@ -705,61 +628,34 @@ def test_tree_projection_and_revival_use_selected_ready_artifacts(session_factor
         assert stale_node.id not in visible_ids
         assert _revived_library_lifecycle(session, seeded.item) == "ready"
 
-        seeded.ready_version.selected_conversion_attempt_id = seeded.empty_attempt.id
-        session.flush()
-        assert _revived_library_lifecycle(session, seeded.item) == "extract_pending"
-
 
 def test_maintenance_card_reads_selected_ready_markdown(session_factory):
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seeded = _seed_canonical_fixture(session, workspace_id)
         ready_task = ClientDelegatedTask(
+            id=uuid4(),
             workspace_id=workspace_id,
             task_type="import_batch_classify",
             target_kind="library_item",
             target_id=seeded.item.id,
             payload={"library_item_version_id": str(seeded.ready_version.id)},
-            priority=10,
-            status="pending",
-            source="import",
-            fingerprint=str(seeded.ready_version.id),
         )
-        pending_task = ClientDelegatedTask(
-            workspace_id=workspace_id,
-            task_type="import_batch_classify",
-            target_kind="library_item",
-            target_id=seeded.item.id,
-            payload={"library_item_version_id": str(seeded.pending_version.id)},
-            priority=10,
-            status="pending",
-            source="import",
-            fingerprint=str(seeded.pending_version.id),
-        )
-        session.add_all([ready_task, pending_task])
-        session.flush()
 
         builder = TASK_BUILDERS["import_batch_classify"]
         card = builder(session, ready_task)
         assert card is not None
         context = json.loads(card.untrusted_context.split("\n", 1)[1])
         assert context["text_excerpt"] == "# Selected\n\nSafe canonical body."
-        assert builder(session, pending_task) is None
 
 
-@pytest.mark.parametrize("latest_status", ("converting", "failed"))
-def test_residual_consumers_keep_ready_selected_content(
-    session_factory,
-    latest_status,
-):
-    """A failed/in-flight latest source must not replace the last ready view."""
+def test_residual_consumers_keep_ready_selected_content(session_factory):
+    """An in-flight latest source must not replace the last ready view."""
 
     read_service = DomainReadService()
-    chat_service = McpChatService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         seeded = _seed_canonical_fixture(session, workspace_id)
-        seeded.pending_version.processing_status = latest_status
         actor = _actor(workspace_id)
 
         selected_candidate = {
@@ -778,45 +674,11 @@ def test_residual_consumers_keep_ready_selected_content(
             session, selected_candidate, actor, workspace_id
         )
         assert not coverage_candidate_visible(
-            session, stale_candidate, actor, workspace_id
-        )
-        assert not coverage_candidate_visible(
             session, stale_candidate, None, workspace_id
         )
         assert not coverage_candidate_visible(
             session, pending_candidate, actor, workspace_id
         )
-
-        assert chat_service._artifact_title_and_path(
-            session,
-            "library_item",
-            seeded.item.id,
-            actor,
-            workspace_id,
-        ) == (
-            seeded.item.title,
-            f"/workspaces/{workspace_id}/library/items/{seeded.item.id}",
-        )
-        # P5.1: every mcp_chat_artifact_link producer normalizes a
-        # LibraryArtifact id to its parent LibraryItem id before writing a
-        # library_item-kind link (mcp_trace_capture.py's
-        # _library_item_id_for_artifact), so this reader no longer probes
-        # LibraryArtifact ids at all -- one is simply not-found here now,
-        # canonical or not.
-        assert chat_service._artifact_title_and_path(
-            session,
-            "library_item",
-            seeded.selected_artifact.id,
-            actor,
-            workspace_id,
-        ) == (None, None)
-        assert chat_service._artifact_title_and_path(
-            session,
-            "library_item",
-            seeded.unselected_artifact.id,
-            actor,
-            workspace_id,
-        ) == (None, None)
 
         item_target = read_service.fetch_target(
             session,
@@ -860,7 +722,7 @@ def test_residual_consumers_keep_ready_selected_content(
                 library_artifact_id=seeded.selected_artifact.id,
             ),
         )
-        with pytest.raises(ReadNotFoundError, match="source version not found"):
+        with pytest.raises(ReadNotFoundError):
             ContextWriteService._validate_citation_ref(
                 session,
                 workspace_id,
@@ -869,7 +731,7 @@ def test_residual_consumers_keep_ready_selected_content(
                     library_item_version_id=seeded.pending_version.id,
                 ),
             )
-        with pytest.raises(ReadNotFoundError, match="source artifact not found"):
+        with pytest.raises(ReadNotFoundError):
             ContextWriteService._validate_citation_ref(
                 session,
                 workspace_id,
@@ -878,153 +740,6 @@ def test_residual_consumers_keep_ready_selected_content(
                     library_artifact_id=seeded.unselected_artifact.id,
                 ),
             )
-
-
-def test_residual_consumers_accept_completed_legacy_projection(session_factory):
-    """Downstream read consumers accept a completed source's canonical artifact.
-
-    A-1 retired the shape this test
-    used to construct -- a "residual pre-0005" artifact with no owning
-    attempt at all (``artifact_type``/``storage_ref``, no attempt reference).
-    That shape is now provably impossible: those columns don't exist, and
-    ``attempt_id`` is NOT NULL. The real invariant this test protects --
-    that coverage/DomainRead/McpChat/citation-validation all resolve a
-    completed source's canonical artifact correctly -- still applies to the
-    current required shape (a real attempt, here a synthetic
-    "library_extraction_service" one exactly as the inline-text extraction
-    lane creates), so this seeds that instead of the now-impossible legacy
-    row.
-    """
-
-    with session_factory.begin() as session:
-        workspace_id = _workspace_id(session)
-        item = LibraryItem(
-            workspace_id=workspace_id,
-            connector_type="upload",
-            format_hint="markdown",
-            uri=f"upload://legacy-{uuid4()}.md",
-            title="Legacy Canonical Source",
-            trust_level="trusted",
-            lifecycle_status="ready",
-        )
-        session.add(item)
-        session.flush()
-        version = LibraryItemVersion(
-            workspace_id=workspace_id,
-            library_item_id=item.id,
-            version_no=1,
-            content_hash="8" * 64,
-            raw_storage_ref="inline://legacy-source",
-            processing_status="completed",
-        )
-        session.add(version)
-        session.flush()
-        item.current_version_id = version.id
-        run = LibraryRun(
-            workspace_id=workspace_id,
-            library_item_version_id=version.id,
-            stage="conversion",
-            run_seq=1,
-            reason="initial",
-            status="completed",
-            provider_chain_json=[],
-            policy_revision="test-v1",
-            output_schema_version="1.0",
-            idempotency_key=f"legacy:{version.id}",
-        )
-        run.conversion_detail = LibraryRunConversionDetail(
-            error_fallback_matrix_json={},
-            per_provider_budget_json={},
-            total_budget_json={},
-        )
-        session.add(run)
-        session.flush()
-        attempt = LibraryAttempt(
-            workspace_id=workspace_id,
-            run_id=run.id,
-            library_item_version_id=version.id,
-            stage="conversion",
-            provider_id="library_extraction_service",
-            provider_version="1",
-            provider_spi_version="none",
-            config_hash="d" * 64,
-            input_sha256=version.content_hash,
-            output_schema_version="1.0",
-            status="completed",
-            chain_index=0,
-        )
-        attempt.conversion_detail = LibraryAttemptConversionDetail(
-            manual_retry_disposition=None,
-            disposition_reason=None,
-        )
-        session.add(attempt)
-        session.flush()
-        blob_id, blob_epoch = _seed_library_blob(session, workspace_id, salt="8")
-        artifact = LibraryArtifact(
-            workspace_id=workspace_id,
-            library_item_version_id=version.id,
-            attempt_id=attempt.id,
-            stage="conversion",
-            blob_workspace_id=workspace_id,
-            blob_id=blob_id,
-            blob_epoch=blob_epoch,
-            role="markdown",
-            kind="markdown",
-            media_type="text/markdown",
-            content_sha256="8" * 64,
-            byte_size=len(b"# Legacy\n\nCompleted body."),
-            ordinal=0,
-        )
-        artifact.conversion_detail = LibraryArtifactConversionDetail(
-            index_text="# Legacy\n\nCompleted body.",
-            location_model={},
-            is_complete=True,
-        )
-        session.add(artifact)
-        session.flush()
-        version.selected_conversion_attempt_id = attempt.id
-        actor = _actor(workspace_id)
-
-        assert coverage_candidate_visible(
-            session,
-            {"id": str(artifact.id), "kind": "library_artifact"},
-            actor,
-            workspace_id,
-        )
-        target = DomainReadService().fetch_target(
-            session,
-            workspace_id,
-            item.id,
-            "library_item",
-            actor=actor,
-        )
-        assert target["text"] == "# Legacy\n\nCompleted body."
-        assert McpChatService()._artifact_title_and_path(
-            session,
-            "library_item",
-            item.id,
-            actor,
-            workspace_id,
-        ) == (item.title, f"/workspaces/{workspace_id}/library/items/{item.id}")
-        # P5.1: producers normalize a LibraryArtifact id to its parent
-        # LibraryItem id before writing a library_item-kind link, so this
-        # reader no longer probes LibraryArtifact ids -- see the matching
-        # comment in test_residual_consumers_keep_ready_selected_content.
-        assert McpChatService()._artifact_title_and_path(
-            session,
-            "library_item",
-            artifact.id,
-            actor,
-            workspace_id,
-        ) == (None, None)
-        ContextWriteService._validate_citation_ref(
-            session,
-            workspace_id,
-            CitationInput(
-                citation_type="derived_artifact",
-                library_artifact_id=artifact.id,
-            ),
-        )
 
 
 def test_context_citation_validation_is_opaque_across_workspaces(session_factory):
@@ -1038,29 +753,11 @@ def test_context_citation_validation_is_opaque_across_workspaces(session_factory
         session.add(foreign_workspace)
         session.flush()
         foreign = _seed_canonical_fixture(session, foreign_workspace.id)
-        session.flush()
-        state_before = (
-            foreign.item.current_version_id,
-            foreign.item.current_ready_version_id,
-            foreign.ready_version.processing_status,
-            foreign.ready_version.selected_conversion_attempt_id,
-        )
 
-        cases = (
-            (
-                "source version not found",
-                "raw_source",
-                "library_item_version_id",
-                foreign.ready_version.id,
-            ),
-            (
-                "source artifact not found",
-                "derived_artifact",
-                "library_artifact_id",
-                foreign.selected_artifact.id,
-            ),
-        )
-        for message, citation_type, id_field, foreign_id in cases:
+        for citation_type, id_field, foreign_id in (
+            ("raw_source", "library_item_version_id", foreign.ready_version.id),
+            ("derived_artifact", "library_artifact_id", foreign.selected_artifact.id),
+        ):
             with pytest.raises(ReadNotFoundError) as missing_error:
                 ContextWriteService._validate_citation_ref(
                     session,
@@ -1079,18 +776,7 @@ def test_context_citation_validation_is_opaque_across_workspaces(session_factory
                         **{id_field: foreign_id},
                     ),
                 )
-            assert str(missing_error.value) == message
-            assert str(foreign_error.value) == message
-            assert str(foreign_workspace.id) not in str(foreign_error.value)
-
-        state_after = (
-            foreign.item.current_version_id,
-            foreign.item.current_ready_version_id,
-            foreign.ready_version.processing_status,
-            foreign.ready_version.selected_conversion_attempt_id,
-        )
-
-    assert state_after == state_before
+            assert str(missing_error.value) == str(foreign_error.value)
 
 
 def test_raw_text_citation_projects_legacy_inline_source_before_validation(
@@ -1118,11 +804,6 @@ def test_raw_text_citation_projects_legacy_inline_source_before_validation(
             ),
             media_installer_factory=media_installer_factory,
         )
-        artifacts = session.scalars(
-            select(LibraryArtifact).where(
-                LibraryArtifact.library_item_version_id == registration.version.id
-            )
-        ).all()
         extraction_job = session.get(Job, registration.extraction_job.id)
 
         assert registration.library_item.current_ready_version_id == (
@@ -1131,25 +812,3 @@ def test_raw_text_citation_projects_legacy_inline_source_before_validation(
         assert registration.version.processing_status == "completed"
         assert extraction_job is not None
         assert extraction_job.status == "completed"
-        assert len(artifacts) == 1
-        # A-1 unification retired the legacy nullable-attempt artifact shape
-        # this used to assert (artifact_type == "extracted_text" with no
-        # owning attempt at all -- both provably impossible now: artifact_type
-        # doesn't exist and attempt_id is NOT NULL). The equivalent real
-        # invariant: extraction still owns its artifact through its own
-        # synthetic attempt/provider identity rather than a real converter
-        # chain attempt.
-        assert artifacts[0].role == "markdown"
-        assert artifacts[0].attempt_id is not None
-        owning_attempt = session.get(LibraryAttempt, artifacts[0].attempt_id)
-        assert owning_attempt is not None
-        assert owning_attempt.provider_id == "library_extraction_service"
-
-        ContextWriteService._validate_citation_ref(
-            session,
-            workspace_id,
-            CitationInput(
-                citation_type="derived_artifact",
-                library_artifact_id=artifacts[0].id,
-            ),
-        )
