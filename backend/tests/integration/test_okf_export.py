@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 import pytest
+import yaml
 from sqlalchemy import select
 
 from backend.models.context import ContextPage, ContextPageVersion
@@ -74,7 +75,6 @@ def test_export_workspace_bundle_respects_visibility(session_factory):
         )
 
     assert "index.md" in viewer_bundle
-    assert f"/p/{workspace_id}/{alpha.id}" in viewer_bundle
     concept = viewer_bundle[f"/p/{workspace_id}/{alpha.id}"]
     assert concept.startswith("---\n")
     assert "type: concept" in concept
@@ -85,9 +85,6 @@ def test_export_workspace_bundle_respects_visibility(session_factory):
 
 
 def test_rendered_concept_has_exactly_one_frontmatter_block(page_service):
-    """A-2: editor-saved bodies carry an upserted embedded frontmatter block;
-    the rendered OKF concept must strip it (one block, no title: in body)."""
-
     from backend.utils.frontmatter_header import edit_header
 
     body = edit_header(
@@ -101,7 +98,7 @@ def test_rendered_concept_has_exactly_one_frontmatter_block(page_service):
         body_md=body,
         actor_kind="human",
         actor_id="tester",
-        aliases=["A2 Alias"],
+        aliases=["A2 Alias", "별칭"],
         actor_provenance="browser_session",
     )
     with page_service.session_factory() as session:
@@ -112,11 +109,10 @@ def test_rendered_concept_has_exactly_one_frontmatter_block(page_service):
             session, workspace_id, actor=None, workspace_slug="default"
         )
     doc = next(body for url, body in bundle.items() if url != "index.md")
-    assert doc.count("---\n") + doc.count("\n---") >= 2  # opening+closing exist
     # exactly one frontmatter block: after the first closing '---', no more
     head, _, rest = doc.partition("\n---\n")
     assert rest.count("\n---\n") == 0
-    # body region carries prose, not a second title: key
     assert rest.strip().startswith("Real first paragraph.")
-    # aliases projected into OKF frontmatter
-    assert "aliases:" in head or "aliases:" in doc.split("\n---\n")[0]
+    header = yaml.safe_load(head.removeprefix("---\n"))
+    assert header["aliases"] == ["A2 Alias", "별칭"]
+    assert header["tags"] == ["t1"]

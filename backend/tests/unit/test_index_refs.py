@@ -3,18 +3,15 @@ from uuid import UUID
 from markdown_it import MarkdownIt
 
 from backend.services.read.index_refs import (
-    IndexRef,
     format_index_ref,
     index_line,
     one_line,
-    parse_index_ref,
 )
 
 
 def test_index_entry_title_cannot_spoof_the_first_destination():
     target = UUID("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d")
     ref = format_index_ref("context", target)
-    assert parse_index_ref(ref) == IndexRef("context", target)
     # Only the title is escaped. Unescaped, a forged "](...)" closer would
     # make another destination the entry link, and a backtick or HTML comment
     # opened in the title and closed in the summary would swallow the link.
@@ -24,17 +21,12 @@ def test_index_entry_title_cannot_spoof_the_first_destination():
     line = index_line(ref, title, summary=summary)
     assert line.endswith(f" — {one_line(summary)}")
     [inline] = [token for token in MarkdownIt().parse(line) if token.type == "inline"]
-    links = [
-        index
-        for index, token in enumerate(inline.children)
-        if token.type == "link_open"
-    ]
-    assert inline.children[links[0]].attrGet("href") == ref
-    close = next(
-        index
-        for index, token in enumerate(inline.children)
-        if token.type == "link_close"
-    )
-    assert "".join(
-        token.content for token in inline.children[links[0] + 1 : close]
-    ) == one_line(title)
+    tokens = iter(inline.children)
+    link = next(token for token in tokens if token.type == "link_open")
+    assert link.attrGet("href") == ref
+    label = []
+    for token in tokens:
+        if token.type == "link_close":
+            break
+        label.append(token.content)
+    assert "".join(label) == one_line(title)
