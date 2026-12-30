@@ -227,12 +227,6 @@ def latest_saved_context_draft_version_expression(actor: ActorContext | None):
     ).scalar_subquery()
 
 
-def searchable_context_version_expression(actor: ActorContext | None):
-    """SQL counterpart of the latest-slot search projection."""
-
-    return editable_head_context_version_expression(actor)
-
-
 def editable_head_context_version_expression(actor: ActorContext | None):
     """SQL counterpart of the writer's unchanged latest-slot base."""
 
