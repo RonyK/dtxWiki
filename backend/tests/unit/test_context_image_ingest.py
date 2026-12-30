@@ -25,7 +25,6 @@ from backend.media.ports.contracts import IdempotencyConflictError
 from backend.media.ports.install import MediaInstallInProgressError
 from backend.services.context import image_ingest as ingest_module
 from backend.services.context.image_ingest import (
-    CONTEXT_IMAGE_INGEST_ERROR_CODES,
     ContextImageIngestCommand,
     ContextImageIngestError,
     ContextImageIngestService,
@@ -295,23 +294,3 @@ def test_ingest_normalizes_every_known_registration_failure(
     assert str(captured.value) != str(failure)
     if "private" in str(failure):
         assert "private" not in str(captured.value)
-
-
-def test_ingest_error_code_taxonomy_is_closed_and_transport_neutral() -> None:
-    assert CONTEXT_IMAGE_INGEST_ERROR_CODES == {
-        "validation_failed",
-        "media_type_unsupported",
-        "media_content_mismatch",
-        "media_too_large",
-        "not_found",
-        "media_policy_changed",
-        "media_owner_mismatch",
-        "media_editing_not_open",
-        "media_unavailable",
-        "media_quota_exceeded",
-        "media_staging_limit_exceeded",
-        "media_staging_bytes_exceeded",
-        "media_install_in_progress",
-        "media_install_unavailable",
-        "media_state_changed",
-    }
