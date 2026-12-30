@@ -307,7 +307,7 @@ def _entry_line(entry: HeaderEntry) -> str:
         return _one_line(str(entry.value))
     if entry.items and not any(item.nested for item in entry.items):
         return _one_line(entry.line[1:-1])  # a plain list needs no brackets
-    return _one_line(entry.line if entry.text is None else entry.text)
+    return _one_line(entry.line)
 
 
 def _one_line(text: str) -> str:

@@ -160,7 +160,8 @@ class HeaderEntry:
     raw: str | None = None
     # The value is not YAML and was read as text.
     broken: bool = False
-    # A list or a mapping in one line, each scalar as written; else "".
+    # The value as text, a list or a mapping in one line. Cut where aliases
+    # repeat too much; empty for a broken value.
     line: str = ""
 
 
@@ -209,6 +210,7 @@ class _Node:
     items: tuple[HeaderItem, ...] | None = None
     entries: tuple[tuple[_Node, _Node], ...] = ()
     parts: tuple[_Node, ...] = ()
+    is_alias: bool = False
     block: bool = False
     is_mapping: bool = False
     plain: bool = False
@@ -335,6 +337,8 @@ class _Reader:
         self.events = yaml.parse(readable, Loader=_loader(readable))
         self.anchors = {} if anchors is None else anchors
         self.repeated: HeaderProblem | None = None
+        # Aliases can repeat a long text: how much they may add to all lines.
+        self.room = 2 * len(self.text)
 
     def read(self) -> Header:
         document = self._next()
@@ -366,7 +370,7 @@ class _Reader:
                 items=value.items,
                 block=value.block,
                 raw=self.text[value.start : value.end] if value.plain else None,
-                line=self._line(value) if value.text is None else "",
+                line=self._line(value),
             )
             for key, value in root.entries
         )
@@ -397,29 +401,29 @@ class _Reader:
 
     def _line(self, node: _Node) -> str:
         words: list[str] = []
-        # Aliases can repeat a long text: never more than twice the header.
-        room = 2 * len(self.text)
 
-        def add(node: _Node) -> None:
-            nonlocal room
-            if room <= 0:
+        def add(node: _Node, repeated: bool) -> None:
+            # What is written in place is always whole; only aliases are cut.
+            repeated = repeated or node.is_alias
+            if repeated and self.room <= 0:
                 return
             if node.text is not None:
-                words.append(node.text)
-                room -= len(node.text) + 1
-                return
-            words.append("{" if node.is_mapping else "[")
-            for index, part in enumerate(node.entries or node.parts):
-                if index:
-                    words.append(", ")
-                if node.is_mapping:
-                    key, part = part
-                    add(key)
-                    words.append(": ")
-                add(part)
-            words.append("}" if node.is_mapping else "]")
+                words.append(node.text[: self.room] if repeated else node.text)
+            else:
+                words.append("{" if node.is_mapping else "[")
+                for index, part in enumerate(node.entries or node.parts):
+                    if index:
+                        words.append(", ")
+                    if node.is_mapping:
+                        key, part = part
+                        add(key, repeated)
+                        words.append(": ")
+                    add(part, repeated)
+                words.append("}" if node.is_mapping else "]")
+            if repeated:
+                self.room -= len(node.text or "") + 4  # and what joins it
 
-        add(node)
+        add(node, False)
         return "".join(words)
 
     def _next(self) -> yaml.Event:
@@ -442,6 +446,7 @@ class _Reader:
                 items=target.items,
                 entries=target.entries,
                 parts=target.parts,
+                is_alias=True,
                 is_mapping=target.is_mapping,
             )
         if isinstance(event, yaml.ScalarEvent):
