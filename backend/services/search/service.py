@@ -3,7 +3,7 @@
 import base64
 import json
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -70,30 +70,16 @@ from backend.utils.page_frontmatter import is_page_type
 # Library routes. The canonical definitions live in retrieval.keyword.
 __all__ = [
     "SearchService",
-    "ranked_result_types",
     "can_read_restricted_library_items",
     "restricted_library_permission_note",
     "SEARCH_SCOPES",
     "RESTRICTED_LIBRARY_TRUST_LEVELS",
     "EXCLUDED_LIBRARY_LIFECYCLE_STATUSES",
-    "APPLIED_SEARCH_FILTERS",
-    "ADVISORY_SEARCH_FILTERS",
 ]
 
 logger = logging.getLogger("dtxwiki.search")
 
 _CURSOR_VERSION = 1
-APPLIED_SEARCH_FILTERS = frozenset(
-    {
-        "include_agents",
-        "context_type",
-        "status",
-        "connector_type",
-        "format_hint",
-        "trust_level",
-    }
-)
-ADVISORY_SEARCH_FILTERS = frozenset({"tag", "date_from", "date_to"})
 _TRIGRAM_CANDIDATE_LIMIT = 200
 _TRIGRAM_MIN_SIMILARITY = 0.50
 _TRIGRAM_MAX_QUERY_CHARS = 160
@@ -1069,10 +1055,6 @@ class SearchService:
             candidate for index, candidate in enumerate(candidates) if index not in seen
         ]
         return reordered + leftover + tail
-
-
-def ranked_result_types(results: Iterable[RankedResult]) -> set[str]:
-    return {result.type for result in results}
 
 
 def can_read_restricted_library_items(actor: ActorContext | None) -> bool:
