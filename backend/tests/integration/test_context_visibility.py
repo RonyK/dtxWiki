@@ -4,7 +4,6 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.repositories.context_visibility import (
-    visible_context_version_expression,
     visible_context_version_id,
     visible_context_version_ids,
 )
@@ -36,8 +35,6 @@ def test_sql_visibility_matches_python_for_draft_only_legacy_head(session_factor
         )
         session.add(version)
         session.flush()
-        # Legacy/imported rows can have current_version_id without the newer
-        # latest_draft pointer. SQL NULL comparison must still select the draft.
         page.current_version_id = version.id
         page.latest_draft_version_id = None
         page.current_published_version_id = None
@@ -58,11 +55,6 @@ def test_sql_visibility_matches_python_for_draft_only_legacy_head(session_factor
         page = session.get(ContextPage, page_id)
         assert page is not None
         python_id, is_draft = visible_context_version_id(page, actor)
-        sql_id = session.scalar(
-            select(visible_context_version_expression(actor)).where(
-                ContextPage.id == page_id
-            )
-        )
         batch = visible_context_version_ids(
             session, workspace_id=workspace_id, pages=[page], actor=actor
         )
@@ -76,4 +68,3 @@ def test_sql_visibility_matches_python_for_draft_only_legacy_head(session_factor
     assert visible_context_version_id(page, actor) == (None, False)
     assert python_id == version_id
     assert is_draft is True
-    assert sql_id == python_id

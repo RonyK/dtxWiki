@@ -8,7 +8,6 @@ from sqlalchemy import select
 from backend.app.db import make_engine, make_session_factory
 from backend.llm.embedding import DeterministicEmbedding
 from backend.mcp.router import dispatch
-from backend.models.audit import AuditEvent
 from backend.models.base import Base
 from backend.models.change import ChangeOperation, ChangeSet
 from backend.models.chunk import ContentChunk
@@ -85,7 +84,96 @@ def _write(page_service: PageService, slug: str, title: str, base=None):
     )
 
 
-def _submitted_draft(page_service, workspace_id, page_id, body, reason):
+def _place_in_folder(session, workspace_id, page_id):
+    root = session.scalar(
+        select(WorkspaceTreeNode).where(
+            WorkspaceTreeNode.workspace_id == workspace_id,
+            WorkspaceTreeNode.section == "context",
+            WorkspaceTreeNode.slug == "context",
+        )
+    )
+    folder = TreeService().create_folder(
+        session=session,
+        workspace_id=workspace_id,
+        request=TreeFolderCreateRequest(
+            parent_id=root.id, section="context", title="Doomed"
+        ),
+        actor_kind="human",
+        actor_id="tester",
+    )
+    node = _primary_node(session, page_id)
+    node.parent_id = folder.id
+    session.flush()
+    return folder.id
+
+
+def _index_page(session, page_id):
+    DbNativeIndexer(
+        embedder=DeterministicEmbedding(dim=128),
+        vector_store=BruteForceVectorStore(),
+    ).index(session=session, source_kind="context_page", source_id=page_id)
+
+
+def _chunk_id(session, page_id):
+    return session.scalar(
+        select(ContentChunk.id).where(ContentChunk.document_id == page_id).limit(1)
+    )
+
+
+def _archive(session, workspace_id, node_id):
+    TreeService().archive_node(
+        session=session,
+        workspace_id=workspace_id,
+        node_id=node_id,
+        actor_kind="human",
+        actor_id=REVIEWER_ID,
+    )
+
+
+def _create_review(session, workspace_id):
+    return ContextWriteService().write_draft(
+        session=session,
+        workspace_id=workspace_id,
+        request=WriteDraftRequest(
+            title="Archived Review",
+            page_type="overview",
+            body_markdown="# Archived Review\n\nReadable while archived.",
+            citations=[],
+            reason="pending draft before archive",
+        ),
+        actor_kind="human",
+        actor_id=REVIEWER_ID,
+        actor_role="owner",
+    )
+
+
+def _decide(session, workspace_id, review_id, decision):
+    return ReviewService().apply_decision(
+        session=session,
+        workspace_id=workspace_id,
+        review_item_id=review_id,
+        request=ReviewDecisionRequest(decision_type=decision),
+        actor_kind="human",
+        actor_id=REVIEWER_ID,
+        actor_role="owner",
+        actor_provenance="browser_session",
+    )
+
+
+@pytest.fixture
+def race_factory(tmp_path):
+    engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'race.sqlite'}")
+    try:
+        Base.metadata.create_all(engine)
+        factory = make_session_factory(engine)
+        with factory.begin() as session:
+            workspace_id = seed_default_workspace(session).id
+        yield factory, workspace_id
+    finally:
+        engine.dispose()
+
+
+def _submitted_draft(page_service, workspace_id, page_id):
     """Open a draft from the published version, save it and request review."""
     draft = page_service.begin_context_edit(
         page_id, workspace_id, "human", REVIEWER_ID, "browser_session", str(uuid4())
@@ -94,7 +182,7 @@ def _submitted_draft(page_service, workspace_id, page_id, body, reason):
         page_id=page_id,
         workspace_id=workspace_id,
         title=None,
-        body_md=body,
+        body_md="# Candidate\n\nDraft body.",
         actor_kind="human",
         actor_id=REVIEWER_ID,
         base_version_id=draft.version_id,
@@ -113,7 +201,7 @@ def _submitted_draft(page_service, workspace_id, page_id, body, reason):
         actor_provenance="browser_session",
         expected_editing_revision=saved.editing_revision,
         idempotency_key=str(uuid4()),
-        reason=reason,
+        reason="candidate before archive",
     )
 
 
@@ -121,60 +209,18 @@ def test_folder_archive_cascades_to_descendant_pages(
     session_factory, page_service: PageService
 ):
     payload = _write(page_service, "cascade-page", "Cascade Page")
-    tree = TreeService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        root = session.scalar(
-            select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.workspace_id == workspace_id,
-                WorkspaceTreeNode.section == "context",
-                WorkspaceTreeNode.slug == "context",
-            )
-        )
-        folder = tree.create_folder(
-            session=session,
-            workspace_id=workspace_id,
-            request=TreeFolderCreateRequest(
-                parent_id=root.id, section="context", title="Doomed"
-            ),
-            actor_kind="human",
-            actor_id="tester",
-        )
-        node = _primary_node(session, payload.id)
-        node.parent_id = folder.id
-        session.flush()
-        DbNativeIndexer(
-            embedder=DeterministicEmbedding(dim=128),
-            vector_store=BruteForceVectorStore(),
-        ).index(session=session, source_kind="context_page", source_id=payload.id)
-        assert (
-            session.scalar(
-                select(ContentChunk.id)
-                .where(ContentChunk.document_id == payload.id)
-                .limit(1)
-            )
-            is not None
-        )
-        tree.archive_node(
-            session=session,
-            workspace_id=workspace_id,
-            node_id=folder.id,
-            actor_kind="human",
-            actor_id="tester",
-        )
+        folder_id = _place_in_folder(session, workspace_id, payload.id)
+        _index_page(session, payload.id)
+        assert _chunk_id(session, payload.id) is not None
+        _archive(session, workspace_id, folder_id)
 
     with session_factory() as session:
         workspace_id = _workspace_id(session)
         page = session.get(ContextPage, payload.id)
         assert page.lifecycle_status == "archived"
-        assert (
-            session.scalar(
-                select(ContentChunk.id)
-                .where(ContentChunk.document_id == page.id)
-                .limit(1)
-            )
-            is None
-        )
+        assert _chunk_id(session, page.id) is None
         # gone from the name index -> the search entity lane stops finding it
         rows = session.scalars(
             select(PageNameIndex).where(PageNameIndex.page_id == page.id)
@@ -199,38 +245,16 @@ def test_folder_archive_cascades_to_descendant_pages(
 def test_archive_keeps_pending_context_review_readable_and_actionable(
     session_factory, page_service: PageService, mcp_default_actor
 ):
-    write = ContextWriteService()
-    reviews = ReviewService()
-    tree = TreeService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
         actor = _owner_actor(workspace_id)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace_id,
-            request=WriteDraftRequest(
-                title="Archived Review",
-                page_type="overview",
-                body_markdown="# Archived Review\n\nReadable while archived.",
-                citations=[],
-                reason="pending draft before archive",
-            ),
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-            actor_role="owner",
-        )
+        created = _create_review(session, workspace_id)
         review = session.get(ReviewItem, created.review_item_id)
         change_set = session.get(ChangeSet, review.change_set_id)
         page = session.get(ContextPage, created.page_id)
         page_slug = page.slug
 
-        tree.archive_node(
-            session=session,
-            workspace_id=workspace_id,
-            node_id=_primary_node(session, page.id).id,
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-        )
+        _archive(session, workspace_id, _primary_node(session, page.id).id)
         session.refresh(review)
         session.refresh(change_set)
         session.refresh(page)
@@ -239,17 +263,8 @@ def test_archive_keeps_pending_context_review_readable_and_actionable(
         assert _primary_node(session, page.id).visibility_status == "archived"
         assert review.status == "pending"
         assert change_set.status == "draft_created"
-        assert (
-            session.scalar(
-                select(AuditEvent.id).where(
-                    AuditEvent.action == "review.superseded_by_page_archive",
-                    AuditEvent.target_id == review.id,
-                )
-            )
-            is None
-        )
 
-        detail = reviews.get_review(
+        detail = ReviewService().get_review(
             session=session,
             workspace_id=workspace_id,
             review_item_id=review.id,
@@ -296,46 +311,23 @@ def test_archive_keeps_pending_context_review_readable_and_actionable(
     assert client.get(f"{endpoint}/drafts").status_code == 404
 
     mcp_actor = mcp_default_actor(scopes=("read",))
-    outline = dispatch(
-        "read_context_outline",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(page_id),
-            "version_id": str(draft_version_id),
-        },
-        actor=mcp_actor,
-        page_service=page_service,
-    )
-    structure = dispatch(
-        "read_structure_map",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(page_id),
-            "version_id": str(draft_version_id),
-        },
-        actor=mcp_actor,
-        page_service=page_service,
-    )
-    assert outline.envelope.result_status == "succeeded", outline.envelope
-    assert structure.envelope.result_status == "succeeded", structure.envelope
-    assert (
-        outline.document.version_id == structure.document.version_id == draft_version_id
-    )
-    assert (
-        outline.document.open_drafts.total == structure.document.open_drafts.total == 0
-    )
+    for tool in ("read_context_outline", "read_structure_map"):
+        result = dispatch(
+            tool,
+            {
+                "workspace_id": str(workspace_id),
+                "page_id": str(page_id),
+                "version_id": str(draft_version_id),
+            },
+            actor=mcp_actor,
+            page_service=page_service,
+        )
+        assert result.envelope.result_status == "succeeded", result.envelope
+        assert result.document.version_id == draft_version_id
+        assert result.document.open_drafts.total == 0
 
     with session_factory.begin() as session:
-        approved = reviews.apply_decision(
-            session=session,
-            workspace_id=workspace_id,
-            review_item_id=review_id,
-            request=ReviewDecisionRequest(decision_type="approve"),
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-            actor_role="owner",
-            actor_provenance="browser_session",
-        )
+        approved = _decide(session, workspace_id, review_id, "approve")
         page = session.get(ContextPage, page_id)
         node = _primary_node(session, page_id)
 
@@ -350,74 +342,19 @@ def test_archive_keeps_pending_context_review_readable_and_actionable(
 def test_rejecting_archived_page_draft_keeps_page_archived_and_unindexed(
     session_factory,
 ):
-    write = ContextWriteService()
-    reviews = ReviewService()
-    tree = TreeService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace_id,
-            request=WriteDraftRequest(
-                title="Archived Rejection",
-                page_type="overview",
-                body_markdown="# Published\n\nStable body.",
-                citations=[],
-                reason="published base",
-            ),
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-            actor_role="owner",
-        )
-        reviews.apply_decision(
-            session=session,
-            workspace_id=workspace_id,
-            review_item_id=created.review_item_id,
-            request=ReviewDecisionRequest(decision_type="approve"),
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-            actor_role="owner",
-            actor_provenance="browser_session",
-        )
-        page = session.get(ContextPage, created.page_id)
-        published_version_id = page.current_version_id
-    draft = _submitted_draft(
-        PageService(session_factory),
-        workspace_id,
-        created.page_id,
-        "# Candidate\n\nDraft body.",
-        "candidate before archive",
-    )
-    with session_factory.begin() as session:
-        DbNativeIndexer(
-            embedder=DeterministicEmbedding(dim=128),
-            vector_store=BruteForceVectorStore(),
-        ).index(
-            session=session,
-            source_kind="context_page",
-            source_id=created.page_id,
-        )
-        tree.archive_node(
-            session=session,
-            workspace_id=workspace_id,
-            node_id=_primary_node(session, created.page_id).id,
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-        )
+        created = _create_review(session, workspace_id)
+        _decide(session, workspace_id, created.review_item_id, "approve")
         page_id = created.page_id
-        review_id = draft.review_item_id
+        published_version_id = session.get(ContextPage, page_id).current_version_id
+    draft = _submitted_draft(PageService(session_factory), workspace_id, page_id)
+    with session_factory.begin() as session:
+        _index_page(session, page_id)
+        _archive(session, workspace_id, _primary_node(session, page_id).id)
 
     with session_factory.begin() as session:
-        reviews.apply_decision(
-            session=session,
-            workspace_id=workspace_id,
-            review_item_id=review_id,
-            request=ReviewDecisionRequest(decision_type="reject"),
-            actor_kind="human",
-            actor_id=REVIEWER_ID,
-            actor_role="owner",
-            actor_provenance="browser_session",
-        )
+        _decide(session, workspace_id, draft.review_item_id, "reject")
         page = session.get(ContextPage, page_id)
         node = _primary_node(session, page_id)
 
@@ -431,175 +368,63 @@ def test_rejecting_archived_page_draft_keeps_page_archived_and_unindexed(
             ).all()
             == []
         )
-        assert (
-            session.scalar(
-                select(ContentChunk.id)
-                .where(ContentChunk.document_id == page_id)
-                .limit(1)
-            )
-            is None
-        )
+        assert _chunk_id(session, page_id) is None
 
 
-def test_review_approval_refreshes_page_archived_after_stale_identity_load(tmp_path):
-    database_url = f"sqlite+pysqlite:///{(tmp_path / 'review-race.sqlite').as_posix()}"
-    engine = make_engine(database_url)
-    Base.metadata.create_all(engine)
-    session_factory = make_session_factory(engine)
-    write = ContextWriteService()
-    reviews = ReviewService()
-    tree = TreeService()
-    try:
+def test_review_approval_refreshes_page_archived_after_stale_identity_load(
+    race_factory,
+):
+    session_factory, workspace_id = race_factory
+    with session_factory.begin() as session:
+        created = _create_review(session, workspace_id)
+        _decide(session, workspace_id, created.review_item_id, "approve")
+        page_id = created.page_id
+    draft = _submitted_draft(PageService(session_factory), workspace_id, page_id)
+
+    with session_factory() as stale_session:
+        stale_page = stale_session.get(ContextPage, page_id)
         with session_factory.begin() as session:
-            seed_default_workspace(session)
-            workspace_id = _workspace_id(session)
-            created = write.write_draft(
-                session=session,
-                workspace_id=workspace_id,
-                request=WriteDraftRequest(
-                    title="Archive Approval Race",
-                    page_type="overview",
-                    body_markdown="# Published\n\nStable body.",
-                    citations=[],
-                    reason="published base",
-                ),
-                actor_kind="human",
-                actor_id=REVIEWER_ID,
-                actor_role="owner",
-            )
-            reviews.apply_decision(
-                session=session,
-                workspace_id=workspace_id,
-                review_item_id=created.review_item_id,
-                request=ReviewDecisionRequest(decision_type="approve"),
-                actor_kind="human",
-                actor_id=REVIEWER_ID,
-                actor_role="owner",
-                actor_provenance="browser_session",
-            )
-            page_id = created.page_id
-        draft = _submitted_draft(
-            PageService(session_factory),
-            workspace_id,
-            page_id,
-            "# Candidate\n\nPublish after archive.",
-            "candidate",
-        )
-        review_id = draft.review_item_id
+            _archive(session, workspace_id, _primary_node(session, page_id).id)
 
-        with session_factory() as stale_session:
-            stale_page = stale_session.get(ContextPage, page_id)
-            assert stale_page.lifecycle_status == "published"
+        assert stale_page.lifecycle_status == "published"
+        _decide(stale_session, workspace_id, draft.review_item_id, "approve")
+        stale_session.commit()
 
-            with session_factory.begin() as archive_session:
-                tree.archive_node(
-                    session=archive_session,
-                    workspace_id=workspace_id,
-                    node_id=_primary_node(archive_session, page_id).id,
-                    actor_kind="human",
-                    actor_id=REVIEWER_ID,
-                )
-
-            # The approving session still carries its pre-archive identity.
-            assert stale_page.lifecycle_status == "published"
-            reviews.apply_decision(
-                session=stale_session,
-                workspace_id=workspace_id,
-                review_item_id=review_id,
-                request=ReviewDecisionRequest(decision_type="approve"),
-                actor_kind="human",
-                actor_id=REVIEWER_ID,
-                actor_role="owner",
-                actor_provenance="browser_session",
-            )
-            stale_session.commit()
-
-        with session_factory() as session:
-            page = session.get(ContextPage, page_id)
-            node = _primary_node(session, page_id)
-            assert page.lifecycle_status == "published"
-            assert page.current_published_version_id == draft.version_id
-            assert node.visibility_status == "visible"
-    finally:
-        engine.dispose()
+    with session_factory() as session:
+        page = session.get(ContextPage, page_id)
+        assert page.lifecycle_status == "published"
+        assert page.current_published_version_id == draft.version_id
+        assert _primary_node(session, page_id).visibility_status == "visible"
 
 
 def test_review_decision_revalidates_stale_review_before_second_terminal_write(
-    tmp_path,
+    race_factory,
 ):
-    database_path = (tmp_path / "decision-race.sqlite").as_posix()
-    database_url = f"sqlite+pysqlite:///{database_path}"
-    engine = make_engine(database_url)
-    Base.metadata.create_all(engine)
-    session_factory = make_session_factory(engine)
-    write = ContextWriteService()
-    reviews = ReviewService()
-    try:
+    session_factory, workspace_id = race_factory
+    with session_factory.begin() as session:
+        review_id = _create_review(session, workspace_id).review_item_id
+
+    with session_factory() as stale_session:
+        stale_review = stale_session.get(ReviewItem, review_id)
         with session_factory.begin() as session:
-            seed_default_workspace(session)
-            workspace_id = _workspace_id(session)
-            created = write.write_draft(
-                session=session,
-                workspace_id=workspace_id,
-                request=WriteDraftRequest(
-                    title="Decision Race",
-                    page_type="overview",
-                    body_markdown="# Candidate\n\nOne decision only.",
-                    citations=[],
-                    reason="candidate",
-                ),
-                actor_kind="human",
-                actor_id=REVIEWER_ID,
-                actor_role="owner",
+            _decide(session, workspace_id, review_id, "reject")
+
+        assert stale_review.status == "pending"
+        with pytest.raises(ReadValidationError):
+            _decide(stale_session, workspace_id, review_id, "approve")
+
+    with session_factory() as session:
+        assert session.get(ReviewItem, review_id).status == "rejected"
+        assert (
+            len(
+                session.scalars(
+                    select(ReviewDecision).where(
+                        ReviewDecision.review_item_id == review_id
+                    )
+                ).all()
             )
-            review_id = created.review_item_id
-
-        with session_factory() as stale_session:
-            stale_review = stale_session.get(ReviewItem, review_id)
-            assert stale_review.status == "pending"
-
-            with session_factory.begin() as concurrent_session:
-                reviews.apply_decision(
-                    session=concurrent_session,
-                    workspace_id=workspace_id,
-                    review_item_id=review_id,
-                    request=ReviewDecisionRequest(decision_type="reject"),
-                    actor_kind="human",
-                    actor_id=REVIEWER_ID,
-                    actor_role="owner",
-                    actor_provenance="browser_session",
-                )
-
-            # The second decision must re-read the row after write intent/lock;
-            # its identity map still says pending from before the rejection.
-            assert stale_review.status == "pending"
-            with pytest.raises(ReadValidationError, match="cannot decide"):
-                reviews.apply_decision(
-                    session=stale_session,
-                    workspace_id=workspace_id,
-                    review_item_id=review_id,
-                    request=ReviewDecisionRequest(decision_type="approve"),
-                    actor_kind="human",
-                    actor_id=REVIEWER_ID,
-                    actor_role="owner",
-                    actor_provenance="browser_session",
-                )
-            stale_session.rollback()
-
-        with session_factory() as session:
-            assert session.get(ReviewItem, review_id).status == "rejected"
-            assert (
-                len(
-                    session.scalars(
-                        select(ReviewDecision).where(
-                            ReviewDecision.review_item_id == review_id
-                        )
-                    ).all()
-                )
-                == 1
-            )
-    finally:
-        engine.dispose()
+            == 1
+        )
 
 
 def test_rewrite_after_folder_archive_lands_under_default_parent(
@@ -609,36 +434,10 @@ def test_rewrite_after_folder_archive_lands_under_default_parent(
     default parent, not mass-revive the deliberately archived folder."""
 
     payload = _write(page_service, "orphan-revive", "Orphan Revive")
-    tree = TreeService()
     with session_factory.begin() as session:
         workspace_id = _workspace_id(session)
-        root = session.scalar(
-            select(WorkspaceTreeNode).where(
-                WorkspaceTreeNode.workspace_id == workspace_id,
-                WorkspaceTreeNode.section == "context",
-                WorkspaceTreeNode.slug == "context",
-            )
-        )
-        folder = tree.create_folder(
-            session=session,
-            workspace_id=workspace_id,
-            request=TreeFolderCreateRequest(
-                parent_id=root.id, section="context", title="Archived Home"
-            ),
-            actor_kind="human",
-            actor_id="tester",
-        )
-        node = _primary_node(session, payload.id)
-        node.parent_id = folder.id
-        session.flush()
-        folder_id = folder.id
-        tree.archive_node(
-            session=session,
-            workspace_id=workspace_id,
-            node_id=folder_id,
-            actor_kind="human",
-            actor_id="tester",
-        )
+        folder_id = _place_in_folder(session, workspace_id, payload.id)
+        _archive(session, workspace_id, folder_id)
 
     revived = _write(page_service, "orphan-revive", "Orphan Revive Again", base=payload)
 

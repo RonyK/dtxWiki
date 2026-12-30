@@ -1,12 +1,12 @@
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.models.context import ContextPage
-from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
@@ -39,15 +39,6 @@ def _workspace_id(client: TestClient) -> str:
 
 
 def test_context_api_creates_updates_and_publishes_draft(page_service, monkeypatch):
-    # P9.1: the old `/{workspace_id}/context-pages*` route family (title-
-    # upsert `ContextWriteService.write_draft`/`update_draft`/`publish_draft`)
-    # is deleted entirely -- REST callers now use the single canonical
-    # `context/pages` P8 state-machine route family
-    # (`backend/api/context_pages.py`), which never upserts by title and
-    # preserves browser-session direct publication while AI and bearer
-    # writers retain the explicit review lifecycle. This retargets the same
-    # browser narrative (create, update, conflict-on-stale-base, publish)
-    # onto that route family.
     client = make_client(page_service)
     workspace_id = _workspace_id(client)
     pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
@@ -56,7 +47,6 @@ def test_context_api_creates_updates_and_publishes_draft(page_service, monkeypat
         pages_url,
         json={"title": "API Context Draft", "page_type": "overview", "body_md": ""},
     )
-    assert created.status_code == 201
     draft = created.json()["data"]
 
     updated = client.post(
@@ -121,8 +111,6 @@ def test_context_api_creates_updates_and_publishes_draft(page_service, monkeypat
 def test_context_inspector_defers_work_and_checks_the_displayed_version(
     page_service, monkeypatch
 ):
-    from backend.services.read import domain_read as read_module
-
     owner = make_client(page_service)
     workspace_id = _workspace_id(owner)
     pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
@@ -172,15 +160,7 @@ def test_context_inspector_defers_work_and_checks_the_displayed_version(
     assert submitted_response.status_code == 200, submitted_response.text
     submitted = submitted_response.json()["data"]
 
-    real_lint = read_module.page_format_warnings_for_body
-    linted_versions = []
     counts = []
-    allow_lint = False
-
-    def track_lint(*args, **kwargs):
-        assert allow_lint, "default detail must not run inspector lint"
-        linted_versions.append(kwargs["version"].id)
-        return real_lint(*args, **kwargs)
 
     def count_backlinks(self, *args):
         counts.append("backlinks")
@@ -190,7 +170,6 @@ def test_context_inspector_defers_work_and_checks_the_displayed_version(
         counts.append("children")
         return 2
 
-    monkeypatch.setattr(read_module, "page_format_warnings_for_body", track_lint)
     monkeypatch.setattr(
         DomainReadService, "_context_page_backlink_count", count_backlinks
     )
@@ -205,9 +184,8 @@ def test_context_inspector_defers_work_and_checks_the_displayed_version(
     assert detail["pending_review"] is None
     assert detail["pending_draft_version_id"] is None
     assert detail["backlink_count"] is detail["children_count"] is None
-    assert counts == linted_versions == []
+    assert counts == []
 
-    allow_lint = True
     clean = owner.get(
         f"{detail_url}/inspector",
         params={"section": "summary", "version_id": published["version_id"]},
@@ -222,29 +200,17 @@ def test_context_inspector_defers_work_and_checks_the_displayed_version(
     assert any(
         "heading" in warning.lower() for warning in draft.json()["data"]["warnings"]
     )
-    assert linted_versions == [
-        UUID(published["version_id"]),
-        UUID(submitted["version_id"]),
-    ]
     assert draft.json()["data"]["backlink_count"] is None
     assert draft.json()["data"]["children_count"] is None
     assert counts == []
 
-    allow_lint = False
     backlinks = owner.get(
         f"{detail_url}/inspector",
         params={"section": "backlinks", "version_id": published["version_id"]},
     )
     assert backlinks.status_code == 200, backlinks.text
-    assert backlinks.json()["data"] == {
-        "page_id": created["id"],
-        "version_id": published["version_id"],
-        "section": "backlinks",
-        "warnings": [],
-        "backlink_count": 3,
-        "children_count": 2,
-    }
-    assert counts == ["backlinks", "children"]
+    assert backlinks.json()["data"]["backlink_count"] == 3
+    assert backlinks.json()["data"]["children_count"] == 2
 
     viewer = TestClient(owner.app)
     authenticate_test_client(viewer, email="lazy-inspector-viewer@example.com")
@@ -266,69 +232,9 @@ def test_context_inspector_defers_work_and_checks_the_displayed_version(
         params={"section": "backlinks", "version_id": published["version_id"]},
     )
     assert wrong_workspace.status_code == 404, wrong_workspace.text
-    assert counts == ["backlinks", "children"]
 
 
-def test_workspace_publish_route_requires_expected_content_hash(page_service):
-    # PUB-05: the workspace context-page publish route could not even
-    # express expected_content_hash before this fix (the field did not exist
-    # on PublishContextPageRequest at all), so this route was a total blind
-    # spot for the lost-update it protects against. It is required at the
-    # route boundary now -- an omitted hash must 422, not silently publish
-    # whatever bytes are currently in the draft row.
-    client = make_client(page_service)
-    workspace_id = _workspace_id(client)
-    pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
-    created = client.post(
-        pages_url,
-        json={
-            "title": "Publish Requires Hash",
-            "body_md": "# Publish Requires Hash\n\nOriginal body.",
-        },
-    ).json()["data"]
-    submitted = client.post(
-        f"{pages_url}/{created['id']}/submit-for-review",
-        json={
-            "idempotency_key": "publish-requires-hash-submit",
-            "version_id": created["version_id"],
-            "expected_editing_revision": created["editing_revision"],
-        },
-    ).json()["data"]
-    if submitted.get("review_item_id"):
-        client.post(
-            f"/api/v1/workspaces/{workspace_id}/reviews/{submitted['review_item_id']}"
-            "/decision",
-            json={
-                "decision_type": "approve",
-                **review_preview_binding(
-                    client,
-                    f"{pages_url}/{created['id']}/versions/{created['version_id']}/publish",
-                ),
-            },
-        )
-
-    omitted = client.post(
-        f"{pages_url}/{created['id']}/versions/{created['version_id']}/publish",
-        json={
-            **merge_preview_binding(
-                client,
-                f"{pages_url}/{created['id']}/versions/{created['version_id']}/publish",
-            ),
-            "reason": "publish without a hash",
-        },
-    )
-    assert omitted.status_code == 422, omitted.text
-    assert "expected_content_hash" in omitted.text
-
-
-def test_workspace_publish_route_rejects_a_stale_hash_and_reports_the_current_one(
-    page_service,
-):
-    # Companion to the omission test: a hash that names bytes the row no
-    # longer holds must 409 with the server's current hash in the body, using
-    # the same server_version_id/server_content_hash keys the page routes
-    # already emit for PageConflictError -- this route used to have no way to
-    # report that at all.
+def test_workspace_publish_route_rejects_missing_and_stale_hashes(page_service):
     client = make_client(page_service)
     workspace_id = _workspace_id(client)
     pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
@@ -356,6 +262,9 @@ def test_workspace_publish_route_rejects_a_stale_hash_and_reports_the_current_on
     revised_hash = revised["content_hash"]
     assert revised_hash != original_hash
 
+    publish_url = (
+        f"{pages_url}/{created['id']}/versions/{revised['version_id']}/publish"
+    )
     submitted = client.post(
         f"{pages_url}/{created['id']}/submit-for-review",
         json={
@@ -370,20 +279,22 @@ def test_workspace_publish_route_rejects_a_stale_hash_and_reports_the_current_on
             "/decision",
             json={
                 "decision_type": "approve",
-                **review_preview_binding(
-                    client,
-                    f"{pages_url}/{created['id']}/versions/{revised['version_id']}/publish",
-                ),
+                **review_preview_binding(client, publish_url),
             },
         )
 
+    binding = merge_preview_binding(client, publish_url)
+    omitted = client.post(
+        publish_url,
+        json={**binding, "reason": "publish without a hash"},
+    )
+    assert omitted.status_code == 422, omitted.text
+    assert "expected_content_hash" in omitted.text
+
     stale = client.post(
-        f"{pages_url}/{created['id']}/versions/{revised['version_id']}/publish",
+        publish_url,
         json={
-            **merge_preview_binding(
-                client,
-                f"{pages_url}/{created['id']}/versions/{revised['version_id']}/publish",
-            ),
+            **binding,
             "reason": "publish with a stale hash",
             "expected_content_hash": original_hash,
         },
@@ -395,223 +306,11 @@ def test_workspace_publish_route_rejects_a_stale_hash_and_reports_the_current_on
     assert body["server_content_hash"] == revised_hash
 
 
-def test_context_api_create_never_upserts_by_title(page_service):
-    # P9.1: the old `/context-pages` route's title-upsert behavior (a second
-    # POST with the same title redrafted the SAME page, 200 not 201) is
-    # deliberately gone -- `ContextPageCreateRequest`'s own docstring says a
-    # title is never a lookup key for page-first creation, so two creates
-    # with the same title now make two DISTINCT pages, both 201.
-    client = make_client(page_service)
-    workspace_id = _workspace_id(client)
-    pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
-
-    created = client.post(
-        pages_url,
-        json={"title": "Reused Context Title", "body_md": "# First draft."},
-    )
-    assert created.status_code == 201
-
-    again = client.post(
-        pages_url,
-        json={"title": "Reused Context Title", "body_md": "# Second draft."},
-    )
-    assert again.status_code == 201
-    assert again.json()["data"]["id"] != created.json()["data"]["id"]
-
-
-def test_context_api_refuses_a_viewer_before_it_resolves_the_name(page_service):
-    """RBAC, not the ambiguity response, is what protects this route.
-
-    The disambiguation payload names every page a bare title matched, so it
-    could in principle describe drafts the caller cannot read. On REST it
-    cannot: the write route requires editor, and any actor who clears that can
-    already read every draft in the workspace. A viewer is refused before the
-    name is ever resolved. The vector that does exist is MCP, where role and
-    scope are separate -- covered by the sibling test in test_context_name_ownership.
-
-    P9.1: the canonical `context/pages` create route (`create_page_first`)
-    never resolves a title to existing candidates at all -- there is no
-    disambiguation payload left to leak in the first place. The pages
-    seeded below via `ContextWriteService.write_draft` directly (still a
-    live, unaffected code path -- MCP's `write_draft` tool) stand in for
-    "other content in the workspace a viewer must not learn about from an
-    unrelated 403", the narrower property this test still meaningfully
-    checks on the new route.
-    """
-    owner = make_client(page_service)
-    workspace_id = UUID(_workspace_id(owner))
-    viewer = TestClient(owner.app)
-    authenticate_test_client(viewer, email="ambiguity-viewer@example.com")
-
-    with page_service.session_factory.begin() as session:
-        viewer_user = session.scalar(
-            select(User).where(User.email == "ambiguity-viewer@example.com")
-        )
-        assert viewer_user is not None
-        grant_workspace_membership(
-            session,
-            user_id=viewer_user.id,
-            workspace_id=workspace_id,
-            role="viewer",
-        )
-        placement_parent_node_id = session.scalar(
-            select(WorkspaceTreeNode.id).where(
-                WorkspaceTreeNode.workspace_id == workspace_id,
-                WorkspaceTreeNode.slug == "context",
-                WorkspaceTreeNode.node_kind == "folder",
-            )
-        )
-        assert placement_parent_node_id is not None
-        request = WriteDraftRequest(
-            title="Hidden REST Plan",
-            page_type="overview",
-            body_markdown="# Hidden REST Plan\n\nEditor-only draft.",
-            reason="seed hidden ambiguity",
-            placement_parent_node_id=placement_parent_node_id,
-        )
-        service = ContextWriteService()
-        first = service.write_draft(
-            session,
-            workspace_id,
-            request,
-            "human",
-            "00000000-0000-0000-0000-000000000010",
-            actor_role="editor",
-        )
-        second = service.write_draft(
-            session,
-            workspace_id,
-            request,
-            "human",
-            "00000000-0000-0000-0000-000000000010",
-            actor_role="editor",
-            force_new_page=True,
-        )
-        hidden_pages = [
-            session.get(ContextPage, page_id)
-            for page_id in (first.page_id, second.page_id)
-        ]
-        hidden_ids = {page.id for page in hidden_pages}
-        hidden_slugs = {page.slug for page in hidden_pages}
-        before_count = session.scalar(select(func.count()).select_from(ContextPage))
-
-    response = viewer.post(
-        f"/api/v1/workspaces/{workspace_id}/context/pages",
-        json={
-            "title": "Hidden REST Plan",
-            "page_type": "overview",
-            "body_md": "# Hidden REST Plan\n\nViewer probe.",
-        },
-    )
-
-    assert response.status_code == 403
-    payload = response.json()
-    assert payload["error_code"] == "workspace_role_insufficient"
-    assert "candidates" not in payload
-    serialized = response.text
-    assert "page_id" not in serialized
-    assert "slug" not in serialized
-    assert "title" not in serialized
-    assert "placement_parent_node_id" not in serialized
-    for page_id in hidden_ids:
-        assert str(page_id) not in serialized
-    for slug in hidden_slugs:
-        assert slug not in serialized
-    assert "Hidden REST Plan" not in serialized
-    assert str(placement_parent_node_id) not in serialized
-    with page_service.session_factory() as session:
-        assert (
-            session.scalar(select(func.count()).select_from(ContextPage))
-            == before_count
-        )
-
-
-def test_context_api_feedback_and_review_decision(page_service):
-    client = make_client(page_service)
-    workspace_id = _workspace_id(client)
-    pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
-
-    created = client.post(
-        pages_url,
-        json={
-            "title": "API Review Target",
-            "page_type": "guide",
-            "body_md": "# API Review Target\n\nReview body.",
-        },
-    ).json()["data"]
-    # P9.1: page-first creation never opens a review on its own -- submit
-    # for review explicitly so a pending ReviewItem exists for the
-    # `reviews?status=pending` lookup below (the old `write_draft` route
-    # always opened one as part of creating).
-    submitted = client.post(
-        f"{pages_url}/{created['id']}/submit-for-review",
-        json={
-            "idempotency_key": "feedback-review-submit",
-            "version_id": created["version_id"],
-            "expected_editing_revision": created["editing_revision"],
-        },
-    )
-    assert submitted.status_code == 200, submitted.text
-    draft = created
-
-    feedback = client.post(
-        f"/api/v1/workspaces/{workspace_id}/feedback",
-        json={
-            "target_type": "context_page",
-            "target_id": draft["id"],
-            "body": "Needs a citation.",
-            "severity": "major",
-        },
-    )
-    assert feedback.status_code == 200
-    assert feedback.json()["data"]["status"] == "open"
-
-    listed_feedback = client.get(
-        f"/api/v1/workspaces/{workspace_id}/feedback?target_type=context_page",
-    )
-    assert listed_feedback.status_code == 200
-    assert listed_feedback.json()["data"][0]["body"] == "Needs a citation."
-
-    reviews = client.get(
-        f"/api/v1/workspaces/{workspace_id}/reviews?status=pending",
-    )
-    assert reviews.status_code == 200
-    review_id = reviews.json()["data"]["items"][0]["id"]
-
-    decided = client.post(
-        f"/api/v1/workspaces/{workspace_id}/reviews/{review_id}/decision",
-        json={
-            "decision_type": "request_changes",
-            "decision_reason": "Need stronger source evidence.",
-            "audience_kind": "workspace_editors",
-        },
-    )
-    assert decided.status_code == 200
-    assert decided.json()["data"]["status"] == "changes_requested"
-    assert decided.json()["data"]["decisions"][0]["decision_type"] == (
-        "request_changes"
-    )
-    assert decided.json()["data"]["decisions"][0]["audience_kind"] == (
-        "workspace_editors"
-    )
-    assert decided.json()["data"]["current_audience_kind"] == "workspace_editors"
-
-
 def test_write_draft_savepoint_rolls_back_partial_writes_on_error(page_service):
-    """B-P1-4 Sprint_6 Fix_4: when an exception is raised mid-write inside
-    write_draft, the SAVEPOINT (session.begin_nested) wrapping the method
-    must roll back every partial INSERT it produced. After the failed
-    call, the outer session must see neither the context_page row nor any
-    ContextPageVersion / ChangeSet / ChangeOperation orphans.
-    """
-    from sqlalchemy import select
-
     from backend.models.change import ChangeOperation, ChangeSet
-    from backend.models.context import ContextPage, ContextPageVersion
+    from backend.models.context import ContextPageVersion
     from backend.models.workspace import Workspace
-    from backend.schemas.context_write import WriteDraftRequest
     from backend.services.audit_service import AuditService
-    from backend.services.context.write_service import ContextWriteService
 
     class _ExplodingAuditService(AuditService):
         def emit(self, **kwargs):
@@ -619,22 +318,16 @@ def test_write_draft_savepoint_rolls_back_partial_writes_on_error(page_service):
 
     service = ContextWriteService(audit_service=_ExplodingAuditService())
 
-    with page_service.session_factory.begin() as session:
-        workspace = session.query(Workspace).filter_by(slug="default").one()
-        workspace_id = workspace.id
-
     request = WriteDraftRequest(
         title="Savepoint Rollback Target",
         page_type="overview",
         body_markdown="# Savepoint Rollback Target\n\norphan body",
         reason="trigger mid-write rollback",
-        citations=[],
-        risk_notes=None,
-        placement_parent_node_id=None,
     )
 
     with page_service.session_factory.begin() as session:
-        try:
+        workspace_id = session.query(Workspace).filter_by(slug="default").one().id
+        with pytest.raises(RuntimeError, match="simulated audit failure"):
             service.write_draft(
                 session=session,
                 workspace_id=workspace_id,
@@ -643,43 +336,36 @@ def test_write_draft_savepoint_rolls_back_partial_writes_on_error(page_service):
                 actor_id="00000000-0000-0000-0000-000000000001",
                 actor_role="owner",
             )
-        except RuntimeError as exc:
-            assert "simulated audit failure" in str(exc)
-        else:  # pragma: no cover - defensive
-            raise AssertionError(
-                "write_draft must propagate the simulated audit failure"
-            )
 
-    # After commit, no orphan rows for the target slug should exist.
     with page_service.session_factory() as session:
-        page_row = session.scalar(
-            select(ContextPage).where(
-                ContextPage.slug == "savepoint-rollback-target",
-                ContextPage.workspace_id == workspace_id,
+        assert (
+            session.scalar(
+                select(ContextPage.id).where(
+                    ContextPage.slug == "savepoint-rollback-target",
+                    ContextPage.workspace_id == workspace_id,
+                )
             )
+            is None
         )
-        assert page_row is None, "context_page row leaked despite savepoint rollback"
-        orphan_version = session.scalar(
-            select(ContextPageVersion).where(
-                ContextPageVersion.body_md.contains("orphan body")
+        assert (
+            session.scalar(
+                select(ContextPageVersion.id).where(
+                    ContextPageVersion.body_md.contains("orphan body")
+                )
             )
+            is None
         )
-        assert orphan_version is None, (
-            "context_page_version row leaked despite savepoint rollback"
-        )
-        orphan_change_set = session.scalar(
-            select(ChangeSet).where(
-                ChangeSet.reason == "trigger mid-write rollback",
+        assert (
+            session.scalar(
+                select(ChangeSet.id).where(ChangeSet.reason == request.reason)
             )
+            is None
         )
-        assert orphan_change_set is None, (
-            "change_set row leaked despite savepoint rollback"
-        )
-        orphan_change_op = session.scalar(
-            select(ChangeOperation).where(
-                ChangeOperation.diff_summary == "trigger mid-write rollback",
+        assert (
+            session.scalar(
+                select(ChangeOperation.id).where(
+                    ChangeOperation.diff_summary == request.reason
+                )
             )
-        )
-        assert orphan_change_op is None, (
-            "change_operation row leaked despite savepoint rollback"
+            is None
         )

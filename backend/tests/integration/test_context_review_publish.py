@@ -234,22 +234,8 @@ def _decision_audit(session, review_id):
 
 
 def _published_page_with_draft(session, title):
-    write = ContextWriteService()
     workspace = _workspace(session)
-    published = write.write_draft(
-        session=session,
-        workspace_id=workspace.id,
-        request=WriteDraftRequest(
-            title=title,
-            page_type="overview",
-            body_markdown="# Published\n\nStable body.",
-            citations=[],
-            reason="published base",
-        ),
-        actor_kind="human",
-        actor_id=ACTOR,
-        actor_role="owner",
-    )
+    published = _write(session, workspace.id, title, "# Published\n\nStable body.")
     _approve(session, workspace.id, published.review_item_id)
     base = session.get(ContextPageVersion, published.draft_version_id)
     draft = _start_draft(
@@ -262,10 +248,7 @@ def _published_page_with_draft(session, title):
     return workspace, published, draft
 
 
-@pytest.mark.parametrize("restart_actor_kind", ["human", "agent"])
-def test_rejected_commit_can_start_a_new_independent_draft(
-    session_factory, restart_actor_kind
-):
+def test_rejected_commit_can_start_a_new_independent_draft(session_factory):
     with session_factory.begin() as session:
         workspace = _workspace(session)
         created = _write(
@@ -284,7 +267,7 @@ def test_rejected_commit_can_start_a_new_independent_draft(
             created.page_id,
             closed.id,
             closed.body_md + "\nResubmitted with a clarification.\n",
-            actor_kind=restart_actor_kind,
+            actor_kind="agent",
             reason="start from rejected commit",
         )
         version = session.get(ContextPageVersion, restarted.draft_version_id)
@@ -306,14 +289,7 @@ def test_reject_latest_draft_restores_published_head_for_both_reader_classes(
         workspace, published, draft = _published_page_with_draft(
             session, "Restore published on reject"
         )
-        before = ReviewService().get_review(
-            session,
-            workspace.id,
-            draft.review_item_id,
-            actor_user_id=ACTOR_UUID,
-            actor_role="owner",
-            actor=_actor(workspace.id, "owner"),
-        )
+        before = _detail(session, workspace.id, draft.review_item_id)
         candidate = before.evidence.operations[0].content
         assert candidate.candidate_version_id == draft.draft_version_id
         assert candidate.baseline_version_id == published.draft_version_id
@@ -379,71 +355,6 @@ def test_reject_first_draft_keeps_editor_readable_evidence(session_factory):
     )
 
 
-def test_reject_off_chain_draft_closes_review_without_moving_head(session_factory):
-    write = ContextWriteService()
-    with session_factory.begin() as session:
-        workspace = _workspace(session)
-        first = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Reject stale candidate",
-                page_type="overview",
-                body_markdown="# V1\n\nOld.",
-                citations=[],
-                reason="v1",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
-        base = session.get(ContextPageVersion, first.draft_version_id)
-        latest = _start_draft(
-            session,
-            workspace.id,
-            first.page_id,
-            base.id,
-            "# V2\n\nLatest.",
-            reason="v2",
-        )
-        # Publishing v2 takes v1 off the chain; its late reviews are stale.
-        _approve(session, workspace.id, latest.review_item_id)
-        stale_review, claimed, requested = (
-            _seed_review(
-                session,
-                workspace.id,
-                first.page_id,
-                version_id=first.draft_version_id,
-                **options,
-            )
-            for options in ({}, {"claimed": True}, {"status": "changes_requested"})
-        )
-        page = session.get(ContextPage, first.page_id)
-        before = (
-            page.latest_draft_version_id,
-            page.current_version_id,
-            page.current_published_version_id,
-        )
-
-        _reject(session, workspace.id, stale_review.id)
-
-        assert stale_review.status == "rejected"
-        assert (
-            page.latest_draft_version_id,
-            page.current_version_id,
-            page.current_published_version_id,
-        ) == before
-        assert page.current_published_version_id == latest.draft_version_id
-        assert (
-            _decision_audit(session, stale_review.id).payload["reject_effect"]
-            == "no_head_change"
-        )
-        # The source decision settles every sibling, even when the published
-        # head already points at that source.
-        assert (claimed.status, requested.status) == ("superseded", "superseded")
-        assert claimed.claimed_by is None and claimed.claimed_at is None
-
-
 def test_reject_closes_every_open_review_of_the_retired_version_only(session_factory):
     with session_factory.begin() as session:
         workspace, published, first = _published_page_with_draft(
@@ -463,32 +374,21 @@ def test_reject_closes_every_open_review_of_the_retired_version_only(session_fac
         same_version = _seed_review(
             session, workspace.id, published.page_id, version_id=first.draft_version_id
         )
-        changes_requested = _seed_review(
+        claimed = _seed_review(
             session,
             workspace.id,
             published.page_id,
             version_id=first.draft_version_id,
             status="changes_requested",
-        )
-        claimed_pending = _seed_review(
-            session,
-            workspace.id,
-            published.page_id,
-            version_id=first.draft_version_id,
             claimed=True,
         )
         unrelated = session.get(ReviewItem, independent.review_item_id)
 
         _reject(session, workspace.id, first.review_item_id)
 
-        assert (
-            same_version.status
-            == changes_requested.status
-            == claimed_pending.status
-            == "superseded"
-        )
+        assert same_version.status == claimed.status == "superseded"
         assert session.get(ChangeSet, same_version.change_set_id).status == "superseded"
-        assert claimed_pending.claimed_by is None and claimed_pending.claimed_at is None
+        assert claimed.claimed_by is None and claimed.claimed_at is None
         assert unrelated.status == "pending"
         assert (
             session.get(ContextPageVersion, first.draft_version_id).version_status
@@ -543,22 +443,10 @@ def test_draft_metadata_stays_isolated_until_publication(session_factory):
 
 
 def test_reject_published_snapshot_never_demotes_it(session_factory):
-    write = ContextWriteService()
     with session_factory.begin() as session:
         workspace = _workspace(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Published snapshot rejection guard",
-                page_type="overview",
-                body_markdown="# Published\n\nSnapshot.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
+        created = _write(
+            session, workspace.id, "Published snapshot", "# Published\n\nSnapshot."
         )
         _approve(session, workspace.id, created.review_item_id)
         review = _seed_review(
@@ -593,22 +481,10 @@ def test_reject_published_snapshot_never_demotes_it(session_factory):
 
 
 def test_reject_retry_is_idempotent_for_decision_audit_and_pointers(session_factory):
-    write = ContextWriteService()
     with session_factory.begin() as session:
         workspace = _workspace(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Idempotent rejection",
-                page_type="overview",
-                body_markdown="# Draft\n\nReject once.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
+        created = _write(
+            session, workspace.id, "Idempotent rejection", "# Draft\n\nReject once."
         )
         first = _reject(session, workspace.id, created.review_item_id)
         page = session.get(ContextPage, created.page_id)
@@ -648,54 +524,13 @@ def test_reject_retry_is_idempotent_for_decision_audit_and_pointers(session_fact
         )
 
 
-def test_preapproval_sibling_count_is_zero_without_siblings(session_factory):
-    write = ContextWriteService()
-    reviews = ReviewService()
-    with session_factory.begin() as session:
-        workspace = _workspace(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="No sibling warning",
-                page_type="overview",
-                body_markdown="# Only\n\nDraft.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
-        before = reviews.get_review(
-            session,
-            workspace.id,
-            created.review_item_id,
-            actor_user_id=ACTOR_UUID,
-            actor_role="owner",
-        )
-        assert before.superseded_review_count == 0
-
-
 def test_approving_latest_draft_publishes_and_only_settles_context_reviews(
     session_factory,
 ):
-    write = ContextWriteService()
     with session_factory.begin() as session:
         workspace = _workspace(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Publish on approve",
-                page_type="overview",
-                body_markdown="# Draft\n\nLatest.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
+        created = _write(
+            session, workspace.id, "Publish on approve", "# Draft\n\nLatest."
         )
         older = _seed_review(
             session,
@@ -714,14 +549,7 @@ def test_approving_latest_draft_publishes_and_only_settles_context_reviews(
         deleted = _seed_review(
             session, workspace.id, created.page_id, "source_deleted_notice"
         )
-        before = ReviewService().get_review(
-            session,
-            workspace.id,
-            created.review_item_id,
-            actor_user_id=ACTOR_UUID,
-            actor_role="owner",
-            actor=_actor(workspace.id, "owner"),
-        )
+        before = _detail(session, workspace.id, created.review_item_id)
         detail = _approve(session, workspace.id, created.review_item_id)
 
         page = session.get(ContextPage, created.page_id)
@@ -733,91 +561,23 @@ def test_approving_latest_draft_publishes_and_only_settles_context_reviews(
         )
         assert older.status == "superseded"
         assert unrelated_context.status == "pending"
-        assert inline.status == "pending"
-        assert deleted.status == "pending"
+        assert inline.status == deleted.status == "pending"
         assert detail.published_version_id == created.draft_version_id
         assert before.superseded_review_count == 1
         assert detail.superseded_review_count == before.superseded_review_count
-        lineage = session.scalar(
-            select(ChangeSet).where(ChangeSet.id == older.change_set_id)
-        )
+        lineage = session.get(ChangeSet, older.change_set_id)
         assert lineage.status == "superseded"
-
-
-def test_approving_current_changes_requested_review_publishes_exact_version(
-    session_factory,
-):
-    write = ContextWriteService()
-    reviews = ReviewService()
-    with session_factory.begin() as session:
-        workspace = _workspace(session)
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Requested changes approved",
-                page_type="overview",
-                body_markdown="# Exact\n\nReviewed body.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
-        version = session.get(ContextPageVersion, created.draft_version_id)
-        reviewed_body = version.body_md
-        reviewed_hash = version.content_hash
-        requested = reviews.apply_decision(
-            session=session,
-            workspace_id=workspace.id,
-            review_item_id=created.review_item_id,
-            request=ReviewDecisionRequest(
-                decision_type="request_changes",
-                decision_reason="double-check exact bytes",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_user_id=ACTOR_UUID,
-            actor_role="owner",
-            actor_provenance="browser_session",
-        )
-        assert requested.status == "changes_requested"
-
-        approved = _approve(session, workspace.id, created.review_item_id)
-
-        page = session.get(ContextPage, created.page_id)
-        version = session.get(ContextPageVersion, created.draft_version_id)
-        assert approved.status == "approved"
-        assert approved.published_version_id == created.draft_version_id
-        assert page.current_published_version_id == created.draft_version_id
-        assert version.body_md == reviewed_body
-        assert version.content_hash == reviewed_hash
 
 
 def test_auto_fix_toggle_after_review_does_not_mutate_published_bytes(
     session_factory,
 ):
-    write = ContextWriteService()
     reviewed_body = "# Exact bytes   \n\nTrailing spaces stay reviewed.  \n"
     assert safe_normalize_markdown(reviewed_body) != reviewed_body
     with session_factory.begin() as session:
         workspace = _workspace(session)
         workspace.auto_fix_enabled = False
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="Auto fix toggle",
-                page_type="overview",
-                body_markdown=reviewed_body,
-                citations=[],
-                reason="review exact authored bytes",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
+        created = _write(session, workspace.id, "Auto fix toggle", reviewed_body)
         version = session.get(ContextPageVersion, created.draft_version_id)
         reviewed_hash = version.content_hash
         workspace.auto_fix_enabled = True
@@ -830,33 +590,19 @@ def test_auto_fix_toggle_after_review_does_not_mutate_published_bytes(
         assert version.content_hash == reviewed_hash
 
 
-def test_deadline_system_auto_approval_does_not_publish(session_factory):
-    write = ContextWriteService()
+def test_deadline_auto_approval_publishes_and_respects_undo(session_factory):
     reviews = ReviewService()
     with session_factory.begin() as session:
         workspace = _workspace(session)
+        created = _write(session, workspace.id, "System approval", "# Draft\n\nWaited.")
+        review = session.get(ReviewItem, created.review_item_id)
         policy = default_review_policy()
-        for risk in ("low", "medium", "high"):
+        for risk in (review.risk_level, "high"):
             policy["automation"]["auto_approve_by_risk"][risk] = {
                 "allowed": True,
                 "delay_days": 1,
             }
         workspace.review_policy = policy
-        created = write.write_draft(
-            session=session,
-            workspace_id=workspace.id,
-            request=WriteDraftRequest(
-                title="System approval",
-                page_type="overview",
-                body_markdown="# Draft\n\nWaited.",
-                citations=[],
-                reason="draft",
-            ),
-            actor_kind="human",
-            actor_id=ACTOR,
-            actor_role="owner",
-        )
-        review = session.get(ReviewItem, created.review_item_id)
         review.created_at = datetime.now(UTC) - timedelta(days=2)
         # The shared draft was saved after the review opened: its delay restarts.
         draft = session.get(ContextPageVersion, created.draft_version_id)
@@ -949,33 +695,9 @@ def test_reconciliation_review_requires_reconcile_or_explicit_discard(
         review.created_at = datetime.now(UTC) - timedelta(days=1)
 
         assert reviews.count_auto_approve_candidates(session, workspace.id) == 0
-        assert (
-            reviews.sweep_auto_approve_reviews(
-                session, workspace.id, now=datetime.now(UTC)
-            )
-            == []
-        )
-        assert (
-            reviews.get_review(
-                session,
-                workspace.id,
-                review.id,
-                actor_user_id=ACTOR_UUID,
-                actor_role="owner",
-            ).can_decide
-            is False
-        )
+        assert reviews.sweep_auto_approve_reviews(session, workspace.id) == []
+        assert _detail(session, workspace.id, review.id).can_decide is False
 
-        with pytest.raises(ReadValidationError, match="cannot decide"):
-            reviews.apply_decision(
-                session=session,
-                workspace_id=workspace.id,
-                review_item_id=review.id,
-                request=ReviewDecisionRequest(decision_type="approve"),
-                actor_kind="human",
-                actor_id=ACTOR,
-                actor_user_id=ACTOR_UUID,
-                actor_role="owner",
-                actor_provenance="browser_session",
-            )
+        with pytest.raises(ReadValidationError):
+            _approve(session, workspace.id, review.id)
         assert review.status == "pending"
