@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.models import User, Workspace, WorkspaceMediaWriteIntent
 from backend.models.workspace import WorkspaceMembership
 from backend.policy.auth import ActorContext
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     WorkspaceWriteService,
     set_user_default_workspace,
 )

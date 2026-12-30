@@ -16,7 +16,7 @@ from backend.schemas.workspace_join import (
     WorkspaceJoinMutationResponse,
     WorkspaceJoinRequestListResponse,
 )
-from backend.services.workspace_access_service import (
+from backend.services.workspace.access_service import (
     WorkspaceAccessConfirmationRequiredError,
     WorkspaceAccessForbiddenError,
     WorkspaceAccessNotFoundError,
@@ -26,13 +26,13 @@ from backend.services.workspace_access_service import (
     WorkspaceAccessValidationError,
     WorkspaceAccessView,
 )
-from backend.services.workspace_directory_service import (
+from backend.services.workspace.directory_service import (
     DIRECTORY_DEFAULT_LIMIT,
     DIRECTORY_MAX_LIMIT,
     WorkspaceDirectoryError,
     WorkspaceDirectoryService,
 )
-from backend.services.workspace_join_service import (
+from backend.services.workspace.join_service import (
     WorkspaceJoinForbiddenError,
     WorkspaceJoinMutation,
     WorkspaceJoinNotAllowedError,

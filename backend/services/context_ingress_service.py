@@ -66,8 +66,8 @@ from backend.services.review.risk_policy import (
     ReviewRiskResolver,
     review_risk_snapshot,
 )
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.spi.types import AI_PROVENANCES
 from backend.utils.context_version_refs import context_version_ref
 from backend.utils.page_frontmatter import is_page_type

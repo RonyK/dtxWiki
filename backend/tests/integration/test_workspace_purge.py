@@ -45,13 +45,13 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.read import WorkspaceCreateRequest
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.read_errors import RejectedByPolicyError
-from backend.services.workspace_purge import (
+from backend.services.workspace.purge import (
     GLOBAL_TABLES,
     PRESERVED_TABLES,
     _build_plan,
     purge_workspace_data,
 )
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     WorkspaceDeleteRejectedError,
     WorkspaceWriteService,
 )

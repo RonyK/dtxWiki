@@ -24,7 +24,7 @@ from backend.schemas.settings import (
     SettingsPolicyUpdateRequest,
 )
 from backend.services.read_errors import ReadServiceError
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     RETIRED_LIBRARY_SOURCE_RULE_KEYS,
     LibraryPolicyBatchUpdateRequired,
     SettingsMcpClientCursorInvalid,

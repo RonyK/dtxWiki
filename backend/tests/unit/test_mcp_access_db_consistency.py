@@ -16,7 +16,6 @@ from backend.models.oauth import OAuthClient, OAuthConsent, OAuthRefreshToken
 from backend.models.user import User
 from backend.models.workspace import MCPClient, Workspace, WorkspaceMembership
 from backend.policy.auth import ActorContext
-from backend.services import settings_service
 from backend.services.auth.api_token_service import (
     ApiTokenService,
     WorkspaceGrantRequest,
@@ -26,7 +25,8 @@ from backend.services.auth.oauth_service import WorkspaceOAuthHealth
 from backend.services.mcp_chat.mcp_client_service import evaluate_mcp_client_runtime
 from backend.services.mcp_chat.mcp_credential_health import CredentialHealth
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.settings_service import SettingsService
+from backend.services.workspace import settings_service
+from backend.services.workspace.settings_service import SettingsService
 from backend.tests.conftest import captured_log_records
 
 
@@ -514,7 +514,7 @@ def test_pushdown_guard_counts_the_name_search_key_set(monkeypatch):
     # rest of the run, so the assertion below would pass or fail according to
     # which module the suite loaded first. captured_log_records does the four
     # steps that survive that -- see its docstring in backend/tests/conftest.py.
-    with captured_log_records("backend.services.settings_service") as records:
+    with captured_log_records("backend.services.workspace.settings_service") as records:
         settings_service._warn_if_pushdown_key_set_is_large(health)
 
     warnings = [

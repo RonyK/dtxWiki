@@ -181,7 +181,7 @@ def test_task_target_visible_gates_folder_task_with_restricted_child(session_fac
     from backend.policy.auth import ActorContext
     from backend.services.delegated_tasks import create_task
     from backend.services.maintenance_rounds import _task_target_visible
-    from backend.services.tree_service import (
+    from backend.services.workspace.tree_service import (
         create_tree_node,
         ensure_primary_tree_placement,
     )

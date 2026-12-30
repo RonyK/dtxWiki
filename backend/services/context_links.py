@@ -404,7 +404,7 @@ class LinkResolutionBatch:
                     ((kind, target.id), target) for target in targets
                 )
         if index_folder_ids and ctx.actor is not None:
-            from backend.services.tree_read import TreeReadService
+            from backend.services.workspace.tree_read import TreeReadService
 
             # One actor-filtered projection covers all folder refs and their
             # ancestor chains. Authored SPA routes retain their old policy.
@@ -1241,7 +1241,7 @@ def _live_route(
     from backend.models.tree import WorkspaceTreeNode
     from backend.repositories.workspace_scoped import get_in_workspace
     from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
-    from backend.services.workspace_urls import (
+    from backend.services.workspace.urls import (
         agent_page_url,
         folder_url,
         library_item_url,

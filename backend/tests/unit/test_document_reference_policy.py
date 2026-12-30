@@ -13,7 +13,7 @@ from backend.services.citation.policy import (
     CitationPolicyError,
     normalized_citation_policy,
 )
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
     _coerce_policy_value,

@@ -36,11 +36,11 @@ from backend.services.page_service import (
     PageServiceError,
 )
 from backend.services.public_page_exposure import UNLISTED_WEB
-from backend.services.public_workspace_service import (
+from backend.services.web_plugins import diagram_renderers
+from backend.services.workspace.public_workspace_service import (
     PublicWorkspaceNotFoundError,
     read_public_workspace_profile,
 )
-from backend.services.web_plugins import diagram_renderers
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -115,9 +115,7 @@ def read_public_workspace_llms_txt(
     return Response(content=content, media_type="text/markdown")
 
 
-def get_page_service(
-    request: Request, workspace_slug: str
-) -> tuple[PageService, UUID]:
+def get_page_service(request: Request, workspace_slug: str) -> tuple[PageService, UUID]:
     """Resolve the public workspace before opening its data-plane session."""
     container = get_container_from_app(request)
     services = container.get_services()

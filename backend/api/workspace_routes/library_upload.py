@@ -37,14 +37,14 @@ from backend.services.library_ingest import (
     LibraryUploadIdempotencyConflictError,
 )
 from backend.services.read_errors import ReadServiceError
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     format_library_upload_limit,
     library_format_is_enabled,
     library_upload_limit_bytes,
     normalized_library_policy,
     settings_policy_revision,
 )
-from backend.services.tree_service import resolve_tree_parent
+from backend.services.workspace.tree_service import resolve_tree_parent
 from backend.spi.conversion import ConversionLimits
 
 LIBRARY_UPLOAD_OPERATION_HEADER = "X-DTX-Library-Upload-Operation-Id"

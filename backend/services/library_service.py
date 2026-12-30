@@ -52,8 +52,8 @@ from backend.services.library_storage import inline_text_ref
 from backend.services.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
-from backend.services.settings_service import normalized_library_policy
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.settings_service import normalized_library_policy
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.utils.content_hash import content_hash as calculate_content_hash
 
 

@@ -146,7 +146,7 @@ def test_sensitive_agent_tree_node_finding_hidden_from_editor(session_factory):
     from backend.policy.auth import ActorContext
     from backend.schemas.lint import LintFindingDecisionRequest
     from backend.services.read_errors import ReadNotFoundError
-    from backend.services.tree_service import ensure_primary_tree_placement
+    from backend.services.workspace.tree_service import ensure_primary_tree_placement
 
     svc = LintService()
     with session_factory.begin() as session:

@@ -38,11 +38,11 @@ from backend.services.preview.orchestrator import (
     ScheduledPreview,
 )
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     normalized_library_policy,
     settings_policy_revision,
 )
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.spi.conversion import ConversionLimits
 from backend.spi.preview import PreviewLimits
 

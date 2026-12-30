@@ -9,8 +9,10 @@ from backend.models.media import WorkspaceMediaWriteIntent
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services import personal_workspace_service
-from backend.services.personal_workspace_service import create_personal_workspace
+from backend.services.workspace import personal_workspace_service
+from backend.services.workspace.personal_workspace_service import (
+    create_personal_workspace,
+)
 
 
 def _user(session, *, email: str = "owner@example.com") -> User:

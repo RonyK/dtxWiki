@@ -32,7 +32,7 @@ from backend.services.library_semantic_overlay_service import (
     LibrarySemanticOverlayService,
 )
 from backend.services.page_service import PageService
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.utils.page_frontmatter import (
     parse_page_frontmatter,
     validate_frontmatter_input,

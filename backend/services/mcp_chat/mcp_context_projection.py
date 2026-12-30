@@ -11,7 +11,7 @@ from backend.services.context_links import (
     format_stable_url,
     link_markdown,
 )
-from backend.services.workspace_urls import (
+from backend.services.workspace.urls import (
     folder_url,
     library_item_url,
     workspace_path,

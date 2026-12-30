@@ -817,7 +817,7 @@ def test_reupload_with_the_same_marker_is_not_bricked_by_a_drained_asset(
     (backend/services/context_image_ingest.py:250), so after a drain the
     user is entitled to re-upload under the same marker -- the asset it
     named is gone. But ContextMediaLogicalCharge outlives the drain
-    deliberately (workspace_write.py's count_media_dependencies counts it
+    deliberately (workspace/write.py's count_media_dependencies counts it
     "even after release" as a workspace-deletion provenance blocker, the
     same family as StoredBlobRow/LibraryLogicalCharge/MediaStagingLease --
     it is not accumulation without purpose, unlike the GC-candidate queue

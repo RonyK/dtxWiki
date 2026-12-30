@@ -17,7 +17,10 @@ from backend.services.context_media_legacy_cutover import (
 )
 from backend.services.llms_txt import render_scoped_llms_txt
 from backend.services.page_service import PageContextMediaError
-from backend.services.tree_service import TreeService, ensure_primary_tree_placement
+from backend.services.workspace.tree_service import (
+    TreeService,
+    ensure_primary_tree_placement,
+)
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 LEGACY_FILENAME = f"{'a' * 64}.png"

@@ -29,7 +29,7 @@ from backend.services.auth.user_deletion_service import (
     UserDeletionError,
     UserDeletionService,
 )
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     DefaultWorkspaceMembershipMissingError,
     DefaultWorkspaceUserNotFoundError,
     set_user_default_workspace,

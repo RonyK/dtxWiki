@@ -81,7 +81,7 @@ from backend.services.entity_ref import context_resource_uri
 from backend.services.page_service import PageService
 from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.settings_service import SettingsService
+from backend.services.workspace.settings_service import SettingsService
 from backend.tenancy_manifest import (
     CONTROL_PLANE_TABLES,
     MIXED_PLANE_TABLES,

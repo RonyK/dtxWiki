@@ -277,7 +277,7 @@ def change_set_visible(session, change_set, actor: ActorContext | None) -> bool:
     from backend.models.change import ChangeOperation
     from backend.models.context import ContextPageVersion
     from backend.models.tree import WorkspaceTreeNode
-    from backend.services.tree_read import TreeReadService
+    from backend.services.workspace.tree_read import TreeReadService
 
     if actor is None:
         return False

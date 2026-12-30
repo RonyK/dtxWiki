@@ -28,8 +28,8 @@ from backend.models.workspace_purge_grant import WorkspacePurgeGrant
 from backend.policy.rbac import grant_workspace_membership
 from backend.services.auth.credential_hashing import CredentialHasher
 from backend.services.read_errors import RejectedByPolicyError
-from backend.services.workspace_purge_grant import issue_purge_grant
-from backend.services.workspace_write import WorkspaceWriteService
+from backend.services.workspace.purge_grant import issue_purge_grant
+from backend.services.workspace.write import WorkspaceWriteService
 from backend.tests.conftest import authenticate_test_client
 
 
@@ -289,7 +289,7 @@ def test_a_grant_already_consumed_once_cannot_be_reused(page_service):
     route's OWN attempt at the same grant, against the still-live
     workspace, is refused."""
 
-    from backend.services.workspace_purge_grant import consume_purge_grant
+    from backend.services.workspace.purge_grant import consume_purge_grant
 
     owner = _client(page_service, "purge-t5@example.com")
     owner_id = _user_id(page_service, "purge-t5@example.com")
@@ -326,7 +326,7 @@ def test_an_expired_grant_is_refused(page_service, monkeypatch):
     resumed VM) put the grant on either side of its own deadline."""
 
     now = utc_now()
-    monkeypatch.setattr("backend.services.workspace_purge_grant.utc_now", lambda: now)
+    monkeypatch.setattr("backend.services.workspace.purge_grant.utc_now", lambda: now)
     owner = _client(page_service, "purge-t6@example.com")
     owner_id = _user_id(page_service, "purge-t6@example.com")
     workspace_id = _workspace_with_blocker(owner, "T6 Workspace")
@@ -406,7 +406,7 @@ def test_a_purge_failure_rolls_back_grant_consumption_so_a_retry_can_succeed(
     workspace_id = _workspace_with_blocker(owner, "T8 Workspace")
     grant = _issue_grant(owner, workspace_id)
 
-    from backend.services.workspace_purge import purge_workspace_data as real_purge
+    from backend.services.workspace.purge import purge_workspace_data as real_purge
 
     calls = {"count": 0}
 
@@ -417,7 +417,7 @@ def test_a_purge_failure_rolls_back_grant_consumption_so_a_retry_can_succeed(
         return real_purge(session, target_workspace_id)
 
     monkeypatch.setattr(
-        "backend.services.workspace_write.purge_workspace_data", flaky_purge
+        "backend.services.workspace.write.purge_workspace_data", flaky_purge
     )
 
     with pytest.raises(RuntimeError, match="simulated purge failure"):
@@ -463,7 +463,7 @@ def test_purge_workspace_data_runs_only_after_the_grant_row_is_gone(
     from backend.context_versions.domain import ContentPayload
     from backend.models.base import utc_now
     from backend.services.library_blob_storage import FilesystemLibraryBlobStore
-    from backend.services.workspace_content_storage import WorkspaceContentStorage
+    from backend.services.workspace.content_storage import WorkspaceContentStorage
 
     repositories = GitSnapshotStore(tmp_path / "repositories")
     library = FilesystemLibraryBlobStore(root=tmp_path / "library")
@@ -493,7 +493,7 @@ def test_purge_workspace_data_runs_only_after_the_grant_row_is_gone(
     assert busy.status_code == 503, busy.text
     assert busy.json()["error_code"] == "context_repository_busy"
 
-    from backend.services.workspace_purge import purge_workspace_data as real_purge
+    from backend.services.workspace.purge import purge_workspace_data as real_purge
 
     observed = {}
 
@@ -504,7 +504,7 @@ def test_purge_workspace_data_runs_only_after_the_grant_row_is_gone(
         return real_purge(session, target_workspace_id)
 
     monkeypatch.setattr(
-        "backend.services.workspace_write.purge_workspace_data", wrapped_purge
+        "backend.services.workspace.write.purge_workspace_data", wrapped_purge
     )
 
     response = owner.delete(

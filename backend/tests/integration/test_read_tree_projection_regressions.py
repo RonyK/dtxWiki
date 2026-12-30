@@ -58,8 +58,8 @@ from backend.services.temporal_read import (
     resolve_version_as_of,
     what_changed,
 )
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import (
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import (
     TreeService,
     create_tree_node,
     ensure_primary_tree_placement,

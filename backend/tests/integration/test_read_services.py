@@ -36,10 +36,10 @@ from backend.services.read_errors import (
     RejectedByPolicyError,
     ScopeDeniedError,
 )
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import TreeService
-from backend.services.workspace_read import WorkspaceReadService
-from backend.services.workspace_write import WorkspaceWriteService
+from backend.services.workspace.read import WorkspaceReadService
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import TreeService
+from backend.services.workspace.write import WorkspaceWriteService
 from backend.tests.utils.context_git import configure_test_context_storage
 from backend.utils.page_frontmatter import parse_page_frontmatter
 
@@ -172,7 +172,7 @@ def test_restricted_library_item_direct_id_mutation_hidden_from_editor():
 def test_sensitive_agent_tree_node_archive_hidden_from_editor():
     # H-03: an editor cannot read a sensitive AgentPage tree node (GET 404s),
     # so archiving it by direct id must 404 too, while an owner still can.
-    from backend.services.tree_service import (
+    from backend.services.workspace.tree_service import (
         TreeService,
         ensure_primary_tree_placement,
     )
@@ -246,7 +246,7 @@ def test_folder_archive_refused_when_subtree_has_hidden_node():
     # H-03 (cascade): archiving a folder cascades to its whole subtree. An editor
     # who cannot see a sensitive AgentPage node placed under a visible folder must
     # be refused, so the cascade cannot archive the hidden node.
-    from backend.services.tree_service import (
+    from backend.services.workspace.tree_service import (
         TreeService,
         create_tree_node,
         ensure_primary_tree_placement,
@@ -343,7 +343,7 @@ def test_audit_tree_node_target_gated_for_editor():
     # are redacted (not just the resolved model title).
     from backend.models.audit import AuditEvent
     from backend.services.activity.service import _audit_target_visible
-    from backend.services.tree_service import ensure_primary_tree_placement
+    from backend.services.workspace.tree_service import ensure_primary_tree_placement
 
     session_factory = make_session_factory()
 

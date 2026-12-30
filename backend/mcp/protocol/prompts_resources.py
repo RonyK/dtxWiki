@@ -40,7 +40,7 @@ from backend.services import okf
 from backend.services.entity_ref import parse_context_resource_uri
 from backend.services.mcp_chat import mcp_surface_service as surface
 from backend.services.mcp_chat.mcp_surface_service import McpSurfaceNotFoundError
-from backend.services.workspace_read import WorkspaceReadService
+from backend.services.workspace.read import WorkspaceReadService
 from backend.spi.tool_presentation import MCP_IMAGE_UPLOAD_GUIDANCE
 from backend.utils.uuid import parse_uuid_or_none
 

@@ -16,7 +16,7 @@ from backend.services.list_pagination import (
     _decode_keyset_cursor,
     _encode_keyset_cursor,
 )
-from backend.services.tree_service import create_tree_node
+from backend.services.workspace.tree_service import create_tree_node
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 

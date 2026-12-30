@@ -2701,7 +2701,7 @@ class ReviewService:
                 )
                 from backend.services.context_write_service import ContextWriteService
                 from backend.services.page_service import sync_page_projections
-                from backend.services.tree_service import (
+                from backend.services.workspace.tree_service import (
                     ensure_primary_tree_placement,
                 )
 
@@ -3146,7 +3146,9 @@ class ReviewService:
         from backend.services.review.change_propagation import (
             process_page_publish_maintenance,
         )
-        from backend.services.tree_service import ensure_primary_tree_placement
+        from backend.services.workspace.tree_service import (
+            ensure_primary_tree_placement,
+        )
 
         if columns & {"title", "placement_parent_node_id"}:
             ensure_primary_tree_placement(

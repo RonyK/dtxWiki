@@ -28,7 +28,7 @@ from backend.services.ask.types import (
     ComposedTurn,
 )
 from backend.services.page_service import PageService
-from backend.services.tree_service import create_tree_node
+from backend.services.workspace.tree_service import create_tree_node
 from backend.spi.llm import GenerationFeatures, SteerUpdate
 from backend.tests.conftest import authenticate_test_client_in_workspace
 

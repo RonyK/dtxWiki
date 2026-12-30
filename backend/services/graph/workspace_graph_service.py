@@ -66,7 +66,7 @@ from backend.services.actor_visible_read import (
 )
 from backend.services.graph.semantics import edge_semantic
 from backend.services.read_errors import ReadValidationError
-from backend.services.workspace_urls import (
+from backend.services.workspace.urls import (
     agent_page_url,
     context_page_url,
     library_item_url,
@@ -1522,9 +1522,7 @@ class WorkspaceGraphService:
                 for placement in (document.primary, *document.secondary_revision)
                 if isinstance(placement, _CapturedPlacement)
             ]
-            document_at = {
-                placement.tree_node_id: key for key, placement in placements
-            }
+            document_at = {placement.tree_node_id: key for key, placement in placements}
             for key, placement in placements:
                 for ancestor in placement.index.parents(placement.tree_node_id):
                     parent = document_at.get(ancestor.id)

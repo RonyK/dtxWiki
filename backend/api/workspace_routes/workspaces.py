@@ -33,15 +33,15 @@ from backend.schemas.tree import (
     FavoriteTargetKind,
     FavoriteUpdateRequest,
 )
-from backend.services.favorite_service import set_favorite
 from backend.services.read_errors import ReadServiceError, RejectedByPolicyError
 from backend.services.web_plugins import diagram_renderers
-from backend.services.workspace_content_storage import WorkspaceContentStorageError
-from backend.services.workspace_purge_grant import (
+from backend.services.workspace.content_storage import WorkspaceContentStorageError
+from backend.services.workspace.favorite_service import set_favorite
+from backend.services.workspace.purge_grant import (
     consume_purge_grant,
     issue_purge_grant,
 )
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     WorkspaceCreateConflictError,
     WorkspaceDeleteRejectedError,
 )

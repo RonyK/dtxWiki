@@ -147,7 +147,7 @@ class AuthBroker:
                     if transaction.purpose != "reauth" and (
                         getattr(provider.method, "on_login", None) is not None
                     ):
-                        # Core locks Workspace before User (workspace_join_service,
+                        # Core locks Workspace before User (workspace.join_service,
                         # membership service). Take every workspace this provider
                         # may provision now, before the resolver locks the user.
                         for workspace_id in sorted(

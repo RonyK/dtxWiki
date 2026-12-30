@@ -18,7 +18,7 @@ from backend.services.public_page_exposure import (
     clear_public_page_exposure,
     grant_public_page_exposure,
 )
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.context_git import save_then_publish
 

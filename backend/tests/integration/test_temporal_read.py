@@ -251,7 +251,7 @@ def test_what_changed_follows_the_published_version(session_factory, page_servic
     """Entries name the version published before them, and a restored
     archived page re-enters the published set."""
     from backend.models.tree import WorkspaceTreeNode
-    from backend.services.tree_service import TreeService
+    from backend.services.workspace.tree_service import TreeService
 
     write = ContextWriteService()
     with session_factory.begin() as session:
@@ -527,7 +527,7 @@ def test_archive_surfaces_as_archived_delta(
     session_factory, page_service, mcp_default_actor
 ):
     from backend.models.tree import WorkspaceTreeNode
-    from backend.services.tree_service import TreeService
+    from backend.services.workspace.tree_service import TreeService
 
     payload = page_service.write_page(
         workspace_slug="default",

@@ -23,8 +23,8 @@ from backend.services.extraction_service import ExtractionService
 from backend.services.library_service import LibraryService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.service import ReviewService
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import (
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import (
     TreeService,
     ensure_context_inbox_node,
     ensure_primary_tree_placement,

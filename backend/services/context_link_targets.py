@@ -43,8 +43,8 @@ from backend.services.library_canonical import (
 )
 from backend.services.public_page_exposure import valid_public_exposed_version_id
 from backend.services.read_errors import ReadServiceError
-from backend.services.tree_read import TreeReadService
-from backend.services.workspace_urls import (
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.urls import (
     agent_page_url,
     library_artifact_url,
     library_item_url,
@@ -274,9 +274,13 @@ def markdown_link_targets(
             and not public
             and _actor_can_edit_workspace(actor)
         ):
-            href = urlsplit(href)._replace(
-                path=f"{workspace_path(workspace_id)}/context/pages/{target_id}/edit"
-            ).geturl()
+            href = (
+                urlsplit(href)
+                ._replace(
+                    path=f"{workspace_path(workspace_id)}/context/pages/{target_id}/edit"
+                )
+                .geturl()
+            )
         href = _preserve_workspace_view_query(
             href, occurrence.href, preserve_fragment=False
         )
@@ -991,7 +995,7 @@ def _navigation_batch(
                     )
                 )
             )
-        from backend.services.tree_projection import TreeProjectionService
+        from backend.services.workspace.tree_projection import TreeProjectionService
 
         for id_chunk in _chunks(list(ask_ids)):
             rows = session.execute(

@@ -15,7 +15,7 @@ from backend.services.indexing.doc_source import (
     context_page_properties,
     properties_excerpt,
 )
-from backend.services.tree_locations import visible_target_locations
+from backend.services.workspace.tree_locations import visible_target_locations
 from backend.utils.page_frontmatter import derive_nav_description
 
 

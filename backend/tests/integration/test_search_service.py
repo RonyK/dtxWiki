@@ -30,7 +30,7 @@ from backend.services.page_service import PageService, sync_page_projections
 from backend.services.read_errors import UnsupportedRetrievalModeError
 from backend.services.search_result_metadata import enrich_search_result_metadata
 from backend.services.search_service import SearchService, ranked_result_types
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.tests.utils.context_git import (
     configure_test_context_storage,
     save_then_publish,

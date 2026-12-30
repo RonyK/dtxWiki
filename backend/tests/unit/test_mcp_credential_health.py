@@ -12,9 +12,9 @@ from backend.models.base import utc_now
 from backend.models.oauth import OAuthConsent, OAuthRefreshToken
 from backend.models.user import User
 from backend.models.workspace import MCPClient, WorkspaceMembership
-from backend.services import settings_service
 from backend.services.mcp_chat.mcp_credential_health import load_credential_health
-from backend.services.settings_service import SettingsService
+from backend.services.workspace import settings_service
+from backend.services.workspace.settings_service import SettingsService
 from backend.tests.unit import test_mcp_access_db_consistency as fixtures
 from backend.tests.unit.test_mcp_access_db_consistency import (
     _add_api_token,

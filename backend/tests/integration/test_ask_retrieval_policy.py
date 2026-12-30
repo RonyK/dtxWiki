@@ -144,7 +144,7 @@ def test_a_servable_choice_produces_no_warning(session_factory, page_service):
 
 
 def test_the_setting_round_trips_through_the_policies_api(session_factory):
-    from backend.services.settings_service import (
+    from backend.services.workspace.settings_service import (
         SettingsPolicyUpdateRejected,
         SettingsService,
     )

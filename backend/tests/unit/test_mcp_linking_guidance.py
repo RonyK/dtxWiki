@@ -3,7 +3,7 @@ from sqlalchemy import select
 from backend.mcp.protocol.instructions import MCP_SERVER_INSTRUCTIONS
 from backend.mcp.protocol.tool_descriptors import list_dtxwiki_tools
 from backend.models.workspace import Workspace
-from backend.services.workspace_read import WorkspaceReadService
+from backend.services.workspace.read import WorkspaceReadService
 
 
 def test_mcp_write_surfaces_explain_context_linking() -> None:

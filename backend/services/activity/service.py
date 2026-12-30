@@ -47,7 +47,7 @@ from backend.services.jobs.job_queue import HIDDEN_JOB_TYPES
 from backend.services.jobs.job_read_service import public_job_failure_code
 from backend.services.read_errors import ReadValidationError
 from backend.services.review.service import ReviewService
-from backend.services.tree_read import TreeReadService
+from backend.services.workspace.tree_read import TreeReadService
 
 
 class PageActivityScope:
@@ -1048,7 +1048,7 @@ def _audit_target_visible(
     if kind == "workspace_join_request":
         # Join requests are an owner-only surface (WorkspaceOwnerAccessDep);
         # the requester's name (now in event_summary/target_title, see
-        # workspace_join_service._emit_audit) must not widen to every
+        # workspace.join_service._emit_audit) must not widen to every
         # member's activity feed just because it started riding the payload.
         return actor is not None and actor.role == "owner"
     return True

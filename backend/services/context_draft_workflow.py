@@ -118,7 +118,7 @@ def select_draft_placement(
     )
     reasserted = False
     if destination == metadata_for(page, prior).placement_parent_node_id:
-        from backend.services.tree_service import primary_node_for_target
+        from backend.services.workspace.tree_service import primary_node_for_target
 
         node = primary_node_for_target(
             session, page.workspace_id, "context_page", page.id

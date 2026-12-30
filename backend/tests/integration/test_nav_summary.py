@@ -8,7 +8,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
 from backend.services.read_errors import RejectedByPolicyError
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 
 pytestmark = pytest.mark.integration
 
@@ -69,9 +69,7 @@ def test_patch_sets_returns_and_clears_nav_summary(session_factory):
             session=session,
             workspace_id=workspace_id,
             node_id=folder.id,
-            request=TreeNodeUpdate(
-                display_name="Payments", nav_summary="다시 저장"
-            ),
+            request=TreeNodeUpdate(display_name="Payments", nav_summary="다시 저장"),
             actor_kind="human",
             actor_id="tester",
         )

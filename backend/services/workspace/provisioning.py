@@ -16,7 +16,7 @@ from backend.models.tree import TreePolicy, WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.rbac import grant_workspace_membership
 from backend.repositories.workspace_repo import get_workspace_by_slug, insert_workspace
-from backend.services.tree_service import ensure_context_inbox_node
+from backend.services.workspace.tree_service import ensure_context_inbox_node
 
 DEFAULT_WORKSPACE_SLUG = "default"
 DEFAULT_WORKSPACE_TITLE = "Default Workspace"

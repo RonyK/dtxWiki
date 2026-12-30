@@ -7,7 +7,7 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.services.review.change_review_audit import ChangeReviewAuditRecorder
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
 )

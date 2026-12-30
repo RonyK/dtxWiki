@@ -10,7 +10,7 @@ from backend.models.workspace import (
 )
 from backend.policy.auth import ActorContext
 from backend.services.library_formats import DEFAULT_FORMATS
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     DEFAULT_LIBRARY_UPLOAD_BYTES,
     LibrarySourceRulesRetired,
     SettingsPolicyRevisionConflict,

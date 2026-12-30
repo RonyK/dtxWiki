@@ -19,7 +19,7 @@ from backend.services.auth.session_service import (
     EmailInputPolicyError,
     InvalidCredentialsError,
 )
-from backend.services.workspace_membership_service import (
+from backend.services.workspace.membership_service import (
     FIRST_SHARE_WARNING_CODE,
     WorkspaceMemberCursorInvalidError,
     WorkspaceMemberMutation,

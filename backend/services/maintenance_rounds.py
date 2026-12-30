@@ -141,8 +141,8 @@ def _task_target_visible(
         # task unless the folder AND its whole subtree are visible to the actor.
         # folder_nav_summary additionally embeds SIBLING folders' nav summaries
         # (Codex round-3), so require the sibling subtrees to be visible too.
-        from backend.services.tree_read import TreeReadService
-        from backend.services.tree_service import collect_descendants
+        from backend.services.workspace.tree_read import TreeReadService
+        from backend.services.workspace.tree_service import collect_descendants
 
         folder = get_in_workspace(
             session,

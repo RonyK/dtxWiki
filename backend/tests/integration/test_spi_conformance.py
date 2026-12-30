@@ -22,7 +22,7 @@ from backend.services.library_service import LibraryService
 from backend.services.page_service import PageService
 from backend.services.retrieval.protocol import Retriever as CompatRetriever
 from backend.services.search_service import SearchService
-from backend.services.tree_service import TreeService
+from backend.services.workspace.tree_service import TreeService
 from backend.spi import (
     SPI_VERSION,
     DatabaseProvider,
@@ -88,9 +88,7 @@ def test_spi_1_2_preserves_original_public_surface_and_signatures():
     )
     assert _public_properties(ToolCallContext) == {"session_factory"}
     assert isinstance(vars(ToolCallContext)["session_factory"], property)
-    assert str(inspect.signature(Retriever.supported_modes)) == (
-        "(self) -> 'set[str]'"
-    )
+    assert str(inspect.signature(Retriever.supported_modes)) == ("(self) -> 'set[str]'")
     assert str(inspect.signature(Retriever.retrieve)) == (
         "(self, *, session: 'Session', workspace_id: 'UUID', query: 'str', "
         "scope: 'str', filters: 'SearchFilters', limit: 'int', "
@@ -117,9 +115,10 @@ def test_spi_1_2_preserves_original_public_surface_and_signatures():
     assert str(inspect.signature(DatabaseProvider.control_session_factory)) == (
         "(self) -> 'sessionmaker[Session]'"
     )
-    assert str(
-        inspect.signature(vars(ToolCallContext)["session_factory"].fget)
-    ) == "(self) -> 'sessionmaker[Session]'"
+    assert (
+        str(inspect.signature(vars(ToolCallContext)["session_factory"].fget))
+        == "(self) -> 'sessionmaker[Session]'"
+    )
 
 
 def test_keyword_backend_enforces_workspace_and_visibility_contracts(

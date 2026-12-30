@@ -16,7 +16,7 @@ from backend.services.review.risk_policy import (
     RECONCILIATION_ATTENTION_MAX_DAYS,
     RECONCILIATION_REMINDER_MAX_HOURS,
 )
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     _coerce_policy_value,
 )

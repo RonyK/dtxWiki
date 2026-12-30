@@ -55,7 +55,7 @@ from backend.services.auth.session_service import (
     normalize_email,
     validate_password,
 )
-from backend.services.workspace_membership_service import (
+from backend.services.workspace.membership_service import (
     WorkspaceMembershipNotFoundError,
     WorkspaceMembershipService,
 )

@@ -22,12 +22,12 @@ from backend.services.admin.user_admin_service import UserAdminService
 from backend.services.auth.api_token_service import resolve_catalog_app_association
 from backend.services.auth.session_service import SessionService, SessionTokenCodec
 from backend.services.ops.input_maintenance import repair_input
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
     _normalize_workspace_slug,
 )
-from backend.services.workspace_write import (
+from backend.services.workspace.write import (
     WorkspaceCreateConflictError,
     WorkspaceWriteService,
     normalize_workspace_slug,
@@ -245,7 +245,7 @@ def test_workspace_create_never_adopts_a_slug_committed_after_its_check(
 ):
     # Models a competitor committing between the slug check and the insert.
     monkeypatch.setattr(
-        "backend.services.workspace_write.get_workspace_by_slug", lambda *_: None
+        "backend.services.workspace.write.get_workspace_by_slug", lambda *_: None
     )
     with session_factory() as session, pytest.raises(WorkspaceCreateConflictError):
         WorkspaceWriteService().create_workspace(

@@ -25,7 +25,7 @@ from backend.services.llm.connection_service import (
     LLMConnectionError,
     LLMConnectionService,
 )
-from backend.services.settings_service import llm_custom_endpoints_enabled
+from backend.services.workspace.settings_service import llm_custom_endpoints_enabled
 from backend.spi.llm import LLMModelCapabilities, LLMTransport
 from backend.spi.types import ActorContext
 

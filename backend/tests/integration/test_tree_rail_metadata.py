@@ -17,10 +17,10 @@ from backend.models.review import ReviewItem
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
-from backend.services.favorite_service import set_favorite
 from backend.services.read_errors import ReadNotFoundError, ScopeDeniedError
-from backend.services.tree_read import TreeReadService
-from backend.services.tree_service import ensure_primary_tree_placement
+from backend.services.workspace.favorite_service import set_favorite
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.tree_service import ensure_primary_tree_placement
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 pytestmark = pytest.mark.integration

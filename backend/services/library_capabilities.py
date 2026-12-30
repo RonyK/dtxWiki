@@ -20,13 +20,14 @@ from backend.services.preview.provider_registry import (
     PreviewProviderHealth,
     PreviewProviderRegistry,
 )
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     library_format_is_enabled,
     library_upload_limit_sources,
     normalized_library_policy,
 )
 
 MAX_LIBRARY_FILES_PER_BATCH = 20
+
 
 class LibraryCapabilityService:
     def __init__(
@@ -73,10 +74,8 @@ class LibraryCapabilityService:
         custom_formats_by_id = {
             str(item["format_id"]): item for item in normalized["custom_formats"]
         }
-        builtin_descriptor_overrides = (
-            self.family_policy.builtin_descriptor_overrides(
-                normalized["builtin_format_overrides"]
-            )
+        builtin_descriptor_overrides = self.family_policy.builtin_descriptor_overrides(
+            normalized["builtin_format_overrides"]
         )
         custom_descriptors = self.family_policy.custom_descriptors(
             normalized["custom_formats"],
@@ -261,8 +260,7 @@ class LibraryCapabilityService:
             "uploadable": sum(item["upload"] for item in formats),
             "preview_ready": sum(item["preview_state"] == "ready" for item in formats),
             "download_only": sum(
-                item["upload"] and item["preview_state"] != "ready"
-                for item in formats
+                item["upload"] and item["preview_state"] != "ready" for item in formats
             ),
             "unavailable": sum(
                 item["policy_enabled"] and not item["upload"] for item in formats
@@ -291,11 +289,15 @@ class LibraryCapabilityService:
             return descriptor.format_id in self.preview_ready_formats
         if generated_preview_ready:
             return True
-        if descriptor.format_id in {
-            "pdf",
-            *SOURCE_PREVIEW_IMAGE_PROFILES,
-            *SOURCE_PREVIEW_MEDIA_PROFILES,
-        } and descriptor.admission != "deny":
+        if (
+            descriptor.format_id
+            in {
+                "pdf",
+                *SOURCE_PREVIEW_IMAGE_PROFILES,
+                *SOURCE_PREVIEW_MEDIA_PROFILES,
+            }
+            and descriptor.admission != "deny"
+        ):
             return True
         return provider_available and descriptor.preview_kind in {"markdown", "table"}
 

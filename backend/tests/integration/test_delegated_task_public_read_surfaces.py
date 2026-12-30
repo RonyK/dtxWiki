@@ -21,7 +21,7 @@ from backend.services.delegated_tasks import (
 from backend.services.indexing import Fts5Indexer, reindex_workspace
 from backend.services.okf import render_workspace_bundle_markdown
 from backend.services.public_page_exposure import grant_public_page_exposure
-from backend.services.workspace_read import WorkspaceReadService
+from backend.services.workspace.read import WorkspaceReadService
 from backend.tests.conftest import authenticate_test_client
 
 pytestmark = pytest.mark.integration
@@ -164,7 +164,7 @@ def test_publish_hook_produces_page_meta_refresh(page_service, session_factory):
 def test_folder_summary_gap_producer_at_reindex(session_factory, page_service):
     from backend.models.tree import WorkspaceTreeNode
     from backend.schemas.tree import TreeFolderCreateRequest
-    from backend.services.tree_service import TreeService, create_tree_node
+    from backend.services.workspace.tree_service import TreeService, create_tree_node
 
     tree = TreeService()
     with session_factory.begin() as session:
@@ -213,9 +213,7 @@ def test_folder_summary_gap_producer_at_reindex(session_factory, page_service):
         created = produce_folder_summary_tasks(session, workspace_id)
         assert created == 1
         task = session.scalar(
-            select(ClientDelegatedTask).where(
-                ClientDelegatedTask.target_id == big_id
-            )
+            select(ClientDelegatedTask).where(ClientDelegatedTask.target_id == big_id)
         )
         assert task is not None and task.task_type == "folder_nav_summary"
         assert (
@@ -293,7 +291,7 @@ def test_guide_emits_scale_aware_routing_line(
         assert routing.bundle_resource == f"dtxwiki://workspaces/{workspace_id}/bundle"
         assert "what_changed" in routing.guidance
 
-    import backend.services.workspace_read as wr
+    import backend.services.workspace.read as wr
 
     monkeypatch.setattr(wr, "WHOLE_READ_BUDGET_BYTES", len(body))
     with session_factory() as session:
@@ -347,9 +345,7 @@ def test_llms_txt_serves_single_public_workspace(page_service, session_factory):
     assert client.get("/llms.txt").status_code == 404
 
     with session_factory.begin() as session:
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.slug == "default")
-        )
+        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
         workspace.visibility = "public"
         page = session.get(ContextPage, payload.id)
         grant_public_page_exposure(
@@ -372,9 +368,7 @@ def test_llms_txt_serves_single_public_workspace(page_service, session_factory):
     assert "LLMS Private" not in body
 
 
-def test_llms_txt_404_when_multiple_public_workspaces(
-    page_service, session_factory
-):
+def test_llms_txt_404_when_multiple_public_workspaces(page_service, session_factory):
     with session_factory.begin() as session:
         session.scalar(
             select(Workspace).where(Workspace.slug == "default")
@@ -402,7 +396,7 @@ def test_index_preview_endpoint_renders_node(page_service, session_factory):
     from backend.models.workspace import Workspace
     from backend.policy.rbac import grant_workspace_membership
     from backend.schemas.tree import TreeFolderCreateRequest
-    from backend.services.tree_service import TreeService
+    from backend.services.workspace.tree_service import TreeService
 
     tree = TreeService()
     with session_factory.begin() as session:
@@ -428,12 +422,8 @@ def test_index_preview_endpoint_renders_node(page_service, session_factory):
     client = _llms_client(page_service)
     authenticate_test_client(client, email="preview@example.com")
     with session_factory.begin() as session:
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.slug == "default")
-        )
-        user = session.scalar(
-            select(User).where(User.email == "preview@example.com")
-        )
+        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
+        user = session.scalar(select(User).where(User.email == "preview@example.com"))
         grant_workspace_membership(
             session,
             user_id=user.id,
@@ -455,6 +445,7 @@ def test_index_preview_endpoint_renders_node(page_service, session_factory):
     )
     assert missing.status_code == 404
 
+
 def test_llms_txt_percent_encodes_korean_page_slug(page_service, session_factory):
     from backend.models.context import ContextPage
 
@@ -468,9 +459,7 @@ def test_llms_txt_percent_encodes_korean_page_slug(page_service, session_factory
         actor_provenance="browser_session",
     )
     with session_factory.begin() as session:
-        workspace = session.scalar(
-            select(Workspace).where(Workspace.slug == "default")
-        )
+        workspace = session.scalar(select(Workspace).where(Workspace.slug == "default"))
         workspace.visibility = "public"
         page = session.get(ContextPage, payload.id)
         grant_public_page_exposure(
@@ -481,7 +470,4 @@ def test_llms_txt_percent_encodes_korean_page_slug(page_service, session_factory
 
     body = _llms_client(page_service).get("/llms.txt").text
 
-    assert (
-        "/pages/%ED%95%9C%EA%B5%AD%EC%96%B4-%ED%8E%98%EC%9D%B4%EC%A7%80"
-        in body
-    )
+    assert "/pages/%ED%95%9C%EA%B5%AD%EC%96%B4-%ED%8E%98%EC%9D%B4%EC%A7%80" in body

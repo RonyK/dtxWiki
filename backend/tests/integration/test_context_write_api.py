@@ -12,7 +12,7 @@ from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
 from backend.services.context_write_service import ContextWriteService
 from backend.services.domain_read import DomainReadService
-from backend.services.tree_read import TreeReadService
+from backend.services.workspace.tree_read import TreeReadService
 from backend.tests.conftest import authenticate_test_client
 from backend.tests.utils.context_git import (
     merge_preview_binding,

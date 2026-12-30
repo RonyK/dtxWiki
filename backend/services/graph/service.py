@@ -73,7 +73,7 @@ from backend.services.library_canonical import (
     get_canonical_library_version,
 )
 from backend.services.read_errors import ReadNotFoundError
-from backend.services.tree_projection import TreeProjectionService
+from backend.services.workspace.tree_projection import TreeProjectionService
 
 CONTEXT_GRAPH_RAW_CANDIDATES_PER_SEED = 1_024
 VISIBLE_PROJECTION_RAW_SCAN_LIMIT = 1_024

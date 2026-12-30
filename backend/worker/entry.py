@@ -642,7 +642,7 @@ def _sweep_user_deletions(
     if declared_storage_topology(database_provider) != SINGLE_DATABASE_TOPOLOGY:
         return
     from backend.app.context_version_storage import build_context_storage
-    from backend.services.workspace_content_storage import WorkspaceContentStorage
+    from backend.services.workspace.content_storage import WorkspaceContentStorage
 
     try:
         session_factory = database_provider.control_session_factory()

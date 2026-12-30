@@ -8,7 +8,7 @@ from backend.schemas.lint import LintRunCreateRequest
 from backend.services.lint import LintModule, LintRegistry, LintStage
 from backend.services.lint.base import LintFindingDraft
 from backend.services.lint.service import LintService
-from backend.services.settings_service import (
+from backend.services.workspace.settings_service import (
     SettingsPolicyUpdateRejected,
     SettingsService,
 )

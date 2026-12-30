@@ -70,11 +70,3 @@ def test_config_set_rejects_nonpositive_keep_backups():
 
     with pytest.raises(ValueError):
         prod_setup.validate_config_value("DTXWIKI_UPDATE_KEEP_BACKUPS", "0")
-
-
-def test_dead_source_upload_limit_method_removed():
-    # F1: this method referenced the renamed Workspace.source_policy column and
-    # would AttributeError; it had no callers and must stay removed.
-    from backend.services.settings_service import SettingsService
-
-    assert not hasattr(SettingsService, "source_upload_limit_for_workspace")

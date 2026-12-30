@@ -60,7 +60,7 @@ class TreeReadService:
         pages, restricted Library items — A-9) are dropped, and the badge
         counts come from the same in-memory projection (no per-node N+1).
         """
-        from backend.services.tree_projection import TreeProjectionService
+        from backend.services.workspace.tree_projection import TreeProjectionService
 
         projection = TreeProjectionService().load(
             session,
@@ -243,7 +243,7 @@ class TreeReadService:
         actor: "ActorContext",
     ) -> list[WorkspaceTreeNode]:
         from backend.policy.trust_boundaries import actor_can_read_drafts
-        from backend.services.tree_projection import TreeProjectionService
+        from backend.services.workspace.tree_projection import TreeProjectionService
 
         # archived nodes are an editor affordance; a viewer's single-node
         # read of an archived node degrades to not_found like the list.
@@ -278,7 +278,7 @@ class TreeReadService:
         """Return the subset of node ids visible to the actor, loading ONE
         projection for all sections (avoids an N+1 of per-node projections)."""
         from backend.policy.trust_boundaries import actor_can_read_drafts
-        from backend.services.tree_projection import TreeProjectionService
+        from backend.services.workspace.tree_projection import TreeProjectionService
 
         if not nodes:
             return set()
@@ -304,7 +304,7 @@ class TreeReadService:
         folder whose descendants include a node they cannot read (H-03 cascade).
         """
         from backend.policy.trust_boundaries import actor_can_read_drafts
-        from backend.services.tree_projection import TreeProjectionService
+        from backend.services.workspace.tree_projection import TreeProjectionService
 
         if not nodes:
             return True
@@ -546,10 +546,7 @@ class TreeReadService:
                 states[(kind, target.id)] = {
                     "content_changed_at": target.content_changed_at
                 }
-                if (
-                    kind == "agent_page"
-                    and target.latest_draft_version_id is not None
-                ):
+                if kind == "agent_page" and target.latest_draft_version_id is not None:
                     current_drafts[(kind, target.id)] = target.latest_draft_version_id
 
         if actor is not None and actor.user_id is not None and states:

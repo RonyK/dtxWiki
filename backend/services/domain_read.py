@@ -144,9 +144,9 @@ from backend.services.read_errors import (
     RejectedByPolicyError,
     ScopeDeniedError,
 )
-from backend.services.tree_read import TreeReadService
-from backend.services.workspace_read import AGENT_PAGE_TAXONOMY
-from backend.services.workspace_urls import (
+from backend.services.workspace.read import AGENT_PAGE_TAXONOMY
+from backend.services.workspace.tree_read import TreeReadService
+from backend.services.workspace.urls import (
     agent_page_url,
     context_page_url,
     library_artifact_url,

@@ -42,7 +42,7 @@ from backend.services.read_errors import (
     UnsupportedRetrievalModeError,
 )
 from backend.services.search_service import SearchService
-from backend.services.settings_service import labs_feature_enabled
+from backend.services.workspace.settings_service import labs_feature_enabled
 
 
 def get_session_factory(request: Request) -> sessionmaker[Session]:
