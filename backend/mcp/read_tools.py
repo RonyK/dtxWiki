@@ -128,8 +128,8 @@ from backend.services.retrieval.outline_location import (
     outline_for_body,
     raw_body_sha256,
 )
-from backend.services.search_result_metadata import attach_page_properties
-from backend.services.search_service import (
+from backend.services.search.result_metadata import attach_page_properties
+from backend.services.search.service import (
     KEYWORD_LANE_UNAVAILABLE_WARNING,
     group_context_version_results,
 )

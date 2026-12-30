@@ -45,7 +45,7 @@ from backend.services.conversion.orchestrator import (
 from backend.services.library_content_service import LibraryByteRangeError
 from backend.services.read_errors import ReadServiceError, RejectedByPolicyError
 from backend.services.restricted_library_policy import is_restricted_library_target
-from backend.services.search_service import (
+from backend.services.search.service import (
     RESTRICTED_LIBRARY_TRUST_LEVELS,
     can_read_restricted_library_items,
 )

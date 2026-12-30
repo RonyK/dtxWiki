@@ -22,7 +22,7 @@ from backend.services.eval.harness import (
     result_identifier,
 )
 from backend.services.page_service import sync_page_projections
-from backend.services.search_service import build_search_service
+from backend.services.search.service import build_search_service
 
 pytestmark = pytest.mark.integration
 

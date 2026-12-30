@@ -41,7 +41,7 @@ from backend.services.read_errors import (
     StaleBaseVersionError,
     UnsupportedRetrievalModeError,
 )
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 from backend.services.workspace.settings_service import labs_feature_enabled
 
 

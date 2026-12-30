@@ -17,7 +17,7 @@ from backend.models.workspace import Workspace
 from backend.schemas.ask import AskSessionCreate, AskTurnCreate
 from backend.services.ask.service import AskService
 from backend.services.ask.types import UNSUPPORTED_RETRIEVAL_MODE_FALLBACK_WARNING
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 from backend.tests.utils.ask import create_turn_in_session
 
 pytestmark = pytest.mark.integration

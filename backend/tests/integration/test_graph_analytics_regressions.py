@@ -56,7 +56,7 @@ from backend.services.indexing.edge_registry import (
 )
 from backend.services.librarian import _stage_misplaced_pages, run_librarian_tick
 from backend.services.page_service import PageService
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 
 pytestmark = pytest.mark.integration
 

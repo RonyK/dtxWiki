@@ -41,7 +41,7 @@ from backend.services.eval.metrics import (
 )
 from backend.services.page_service import PageService, sync_page_projections
 from backend.services.review.service import ReviewService
-from backend.services.search_service import build_search_service
+from backend.services.search.service import build_search_service
 
 pytestmark = pytest.mark.integration
 

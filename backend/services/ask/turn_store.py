@@ -37,7 +37,7 @@ from backend.services.ask.types import (
 )
 from backend.services.audit_service import AuditService
 from backend.services.read_errors import ReadNotFoundError, RejectedByPolicyError
-from backend.services.search_service import KEYWORD_LANE_UNAVAILABLE_WARNING
+from backend.services.search.service import KEYWORD_LANE_UNAVAILABLE_WARNING
 
 logger = logging.getLogger(__name__)
 

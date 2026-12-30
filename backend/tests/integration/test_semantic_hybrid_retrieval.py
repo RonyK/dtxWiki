@@ -28,7 +28,7 @@ from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.hybrid import HybridRetriever
 from backend.services.retrieval.keyword import KeywordRetriever
 from backend.services.retrieval.semantic import SemanticRetriever
-from backend.services.search_service import SearchService, build_search_service
+from backend.services.search.service import SearchService, build_search_service
 from backend.services.vector_store import BruteForceVectorStore
 
 pytestmark = pytest.mark.integration

@@ -28,7 +28,7 @@ from backend.services.retrieval.keyword import (
     KeywordRetriever,
     _warn_symbolic_lane_unavailable,
 )
-from backend.services.search_service import (
+from backend.services.search.service import (
     KEYWORD_LANE_UNAVAILABLE_WARNING,
     SearchService,
 )

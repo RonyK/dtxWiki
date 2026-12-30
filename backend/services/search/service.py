@@ -59,8 +59,8 @@ from backend.services.retrieval.keyword import (
     sqlite_symbolic_lanes_available,
 )
 from backend.services.retrieval.protocol import Retriever
-from backend.services.search_query import QueryPlan
-from backend.services.search_result_metadata import (
+from backend.services.search.query import QueryPlan
+from backend.services.search.result_metadata import (
     attach_page_properties,
     enrich_search_result_metadata,
 )

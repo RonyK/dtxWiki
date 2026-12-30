@@ -115,7 +115,7 @@ def eval_command(
         load_golden,
         requires_associative_lane,
     )
-    from backend.services.search_service import build_search_service
+    from backend.services.search.service import build_search_service
 
     settings = Settings(database_url=db) if db else Settings()
 

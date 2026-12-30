@@ -12,7 +12,7 @@ from backend.llm.base import (
 from backend.llm.registry import build_reranker
 from backend.llm.rerank import ApiReranker
 from backend.schemas.read import RankedResult
-from backend.services.search_service import SearchService
+from backend.services.search.service import SearchService
 
 
 def _reranker(handler) -> ApiReranker:
@@ -243,7 +243,7 @@ def test_search_without_reranker_keeps_fusion_order():
     ) == [f"context_page:{target_id}"]
     # Result composition keeps claims as distinct items while deduplicating
     # page/chunk representatives of the same document version.
-    from backend.services.search_service import _merge_ranked_results
+    from backend.services.search.service import _merge_ranked_results
 
     claim = chunks[0].model_copy(
         update={

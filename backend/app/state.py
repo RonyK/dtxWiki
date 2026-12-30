@@ -80,7 +80,7 @@ def get_search_service_from_app(request: Request):
     semantic/hybrid retrieval instead of silently falling back to keyword-only.
     """
 
-    from backend.services.search_service import build_search_service
+    from backend.services.search.service import build_search_service
 
     state = request.app.state
     if hasattr(state, "search_service"):

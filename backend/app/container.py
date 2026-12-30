@@ -1193,7 +1193,7 @@ class ServiceRegistry:
         # for contexts constructed without an injected search service (tests,
         # bare dispatch). Production paths always inject the container-built
         # service, so no fresh Settings() is ever read here.
-        from backend.services.search_service import SearchService
+        from backend.services.search.service import SearchService
 
         return SearchService()
 
@@ -1270,7 +1270,7 @@ class AppContainer:
 
     def get_search_service(self):
         if self.search_service is None:
-            from backend.services.search_service import build_search_service
+            from backend.services.search.service import build_search_service
 
             self.search_service = build_search_service(
                 self.settings,
