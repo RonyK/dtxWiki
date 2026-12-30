@@ -12,7 +12,6 @@ Library items or unreviewed drafts), reusing the single policy predicates from
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import datetime
 from uuid import UUID
@@ -30,17 +29,14 @@ from backend.policy.auth import ActorContext
 from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
 )
-from backend.services.context.links import format_stable_url, parse_page_input
+from backend.services.context.links import format_stable_url
 from backend.services.context_visibility import visible_context_version_ids
 from backend.services.entity_ref import library_stable_url
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.services.read.index_refs import format_index_ref, index_line
-from backend.services.read_errors import DuplicateSlugError
 from backend.utils.frontmatter_header import Header, edit_header
 from backend.utils.page_frontmatter import (
-    DEFAULT_PAGE_TYPE,
     derive_nav_description,
-    entry_text,
     parse_page_frontmatter,
 )
 from backend.utils.page_frontmatter import (
@@ -51,8 +47,6 @@ OKF_SPEC_VERSION = "okf.v0.1"
 RESTRICTED_TRUST_LEVELS = {"restricted"}
 EXCLUDED_LIBRARY_LIFECYCLE_STATUSES = {"archived", "hidden"}
 _DESCRIPTION_MAX = 200
-
-logger = logging.getLogger("dtxwiki.okf")
 
 
 def resolve_workspace_slug(session: Session, workspace_id: UUID) -> str | None:
@@ -561,97 +555,3 @@ def workspace_published_last_modified(
         .where(ContextPage.workspace_id == workspace_id)
         .where(ContextPage.lifecycle_status != "archived")
     )
-
-
-# --- OKF bundle import (consumer) -------------------------------------------
-
-
-def _page_exists(page_service, workspace_slug: str, slug: str) -> bool:
-    with page_service.session_factory() as session:
-        return (
-            session.scalar(
-                select(ContextPage.id)
-                .join(Workspace, ContextPage.workspace_id == Workspace.id)
-                .where(Workspace.slug == workspace_slug, ContextPage.slug == slug)
-                .limit(1)
-            )
-            is not None
-        )
-
-
-def import_okf_bundle(
-    page_service,
-    *,
-    workspace_slug: str,
-    bundle: dict[str, str],
-    actor_id: str,
-    actor_provenance: str,
-    actor_kind: str = "human",
-    default_page_type: str = DEFAULT_PAGE_TYPE,
-) -> list[str]:
-    """Consume an OKF bundle into a workspace: each canonical Context URL document
-    becomes a Context page via ``page_service.write_page``. Liberal consumption —
-    a missing OKF ``type`` falls back to ``default_page_type`` instead of
-    rejecting the bundle. ``page_service`` is injected to avoid a service-import
-    cycle. Returns the slugs that were newly created.
-
-    Slugs that already exist are **skipped** (non-destructive, idempotent
-    re-import — local edits are never clobbered). Each entry is written
-    independently: one bad entry is recorded and skipped, never aborting the
-    whole bundle or leaving it half-applied (each ``write_page`` is its own
-    transaction).
-
-    Authorization precondition: the caller MUST have already verified that
-    ``actor_id`` may write (editor role) to ``workspace_slug``. This is a trusted
-    bulk-import primitive and does not itself enforce workspace RBAC — wire it
-    behind an endpoint that runs ``require_workspace_role`` (as the REST routes
-    do) before invoking it.
-    """
-    imported: list[str] = []
-    skipped: list[str] = []
-    failed: list[str] = []
-    for path in sorted(bundle):
-        if path == "index.md":
-            continue
-        try:
-            locator = parse_page_input(path)
-        except ValueError:
-            continue
-        if locator.kind != "stable_full":
-            continue
-        parsed = parse_page_frontmatter(bundle[path])
-        slug = entry_text(parsed.header.get("slug")) or f"p-{locator.page_id}"
-        try:
-            if _page_exists(page_service, workspace_slug, slug):
-                skipped.append(slug)
-                continue
-            title = parsed.title or slug
-            page_type = parsed.page_type or default_page_type
-            page_service.write_page(
-                workspace_slug=workspace_slug,
-                slug=slug,
-                title=title,
-                body_md=parsed.body,
-                actor_kind=actor_kind,
-                actor_id=actor_id,
-                actor_provenance=actor_provenance,
-                page_type=page_type,
-                tags=parsed.tags,
-                aliases=parsed.aliases,
-                create_only=True,
-            )
-            imported.append(slug)
-        except DuplicateSlugError:
-            skipped.append(slug)
-        except Exception as exc:  # record and continue
-            failed.append(slug)
-            logger.warning("okf import: failed to import %r: %s", slug, exc)
-    if skipped or failed:
-        logger.info(
-            "okf import into %s: %d imported, %d skipped (already exist), %d failed",
-            workspace_slug,
-            len(imported),
-            len(skipped),
-            len(failed),
-        )
-    return imported
