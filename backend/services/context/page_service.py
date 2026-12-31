@@ -148,7 +148,6 @@ from backend.services.read.actor_visible_read import (
     context_version_is_visible,
 )
 from backend.services.read_errors import (
-    DuplicateSlugError,
     ReadNotFoundError,
     ReadServiceError,
     ReadValidationError,
@@ -1969,205 +1968,6 @@ class PageService:
                 retry_only=retry_only,
             )
 
-    def get_reconciliation(
-        self,
-        *,
-        page_id: UUID,
-        branch_id: UUID,
-        actor: ActorContext | None = None,
-    ):
-        if not actor_can_read_drafts(actor):
-            raise PageNotFoundError("reconciliation not found")
-        from backend.services.context.reconciliation import (
-            load_reconciliation_snapshot,
-            project_reconciliation_detail,
-        )
-
-        with self.session_factory() as session:
-            assert actor is not None
-            assert actor.workspace_id is not None
-            page = session.scalar(
-                select(ContextPage).where(
-                    ContextPage.workspace_id == actor.workspace_id,
-                    ContextPage.id == page_id,
-                )
-            )
-            if page is None:
-                raise PageNotFoundError("page not found")
-            snapshot = load_reconciliation_snapshot(
-                session,
-                page=page,
-                branch_id=branch_id,
-            )
-            return project_reconciliation_detail(session, snapshot)
-
-    def reconcile_branch(
-        self,
-        *,
-        page_id: UUID,
-        branch_id: UUID,
-        request,
-        actor: ActorContext | None = None,
-    ):
-        if not actor_can_read_drafts(actor):
-            raise PageNotFoundError("reconciliation not found")
-        if request.reconciles != [branch_id]:
-            raise PageValidationError(
-                "reconciles must contain exactly the branch id from the route"
-            )
-        from backend.schemas.context_edit import (
-            PatchDraftRequest,
-            ResolveConflictOperation,
-        )
-        from backend.schemas.context_reconciliation import (
-            ContextReconciliationCommit,
-            ContextReconciliationCommitResult,
-            ContextReconciliationDryRunResult,
-            ContextReconciliationPreview,
-        )
-        from backend.services.context.write_service import ContextWriteService
-
-        operations = [
-            ResolveConflictOperation(
-                op="resolve_conflict",
-                block=resolution.block_id,
-                resolution=resolution.choice,
-                expected=resolution.expected_hash,
-                content=resolution.content,
-            )
-            for resolution in request.resolutions
-        ]
-        patch_request = PatchDraftRequest(
-            page_id=page_id,
-            operations=operations,
-            reason=request.reason,
-            base=str(request.expected_head_version_id),
-            reconciles=request.reconciles,
-            excluded_clean_change_ids=request.excluded_clean_change_ids,
-            idempotency_key=request.idempotency_key,
-            dry_run=request.dry_run,
-        )
-        assert actor is not None
-        assert actor.workspace_id is not None
-        with self.session_factory.begin() as session:
-            result = ContextWriteService(
-                context_version_writer=self.context_version_writer,
-                audit_service=self.change_audit_recorder.audit_service,
-                job_queue=self.job_queue,
-                context_media_repository_factory=self.context_media_repository_factory,
-                body_preparer=self.body_preparer,
-                actor_context=actor,
-            ).patch_draft(
-                session=session,
-                workspace_id=actor.workspace_id,
-                request=patch_request,
-                actor_kind=actor.actor_kind,
-                actor_id=actor.actor_id,
-                actor_provenance=actor.provenance,
-                auto_approve_format_only=True,
-                require_current_base=True,
-            )
-            if request.dry_run:
-                if (
-                    result.preview_body_markdown is None
-                    or result.predicted_block_map is None
-                ):
-                    raise RuntimeError("reconciliation preview is incomplete")
-                return ContextReconciliationDryRunResult(
-                    dry_run=True,
-                    preview=ContextReconciliationPreview(
-                        head_version_id=request.expected_head_version_id,
-                        merged_body_markdown=result.preview_body_markdown,
-                        predicted_block_map=result.predicted_block_map,
-                        unresolved_count=0,
-                    ),
-                )
-            if result.draft_version_id is None:
-                raise RuntimeError("reconciliation commit did not return a draft")
-            return ContextReconciliationCommitResult(
-                dry_run=False,
-                commit=ContextReconciliationCommit(
-                    draft_version_id=result.draft_version_id,
-                    head_version_id=request.expected_head_version_id,
-                    branch_status="superseded",
-                    review_item_id=result.review_item_id,
-                ),
-            )
-
-    def discard_alternative(
-        self,
-        *,
-        page_id: UUID,
-        version_id: UUID,
-        reason: str,
-        actor: ActorContext | None = None,
-    ) -> PageVersionEntry:
-        if reason is not None:
-            validate_text(reason, field="reason", max_length=2000)
-        if not actor_can_read_drafts(actor):
-            raise PageNotFoundError("page version not found")
-        with self.session_factory.begin() as session:
-            assert actor is not None
-            assert actor.workspace_id is not None
-            page = session.scalar(
-                select(ContextPage).where(
-                    ContextPage.workspace_id == actor.workspace_id,
-                    ContextPage.id == page_id,
-                )
-            )
-            if page is None:
-                raise PageNotFoundError("page not found")
-            version = self._require_page_version(session, page, version_id)
-            assert actor is not None
-            from backend.services.context.reconciliation import (
-                discard_reconciliation_branch,
-            )
-
-            discard_reconciliation_branch(
-                session=session,
-                page=page,
-                branch=version,
-                reason=reason,
-                actor_kind=actor.actor_kind,
-                actor_id=actor.actor_id,
-                audit_service=self.change_audit_recorder.audit_service,
-            )
-            session.flush()
-            review_metadata = context_version_review_metadata(
-                session, (version,), workspace_id=page.workspace_id
-            )[version.id]
-            projection = project_context_version(
-                page,
-                version,
-                visible_version_id=page.latest_draft_version_id
-                or page.current_version_id,
-                expose_draft_state=True,
-            )
-            return PageVersionEntry(
-                version_id=version.id,
-                version_no=version.version_no,
-                parent_version_id=version.parent_version_id,
-                version_status=version.version_status,
-                review_disposition=review_metadata.disposition,
-                history_status=projection.history_status,
-                graph_status=projection.graph_status,
-                actor_type=version.actor_type,
-                actor_display_name=version.actor_display_name,
-                created_at=version.created_at,
-                content_hash=version.content_hash,
-                is_current=False,
-                is_current_published=(version.id == page.current_published_version_id),
-                is_latest_draft=(version.id == page.latest_draft_version_id),
-                review_status=review_metadata.status,
-                review_item_id=review_metadata.review_item_id,
-                is_visible_head=projection.is_visible_head,
-                is_published_head=projection.is_published_head,
-                is_draft_head=projection.is_draft_head,
-                is_alternative=projection.is_alternative,
-                is_discarded=projection.is_discarded,
-                reconciliation_available=False,
-            )
-
     def publish_draft(
         self,
         *,
@@ -3568,11 +3368,6 @@ class PageService:
                 retry_only=retry_only,
             )
 
-    def draft_still_open(
-        self, session: Session, page: ContextPage, draft: ContextPageVersion
-    ) -> bool:
-        return draft.page_id == page.id and draft.version_status == "draft"
-
     def list_my_editing_versions(
         self,
         workspace_id: UUID,
@@ -3926,8 +3721,6 @@ class PageService:
         tags: list[str] | None = None,
         aliases: list[str] | None = None,
         as_draft: bool = False,
-        *,
-        create_only: bool = False,
     ) -> PagePayload:
         with self.session_factory.begin() as session:
             # SQLite requires write intent before the guarded read.
@@ -4028,8 +3821,6 @@ class PageService:
                     return self._payload_from_page(
                         session, page, version, prepared=prepared
                     )
-            if create_only:
-                raise DuplicateSlugError("Context page slug already exists")
             source_id = base_version_id or page.current_published_version_id
             if source_id is None:
                 from backend.services.context.drafts import load_draft_slots
@@ -5177,16 +4968,13 @@ class PageService:
         actor_kind: str,
         actor_id: str,
         actor_provenance: str,
-        source_version: ContextPageVersion | None = None,
         baseline: MergeSnapshot | None = None,
     ) -> PreparedBody:
         from backend.services.context.draft_workflow import metadata_for
 
         workspace = self._workspace_for(session, page.workspace_id)
         effective = (
-            baseline.metadata
-            if baseline is not None
-            else metadata_for(page, source_version or current)
+            baseline.metadata if baseline is not None else metadata_for(page, current)
         )
         return self._prepare_body(
             BodyInput(
@@ -5206,7 +4994,7 @@ class PageService:
                 ),
                 baseline_body_md=baseline.body_md
                 if baseline is not None
-                else (source_version or current).body_md,
+                else current.body_md,
             ),
             WriteContext(
                 actor=self.actor_context,
@@ -5216,7 +5004,7 @@ class PageService:
                 actor_provenance=actor_provenance,
                 page=page,
                 version=current,
-                source_version=source_version or current,
+                source_version=current,
                 session=session,
             ),
         )
@@ -5967,7 +5755,6 @@ class PageService:
         change_set_id: UUID | None = None,
         review_item_id: UUID | None = None,
         visible_version_id: UUID | None = None,
-        superseded_review_count: int = 0,
         can_read_drafts: bool = True,
         parent_visibility_actor: ActorContext | None = None,
         current_version_id_override: UUID | None | object = _UNSET,
@@ -6093,7 +5880,6 @@ class PageService:
             created_at=version.created_at,
             change_set_id=change_set_id,
             review_item_id=review_item_id,
-            superseded_review_count=superseded_review_count,
             draft_saved_at=(
                 page.updated_at if version.version_status == "draft" else None
             ),
@@ -6354,17 +6140,6 @@ def _published_or_visible_instant(
         return visible_version.created_at
     published = session.get(ContextPageVersion, page.current_published_version_id)
     return published.created_at if published is not None else visible_version.created_at
-
-
-def metadata_for_payload(
-    page: ContextPage,
-    version: ContextPageVersion,
-) -> tuple[str, list[str], list[str]]:
-    parsed = parse_page_frontmatter(version.body_md)
-    page_type = parsed.page_type or page.page_type
-    tags = parsed.tags if parsed.tags is not None else list(page.tags or [])
-    aliases = parsed.aliases if parsed.aliases is not None else list(page.aliases or [])
-    return page_type, normalize_page_tags(tags), normalize_page_aliases(aliases)
 
 
 def effective_metadata_for_payload(
@@ -7101,46 +6876,6 @@ def page_metadata_patches_for_versions(
         if isinstance(value, dict):
             merged[version_id].update(value)
     return merged
-
-
-def should_stage_page_metadata(
-    page: ContextPage,
-    version: ContextPageVersion,
-) -> bool:
-    # `page.title`/`tags`/`aliases` are page-level columns shared by every
-    # version. A draft's metadata stays in the draft until it is published,
-    # so readers of the published version never see it early.
-    return version.version_status == "draft"
-
-
-def slugify_wikilink_target(value: str | None) -> str:
-    from backend.services.context.links import normalize_wikilink_target
-
-    return normalize_wikilink_target(value)
-
-
-def apply_page_metadata(
-    page: ContextPage,
-    *,
-    page_type: str | None,
-    tags: list[str] | None,
-    aliases: list[str] | None,
-) -> bool:
-    changed = False
-    if page_type is not None and page.page_type != page_type:
-        page.page_type = page_type
-        changed = True
-    if tags is not None:
-        next_tags = normalize_page_tags(tags)
-        if list(page.tags or []) != next_tags:
-            page.tags = next_tags
-            changed = True
-    if aliases is not None:
-        next_aliases = normalize_page_aliases(aliases)
-        if list(page.aliases or []) != next_aliases:
-            page.aliases = next_aliases
-            changed = True
-    return changed
 
 
 def snippet_around_span(

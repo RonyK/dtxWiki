@@ -13,7 +13,7 @@ from backend.services.context.write_service import ContextWriteService
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
 
-def _write_draft(session_factory, title: str) -> str:
+def _write_draft(session_factory, title: str) -> ContextPage:
     with session_factory.begin() as session:
         workspace = session.query(Workspace).filter_by(slug="default").one()
         result = ContextWriteService().write_draft(
@@ -29,10 +29,10 @@ def _write_draft(session_factory, title: str) -> str:
             actor_id="dev-local-mcp",
             actor_role="owner",
         )
-        return session.get(ContextPage, result.page_id).slug
+        return session.get(ContextPage, result.page_id)
 
 
-def _client(page_service) -> TestClient:
+def _get_by_slug(page_service, slug):
     client = TestClient(
         create_app(
             settings=Settings(
@@ -43,21 +43,17 @@ def _client(page_service) -> TestClient:
         )
     )
     authenticate_test_client_in_workspace(client, page_service.session_factory)
-    return client
+    workspace_id = client.get("/api/v1/workspaces").json()["data"][
+        "current_workspace_id"
+    ]
+    return client.get(f"/api/v1/workspaces/{workspace_id}/context/pages/by-slug/{slug}")
 
 
 def test_korean_write_draft_is_reachable_by_slug(page_service, session_factory):
     slug = _write_draft(
         session_factory, "운영 문서 작성 경험 기반 개선 분석 2026 07 27"
-    )
-
-    client = _client(page_service)
-    workspace_id = client.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
-    response = client.get(
-        f"/api/v1/workspaces/{workspace_id}/context/pages/by-slug/{slug}"
-    )
+    ).slug
+    response = _get_by_slug(page_service, slug)
 
     assert response.status_code == 200, response.text
     assert response.json()["data"]["slug"] == slug
@@ -66,15 +62,8 @@ def test_korean_write_draft_is_reachable_by_slug(page_service, session_factory):
 def test_long_english_write_draft_is_bounded_and_reachable(
     page_service, session_factory
 ):
-    slug = _write_draft(session_factory, "long english context title " * 5)
-
-    client = _client(page_service)
-    workspace_id = client.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
-    response = client.get(
-        f"/api/v1/workspaces/{workspace_id}/context/pages/by-slug/{slug}"
-    )
+    slug = _write_draft(session_factory, "long english context title " * 5).slug
+    response = _get_by_slug(page_service, slug)
 
     assert len(slug) <= 64
     assert response.status_code == 200, response.text
@@ -83,13 +72,10 @@ def test_long_english_write_draft_is_bounded_and_reachable(
 def test_migration_truncates_and_disambiguates_slugs_with_tree_sync(
     session_factory,
 ):
-    page_ids = []
-    for title in ("reserved", "long x", "long y"):
-        _write_draft(session_factory, title)
-        with session_factory() as session:
-            page_ids.append(
-                session.scalar(select(ContextPage.id).where(ContextPage.title == title))
-            )
+    page_ids = [
+        _write_draft(session_factory, title).id
+        for title in ("reserved", "long x", "long y")
+    ]
 
     reserved = "a" * 64
     long_x = "a" * 70 + "x"

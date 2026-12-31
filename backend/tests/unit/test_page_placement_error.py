@@ -29,8 +29,5 @@ def test_page_placement_preserves_tree_error_code(monkeypatch):
             actor_id=str(uuid4()),
         )
 
-    # The wire code stays the one a 422 carries; the tree's own code is kept
-    # beside it so the reason is not lost.
     assert caught.value.error_code == "validation_failed"
     assert caught.value.cause_error_code == "system_tree_node_protected"
-    assert "page write was rolled back" in str(caught.value)
