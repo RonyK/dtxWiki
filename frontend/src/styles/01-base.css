@@ -161,76 +161,35 @@ button {
   --z-dialog: 100;
   --z-tooltip: 150;
   --z-skip-link: 200;
-  --bg: #f8fafc;
-  --surface: #ffffff;
-  --surface-subtle: #fbfcfe;
-  --surface-hover: #f1f5f9;
-  --surface-active: #eef2f7;
-  --border: #e5e7eb;
-  --border-strong: #d7dce3;
-  --ink: #0f172a;
-  --ink-muted: #475569;
-  /* 5.35:1 against --surface-hover; remains readable at the 11-12px metadata
-     sizes used across cards, badges, and timestamps. */
-  --ink-soft: #56667b;
-  --ink-faint: #5a6b82;
-  --context: #7c3aed;
-  --context-soft: #f5f0ff;
-  --accent-context: #7c3aed;
-  --accent: var(--context);
-  --accent-soft: var(--context-soft);
-  --surface-raised: var(--surface);
-  --radius-md: var(--radius-card);
-  --color-text-secondary: var(--ink-muted);
-  --agent: #d97706;
-  --agent-soft: #fff7ed;
-  --agent-text: #b45309;
-  --ask: var(--context);
-  --review: #2563eb;
-  --library: #0f9f8f;
-  --library-soft: #e7fbf7;
-  --library-text: #0f766e;
-  --ok: #16a34a;
-  --ok-soft: #f0fdf4;
-  /* Readable green for text on a light surface (the same ink `.status-pill-ok`
-     uses). Several rules already referenced it and silently fell back to a
-     neutral, so the "saved" / "ready" signals had no color at all. */
-  --ok-strong: #166534;
-  --danger: #dc2626;
-  /* Readable red for text on a light surface, the partner of --ok-strong. */
-  --danger-strong: #be123c;
-  --danger-soft: #fff1f2;
-  --danger-surface: #fff7f7;
-  --danger-border: #fecaca;
-  --warning: #f59e0b;
-  --warning-soft: #fff8eb;
-  --info: #3b82f6;
-  --info-soft: #eff6ff;
-  --prism-gradient: linear-gradient(135deg, #14b8a6 0%, #3b82f6 32%, #7c3aed 62%, #f59e0b 100%);
-  --shadow-1: 0 1px 2px rgb(15 23 42 / 6%);
-  --shadow-2: 0 12px 30px rgb(15 23 42 / 10%);
   --radius-card: 8px;
   --radius-control: 6px;
+  --radius-md: var(--radius-card);
   --tracking-caps: 0.08em;
   --topbar-h: 56px;
   --sidebar-w: 232px;
   --sidebar-collapsed-w: 64px;
 
-  /* Pill/dot/card primitive tokens (ported from the removed tailwind.config.ts
-     theme so the pill, dot, and card primitives keep their exact colors). */
-  --status-ok: oklch(0.72 0.15 145);
-  --status-warn: oklch(0.78 0.16 70);
-  --status-danger: oklch(0.66 0.2 25);
-  --status-info: oklch(0.7 0.13 240);
-  --ink-3: oklch(0.55 0.02 250);
-  --ink-5: oklch(0.85 0.02 250);
-  --lifecycle-library: #0f9f8f;
-  --lifecycle-context: #7c3aed;
-  --lifecycle-agent: #d97706;
-  --tree-favorite-fill: #facc15;
-  --tree-favorite-edge: #9a7411;
-  --paper: oklch(0.99 0.005 80);
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 5%);
+  /* Colour values live in themes/light.css and themes/dark.css. These names
+     are aliases of theme tokens, so they follow the active theme. */
+  --accent: var(--context);
+  --accent-soft: var(--context-soft);
+  --accent-context: var(--context);
+  --ask: var(--context);
+  --surface-raised: var(--surface);
+  --color-text-secondary: var(--ink-muted);
+  --lifecycle-library: var(--library);
+  --lifecycle-context: var(--context);
+  --lifecycle-agent: var(--agent);
+}
+
+/* Until src/shared/theme sets data-theme (before the first React render), the
+   page follows the OS, so a dark OS never flashes a white page. */
+:root:not([data-theme]) {
+  color-scheme: light dark;
+}
+
+:root:not([data-theme]) body {
+  background: Canvas;
 }
 
 * {
@@ -508,6 +467,18 @@ h3 {
 }
 
 /* Visible boxes share one geometry; labels and rows own the hit target. */
+/* react-json-view-lite trees (shared/lib/jsonViewStyles.ts): the package's
+   light classes keep the spacing, these give the colours. Doubled classes
+   outrank the package's single-class colours whatever order they load in. */
+.json-view.json-view { background: var(--surface-hover); }
+.json-view .json-view__label.json-view__label,
+.json-view .json-view__punctuation.json-view__punctuation { color: var(--ink); }
+.json-view .json-view__null.json-view__null { color: var(--danger-strong); }
+.json-view .json-view__string.json-view__string { color: var(--library-text); }
+.json-view .json-view__number.json-view__number { color: var(--info-strong); }
+.json-view .json-view__boolean.json-view__boolean { color: var(--ok-strong); }
+.json-view .json-view__other.json-view__other { color: var(--ink-muted); }
+
 :root { --checkbox-size: 16px; }
 input[type="checkbox"],
 .workspace-scope-check,

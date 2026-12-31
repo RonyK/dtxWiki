@@ -6,7 +6,10 @@ import { App } from "./app/App";
 import { registerVitePreloadErrorRecovery } from "./app/preloadRecovery";
 import { requestedDiagramModules } from "./features/pages/diagrams/registry";
 import { i18n } from "./shared/i18n";
+import { initTheme } from "./shared/theme";
 import "./styles/index.css";
+
+initTheme();
 
 registerVitePreloadErrorRecovery({
   entryUrl: import.meta.url,

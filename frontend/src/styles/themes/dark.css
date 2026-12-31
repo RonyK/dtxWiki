@@ -1,0 +1,152 @@
+/* Dark theme: the same tokens as themes/light.css, with dark values.
+
+   src/shared/theme sets <html data-theme="dark"> when the user picks Dark, or
+   picks System while the OS is dark. Keep this file on the light theme's token
+   list and order. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces and lines */
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-subtle: #151e2e;
+  --surface-hover: #1e293b;
+  --surface-active: #243045;
+  --border: #2a3648;
+  --border-strong: #3b4a60;
+  --backdrop: rgb(0 0 0 / 55%);
+
+  /* Text */
+  --ink: #f1f5f9;
+  --ink-muted: #b6c2d2;
+  --ink-soft: #a3b0c2;
+  --ink-faint: #94a3b8;
+  --ink-3: oklch(0.7 0.02 250);
+  --ink-5: oklch(0.4 0.02 250);
+  /* The fills below are light in this theme, so the text on them is dark. */
+  --on-accent: #160b30;
+
+  /* Section hues */
+  --context: #a78bfa;
+  --context-soft: #1e1738;
+  --context-fill: #2e2257;
+  --context-border: #4c3a85;
+  --context-strong: #c4b5fd;
+  --agent: #f59e0b;
+  --agent-soft: #2a1d0b;
+  --agent-fill: #4a2f0a;
+  --agent-text: #fbbf24;
+  --review: #60a5fa;
+  --review-strong: #67e8f9;
+  --library: #2dd4bf;
+  --library-soft: #0d2826;
+  --library-text: #5eead4;
+
+  /* Status tones: base, soft background, stronger fill, border, text */
+  --ok: #22c55e;
+  --ok-soft: #0e2418;
+  --ok-fill: #123821;
+  --ok-border: #1f5c37;
+  --ok-strong: #86efac;
+  --warning: #f59e0b;
+  --warning-soft: #261c0c;
+  --warning-fill: #3d2a0a;
+  --warning-border: #6b4c12;
+  --warning-strong: #fcd34d;
+  --danger: #f87171;
+  --danger-soft: #2a1216;
+  --danger-surface: #241316;
+  --danger-fill: #3f161c;
+  --danger-border: #7f1d2d;
+  --danger-strong: #fda4af;
+  --info: #60a5fa;
+  --info-soft: #0e1d36;
+  --info-fill: #162c52;
+  --info-border: #1e3a8a;
+  --info-strong: #93c5fd;
+
+  /* Pill/dot/card primitive tokens */
+  --status-ok: oklch(0.72 0.15 145);
+  --status-warn: oklch(0.78 0.16 70);
+  --status-danger: oklch(0.7 0.18 25);
+  --status-info: oklch(0.72 0.13 240);
+  --paper: #131c2b;
+  --tree-favorite-fill: #facc15;
+  --tree-favorite-edge: #ca8a04;
+  --prism-gradient: linear-gradient(135deg, #14b8a6 0%, #3b82f6 32%, #7c3aed 62%, #f59e0b 100%);
+
+  /* Highlighted text (search hits, ==marks==) */
+  --mark-bg: #665010;
+  --mark-ink: #fef9c3;
+
+  /* Code blocks stay dark in both themes. */
+  --code-block-bg: #0b1220;
+  --code-block-header-bg: #070c17;
+  --code-block-border: rgb(148 163 184 / 20%);
+  --code-block-ink: #e5e7eb;
+  --code-block-muted: #cbd5e1;
+  --code-block-hover: rgb(148 163 184 / 18%);
+  --code-block-strong: #f8fafc;
+
+  /* Markdown source syntax colours (CodeMirror) */
+  --syntax-meta: #a8b3a8;
+  --syntax-keyword: #c678dd;
+  --syntax-atom: #7aa2f7;
+  --syntax-literal: #98c379;
+  --syntax-string: #f28b82;
+  --syntax-regexp: #f5a97f;
+  --syntax-definition: #82aaff;
+  --syntax-local: #b4a7f5;
+  --syntax-type: #4fd6be;
+  --syntax-class: #56b6c2;
+  --syntax-macro: #7dcfff;
+  --syntax-property: #82aaff;
+  --syntax-comment: #e0a56b;
+  --syntax-invalid: #ff6b6b;
+  --editor-selection: #34405a;
+  --editor-active-line: #ffffff0d;
+
+  /* Vendor logos keep a white plate: they are drawn for a light page. */
+  --logo-plate: #ffffff;
+  --logo-plate-edge: rgb(15 23 42 / 10%);
+
+  /* Diagrams keep their light paper in this theme too. */
+  --chart-surface: #ffffff;
+
+  /* Git-graph lanes; the second round mixes toward white here. */
+  --history-lane-teal: #2dd4bf;
+  --history-lane-pink: #f472b6;
+  --history-lane-lime: #a3e635;
+  --history-lane-shade: #ffffff;
+
+  /* Shadows */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-2: 0 12px 30px rgb(0 0 0 / 45%);
+  --shadow-3: 0 12px 30px rgb(0 0 0 / 55%);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 30%);
+  --shadow-popover: 0 2px 8px rgb(0 0 0 / 50%);
+  --shadow-dialog: 0 4px 24px rgb(0 0 0 / 50%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 50%);
+  --shadow-sticky-top: 0 -8px 18px rgb(0 0 0 / 35%);
+}
+
+/* Graph. A graph canvas can also be drawn dark inside a light page
+   (data-graph-theme="dark"); it takes these same tokens. */
+:root[data-theme="dark"],
+.graph-canvas[data-graph-theme="dark"] {
+  --graph-surface: #0f172a;
+  --graph-local-surface: #111827;
+  --graph-node-context: #8b5cf6;
+  --graph-node-library: #0d9488;
+  --graph-node-agent: #f59e0b;
+  --graph-node-conversation: #38bdf8;
+  --graph-node-folder: #94a3b8;
+  --graph-edge-link: #64748b;
+  --graph-edge-citation: #0d9488;
+  --graph-edge-co-access: #38bdf8;
+  --graph-edge-membership: #64748b;
+  --graph-edge-action: #cbd5e1;
+  --graph-highlight: #a78bfa;
+  --graph-selection: #f8fafc;
+  --graph-ink: #e5e7eb;
+}

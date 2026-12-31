@@ -37,7 +37,7 @@
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control, 6px);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
@@ -156,8 +156,8 @@
   width: min(320px, calc(100vw - 40px));
   padding: 9px 11px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control, 6px);
-  background: var(--surface-raised, var(--surface));
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-2);
   color: var(--ink-soft);
   font-size: 12px;
@@ -268,10 +268,10 @@
   align-items: center;
   min-height: 22px;
   padding: 2px 8px;
-  border: 1px solid #dce3ed;
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--surface-hover);
+  color: var(--ink-muted);
   font-size: 11px;
   font-weight: 650;
   line-height: 16px;
@@ -279,27 +279,27 @@
 }
 
 .context-event-chip[data-tone="change"] {
-  border-color: #e2d6fb;
-  background: #f5f0ff;
-  color: #6d28d9;
+  border-color: var(--context-border);
+  background: var(--context-soft);
+  color: var(--context-strong);
 }
 
 .context-event-chip[data-tone="publish"] {
-  border-color: #c9e9d3;
-  background: #effaf3;
-  color: #1d6940;
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-strong);
 }
 
 .context-event-chip[data-tone="review"] {
-  border-color: #f0deba;
-  background: #fff7e8;
-  color: #89560f;
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-strong);
 }
 
 .context-event-chip[data-tone="negative"] {
-  border-color: #fecdd3;
-  background: #fff1f2;
-  color: #9f1239;
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-strong);
 }
 
 .context-event-change {
@@ -311,8 +311,8 @@
 }
 
 .context-event-change strong { font-weight: 650; }
-.context-event-before, .context-event-muted { color: #64748b; }
-.context-event-arrow { margin: 0 7px; color: #64748b; }
+.context-event-before, .context-event-muted { color: var(--ink-soft); }
+.context-event-arrow { margin: 0 7px; color: var(--ink-soft); }
 
 .context-event-change-long {
   display: grid;
@@ -320,7 +320,7 @@
   gap: 5px 8px;
 }
 
-.context-event-pair-label { color: #64748b; font-size: 11px; }
+.context-event-pair-label { color: var(--ink-soft); font-size: 11px; }
 
 .context-event-actor {
   display: flex;
@@ -345,7 +345,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #475569;
+  color: var(--ink-muted);
   cursor: pointer;
 }
 
@@ -370,7 +370,7 @@
   white-space: nowrap;
 }
 
-.context-event-time { color: #64748b; font-size: 11px; white-space: nowrap; }
+.context-event-time { color: var(--ink-soft); font-size: 11px; white-space: nowrap; }
 
 .context-event-support, .context-event-links {
   grid-column: 1;
@@ -385,7 +385,7 @@
 
 .context-event-support p { margin: 5px 0 0; }
 .context-event-support summary { min-height: 28px; cursor: pointer; }
-.context-event-links a { display: inline-flex; align-items: center; min-height: 28px; gap: 5px; color: #0369a1; }
+.context-event-links a { display: inline-flex; align-items: center; min-height: 28px; gap: 5px; color: var(--info-strong); }
 .context-event-paths dl { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 6px 8px; margin: 5px 0 0; padding: 10px; border-radius: 6px; background: var(--surface-active); }
 .context-event-paths dd { min-width: 0; margin: 0; }
 
@@ -409,9 +409,9 @@
 .context-event-popover-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 10px; font-weight: 700; }
 .context-event-popover-heading button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
 .context-event-popover dl { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px; margin: 0; line-height: 1.65; }
-.context-event-popover dt { color: #64748b; }
+.context-event-popover dt { color: var(--ink-soft); }
 .context-event-popover dd { min-width: 0; margin: 0; }
-.context-event-author:focus-visible, .context-event-support summary:focus-visible, .context-event-links a:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px; }
+.context-event-author:focus-visible, .context-event-support summary:focus-visible, .context-event-links a:focus-visible { outline: 2px solid var(--info); outline-offset: 3px; }
 
 .context-event-sr-only {
   position: absolute;
@@ -462,10 +462,10 @@
   --history-lane-color-1: var(--ok);
   --history-lane-color-2: var(--review);
   --history-lane-color-3: var(--agent);
-  --history-lane-color-4: #0d9488;
-  --history-lane-color-5: #db2777;
-  --history-lane-color-6: #65a30d;
-  --history-lane-color-7: #dc2626;
+  --history-lane-color-4: var(--history-lane-teal);
+  --history-lane-color-5: var(--history-lane-pink);
+  --history-lane-color-6: var(--history-lane-lime);
+  --history-lane-color-7: var(--danger);
 
   /* Second round: the same eight hues darkened. Deriving them instead of
      hand-picking eight more keeps lane 8 recognisably "the purple one, again"
@@ -476,42 +476,42 @@
   --history-lane-color-8: color-mix(
     in srgb,
     var(--history-lane-color-0) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-9: color-mix(
     in srgb,
     var(--history-lane-color-1) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-10: color-mix(
     in srgb,
     var(--history-lane-color-2) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-11: color-mix(
     in srgb,
     var(--history-lane-color-3) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-12: color-mix(
     in srgb,
     var(--history-lane-color-4) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-13: color-mix(
     in srgb,
     var(--history-lane-color-5) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-14: color-mix(
     in srgb,
     var(--history-lane-color-6) 58%,
-    #000
+    var(--history-lane-shade)
   );
   --history-lane-color-15: color-mix(
     in srgb,
     var(--history-lane-color-7) 58%,
-    #000
+    var(--history-lane-shade)
   );
 }
 
@@ -1110,10 +1110,10 @@
 
 .context-merge-switched {
   padding: 8px 12px;
-  border: 1px solid #c4b5fd;
+  border: 1px solid var(--context-border);
   border-radius: var(--radius-control);
   background: var(--context-soft);
-  color: #5b21b6;
+  color: var(--context-strong);
 }
 
 .context-merge-refreshed {
@@ -1139,12 +1139,12 @@
 
 .context-merge-pill.is-theirs {
   background: var(--info-soft);
-  color: #1d4ed8;
+  color: var(--info-strong);
 }
 
 .context-merge-pill.is-ours {
   background: var(--context-soft);
-  color: #6d28d9;
+  color: var(--context-strong);
 }
 
 /* The three methods: equal cards; the chosen one is the full box. */
@@ -1252,7 +1252,7 @@
   height: 20px;
   border-radius: 50%;
   background: var(--warning);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 11px;
   font-weight: 700;
 }
@@ -1287,7 +1287,7 @@
 }
 
 .context-merge-card.is-current {
-  box-shadow: 0 0 0 4px rgb(245 158 11 / 25%);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 25%, transparent);
 }
 
 .context-merge-card-head {
@@ -1297,7 +1297,7 @@
   gap: 8px;
   padding: 8px 12px;
   background: var(--warning-soft);
-  color: #92400e;
+  color: var(--warning-strong);
   font-size: 13px;
 }
 
@@ -1322,7 +1322,7 @@
 .context-merge-state.is-custom {
   border-color: var(--context);
   background: var(--context-soft);
-  color: #6d28d9;
+  color: var(--context-strong);
 }
 
 .context-merge-card-tools {
@@ -1363,16 +1363,16 @@
 }
 
 .context-merge-side.is-theirs {
-  background: #f8fbff;
+  background: var(--info-soft);
 }
 
 .context-merge-side.is-ours {
-  background: #fbfaff;
+  background: var(--context-soft);
 }
 
 .context-merge-side.is-included {
   border-style: dashed;
-  border-color: #94a3b8;
+  border-color: var(--border-strong);
 }
 
 .context-merge-side.is-selected {
@@ -1404,7 +1404,7 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
-  border: 2px solid #94a3b8;
+  border: 2px solid var(--border-strong);
   border-radius: 50%;
   background: var(--surface);
 }
@@ -1425,7 +1425,7 @@
 }
 
 .context-merge-side.is-selected .context-merge-side-tag {
-  color: #6d28d9;
+  color: var(--context-strong);
 }
 
 .context-merge-side-body {
@@ -1470,7 +1470,7 @@
 
 .context-merge-side-text mark {
   border-radius: 2px;
-  background: #dcfce7;
+  background: var(--ok-fill);
   color: inherit;
 }
 
@@ -1522,13 +1522,13 @@
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: #fafafa;
+  background: var(--surface-subtle);
   color: var(--ink);
   font-size: 13px;
 }
 
 .context-merge-edit {
-  color: #6d28d9;
+  color: var(--context-strong);
   font-size: 12px;
   font-weight: 700;
 }
@@ -1587,7 +1587,7 @@ textarea.context-merge-editor {
   min-height: 32px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-card);
-  background: #f8fafc;
+  background: var(--surface-subtle);
   color: var(--ink-soft);
   font: inherit;
   font-size: 12px;
@@ -1621,7 +1621,7 @@ textarea.context-merge-editor {
 
 .context-merge-status {
   margin: 0;
-  color: #92400e;
+  color: var(--warning-strong);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1788,7 +1788,7 @@ textarea.context-merge-editor {
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface-raised, var(--surface));
+  background: var(--surface-raised);
 }
 
 .review-reconciliation-provenance h3 {
@@ -2077,16 +2077,16 @@ textarea.context-merge-editor {
 }
 
 .context-version-merge.is-merge {
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--info-border);
   background: var(--info-soft);
-  color: #1d4ed8;
+  color: var(--info-strong);
 }
 
 .context-version-merge.is-conflict,
 .context-merge-notice {
-  border: 1px solid #fcd34d;
+  border: 1px solid var(--warning-border);
   background: var(--warning-soft);
-  color: #92400e;
+  color: var(--warning-strong);
 }
 
 .context-version-merge details {
@@ -2157,7 +2157,7 @@ textarea.context-merge-editor {
 
 .context-version-error {
   margin: 0;
-  color: var(--danger-strong, var(--danger));
+  color: var(--danger-strong);
   font-size: 13px;
 }
 

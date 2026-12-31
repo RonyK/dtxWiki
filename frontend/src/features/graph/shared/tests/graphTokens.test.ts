@@ -20,7 +20,7 @@ describe("Graph visual tokens", () => {
     expect(readGraphTokens(element, "light").edge).toMatchObject({ action: "#94a3b8", actionWrite: "#94a3b8" });
     // Canvases, legends and list cues outside them all inherit the theme from
     // the document root, rather than from a canvas-only rule.
-    const graphCss = readFileSync("src/styles/03-editor.css", "utf8");
+    const graphCss = readFileSync("src/styles/themes/dark.css", "utf8");
     const darkTokens = graphCss.slice(graphCss.indexOf(':root[data-theme="dark"],\n.graph-canvas[data-graph-theme="dark"] {'));
     expect(darkTokens.slice(0, darkTokens.indexOf("}"))).toContain("--graph-node-agent: #f59e0b;");
     expect(readGraphTokens(element, "dark").node).toMatchObject({
@@ -47,7 +47,19 @@ describe("Graph visual tokens", () => {
 
   it.each(["document", "isolated"] as const)("keeps actual shipped %s-dark graph text legible without recoloring the app", (scope) => {
     const stylesheet = document.createElement("style");
-    stylesheet.textContent = readFileSync("src/styles/03-editor.css", "utf8");
+    stylesheet.textContent = ["themes/light.css", "themes/dark.css", "03-editor.css"]
+      .map((file) => readFileSync(`src/styles/${file}`, "utf8")).join("\n");
+    // jsdom neither substitutes var() in `color` nor inherits custom
+    // properties; a browser does both, as this does.
+    const ink = (element: Element) => {
+      const color = getComputedStyle(element).color;
+      const token = /^var\((--[a-z-]+)\)$/.exec(color)?.[1];
+      for (let node: Element | null = element; token && node; node = node.parentElement) {
+        const value = getComputedStyle(node).getPropertyValue(token).trim();
+        if (value) return value;
+      }
+      return color;
+    };
     const host = document.createElement("div");
     host.style.color = "rgb(15, 23, 42)";
     const canvas = document.createElement("div");
@@ -69,16 +81,16 @@ describe("Graph visual tokens", () => {
       expect(readGraphTokens(canvas, "dark").edge.action).toBe("#cbd5e1");
       // The static diagram writes its titles in this ink, not the page's --ink.
       expect(readGraphTokens(canvas, "dark").ink).toBe("#e5e7eb");
-      expect(getComputedStyle(canvas).color).toBe("rgb(229, 231, 235)");
-      expect(getComputedStyle(unrelated).color).toBe("rgb(15, 23, 42)");
+      expect(ink(canvas)).toBe("#e5e7eb");
+      expect(ink(unrelated)).toBe("rgb(15, 23, 42)");
       canvas.style.color = "rgb(255, 255, 255)";
-      expect(getComputedStyle(canvas).color).toBe("rgb(255, 255, 255)");
+      expect(ink(canvas)).toBe("rgb(255, 255, 255)");
       expect(new Set(Object.values(readGraphTokens(canvas, "forced").node)))
         .toEqual(new Set(["rgb(255, 255, 255)"]));
       delete canvas.dataset.graphTheme;
       document.documentElement.removeAttribute("data-theme");
       canvas.style.removeProperty("color");
-      expect(getComputedStyle(canvas).color).toBe("rgb(15, 23, 42)");
+      expect(ink(canvas)).toBe("#0f172a");
       expect(readGraphTokens(canvas, "light").edge.action).toBe("#94a3b8");
     } finally {
       stylesheet.remove();

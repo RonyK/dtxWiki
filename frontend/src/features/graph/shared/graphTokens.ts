@@ -180,8 +180,8 @@ export function withActionEdgeColors(edge: BaseEdgeColors): Record<GraphEdgeVisu
   };
 }
 
-// Fallbacks only: styles/03-editor.css defines the same --graph-* values for
-// the light, dark and forced-colours themes on :root.
+// Fallbacks only: styles/themes/light.css and styles/themes/dark.css define
+// the same --graph-* values, and styles/03-editor.css the forced-colours ones.
 const DEFAULT_COLORS = {
   light: {
     surface: "#ffffff",

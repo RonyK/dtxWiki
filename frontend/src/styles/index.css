@@ -1,9 +1,12 @@
 /* App styles — split from a single 10k-line file into contiguous,
    cascade-ordered partials. ORDER IS SIGNIFICANT: later files override
-   earlier ones; the base reset + design tokens must stay first (01-base).
+   earlier ones; the theme colour tokens (themes/) and the base reset + design
+   tokens (01-base) must stay first.
    Vite/PostCSS inlines these @imports, so the bundled output is identical
    to the original file. Keep new rules in the partial that owns the area. */
 
+@import "./themes/light.css"; /* colour tokens: the default (light) theme */
+@import "./themes/dark.css"; /* the same tokens for <html data-theme="dark"> */
 @import "./01-base.css"; /* base reset, design tokens, pill/dot/card primitives, global element styles */
 @import "./02-shell.css"; /* App shell, topbar, sidebar, workspace switcher, main surface */
 @import "./03-editor.css"; /* Focus mode, page editor panel/grid/header, inspector tabs, preview panes */

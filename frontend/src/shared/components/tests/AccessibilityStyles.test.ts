@@ -41,7 +41,7 @@ function atRuleBlocks(source: string, atRule: string) {
 
 describe("cross-route accessibility styles", () => {
   it("uses the audited contrast-safe soft metadata color", () => {
-    expect(styles("01-base.css")).toContain("--ink-soft: #56667b;");
+    expect(styles("themes/light.css")).toContain("--ink-soft: #56667b;");
   });
 
   it("uses accessible shared tree geometry tokens and keeps Review selectors at least 24px", () => {

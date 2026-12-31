@@ -187,8 +187,7 @@ export function createCosmosRenderer(
   const mode = options.forcedColors ? "forced"
     : document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
   const tokens = readGraphTokens(container, mode);
-  const interactionInk = options.forcedColors ? tokens.node.context
-    : mode === "dark" ? "#f8fafc" : "#0f172a";
+  const interactionInk = options.forcedColors ? tokens.node.context : tokens.selection;
   let columns = initialColumns;
   let admittedFor: CosmosSceneColumns | null = null;
   let admittedValue = { nodeCount: 0, edgeCount: 0 };

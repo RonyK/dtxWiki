@@ -2516,9 +2516,7 @@ describe("SettingsScreen", () => {
     expect(styles).toContain(".settings-subnav .nav-preview-badge");
     expect(styles).toContain("background: var(--context-soft);");
     expect(styles).toContain("font-weight: 800;");
-    expect(styles).toContain(
-      "background: var(--accent-context, var(--context));",
-    );
+    expect(styles).toContain("background: var(--accent-context);");
   });
 
   it("draws a divider between subnav scope groups, and truncates the label rather than the icon (260912)", () => {

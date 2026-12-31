@@ -1,12 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import {
-  bracketMatching,
-  defaultHighlightStyle,
-  foldGutter,
-  indentOnInput,
-  syntaxHighlighting,
-} from "@codemirror/language";
+import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { EditorView, type KeyBinding, keymap } from "@codemirror/view";
 import type { EditorView as EditorViewType } from "@codemirror/view";
@@ -34,6 +28,7 @@ import {
   type EditorCommandState,
   type EditorMode,
 } from "./editorCommands";
+import { markdownSourceTheme } from "./editorTheme";
 import { MarkdownView } from "./MarkdownView";
 
 const MARKDOWN_KERNEL_COMMANDS = EDITOR_COMMANDS.filter(
@@ -118,12 +113,14 @@ export function MarkdownSourceEditor({
     // element CodeMirror owns, the one that receives keyboard input.
     EditorView.contentAttributes.of({ "aria-label": ariaLabel }),
     markdown({ base: markdownLanguage }),
+    markdownSourceTheme,
     ...extensions,
   ], [ariaLabel, extensions, keyBindings]);
   return (
     <CodeMirror
       basicSetup={false}
       extensions={sourceExtensions}
+      theme="none"
       height="100%"
       onChange={onChange}
       onCreateEditor={onCreateEditor}
@@ -212,7 +209,6 @@ export function MarkdownEditorKernel({
     () => [
       foldGutter(),
       indentOnInput(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       bracketMatching(),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet || update.docChanged) syncCommandStates(update.view);

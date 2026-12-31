@@ -50,6 +50,12 @@
     "language": {
       "en": "English",
       "ko": "한국어"
+    },
+    "theme": {
+      "label": "테마: {{theme}}",
+      "light": "라이트",
+      "dark": "다크",
+      "system": "시스템 설정"
     }
   },
   "dialog": {

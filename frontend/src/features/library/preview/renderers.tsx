@@ -7,9 +7,10 @@ import {
   type SyntheticEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { JsonView, defaultStyles } from "react-json-view-lite";
+import { JsonView } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
 
+import { jsonViewStyles } from "../../../shared/lib/jsonViewStyles";
 import { MarkdownView } from "../../pages/MarkdownView";
 import { PreviewRendererFailure } from "./previewErrors";
 import type { PreviewRendererProps } from "./PreviewRendererRegistry";
@@ -180,7 +181,7 @@ export function MetadataPreviewRenderer(props: PreviewRendererProps) {
           clickToExpandNode
           data={data as Record<string, unknown> | unknown[]}
           shouldExpandNode={(level) => level < 2}
-          style={defaultStyles}
+          style={jsonViewStyles}
         />
       </div>
     );

@@ -36,7 +36,7 @@
 }
 .local-history-transport { display: flex; align-items: center; gap: 2px; padding: 1px; border: 1px solid var(--border); border-radius: 9px; }
 .local-history-transport > button { height: 26px; min-width: 28px; border-color: transparent; }
-.local-history-controls .local-history-play { background: var(--history-accent); border-color: var(--history-accent); color: #fff; }
+.local-history-controls .local-history-play { background: var(--history-accent); border-color: var(--history-accent); color: var(--on-accent); }
 .local-history button:disabled, .local-history select:disabled { opacity: .4; cursor: default; }
 .local-history button:not(:disabled):hover, .local-history select:not(:disabled):hover { background: var(--surface-hover); }
 .local-history .local-history-play:not(:disabled):hover { background: color-mix(in srgb, var(--history-accent) 88%, var(--ink)); }
@@ -75,16 +75,16 @@
 /* Colour = the subject's node colour: versions are Context purple, every
    chat/activity mark is the chat/activity colour and differs by its icon. */
 .local-history-symbol.is-review, .local-history-symbol.is-ask, .local-history-symbol.is-tool,
-.local-history-symbol.is-activity { color: var(--graph-node-conversation, #0284c7); }
+.local-history-symbol.is-activity { color: var(--graph-node-conversation); }
 .local-history-symbol.is-tool { border-radius: 3px; }
 .local-history-symbol.is-added, .local-history-symbol.is-removed { border-radius: 50%; }
-.local-history-symbol.is-added { color: #168344; }
-.local-history-symbol.is-removed { color: #c43b3b; border-style: dashed; }
+.local-history-symbol.is-added { color: var(--ok-strong); }
+.local-history-symbol.is-removed { color: var(--danger-strong); border-style: dashed; }
 .local-history-mark.is-future { opacity: .45; }
 .local-history-mark.is-quiet { opacity: .3; }
 .local-history-mark.is-related .local-history-symbol { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--history-accent); }
 .local-history-mark.is-current { opacity: 1; z-index: 2; }
-.local-history-mark.is-current .local-history-symbol { background: var(--history-accent); border-color: var(--history-accent); color: white; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--history-accent); }
+.local-history-mark.is-current .local-history-symbol { background: var(--history-accent); border-color: var(--history-accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--history-accent); }
 .local-history-scrubber { appearance: none; display: block; width: 100%; height: var(--history-scrubber-height); padding: 0; margin: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none; }
 .local-history-scrubber::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--history-band); }
 .local-history-scrubber::-moz-range-track { height: 6px; border-radius: 3px; background: var(--history-band); }

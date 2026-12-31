@@ -59,6 +59,15 @@
   padding-inline: 0 16px;
 }
 
+/* The theme menu's trigger is one more topbar icon button, not the 44px
+   row-action trigger the shared menu uses elsewhere. */
+.theme-menu .action-menu__trigger {
+  width: auto;
+  min-width: 0;
+  height: auto;
+  padding: 8px 10px;
+}
+
 .topbar-search {
   position: relative;
   display: grid;
@@ -579,7 +588,7 @@
 }
 
 .workspace-pending-item small {
-  color: var(--warning, var(--ink-muted));
+  color: var(--warning);
 }
 
 .workspace-menu-item strong {
@@ -643,7 +652,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-navigation-overlay);
-  background: rgb(15 23 42 / 34%);
+  background: var(--backdrop);
 }
 
 .mobile-nav-scrim {
@@ -808,7 +817,7 @@
   border-radius: 5px;
   background: var(--ink);
   color: var(--surface);
-  box-shadow: 0 2px 8px rgb(15 23 42 / 18%);
+  box-shadow: var(--shadow-popover);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: normal;

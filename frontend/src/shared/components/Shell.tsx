@@ -65,6 +65,7 @@ import { PreviewBadge } from "./PreviewBadge";
 import { RouteLoading } from "./RouteLoading";
 import { StatusBanner } from "./StatusBanner";
 import { StatusPill } from "./StatusPill";
+import { ThemeMenu } from "./ThemeMenu";
 import { useExplicitInertRef } from "./useExplicitInertRef";
 import { useScrollLeftGuardRef } from "./useScrollLeftGuardRef";
 
@@ -675,6 +676,7 @@ export function Shell({ children }: ShellProps) {
                 <Languages size={16} aria-hidden="true" />
                 <span>{nextLocaleLabel}</span>
               </button>
+              <ThemeMenu />
               {canWriteSelectedWorkspace ? (
                 <CreateMenu labels={shellLabels} />
               ) : null}
@@ -691,6 +693,7 @@ export function Shell({ children }: ShellProps) {
                 <Languages size={16} aria-hidden="true" />
                 <span>{nextLocaleLabel}</span>
               </button>
+              <ThemeMenu />
               {location.pathname === "/login" ? null : (
                 <>
                   <Link className="icon-button text-button" to="/login">
