@@ -803,7 +803,7 @@
 
 .deployment-status-row dt {
   font-weight: 700;
-  color: var(--ink-muted, var(--ink));
+  color: var(--ink-muted);
 }
 
 .deployment-status-row dd {
@@ -1488,11 +1488,6 @@
 .plugin-theme-menu .action-menu__item {
   overflow-wrap: anywhere;
   grid-template-columns: auto minmax(0, 1fr);
-}
-
-.plugin-theme-menu .action-menu__item[aria-checked="true"] {
-  background: var(--surface-subtle);
-  font-weight: 700;
 }
 
 @container plugin-table (min-width: 600px) {

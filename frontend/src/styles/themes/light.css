@@ -1,0 +1,172 @@
+/* Light theme: the default colour tokens.
+
+   Every colour the app paints comes from a token defined here, and
+   themes/dark.css defines the same names. A theme is swapped by changing these
+   values; component styles never test which theme is active. Keep both files
+   on the same token list, in the same order (themeTokens.test.ts checks that
+   both files define the same names). */
+:root {
+  color-scheme: light;
+
+  /* Surfaces and lines */
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-subtle: #fbfcfe;
+  --surface-hover: #f1f5f9;
+  --surface-active: #eef2f7;
+  --border: #e5e7eb;
+  --border-strong: #d7dce3;
+  /* The outline of an unchecked radio or choice. */
+  --control-outline: #94a3b8;
+  /* The native select's arrow (an image, so its colour is written in). */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  --backdrop: rgb(15 23 42 / 35%);
+
+  /* Text */
+  --ink: #0f172a;
+  --ink-muted: #475569;
+  /* 5.35:1 against --surface-hover; remains readable at the 11-12px metadata
+     sizes used across cards, badges, and timestamps. */
+  --ink-soft: #56667b;
+  --ink-faint: #5a6b82;
+  --ink-3: oklch(0.55 0.02 250);
+  --ink-5: oklch(0.85 0.02 250);
+  /* Text on a saturated fill (--context, --danger, --ok buttons). */
+  --on-accent: #ffffff;
+
+  /* Section hues */
+  --context: #7c3aed;
+  --context-soft: #f5f0ff;
+  --context-fill: #e9e2ff;
+  --context-border: #ddd6fe;
+  --context-strong: #6d28d9;
+  /* Graded count tints mix --context-tint; the strongest carry --context-deep text. */
+  --context-tint: #8b5cf6;
+  --context-deep: #4c1d95;
+  --agent: #d97706;
+  --agent-soft: #fff7ed;
+  --agent-fill: #fed7aa;
+  --agent-text: #b45309;
+  --review: #2563eb;
+  --review-strong: #0e7490;
+  --library: #0f9f8f;
+  --library-soft: #e7fbf7;
+  --library-text: #0f766e;
+
+  /* Status tones: base, soft background, stronger fill, border, text */
+  --ok: #16a34a;
+  --ok-soft: #f0fdf4;
+  --ok-fill: #dcfce7;
+  --ok-border: #bbf7d0;
+  /* Readable green for text on a light surface (the same ink `.status-pill-ok`
+     uses). */
+  --ok-strong: #166534;
+  --warning: #f59e0b;
+  --warning-soft: #fff8eb;
+  --warning-fill: #fef3c7;
+  --warning-border: #fde68a;
+  --warning-strong: #92400e;
+  --danger: #dc2626;
+  --danger-soft: #fff1f2;
+  --danger-surface: #fff7f7;
+  --danger-fill: #fee2e2;
+  --danger-border: #fecaca;
+  /* Readable red for text on a light surface, the partner of --ok-strong. */
+  --danger-strong: #be123c;
+  --info: #3b82f6;
+  --info-soft: #eff6ff;
+  --info-fill: #dbeafe;
+  --info-border: #bfdbfe;
+  --info-strong: #1d4ed8;
+
+  /* Pill/dot/card primitive tokens (ported from the removed tailwind.config.ts
+     theme so the pill, dot, and card primitives keep their exact colors). */
+  --status-ok: oklch(0.72 0.15 145);
+  --status-warn: oklch(0.78 0.16 70);
+  --status-danger: oklch(0.66 0.2 25);
+  --status-info: oklch(0.7 0.13 240);
+  --paper: oklch(0.99 0.005 80);
+  --tree-favorite-fill: #facc15;
+  --tree-favorite-edge: #9a7411;
+  --prism-gradient: linear-gradient(135deg, #14b8a6 0%, #3b82f6 32%, #7c3aed 62%, #f59e0b 100%);
+
+  /* Highlighted text (search hits, ==marks==) */
+  --mark-bg: #fef08a;
+  --mark-ink: #713f12;
+
+  /* Code blocks stay dark in both themes. */
+  --code-block-bg: #111827;
+  --code-block-header-bg: #0f172a;
+  --code-block-border: rgb(148 163 184 / 24%);
+  --code-block-ink: #e5e7eb;
+  --code-block-muted: #cbd5e1;
+  --code-block-hover: rgb(148 163 184 / 18%);
+  --code-block-strong: #f8fafc;
+
+  /* Markdown source syntax colours (CodeMirror) */
+  --syntax-meta: #404740;
+  --syntax-keyword: #770088;
+  --syntax-atom: #221199;
+  --syntax-literal: #116644;
+  --syntax-string: #aa1111;
+  --syntax-regexp: #ee4400;
+  --syntax-definition: #0000ff;
+  --syntax-local: #3300aa;
+  --syntax-type: #008855;
+  --syntax-class: #116677;
+  --syntax-macro: #225566;
+  --syntax-property: #0000cc;
+  --syntax-comment: #994400;
+  --syntax-invalid: #ff0000;
+  --editor-selection: #d7d4f0;
+  --editor-active-line: #cceeff44;
+  --editor-search-match: #ffff0054;
+  --editor-search-match-selected: #ff6a0054;
+
+  /* Vendor logos keep a white plate: they are drawn for a light page. */
+  --logo-plate: #ffffff;
+  --logo-plate-edge: rgb(15 23 42 / 10%);
+
+  /* The light paper a diagram is drawn on, in every theme: engines and diagram
+     authors fix colours that assume one. A diagram theme brings its own. */
+  --chart-surface: #ffffff;
+
+  /* Git-graph lanes beyond the section hues; the second round of lanes mixes
+     the first round toward --history-lane-shade. */
+  --history-lane-teal: #0d9488;
+  --history-lane-pink: #db2777;
+  --history-lane-lime: #65a30d;
+  --history-lane-shade: #000000;
+
+  /* Shadows */
+  --shadow-1: 0 1px 2px rgb(15 23 42 / 6%);
+  --shadow-2: 0 12px 30px rgb(15 23 42 / 10%);
+  --shadow-3: 0 12px 30px rgb(15 23 42 / 18%);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 5%);
+  --shadow-popover: 0 2px 8px rgb(15 23 42 / 18%);
+  --shadow-dialog: 0 4px 24px rgb(0 0 0 / 15%);
+  --shadow-control: 0 1px 2px rgb(15 23 42 / 30%);
+  --shadow-sticky-top: 0 -8px 18px rgb(26 20 46 / 8%);
+
+  /* Graph: one set of tokens for the WebGL canvases and every legend, list
+     cue and chip outside them (graphTokens.ts keeps the same values as
+     fallbacks). Colour = whose: Context purple, Agent amber, Library teal,
+     chat/activity and read-together sky, folder grey. Shape and dash carry
+     the rest. */
+  --graph-surface: #ffffff;
+  --graph-local-surface: #f3f4f9;
+  --graph-node-context: #7c3aed;
+  --graph-node-library: #0f9f8f;
+  --graph-node-agent: #d97706;
+  --graph-node-conversation: #0284c7;
+  --graph-node-folder: #64748b;
+  --graph-edge-link: #64748b;
+  --graph-edge-citation: #0f9f8f;
+  --graph-edge-co-access: #0284c7;
+  --graph-edge-membership: #8391a7;
+  --graph-edge-action: #94a3b8;
+  --graph-highlight: #7c3aed;
+  --graph-selection: #0f172a;
+  --graph-ink: #0f172a;
+  --graph-removed: #dc2626;
+}

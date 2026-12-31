@@ -1725,7 +1725,7 @@ function TreeRow({
           >
             {status === "review" ? <svg className="tree-row-review-clock" viewBox="0 0 12 12" width="7" height="7">
               <circle cx="6" cy="6" r="6" fill="currentColor" />
-              <path d="M6 2.5V6L8.3 7.3" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M6 2.5V6L8.3 7.3" fill="none" style={{ stroke: "var(--on-accent)" }} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             </svg> : null}
           </span>
         ) : null}

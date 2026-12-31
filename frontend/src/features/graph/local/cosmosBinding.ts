@@ -1,4 +1,4 @@
-import { GRAPH_LINE_OPACITY, GRAPH_REMOVED_EDGE_COLOR, graphLineStyle, type GraphVisualTokens } from "../shared/graphTokens";
+import { GRAPH_LINE_OPACITY, graphLineStyle, type GraphVisualTokens } from "../shared/graphTokens";
 import type { CosmosLayoutSolver } from "../shared/cosmos/layoutTypes";
 import type { CosmosRendererBinding } from "../shared/cosmos/renderBinding";
 import { buildCosmosPresentationBuffers } from "../shared/cosmos/sceneBuffers";
@@ -56,7 +56,7 @@ export function createLocalCosmosBinding(solver: CosmosLayoutSolver, container: 
         // selection. Forced colours deliberately keep plain opacity.
         buffers.linkStyles[index] = graphLineStyle(columns.edgeRemoved?.[index] ? "removed" : kind,
           Boolean(columns.edgeHighlighted?.[index]) && !forcedColors);
-        const color = columns.edgeRemoved?.[index] ? GRAPH_REMOVED_EDGE_COLOR
+        const color = columns.edgeRemoved?.[index] ? tokens.removed
           : columns.edgeHighlighted?.[index] ? tokens.highlight : tokens.edge[kind];
         const quiet = columns.edgeMuted?.[index] && !columns.edgeHighlighted?.[index] && !columns.edgeRemoved?.[index];
         buffers.linkColors.set([...(quiet ? blendRgb(rgb(color), surface, GRAPH_LINE_OPACITY.dimmed) : rgb(color)),

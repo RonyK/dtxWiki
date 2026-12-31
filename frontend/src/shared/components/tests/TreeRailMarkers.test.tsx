@@ -53,7 +53,7 @@ describe("TreeRail document status and personal favorites", () => {
         expect(row.querySelector(".tree-row-review-clock")).toHaveAttribute("width", "7");
         expect(row.querySelector(".tree-row-review-clock")).toHaveAttribute("height", "7");
         expect(row.querySelector(".tree-row-review-clock circle")).toHaveAttribute("fill", "currentColor");
-        expect(row.querySelector(".tree-row-review-clock path")).toHaveAttribute("stroke", "white");
+        expect(row.querySelector(".tree-row-review-clock path")).toHaveStyle({ stroke: "var(--on-accent)" });
         expect(row.querySelector(".tree-row-review-clock path")).toHaveAttribute("stroke-width", "2.2");
       }
     }

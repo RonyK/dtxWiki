@@ -87,6 +87,8 @@ export type GraphVisualTokens = {
   selection: string;
   /** Text and labels on the graph surface. */
   ink: string;
+  /** A relationship that was removed in the replayed history. */
+  removed: string;
 };
 
 // Dash lengths are screen pixels, independent of graph zoom. A null dash
@@ -142,8 +144,7 @@ export function graphLineFade(fitLengthPx: number, relations: number): number {
   return Math.max(floor, Math.min(1, (far - fitLengthPx) / (far - near)));
 }
 
-/** A relationship that was removed in the replayed history. */
-export const GRAPH_REMOVED_EDGE_COLOR = "#dc2626";
+/** A relationship that was removed in the replayed history (its colour is the removed token). */
 export const GRAPH_REMOVED_EDGE_PATTERN = [10, 3] as const;
 
 /**
@@ -180,8 +181,8 @@ export function withActionEdgeColors(edge: BaseEdgeColors): Record<GraphEdgeVisu
   };
 }
 
-// Fallbacks only: styles/03-editor.css defines the same --graph-* values for
-// the light, dark and forced-colours themes on :root.
+// Fallbacks only: styles/themes/light.css and styles/themes/dark.css define
+// the same --graph-* values, and styles/03-editor.css the forced-colours ones.
 const DEFAULT_COLORS = {
   light: {
     surface: "#ffffff",
@@ -202,6 +203,7 @@ const DEFAULT_COLORS = {
     highlight: "#7c3aed",
     selection: "#0f172a",
     ink: "#0f172a",
+    removed: "#dc2626",
   },
   dark: {
     surface: "#0f172a",
@@ -222,6 +224,7 @@ const DEFAULT_COLORS = {
     highlight: "#a78bfa",
     selection: "#f8fafc",
     ink: "#e5e7eb",
+    removed: "#f87171",
   },
 } as const satisfies Record<"light" | "dark", GraphVisualTokens>;
 
@@ -246,6 +249,7 @@ export function readGraphTokens(
       // Selection uses the system highlight so it never reads as an Agent outline.
       selection: systemColor(element, "Highlight") ?? ink,
       ink,
+      removed: ink,
     };
   }
 
@@ -269,6 +273,7 @@ export function readGraphTokens(
     highlight: css("--graph-highlight", defaults.highlight),
     selection: css("--graph-selection", defaults.selection),
     ink: css("--graph-ink", defaults.ink),
+    removed: css("--graph-removed", defaults.removed),
   };
 }
 

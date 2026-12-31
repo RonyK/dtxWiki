@@ -8,7 +8,6 @@ import {
   Inbox,
   LayoutDashboard,
   Library,
-  Languages,
   ListChecks,
   SpellCheck,
   Menu,
@@ -42,7 +41,7 @@ import {
   type WorkspaceDirectoryItem,
 } from "../api/workspaceDirectory";
 import { useAuth } from "../auth/AuthContext";
-import { normalizeLocale, setLocale, syncLocaleFromWorkspace } from "../i18n";
+import { syncLocaleFromWorkspace } from "../i18n";
 import { useLabsPreferences } from "../hooks/useLabsPreferences";
 import { domainLabel } from "../lib/domainLabel";
 import { inputTextError, textInputLimit, trimShortText } from "../lib/inputPolicy";
@@ -65,6 +64,7 @@ import { PreviewBadge } from "./PreviewBadge";
 import { RouteLoading } from "./RouteLoading";
 import { StatusBanner } from "./StatusBanner";
 import { StatusPill } from "./StatusPill";
+import { TopbarPreferences } from "./TopbarPreferences";
 import { useExplicitInertRef } from "./useExplicitInertRef";
 import { useScrollLeftGuardRef } from "./useScrollLeftGuardRef";
 
@@ -384,7 +384,7 @@ function writeStoredBoolean(key: string, value: boolean) {
 }
 
 export function Shell({ children }: ShellProps) {
-  const { t, i18n } = useTranslation("shell");
+  const { t } = useTranslation("shell");
   const {
     capabilitiesChecked,
     passwordRecoveryMode,
@@ -466,12 +466,6 @@ export function Shell({ children }: ShellProps) {
   // fail-closed until the selected role resolves so a Viewer never sees a
   // transient write-only destination during workspace hydration.
   const hideChatsNav = !canWriteSelectedWorkspace;
-  const activeLocale = normalizeLocale(i18n.language);
-  const nextLocale = activeLocale === "ko" ? "en" : "ko";
-  const nextLocaleLabel = t(`topbar.language.${nextLocale}`);
-  const languageToggleLabel = t("topbar.switchLanguage", {
-    language: nextLocaleLabel,
-  });
   const navGroups = useMemo(() => {
     const groups = navGroupsForLabels(shellLabels, labsPreferences.knowledgeMap && workspaceGraph.enabled);
     return groups.map((group) => ({
@@ -665,32 +659,14 @@ export function Shell({ children }: ShellProps) {
               {/* Signed-in users had no way to change their own UI language:
                   this control only existed while logged out, and the only other
                   language field is the workspace-wide default. */}
-              <button
-                aria-label={languageToggleLabel}
-                className="icon-button text-button language-toggle"
-                onClick={() => setLocale(nextLocale)}
-                title={languageToggleLabel}
-                type="button"
-              >
-                <Languages size={16} aria-hidden="true" />
-                <span>{nextLocaleLabel}</span>
-              </button>
+              <TopbarPreferences />
               {canWriteSelectedWorkspace ? (
                 <CreateMenu labels={shellLabels} />
               ) : null}
             </>
           ) : (
             <>
-              <button
-                aria-label={languageToggleLabel}
-                className="icon-button text-button language-toggle"
-                onClick={() => setLocale(nextLocale)}
-                title={languageToggleLabel}
-                type="button"
-              >
-                <Languages size={16} aria-hidden="true" />
-                <span>{nextLocaleLabel}</span>
-              </button>
+              <TopbarPreferences />
               {location.pathname === "/login" ? null : (
                 <>
                   <Link className="icon-button text-button" to="/login">

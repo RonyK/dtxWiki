@@ -38,7 +38,7 @@ import {
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { JsonView, collapseAllNested, defaultStyles } from "react-json-view-lite";
+import { JsonView, collapseAllNested } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
 
 import {
@@ -174,6 +174,7 @@ import { useAsyncLoad } from "../../shared/hooks/useAsyncLoad";
 import { useScreenEntryRefresh } from "../../shared/hooks/useScreenEntryRefresh";
 import { useCursorPage } from "../../shared/hooks/useCursorPage";
 import { writeTextToClipboard, selectText } from "../../shared/lib/clipboard";
+import { jsonViewStyles } from "../../shared/lib/jsonViewStyles";
 import { i18n, setLocale, translate } from "../../shared/i18n";
 import { formatVersionTimestamp } from "../../shared/lib/datetime";
 import { humanizeEnum } from "../../shared/lib/domainLabel";
@@ -8401,7 +8402,7 @@ function PolicyRawValuesDisclosure({
         <JsonView
           data={policy as object}
           shouldExpandNode={collapseAllNested}
-          style={defaultStyles}
+          style={jsonViewStyles}
         />
       </div>
     </AdvancedSection>
@@ -8768,7 +8769,7 @@ function ReviewRiskRulesViewer({ policy }: { policy: Record<string, unknown> }) 
           <JsonView
             data={data}
             shouldExpandNode={collapseAllNested}
-            style={defaultStyles}
+            style={jsonViewStyles}
           />
         </div>
       </AdvancedSection>

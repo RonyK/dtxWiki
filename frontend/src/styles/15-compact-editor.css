@@ -124,7 +124,7 @@ body[data-compact-editor="true"] .sidebar {
 }
 
 .editor-compact-bar .sync-pill-error {
-  color: #b91c1c;
+  color: var(--danger-strong);
 }
 
 .editor-compact-bar[data-message="icon"] .sync-pill-text {
@@ -307,7 +307,7 @@ body[data-compact-editor="true"] .sidebar {
   z-index: 65;
   display: block;
   border: 0;
-  background: rgb(15 23 42 / 35%);
+  background: var(--backdrop);
 }
 
 .editor-overflow-scrim {
@@ -315,7 +315,7 @@ body[data-compact-editor="true"] .sidebar {
   inset: 0;
   z-index: 80;
   border: 0;
-  background: rgb(15 23 42 / 35%);
+  background: var(--backdrop);
 }
 
 .editor-overflow-scrim[data-presentation="menu"] {

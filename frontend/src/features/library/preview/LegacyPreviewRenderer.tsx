@@ -1,8 +1,9 @@
 import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { JsonView, defaultStyles } from "react-json-view-lite";
+import { JsonView } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
 
+import { jsonViewStyles } from "../../../shared/lib/jsonViewStyles";
 import { MarkdownView } from "../../pages/MarkdownView";
 import type { PreviewTransport } from "./AuthenticatedPreviewTransport";
 import type { PreviewManifest } from "./model";
@@ -73,7 +74,7 @@ export function LegacyPreviewRenderer({
             clickToExpandNode
             data={parsed as Record<string, unknown> | unknown[]}
             shouldExpandNode={(level) => level < 2}
-            style={defaultStyles}
+            style={jsonViewStyles}
           />
         </div>
       );

@@ -1,4 +1,4 @@
-import { GRAPH_NODE_VISUALS, GRAPH_REMOVED_EDGE_COLOR, type GraphNodeShape } from "../shared/graphTokens";
+import { GRAPH_NODE_VISUALS, type GraphNodeShape } from "../shared/graphTokens";
 import { GRAPH_RING_GAP_PX, GRAPH_RING_WIDTH_PX, traceOutline } from "../shared/nodeShapes";
 import { nativeGlyphOutline, nativeGlyphShape } from "../shared/workspaceGlyphGeometry";
 import type { CosmosOverlayFrame } from "../shared/cosmos/renderBinding";
@@ -218,7 +218,7 @@ export function createLocalCosmosOverlay(container: HTMLDivElement) {
         const font = "600 11px sans-serif", width = Math.min(180, textCache.width(context, font, caption) + 16);
         const visible = textCache.fit(context, font, caption, width - 12, 0);
         context.save(); context.font = font;
-        context.fillStyle = c.edgeRemoved?.[index] ? GRAPH_REMOVED_EDGE_COLOR : tokens.highlight;
+        context.fillStyle = c.edgeRemoved?.[index] ? tokens.removed : tokens.highlight;
         context.beginPath(); context.roundRect(x - width / 2, y - 11, width, 22, 7); context.fill();
         context.fillStyle = tokens.surface; context.textAlign = "center"; context.textBaseline = "middle";
         context.fillText(visible, x, y); context.restore();

@@ -40,7 +40,6 @@ describe("PageEditor static regressions", () => {
       "lineNumbers()",
       "highlightActiveLineGutter()",
       "foldGutter()",
-      "syntaxHighlighting(defaultHighlightStyle",
       "bracketMatching()",
       "closeBrackets()",
       "highlightActiveLine()",
@@ -51,6 +50,9 @@ describe("PageEditor static regressions", () => {
     ]) {
       expect(source).toContain(extension);
     }
+    // Syntax colours come with the source editor's theme (editorTheme.ts).
+    expect(readFileSync(join(process.cwd(), "src/features/pages/MarkdownEditorKernel.tsx"), "utf-8"))
+      .toContain("markdownSourceTheme,");
   });
 
   it("positions the slash block menu through floating-ui", () => {
@@ -125,7 +127,7 @@ describe("PageEditor static regressions", () => {
     expect(styles).toContain("list-style-type: decimal");
     expect(styles).toContain(".markdown-body li::marker");
     expect(styles).toContain(".markdown-body :not(pre) > code");
-    expect(styles).toContain("background: color-mix(in srgb, var(--surface-active) 84%, white)");
+    expect(styles).toContain("background: color-mix(in srgb, var(--surface-active) 84%, var(--surface))");
     expect(styles).toContain("border: 1px solid color-mix(in srgb, var(--border) 80%, transparent)");
   });
 });

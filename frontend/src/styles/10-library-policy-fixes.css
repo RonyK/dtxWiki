@@ -113,7 +113,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
-  color: var(--accent, var(--ink));
+  color: var(--accent);
   padding: 7px 10px;
   font: inherit;
   font-size: 12px;
@@ -348,7 +348,7 @@
   max-inline-size: 100%;
   border-top: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: 0 -8px 20px rgb(26 20 46 / 8%);
+  box-shadow: var(--shadow-sticky-top);
   padding: 12px 18px 18px;
 }
 
@@ -361,7 +361,7 @@
   flex: 1 1 auto;
   min-inline-size: 0;
   margin: 0;
-  color: var(--danger, var(--ink));
+  color: var(--danger);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -902,8 +902,8 @@
 }
 
 .library-family-alias-remove:is(:hover, :focus-visible) {
-  background: var(--surface-hover, var(--surface-subtle));
-  color: var(--danger, var(--ink));
+  background: var(--surface-hover);
+  color: var(--danger);
 }
 
 .library-family-alias-extensions {
@@ -1092,9 +1092,9 @@
 }
 
 .library-family-conflicts {
-  border: 1px solid var(--danger-border, var(--border));
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
-  background: var(--danger-soft, var(--surface-subtle));
+  background: var(--danger-soft);
   padding: 10px;
 }
 
@@ -1110,7 +1110,7 @@
   inline-size: fit-content;
   min-block-size: 44px;
   cursor: pointer;
-  color: var(--accent, var(--ink));
+  color: var(--accent);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1355,7 +1355,7 @@
     margin: 0 -8px -8px;
     border-top: 1px solid var(--border);
     background: var(--surface);
-    box-shadow: 0 -8px 18px rgb(26 20 46 / 8%);
+    box-shadow: var(--shadow-sticky-top);
     padding: 10px 8px 8px;
   }
 }

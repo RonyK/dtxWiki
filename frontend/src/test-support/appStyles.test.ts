@@ -8,7 +8,8 @@ import { readAppStyles } from "./appStyles";
 const STYLES_DIR = join(process.cwd(), "src/styles");
 
 function cssFiles(): string[] {
-  return readdirSync(STYLES_DIR).filter((file) => file.endsWith(".css"));
+  const themes = readdirSync(join(STYLES_DIR, "themes")).map((file) => `themes/${file}`);
+  return [...readdirSync(STYLES_DIR), ...themes].filter((file) => file.endsWith(".css"));
 }
 
 function importedPartials(): string[] {

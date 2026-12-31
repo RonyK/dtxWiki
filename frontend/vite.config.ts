@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import { configDefaults } from "vitest/config";
 
 import { diagramPlugins } from "./diagramPlugins";
+import { themeBoot } from "./themeBoot";
 import { thirdPartyNotices } from "./thirdPartyNotices";
 
 /**
@@ -45,6 +46,7 @@ export default defineConfig({
     react(),
     diagramPlugins(pluginSources),
     thirdPartyNotices({ extraSources: pluginSources }),
+    themeBoot(),
   ],
   build: {
     // Surface bundle bloat early: any single chunk above this size in kB

@@ -40,7 +40,7 @@
   padding: 20px;
   gap: 14px;
   border-radius: 14px;
-  box-shadow: 0 8px 28px rgb(15 23 42 / 3%);
+  box-shadow: var(--shadow-sm);
 }
 
 .auth-provider-group,

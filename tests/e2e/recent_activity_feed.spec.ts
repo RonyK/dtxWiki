@@ -191,7 +191,7 @@ test("real grouped feed, names, review links and filter navigation", async ({ pa
 // 1440px exercises the desktop grid and 320px the narrow footer. The narrow
 // case also runs on Firefox and WebKit.
 for (const [language, width] of [["en", 1440], ["en", 320]] as const) {
-  test(`activity proportions and component dark theme (${language}, ${width})${width === 320 ? " @cross-browser" : ""}`, async ({ page }, info) => {
+  test(`activity proportions and dark theme (${language}, ${width})${width === 320 ? " @cross-browser" : ""}`, async ({ page }, info) => {
     const seed = await setup(page, info);
     await page.addInitScript(locale => localStorage.setItem("dtxwiki.uiLanguage", locale), language);
     const evidence: unknown[] = [];
@@ -215,7 +215,7 @@ for (const [language, width] of [["en", 1440], ["en", 320]] as const) {
         const dark = await metrics(page);
         expect(dark.overflow).toBe(0);
         expect(dark.rows.every(row => row.surface !== "rgb(255, 255, 255)" && row.typeContrast >= 4.5 && row.badgeContrasts.every(ratio => ratio >= 4.5))).toBeTruthy();
-        evidence.push({ language, width, route, theme: "component-dark", ...dark });
+        evidence.push({ language, width, route, theme: "dark", ...dark });
         await evidenceLocatorScreenshot(page.locator('[data-entry-type="read_group"]'), info, `${prefix}-dark`);
       }
     const measurementsPath = info.outputPath("activity-layout-measurements.json");

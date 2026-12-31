@@ -18,7 +18,21 @@ export type ActionMenuItem = {
   tone?: "default" | "danger";
   /** Makes the item one of a choice, and says whether it is the chosen one. */
   selected?: boolean;
+  /** Adjacent items with the same group form one labelled choice. */
+  group?: string;
 };
+
+type ItemSection = { group?: string; items: ActionMenuItem[] };
+
+function itemSections(items: ActionMenuItem[]): ItemSection[] {
+  const sections: ItemSection[] = [];
+  for (const item of items) {
+    const last = sections[sections.length - 1];
+    if (last && item.group !== undefined && last.group === item.group) last.items.push(item);
+    else sections.push({ group: item.group, items: [item] });
+  }
+  return sections;
+}
 
 type ActionMenuProps = {
   label: string;
@@ -48,6 +62,16 @@ export function ActionMenu({ children, label, items, disabled = false }: ActionM
     setOpen(false);
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
+
+  // Items can change while the menu is open (the topbar menu drops its phone
+  // choices when the window widens). If the focused item went away, focus fell
+  // back to the page: put it on the first remaining item so keys keep working.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    enabledMenuItems(menuRef.current)[0]?.focus();
+  }, [items, open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -138,23 +162,30 @@ export function ActionMenu({ children, label, items, disabled = false }: ActionM
           role="menu"
           tabIndex={-1}
         >
-          {items.map((item) => (
-            <button
-              aria-checked={item.selected}
-              className={`action-menu__item${item.tone === "danger" ? " is-danger" : ""}`}
-              disabled={item.disabled}
-              key={item.key}
-              onClick={() => {
-                close(true);
-                void item.onSelect();
-              }}
-              role={item.selected === undefined ? "menuitem" : "menuitemradio"}
-              type="button"
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {itemSections(items).map((section) => {
+            const buttons = section.items.map((item) => (
+              <button
+                aria-checked={item.selected}
+                className={`action-menu__item${item.tone === "danger" ? " is-danger" : ""}`}
+                disabled={item.disabled}
+                key={item.key}
+                onClick={() => {
+                  close(true);
+                  void item.onSelect();
+                }}
+                role={item.selected === undefined ? "menuitem" : "menuitemradio"}
+                type="button"
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ));
+            return section.group === undefined ? buttons : (
+              <div aria-label={section.group} className="action-menu__group" key={`group-${section.group}`} role="group">
+                {buttons}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>
