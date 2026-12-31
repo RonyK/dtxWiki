@@ -15,13 +15,13 @@ from sqlalchemy import select
 from backend.app.settings import Settings
 from backend.models.context import ContextPage, ContextPageVersion, PageNameIndex
 from backend.models.workspace import Workspace
+from backend.services.context.page_service import sync_page_projections
 from backend.services.eval.harness import (
     GoldenQuery,
     evaluate,
     evaluate_lanes,
     result_identifier,
 )
-from backend.services.page_service import sync_page_projections
 from backend.services.search.service import build_search_service
 
 pytestmark = pytest.mark.integration

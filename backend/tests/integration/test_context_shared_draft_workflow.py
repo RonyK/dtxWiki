@@ -10,7 +10,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.services.citation import document_references
-from backend.services.page_service import PageConflictError
+from backend.services.context.page_service import PageConflictError
 from backend.services.read.domain_read import DomainReadService
 from backend.services.read_errors import ReadValidationError, StaleBaseVersionError
 from backend.utils.frontmatter_header import edit_header

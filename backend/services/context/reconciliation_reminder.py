@@ -203,8 +203,7 @@ class ContextReconciliationReminderService:
                 "reminder_after_hours": reminder_after_hours,
             },
             event_summary=(
-                "Reconciliation remains unresolved after "
-                f"{reminder_after_hours} hours"
+                f"Reconciliation remains unresolved after {reminder_after_hours} hours"
             ),
             event_payload_ref=event_ref,
         )

@@ -1035,7 +1035,7 @@ def plan_bring_in(
     lock=False,
 ):
     from backend.services.citation.document_references import document_references_hash
-    from backend.services.context_drafts import load_draft_slots
+    from backend.services.context.drafts import load_draft_slots
     from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
     from backend.services.read.temporal_read import publish_timeline
 
@@ -1348,8 +1348,8 @@ def refresh_draft_review_risk(session, page, version, *, lint_registry=None):
     """
     from backend.models.workspace import Workspace
     from backend.services.citation.document_references import document_references_hash
-    from backend.services.context_lifecycle import combined_draft_requires_human_review
-    from backend.services.context_write_service import (
+    from backend.services.context.lifecycle import combined_draft_requires_human_review
+    from backend.services.context.write_service import (
         ContextWriteService,
         _measure_update_event,
     )
@@ -1453,7 +1453,7 @@ def materialize_publication(
     actor_id,
     self_origins,
 ):
-    from backend.services.context_lifecycle import (
+    from backend.services.context.lifecycle import (
         record_context_decision,
     )
 
@@ -1506,7 +1506,7 @@ def materialize_publication(
             if preview.kind == "fast_forward"
             else [page.current_published_version_id, version.id],
         )
-        from backend.services.context_version_copy import (
+        from backend.services.context.version_copy import (
             copy_context_version_references,
         )
 
@@ -1558,7 +1558,7 @@ def edit_merge_candidate(
         edit = PageMetadataPatch.model_validate(page_metadata)
         # Placement is the one field whose null is a value (Context / Inbox):
         # it changes when the edit sets it, as the metadata patch writer reads
-        # it (context_write_service). The other fields change when not null.
+        # it (context.write_service). The other fields change when not null.
         metadata = replace(
             metadata,
             title=edit.title if edit.title is not None else metadata.title,

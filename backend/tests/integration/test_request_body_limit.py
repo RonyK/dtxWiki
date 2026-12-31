@@ -25,7 +25,7 @@ from backend.api.workspace_routes.library_upload import (
 from backend.app.main import create_app
 from backend.app.settings import Settings
 from backend.context_media.domain.policy import CONTEXT_MEDIA_UPLOAD_POLICY
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 
 SMALL_LIMIT = 4096
 

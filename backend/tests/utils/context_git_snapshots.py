@@ -12,7 +12,7 @@ from backend.context_versions.adapters.git_libgit2 import (
 )
 from backend.context_versions.domain import ContentDescriptor, ContentPayload
 from backend.models.context import ContextPage, ContextPageVersion
-from backend.services.context_version_storage import align_publication
+from backend.services.context.version_storage import align_publication
 from backend.services.ops.runtime_lock import RuntimeLock, lock_path
 
 

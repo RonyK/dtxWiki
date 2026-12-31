@@ -38,8 +38,8 @@ from backend.repositories.workspace_scoped import (
 )
 from backend.schemas.agent import SENSITIVE_AGENT_PAGE_CATEGORIES
 from backend.schemas.read import RankedResult, SearchFilters
+from backend.services.context.draft_workflow import metadata_for
 from backend.services.context.links import format_stable_url
-from backend.services.context_draft_workflow import metadata_for
 from backend.services.library.canonical import (
     get_canonical_library_version,
     get_canonical_markdown_artifact,

@@ -16,7 +16,7 @@ from backend.models.context import ContextCitation, ContextPage, ContextPageVers
 from backend.models.review import ReviewDecision, ReviewItem
 from backend.models.workspace import Workspace
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_lifecycle import audit_context_history
+from backend.services.context.lifecycle import audit_context_history
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"
 

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.container import AppContainer, assemble
 from backend.app.db import make_session_factory_from_settings
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 
 # FastAPI runs sync dependencies in a threadpool, so two cold-start requests
 # can race the check-then-set memoization below and each build an engine

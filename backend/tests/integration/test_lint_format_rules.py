@@ -6,9 +6,9 @@ from sqlalchemy import select
 # Built-in rules are constructed explicitly by each registry.
 from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.workspace import Workspace
+from backend.services.context.page_service import refresh_page_links
 from backend.services.lint import LintContext, LintRegistry
 from backend.services.lint.scopes import findings_for_target
-from backend.services.page_service import refresh_page_links
 
 pytestmark = pytest.mark.integration
 

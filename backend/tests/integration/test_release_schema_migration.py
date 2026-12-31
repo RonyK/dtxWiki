@@ -1095,7 +1095,7 @@ def test_initial_release_preserves_key_foreign_key_actions(head_engine):
     # context_page.workspace_id", not a clean FK error). Every real caller
     # already clears the pointer explicitly before deleting the version
     # row (see e.g. workspace/write.py's _delete_seed_workspace,
-    # context_lifecycle.py, services/review/service.py), so the DB-level
+    # services/context/lifecycle.py, services/review/service.py), so the DB-level
     # SET NULL was dead weight; omitting ondelete makes SQLite's default
     # (RESTRICT) the actual, honest contract.
     assert (

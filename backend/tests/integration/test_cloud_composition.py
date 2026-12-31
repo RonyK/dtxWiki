@@ -77,9 +77,9 @@ from backend.repositories.db_write_intent import (
 )
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.oauth_service import OAuthService
+from backend.services.context.page_service import PageService
+from backend.services.context.public_page_exposure import grant_public_page_exposure
 from backend.services.entity_ref import context_resource_uri
-from backend.services.page_service import PageService
-from backend.services.public_page_exposure import grant_public_page_exposure
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.workspace.settings_service import SettingsService
 from backend.tenancy_manifest import (
@@ -1505,7 +1505,7 @@ def test_split_provider_routes_rest_workspace_reads_to_data_db(tmp_path):
         ReviewDecisionRequest,
         WriteDraftRequest,
     )
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
     from backend.services.review.service import ReviewService
 
     with data_factory.begin() as session:

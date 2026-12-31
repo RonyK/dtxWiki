@@ -1,6 +1,6 @@
 """Wire shape of an edit receipt: what one context edit changed.
 
-Computed by backend/services/edit_receipt.py; carried on the MCP edit tools'
+Computed by backend/services/context/edit_receipt.py; carried on the MCP edit tools'
 responses and stored for the Chats timeline.
 """
 

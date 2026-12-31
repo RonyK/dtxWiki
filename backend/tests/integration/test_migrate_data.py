@@ -38,7 +38,7 @@ from backend.models.document_reference import ContextDocumentReference
 from backend.models.workspace import Workspace
 from backend.scripts.migrate_data import _resolve_order, migrate_data
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.public_page_exposure import (
+from backend.services.context.public_page_exposure import (
     exposure_scope_for_workspace,
     grant_public_page_exposure,
     valid_public_exposed_version_id,

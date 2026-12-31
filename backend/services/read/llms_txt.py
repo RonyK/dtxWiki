@@ -21,8 +21,8 @@ from backend.services.context.media_legacy_cutover import (
     LegacyMediaCutoverConflictError,
     require_no_visible_legacy_media,
 )
-from backend.services.page_service import title_from_markdown_heading
-from backend.services.public_page_exposure import INDEXED_WEB
+from backend.services.context.page_service import title_from_markdown_heading
+from backend.services.context.public_page_exposure import INDEXED_WEB
 from backend.utils.page_frontmatter import (
     derive_body_excerpt,
     public_page_body,

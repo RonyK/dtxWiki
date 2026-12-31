@@ -64,8 +64,10 @@ from backend.services.context.links import (
     configured_self_origins,
     format_stable_url,
 )
-from backend.services.context_visibility import visible_context_version_id
-from backend.services.public_page_exposure import valid_public_exposed_version_id
+from backend.services.context.public_page_exposure import (
+    valid_public_exposed_version_id,
+)
+from backend.services.context.visibility import visible_context_version_id
 from backend.services.read.actor_visible_read import (
     actor_can_read_library_trust_level,
     agent_page_visible,

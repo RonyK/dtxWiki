@@ -8,7 +8,7 @@ exist to catch a return to quadratic behaviour, not to benchmark.
 
 from time import perf_counter
 
-from backend.services.edit_receipt import (
+from backend.services.context.edit_receipt import (
     MAX_CHANGES,
     MAX_DIFF_WORK,
     _change_regions,

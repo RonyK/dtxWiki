@@ -10,7 +10,7 @@ from backend.models.feedback import FeedbackItem
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read_errors import (
     RejectedByPolicyError,
 )

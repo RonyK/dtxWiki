@@ -11,7 +11,7 @@ from backend.models.context import ContextPage, ContextPageVersion, PageLink
 from backend.models.lint import LintFinding
 from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
-from backend.services import context_ingress_service as context_ingress_module
+from backend.services.context import ingress_service as context_ingress_module
 from backend.services.review.risk_policy import default_review_policy
 from backend.tests.conftest import authenticate_test_client_in_workspace
 
@@ -33,7 +33,8 @@ def make_client(page_service) -> TestClient:
     )
     with page_service.session_factory.begin() as session:
         session.get(Workspace, UUID(workspace_id)).labs_policy = {
-            "ask_enabled": True, "agent_enabled": True,
+            "ask_enabled": True,
+            "agent_enabled": True,
         }
     return client
 

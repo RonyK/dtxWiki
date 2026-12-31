@@ -34,10 +34,10 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.schemas.page import BODY_MD_MAX_LENGTH
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.page_service import PageConflictError, PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.library.extraction_service import ExtractionService
 from backend.services.library.service import LibraryService
-from backend.services.page_service import PageConflictError, PageService
 from backend.services.read_errors import (
     RejectedByPolicyError,
 )
@@ -1427,7 +1427,7 @@ def test_publish_revalidates_stored_unsafe_body_without_moving_published_pointer
 def test_write_draft_converges_when_concurrent_insert_wins_slug(
     session_factory, monkeypatch
 ):
-    import backend.services.context_write_service as context_write_module
+    import backend.services.context.write_service as context_write_module
 
     service = ContextWriteService()
 
@@ -1500,7 +1500,7 @@ def test_write_draft_converges_when_concurrent_insert_wins_slug(
 def test_write_draft_uniquifies_after_concurrent_insert_with_other_title(
     session_factory, monkeypatch
 ):
-    import backend.services.context_write_service as context_write_module
+    import backend.services.context.write_service as context_write_module
 
     service = ContextWriteService()
 

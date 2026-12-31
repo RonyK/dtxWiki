@@ -333,7 +333,7 @@ def publication_has_dependent_version(
     session, workspace_id, effect, *, decision_id, decided_at: datetime
 ):
     """Detect older drafts that took the approval's publication as a parent."""
-    from backend.services.context_draft_workflow import history_for
+    from backend.services.context.draft_workflow import history_for
 
     page_key = effect.get("page_id")
     if page_key is None:
@@ -422,7 +422,7 @@ def restore_effect(
                 if obj.version_status in {"draft", "editing"}:
                     obj.version_status = "closed"
                 if obj.version_status == "closed":
-                    from backend.services.context_version_storage import (
+                    from backend.services.context.version_storage import (
                         freeze_context_version,
                     )
 

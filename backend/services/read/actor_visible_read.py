@@ -410,7 +410,7 @@ def resolve_visible_context_version(
     """
     # Context visibility uses the predicates in this module during import.
     from backend.models.context import ContextPage, ContextPageVersion
-    from backend.services.context_visibility import visible_context_version_id
+    from backend.services.context.visibility import visible_context_version_id
 
     page = None
     explicit_version = None

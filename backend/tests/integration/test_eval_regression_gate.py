@@ -8,12 +8,12 @@ from sqlalchemy import select
 from backend.app.settings import Settings
 from backend.models.context import ContextPage, ContextPageVersion, EdgeProjection
 from backend.models.workspace import Workspace
+from backend.services.context.page_service import sync_page_projections
 from backend.services.eval.harness import (
     compare_baseline,
     evaluate_profile,
     load_golden,
 )
-from backend.services.page_service import sync_page_projections
 from backend.services.search.service import build_search_service
 
 pytestmark = pytest.mark.integration

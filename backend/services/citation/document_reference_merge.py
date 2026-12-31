@@ -170,7 +170,7 @@ def merge_authored_references_from_history(
 def merge_authored_document_references(session, *, source, head):
     from backend.models.context import ContextPage
     from backend.repositories.workspace_scoped import get_in_workspace
-    from backend.services.context_draft_workflow import history_for
+    from backend.services.context.draft_workflow import history_for
 
     if (source.workspace_id, source.page_id) != (head.workspace_id, head.page_id):
         raise _not_one_page()

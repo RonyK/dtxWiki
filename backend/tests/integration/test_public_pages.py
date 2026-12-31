@@ -12,8 +12,8 @@ from backend.models.context import ContextPage, ContextPageVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.models.workspace import Workspace, WorkspaceMembership
-from backend.services.page_service import PagePublicExposureForbiddenError
-from backend.services.public_page_exposure import (
+from backend.services.context.page_service import PagePublicExposureForbiddenError
+from backend.services.context.public_page_exposure import (
     clear_public_page_exposure,
     grant_public_page_exposure,
 )

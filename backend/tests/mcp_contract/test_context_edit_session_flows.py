@@ -1276,7 +1276,7 @@ def test_discarding_an_edit_never_brings_back_a_rejected_draft(page_service, act
 
     from backend.models.context import ContextPage
     from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
     from backend.services.review.service import ReviewService
 
     owner = str(actor.user_id)

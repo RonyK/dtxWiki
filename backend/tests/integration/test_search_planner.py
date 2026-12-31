@@ -12,8 +12,8 @@ from backend.policy.auth import ActorContext
 from backend.schemas.context_write import WriteDraftRequest
 from backend.schemas.read import RankedResult, SearchFilters
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_write_service import ContextWriteService
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.search.query import QueryPlan
 from backend.services.search.service import SearchService
 

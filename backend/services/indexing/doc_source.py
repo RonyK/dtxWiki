@@ -13,13 +13,13 @@ from backend.models.context import ContextClaim, ContextPage, ContextPageVersion
 from backend.models.library import LibraryArtifact, LibraryItem, LibraryItemVersion
 from backend.models.tree import WorkspaceTreeNode
 from backend.repositories.workspace_scoped import select_projection_in_workspace
+from backend.services.context.page_service import title_from_markdown_heading
 from backend.services.entity_ref import library_stable_url
 from backend.services.library.canonical import (
     get_canonical_library_version,
     get_effective_library_markdown,
     list_canonical_library_artifacts,
 )
-from backend.services.page_service import title_from_markdown_heading
 from backend.utils.page_frontmatter import (
     derive_nav_description,
     page_properties,

@@ -26,7 +26,7 @@ from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.schemas.mcp.review_tools import ListRequestedChangesPayload
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.review.service import ReviewService
 
 

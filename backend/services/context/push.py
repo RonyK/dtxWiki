@@ -22,7 +22,7 @@ stale unaddressable request rather than inventing a positional conflict.
 Per the user's decision (260829): a diverged push reuses this codebase's
 existing "alternative draft" branch mechanism (`version_status="draft"`,
 `graph_status="branched"`, projected as `alternative_draft` -- see
-backend/services/context_lifecycle.py and page_service.py's
+backend/services/context/lifecycle.py and page_service.py's
 `_save_context_page_as_alternative`) rather than a new `version_status`
 value. No migration, no second parallel branch concept for callers of
 History/the review rail to learn.

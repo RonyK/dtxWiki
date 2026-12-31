@@ -76,7 +76,7 @@ REST_SCHEMA_VERSION = "llmwiki.rest.v1"
 #        seventh and final tool, patch_context_edit, added. Applies the same
 #        typed EditOperation union patch_draft accepts (minus
 #        resolve_conflict, reconciliation-only) to the caller's own open
-#        "editing" row in place via context_editing.apply_operations_with_
+#        "editing" row in place via context.editing.apply_operations_with_
 #        block_map, reusing autosave_page's in-place body-persistence fields
 #        -- never a new version, never patch_draft/ContextWriteService/
 #        reconcile_branch, which remain untouched and out of scope. No input
@@ -297,7 +297,7 @@ ERROR_CODES = (
     # block-addressed.
     "reconcile_target_invalid",
     # Partial-edit refusals. These are the codes the edit pipeline actually
-    # raises (backend/services/context_editing.py); the design draft used
+    # raises (backend/services/context/editing.py); the design draft used
     # different names for several of them, so keep this list derived from the
     # implementation, not from the prose.
     "text_occurrence_mismatch",

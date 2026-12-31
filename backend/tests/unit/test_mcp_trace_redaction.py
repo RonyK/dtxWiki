@@ -756,7 +756,7 @@ def _edit_receipt() -> dict:
 
 
 def test_edit_receipt_is_allowlisted_and_its_previews_are_masked() -> None:
-    from backend.services.edit_receipt import build_edit_receipt
+    from backend.services.context.edit_receipt import build_edit_receipt
     from backend.services.mcp_chat.mcp_trace_redaction import redact_edit_receipt
 
     receipt = redact_edit_receipt(

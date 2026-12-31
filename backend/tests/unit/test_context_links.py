@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from backend.services.body_preparer import BodyInput, BodyPreparer, WriteContext
+from backend.services.context.body_preparer import BodyInput, BodyPreparer, WriteContext
 from backend.services.context.links import (
     LinkContext,
     Resolution,
@@ -320,7 +320,10 @@ def test_page_identity_inputs_keep_their_exact_stable_url_profile():
     assert parse_page_input(full).page_id == UUID(page_id)
     assert parse_page_input(short).page_id == UUID(page_id)
     for rejected in (
-        short + "/", full + "/", full + "?view=source", full.replace("/p/", "/P/")
+        short + "/",
+        full + "/",
+        full + "?view=source",
+        full.replace("/p/", "/P/"),
     ):
         with pytest.raises(ValueError):
             parse_page_input(rejected)

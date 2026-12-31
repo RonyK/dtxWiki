@@ -80,23 +80,23 @@ from backend.schemas.read import (
     VersionEntry,
     VersionInfo,
 )
+from backend.services.context.draft_workflow import (
+    history_merge_parent_ids,
+    history_parent_overrides,
+)
+from backend.services.context.drafts import project_context_draft, project_open_drafts
+from backend.services.context.lifecycle import (
+    combined_context_draft_target_id,
+    combined_context_draft_targets,
+    project_context_version,
+)
 from backend.services.context.link_targets import (
     context_link_targets,
     legacy_wikilink_targets,
     page_link_target_condition,
 )
 from backend.services.context.links import format_stable_url
-from backend.services.context_draft_workflow import (
-    history_merge_parent_ids,
-    history_parent_overrides,
-)
-from backend.services.context_drafts import project_context_draft, project_open_drafts
-from backend.services.context_lifecycle import (
-    combined_context_draft_target_id,
-    combined_context_draft_targets,
-    project_context_version,
-)
-from backend.services.context_visibility import (
+from backend.services.context.visibility import (
     visible_context_version_expression,
     visible_context_version_id,
 )
@@ -2377,7 +2377,7 @@ class DomainReadService:
 
     @staticmethod
     def _visible_parent_ids(session, version, actor):
-        from backend.services.context_version_storage import ordered_parent_version_ids
+        from backend.services.context.version_storage import ordered_parent_version_ids
 
         ids = ordered_parent_version_ids(session, version)
         if actor_can_read_drafts(actor):

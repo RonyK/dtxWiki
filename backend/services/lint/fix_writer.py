@@ -23,8 +23,8 @@ from backend.repositories.workspace_scoped import (
     select_in_workspace,
 )
 from backend.services.audit_service import AuditService
-from backend.services.body_preparer import BodyInput, BodyPreparer, WriteContext
-from backend.services.context_version_copy import inspect_context_version_references
+from backend.services.context.body_preparer import BodyInput, BodyPreparer, WriteContext
+from backend.services.context.version_copy import inspect_context_version_references
 from backend.services.graph.cache import try_lock_edge_projection_workspace
 from backend.services.lint import LintPolicy, LintRegistry
 from backend.services.mcp_chat.mcp_write_idempotency import (
@@ -108,7 +108,7 @@ class LintFixWriter:
         """
         if not session.in_transaction():
             raise RuntimeError("LintFixWriter requires an active caller transaction")
-        from backend.services.page_service import PageService, PageServiceError
+        from backend.services.context.page_service import PageService, PageServiceError
         from backend.services.review.change_review_audit import (
             ChangeReviewAuditRecorder,
         )

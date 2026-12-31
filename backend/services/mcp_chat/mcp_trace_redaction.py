@@ -175,7 +175,7 @@ _MAX_ERROR_DETAILS = 20
 _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _ERROR_FIELD_RE = re.compile(r"[A-Za-z0-9_.:\[\]\-]{1,160}")
 _OPERATION_FIELD_RE = re.compile(r"operations(?:\[(\d+)\]|\.(\d+))")
-# The one server-written format parsed here: context_editing's
+# The one server-written format parsed here: context.editing's
 # _overlap_error message. The e2e Chats test pins it against a real
 # overlapping patch, so a format change fails there, not silently.
 _OVERLAP_MESSAGE_RE = re.compile(

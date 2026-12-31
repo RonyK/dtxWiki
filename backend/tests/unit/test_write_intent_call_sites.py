@@ -39,13 +39,14 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.scripts.seed_dev import DEFAULT_WORKSPACE_SLUG, seed_default_workspace
-from backend.services import context_ingress_service, context_write_service
 from backend.services.agent.page_service import AgentPageService
 from backend.services.ask.service import AskService
 from backend.services.ask.turn_store import AskTurnStore
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context import ingress_service as context_ingress_service
+from backend.services.context import write_service as context_write_service
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.library.service import LibraryService
-from backend.services.page_service import PageService
 
 ANY_ID = UUID("00000000-0000-0000-0000-0000000000ff")
 
@@ -203,7 +204,7 @@ def test_write_page_holds_write_intent(db, probe):
     )
 
 
-# --- context_write_service: the MCP + REST context write lane -----------------
+# --- context.write_service: the MCP + REST context write lane -----------------
 
 
 def test_context_write_write_draft_holds_write_intent(db, probe):
@@ -244,7 +245,7 @@ def test_context_write_publish_draft_holds_write_intent(db, probe):
         )
 
 
-# --- context_ingress_service: the accept/reject decision ----------------------
+# --- context.ingress_service: the accept/reject decision ----------------------
 
 
 def test_accept_proposal_holds_write_intent(db, probe):

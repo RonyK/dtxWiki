@@ -24,7 +24,7 @@ from backend.app.settings import Settings
 from backend.models.base import Base
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.testing.fake_auth_method import FAKE_ISSUER, FakeAuthMethod
 
 

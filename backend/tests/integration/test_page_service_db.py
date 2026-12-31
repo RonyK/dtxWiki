@@ -26,7 +26,7 @@ from backend.repositories import context_page_repo
 from backend.schemas.context_write import ReviewDecisionRequest
 from backend.schemas.tree import TreeNodeUpdate
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageConflictError,
     PageNotFoundError,
     PageService,
@@ -1112,7 +1112,9 @@ def test_metadata_only_update_keeps_restore_draft_unpublished(monkeypatch):
             ContextPageVersion, restored.version_id
         ).last_saved_at
     saved_at = saved_before + timedelta(seconds=1)
-    monkeypatch.setattr("backend.services.page_service.utc_now", lambda: saved_at)
+    monkeypatch.setattr(
+        "backend.services.context.page_service.utc_now", lambda: saved_at
+    )
 
     patched = service.write_page(
         workspace_slug="default",

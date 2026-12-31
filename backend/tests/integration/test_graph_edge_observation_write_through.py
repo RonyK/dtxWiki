@@ -16,11 +16,11 @@ from backend.schemas.graph import (
     GraphSeed,
     GraphTimeQuery,
 )
+from backend.services.context.page_service import PageService
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.query_service import GraphQueryService
 from backend.services.indexing.edge_registry import refresh_page_edge_projection
 from backend.services.indexing.reindex import reindex_workspace
-from backend.services.page_service import PageService
 from backend.tests.utils.context_git import save_then_publish
 
 pytestmark = pytest.mark.integration

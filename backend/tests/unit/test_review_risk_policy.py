@@ -256,7 +256,7 @@ def test_objective_lint_error_is_high_risk_but_not_a_human_review_request():
     assert resolution.signals["human_review_required"] is True
 
 
-# D-3 Task 2: `resolve`'s `floor_level` ratchet. context_write_service passes
+# D-3 Task 2: `resolve`'s `floor_level` ratchet. context.write_service passes
 # the risk the caller-declared update_mode would have carried as a floor
 # under the measured event, so a small edit submitted as `full_rewrite` (or a
 # whole-document replace submitted as a "small" mode) can't buy a lower

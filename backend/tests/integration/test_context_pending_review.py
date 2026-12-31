@@ -7,9 +7,9 @@ from backend.models.review import ReviewItem
 from backend.policy.auth import ActorContext
 from backend.schemas.context_write import WriteDraftRequest
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_draft_workflow import ContextTransactionFactory
-from backend.services.context_write_service import ContextWriteService
-from backend.services.page_service import PageService
+from backend.services.context.draft_workflow import ContextTransactionFactory
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read.domain_read import DomainReadService
 
 ACTOR = "00000000-0000-0000-0000-000000000010"

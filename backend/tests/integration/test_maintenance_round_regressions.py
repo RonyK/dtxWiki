@@ -206,7 +206,7 @@ def _seed_m3_tasks(session, workspace_id, media_installer_factory):
 def test_m3_catalog_stages_findings_and_reviewed_overview_draft(
     session_factory, media_installer_factory
 ):
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     written_bodies = []
 

@@ -21,9 +21,9 @@ from backend.models.library import (
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.schemas.read import SearchFilters
+from backend.services.context.page_service import sync_page_projections
 from backend.services.indexing import DbNativeIndexer
 from backend.services.indexing.fts5 import sync_library_doc_sources
-from backend.services.page_service import sync_page_projections
 from backend.services.retrieval.hybrid import HybridRetriever
 from backend.services.retrieval.keyword import KeywordRetriever
 from backend.services.retrieval.semantic import SemanticRetriever

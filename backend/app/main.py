@@ -77,7 +77,7 @@ from backend.catalog.library_family_presets import (
 from backend.catalog.mcp_apps import get_mcp_app_catalog_repository
 from backend.domain.input_policy import InputPolicyError
 from backend.services.auth.provider_registry import ProviderRegistry
-from backend.services.context_version_storage import ContextStorageServiceError
+from backend.services.context.version_storage import ContextStorageServiceError
 from backend.services.web_plugins import (
     PACKAGES_DIRECTORY,
     WEB_PLUGIN_PATH,

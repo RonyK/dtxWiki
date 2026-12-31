@@ -9,9 +9,9 @@ from backend.models.context import ContextPageVersion
 from backend.models.workspace import Workspace
 from backend.repositories.context_page_repo import insert_version
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.indexing import Fts5Indexer, reindex_workspace
-from backend.services.page_service import PageService
 from backend.services.read.okf import build_workspace_index
 from backend.tests.utils.prepared_body import prepare_context_body
 

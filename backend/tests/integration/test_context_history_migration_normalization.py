@@ -629,7 +629,7 @@ def test_migration_upgrade_head_preserves_a_rejected_restartable_draft(
                     operation="update",
                     diff_summary=None,
                     # The canonical hyphenated `str(uuid)` form every write
-                    # path builds via f-string (context_write_service.py
+                    # path builds via f-string (context/write_service.py
                     # etc.) -- deliberately NOT `.hex`, to reproduce the
                     # on-disk-format mismatch `_rejected_restartable_
                     # version_ids` exists to bridge.

@@ -19,19 +19,19 @@ from backend.schemas.context_write import SubmitFeedbackRequest
 from backend.schemas.library_semantic import LibrarySemanticMarkdownUpdateRequest
 from backend.schemas.page import ContextPageCreateRequest
 from backend.schemas.tree import TreeFolderCreateRequest, TreeNodeUpdate
-from backend.services import context_ingress_service
 from backend.services.agent.bundle_service import AgentInputBundleService
 from backend.services.ask.types import InvalidUserMessageError, _validate_user_message
-from backend.services.body_preparer import (
+from backend.services.context import ingress_service as context_ingress_service
+from backend.services.context.body_preparer import (
     BodyInput,
     BodyPreparer,
     PageMetadataInput,
     WriteContext,
 )
+from backend.services.context.page_service import PageService
 from backend.services.library.semantic_overlay_service import (
     LibrarySemanticOverlayService,
 )
-from backend.services.page_service import PageService
 from backend.services.workspace.tree_service import TreeService
 from backend.utils.page_frontmatter import (
     parse_page_frontmatter,

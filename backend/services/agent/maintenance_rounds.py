@@ -46,7 +46,7 @@ from backend.services.read.okf import EXCLUDED_LIBRARY_LIFECYCLE_STATUSES
 from backend.utils.page_frontmatter import PAGE_TYPE_MAX_LENGTH
 
 if TYPE_CHECKING:
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
 MAX_BATCH = 8
 TASK_TOKEN_BUDGET = 2000
@@ -1202,7 +1202,7 @@ def _stage_folder_overview_draft(
     actor_provenance: str = "internal",
     context_write_service: ContextWriteService | None = None,
 ) -> DraftStageResult:
-    from backend.services.context_write_service import ContextWriteService
+    from backend.services.context.write_service import ContextWriteService
 
     writer = (
         context_write_service

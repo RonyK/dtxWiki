@@ -29,6 +29,7 @@ from backend.schemas.read import (
     SearchFilters,
     SearchPayload,
 )
+from backend.services.context.draft_workflow import metadata_for
 from backend.services.context.links import format_stable_url
 from backend.services.context.page_name_lookup import (
     NAME_KIND_PRIORITY,
@@ -36,8 +37,7 @@ from backend.services.context.page_name_lookup import (
     best_match_per_page,
     visible_page_name_matches,
 )
-from backend.services.context_draft_workflow import metadata_for
-from backend.services.context_visibility import searchable_context_version_id
+from backend.services.context.visibility import searchable_context_version_id
 from backend.services.entity_ref import (
     EntityKind,
     context_page_entity_ref,
@@ -209,7 +209,7 @@ class SearchService:
     ):
         if session is None:
             return _ContextSearchCandidates(list(ranked), {})
-        from backend.services.context_drafts import context_draft_review_states
+        from backend.services.context.drafts import context_draft_review_states
 
         wanted_versions, unversioned_pages = set(), set()
         for result in ranked:
@@ -302,7 +302,7 @@ class SearchService:
         """Compute author and ancestry facts only for the returned window."""
         if not actor_can_read_drafts(actor):
             return
-        from backend.services.context_drafts import project_context_drafts
+        from backend.services.context.drafts import project_context_drafts
 
         wanted_versions = list(
             {

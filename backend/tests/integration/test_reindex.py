@@ -17,13 +17,13 @@ from backend.models.graph import CoAccessPair
 from backend.models.job import Job
 from backend.models.mcp_chat import McpChatSession, McpChatToolCallArtifact
 from backend.models.workspace import Workspace
+from backend.services.context.page_service import sync_page_projections
 from backend.services.indexing import (
     CompositeIndexer,
     DbNativeIndexer,
     Fts5Indexer,
     reindex_workspace,
 )
-from backend.services.page_service import sync_page_projections
 from backend.services.vector_store import BruteForceVectorStore
 
 pytestmark = pytest.mark.integration

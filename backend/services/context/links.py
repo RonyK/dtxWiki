@@ -55,7 +55,7 @@ from backend.repositories.page_links import (
     active_page_link_condition as active_page_link_condition,
 )
 from backend.repositories.workspace_scoped import join_in_workspace, select_in_workspace
-from backend.services.context_visibility import visible_context_version_id
+from backend.services.context.visibility import visible_context_version_id
 from backend.utils.markdown_link_rewrite import (
     LinkRewrite,
     LinkSource,

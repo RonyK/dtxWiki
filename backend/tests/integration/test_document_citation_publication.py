@@ -13,7 +13,7 @@ from backend.models.document_reference import (
 from backend.models.workspace import Workspace
 from backend.policy.auth import ActorContext
 from backend.services.audit_service import AuditService
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 
 
 def test_publication_audit_failure_rolls_back_citations_and_head(
@@ -79,8 +79,7 @@ def test_publication_audit_failure_rolls_back_citations_and_head(
     with session_factory() as session:
         assert session.get(ContextPage, source.id).current_published_version_id is None
         assert (
-            session.get(ContextPageVersion, source.version_id).version_status
-            == "draft"
+            session.get(ContextPageVersion, source.version_id).version_status == "draft"
         )
         assert not session.scalars(
             select(ContextPublishedCitation).where(

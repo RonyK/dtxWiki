@@ -20,7 +20,7 @@ from backend.models.tree import WorkspaceTreeNode
 from backend.models.user import User
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.context_write import WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.read_errors import ReadValidationError
 from backend.services.review import selection_service
 from backend.services.review.service import ReviewService

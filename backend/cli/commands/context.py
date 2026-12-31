@@ -10,7 +10,7 @@ from backend.app.db import make_session_factory_from_settings
 from backend.app.settings import Settings
 from backend.cli.context_media_upload import upload_images
 from backend.repositories.context_page_repo import iter_version_block_maps
-from backend.services.context_lifecycle import (
+from backend.services.context.lifecycle import (
     ContextHistoryAuditReport,
     ContextHistoryRepairBlockedError,
     ContextHistoryRepairFailedError,
@@ -188,7 +188,7 @@ def context_storage_verify(
     db: str | None = typer.Option(None, help="Override database URL."),
 ) -> None:
     """Verify every Git mapping, exact DB body and published ref without changes."""
-    from backend.services.context_version_storage import (
+    from backend.services.context.version_storage import (
         ContextStorageServiceError,
         verify_context_storage,
     )

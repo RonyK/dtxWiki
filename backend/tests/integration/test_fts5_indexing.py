@@ -23,9 +23,9 @@ from backend.schemas.tree import (
     TreeMoveRequest,
     TreeNodeUpdate,
 )
+from backend.services.context.page_service import PageService, sync_page_projections
 from backend.services.indexing import Fts5Indexer
 from backend.services.indexing import fts5 as fts5_module
-from backend.services.page_service import PageService, sync_page_projections
 from backend.services.retrieval.keyword import KeywordRetriever
 from backend.services.workspace.tree_service import (
     TreeService,

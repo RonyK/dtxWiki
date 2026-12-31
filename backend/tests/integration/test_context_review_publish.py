@@ -16,13 +16,13 @@ from backend.schemas.context_write import (
     ReviewDecisionRequest,
     WriteDraftRequest,
 )
-from backend.services.context_draft_workflow import ContextTransactionFactory
-from backend.services.context_write_service import ContextWriteService
-from backend.services.lint.autofix import safe_normalize_markdown
-from backend.services.page_service import (
+from backend.services.context.draft_workflow import ContextTransactionFactory
+from backend.services.context.page_service import (
     PageNotFoundError,
     PageService,
 )
+from backend.services.context.write_service import ContextWriteService
+from backend.services.lint.autofix import safe_normalize_markdown
 from backend.services.read_errors import (
     ReadValidationError,
 )

@@ -18,7 +18,7 @@ from backend.schemas.context_write import (
     SubmitFeedbackRequest,
     WriteDraftRequest,
 )
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.feedback.service import FeedbackService
 from backend.services.read_errors import ReadNotFoundError
 from backend.services.review.service import ReviewService

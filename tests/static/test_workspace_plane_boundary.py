@@ -851,16 +851,16 @@ def test_gate_ignores_backend_tests_tree_for_session_factory_dep(tmp_path: Path)
 # The control-plane half is almost always the same two tables -- `workspace`
 # (touched via a write-intent lock or a policy/counter update) and
 # `workspace_job_hint` -- written from page_service, tree_service,
-# context_write_service and job_hints. Both services are UNMODIFIED by either
+# context.write_service and job_hints. Both services are UNMODIFIED by either
 # lane; nothing here was introduced by the plane work, and nothing here is
 # fixed by it. Once the planes are separate databases each of these requests
 # is a distributed transaction with no shared commit boundary.
 CROSS_PLANE_WRITE_ROUTE_COUNT = 28
 CROSS_PLANE_WRITE_CONTROL_TABLES = ("workspace", "workspace_job_hint")
 CROSS_PLANE_WRITE_PRODUCERS = (
-    "backend/services/page_service.py",
+    "backend/services/context/page_service.py",
     "backend/services/workspace/tree_service.py",
-    "backend/services/context_write_service.py",
+    "backend/services/context/write_service.py",
     "backend/services/jobs/job_hints.py",
 )
 
@@ -1095,7 +1095,7 @@ ACTOR_DISPLAY_IDENTITY_READERS: dict[str, str] = {
         "UNFIXED. _version_entries(:2267,:2372), reached from "
         "workspace_routes/changesets.py's list_changes on WorkspaceSessionFactoryDep."
     ),
-    "backend/services/page_service.py": (
+    "backend/services/context/page_service.py": (
         "UNFIXED. list_versions(:977) and the two autosave paths (:2693,:2776) "
         "resolve labels on PageService's own bound session factory."
     ),

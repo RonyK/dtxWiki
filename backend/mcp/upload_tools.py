@@ -30,7 +30,7 @@ from backend.services.context.media_ticket import (
     ContextMediaUploadBinding,
     InvalidContextMediaTicket,
 )
-from backend.services.page_service import PageConflictError, PageValidationError
+from backend.services.context.page_service import PageConflictError, PageValidationError
 
 
 def upload_image(payload: dict, ctx: ToolCallContext) -> UploadImageToolOutput:

@@ -344,7 +344,7 @@ def info(json_output: bool = typer.Option(False, "--json")) -> None:
     }
     if status.status == "synced":
         from backend.app.db import make_session_factory_from_settings
-        from backend.services.context_version_storage import maintenance_observations
+        from backend.services.context.version_storage import maintenance_observations
 
         with make_session_factory_from_settings(settings)() as session:
             payload["context_repository_maintenance"] = maintenance_observations(

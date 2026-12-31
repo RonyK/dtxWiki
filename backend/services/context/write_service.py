@@ -76,11 +76,6 @@ from backend.schemas.context_write import (
 from backend.schemas.input_policy import validate_request_inputs
 from backend.schemas.page import BODY_MD_MAX_LENGTH, PageMetadataPatch
 from backend.services.audit_service import AuditService
-from backend.services.body_preparer import (
-    BodyInput,
-    BodyPreparer,
-    WriteContext,
-)
 from backend.services.citation.document_reference_merge import (
     AuthoredReferenceMerge,
     merge_authored_document_references,
@@ -88,11 +83,12 @@ from backend.services.citation.document_reference_merge import (
 from backend.services.citation.document_references import (
     replace_authored_document_references,
 )
-from backend.services.context.media_legacy_cutover import (
-    require_no_visible_legacy_media,
+from backend.services.context.body_preparer import (
+    BodyInput,
+    BodyPreparer,
+    WriteContext,
 )
-from backend.services.context.page_name_lookup import unique_visible_page_name_match
-from backend.services.context_editing import (
+from backend.services.context.editing import (
     ContextEditError,
     PreparedBlockMap,
     ResolvedEdit,
@@ -102,7 +98,7 @@ from backend.services.context_editing import (
     block_map_edit_plan,
     block_operation_provenance,
 )
-from backend.services.context_lifecycle import (
+from backend.services.context.lifecycle import (
     apply_page_metadata_snapshot,
     assert_context_publish_candidate,
     effective_metadata_snapshot_records,
@@ -110,7 +106,19 @@ from backend.services.context_lifecycle import (
     record_context_decision,
     record_metadata_snapshot,
 )
-from backend.services.context_push import (
+from backend.services.context.media_legacy_cutover import (
+    require_no_visible_legacy_media,
+)
+from backend.services.context.page_name_lookup import unique_visible_page_name_match
+from backend.services.context.page_service import (
+    PageMediaPolicyError,
+    normalize_page_aliases,
+    page_metadata_delta,
+    pending_page_metadata_patch,
+    refresh_page_links,
+    stage_page_metadata_patch,
+)
+from backend.services.context.push import (
     actual_target_ids_for_operations,
     authored_sides_by_target,
     build_clean_changes,
@@ -125,10 +133,10 @@ from backend.services.context_push import (
     resolve_target_id_between_maps,
     target_ids_for_operations,
 )
-from backend.services.context_reconciliation_reminder import (
+from backend.services.context.reconciliation_reminder import (
     enqueue_reconciliation_reminder,
 )
-from backend.services.context_visibility import (
+from backend.services.context.visibility import (
     editable_head_context_version_expression,
     editable_head_context_version_id,
 )
@@ -146,14 +154,6 @@ from backend.services.lint.rules_format import (
     body_relative_message,
 )
 from backend.services.mcp_chat.mcp_client_service import find_trace_mcp_client
-from backend.services.page_service import (
-    PageMediaPolicyError,
-    normalize_page_aliases,
-    page_metadata_delta,
-    pending_page_metadata_patch,
-    refresh_page_links,
-    stage_page_metadata_patch,
-)
 from backend.services.read.actor_visible_read import (
     context_page_visible,
     context_version_is_visible,
@@ -2221,7 +2221,7 @@ class ContextWriteService:
         `requested_base_version.body_md`, NOT head's -- a diverged push must
         never silently land on content the caller never saw.
         """
-        from backend.services.context_reconciliation import (
+        from backend.services.context.reconciliation import (
             build_reconciliation_normalization_proof,
         )
 
@@ -2568,7 +2568,7 @@ class ContextWriteService:
         row lock. This helper deliberately does not acquire locks or resolve a
         caller-specific base.
 
-        `edits` is the resolved char ranges from context_editing.apply_operations
+        `edits` is the resolved char ranges from context.editing.apply_operations
         -- only patch_draft has these (update_draft assigns/appends whole-body,
         so there is no per-operation range to check "outside" of). Passing it
         enables the `outside_target_changed` receipt signal below; omitting it
@@ -3035,7 +3035,7 @@ class ContextWriteService:
             )
             if version is None or version.page_id != page.id:
                 raise ReadNotFoundError("context page version not found")
-            from backend.services.context_lifecycle import (
+            from backend.services.context.lifecycle import (
                 combined_context_draft_target_id,
                 combined_draft_requires_human_review,
             )
@@ -3114,14 +3114,14 @@ class ContextWriteService:
             from backend.services.citation.document_references import (
                 lock_live_merge_reference_targets,
             )
-            from backend.services.context_draft_workflow import (
+            from backend.services.context.draft_workflow import (
                 direct_publication_risk,
                 matches_reference_result,
                 materialize_publication,
                 merge_write_candidate,
                 metadata_for,
             )
-            from backend.services.page_service import PageService
+            from backend.services.context.page_service import PageService
 
             lock_live_merge_reference_targets(session, page)
             preview_preparer = PageService(
@@ -3703,7 +3703,7 @@ class ContextWriteService:
                 prepared_block_map=prepared_block_map,
                 reference_source_version=reference_source_version,
             )
-            from backend.services.context_draft_workflow import (
+            from backend.services.context.draft_workflow import (
                 metadata_dict,
                 metadata_for,
             )
@@ -4068,7 +4068,7 @@ class ContextWriteService:
                 from backend.services.citation.document_references import (
                     lock_live_merge_reference_targets,
                 )
-                from backend.services.context_draft_workflow import preview_merge
+                from backend.services.context.draft_workflow import preview_merge
 
                 page, version, _ = context
                 try:
@@ -4277,7 +4277,7 @@ class ContextWriteService:
         version: ContextPageVersion,
         metadata_patch: dict | PageMetadataPatch | None,
     ) -> None:
-        from backend.services.context_draft_workflow import metadata_dict, metadata_for
+        from backend.services.context.draft_workflow import metadata_dict, metadata_for
 
         patch = (
             metadata_patch.model_dump(mode="json", exclude_none=True)
@@ -4588,7 +4588,7 @@ class ContextWriteService:
                 "diverged branch has no durable change-set provenance",
                 error_code="reconcile_target_invalid",
             )
-        from backend.services.context_reconciliation import (
+        from backend.services.context.reconciliation import (
             load_verified_reconciliation_manifest,
         )
 
@@ -5480,7 +5480,7 @@ def _explicit_block_replacements(
 ) -> dict[str, str] | None:
     """Section 2.2's operation-based carry-forward tier: a replace_block
     names its own target explicitly, so its identity should not have to
-    survive context_editing's generic content-diff similarity threshold (a
+    survive context.editing's generic content-diff similarity threshold (a
     full rewrite of the target is exactly the case that threshold exists
     to catch for callers that did NOT name a target -- see block_identity.
     py's own docstring)."""
@@ -5514,7 +5514,7 @@ def _operation_receipts(
     final_body: str,
 ) -> list[PatchOperationResolution]:
     """Per-operation patch_draft receipt detail, straight from what
-    context_editing actually resolved for each operation (`edits`, in the
+    context.editing actually resolved for each operation (`edits`, in the
     same order as request.operations -- resolve_operations preserves it).
 
     `op`/chars_delta/resolved_line_range are derivable from every

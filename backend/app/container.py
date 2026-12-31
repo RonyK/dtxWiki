@@ -402,7 +402,7 @@ class ServiceRegistry:
 
     @cached_property
     def context_repository_maintenance(self):
-        from backend.services.context_repository_maintenance import (
+        from backend.services.context.repository_maintenance import (
             ContextRepositoryMaintenance,
         )
 
@@ -1018,7 +1018,7 @@ class ServiceRegistry:
 
     @cached_property
     def context_ingress(self):
-        from backend.services.context_ingress_service import ContextIngressService
+        from backend.services.context.ingress_service import ContextIngressService
 
         return ContextIngressService(
             body_preparer=self.body_preparer,
@@ -1040,7 +1040,7 @@ class ServiceRegistry:
 
     @cached_property
     def context_write(self):
-        from backend.services.context_write_service import ContextWriteService
+        from backend.services.context.write_service import ContextWriteService
 
         return ContextWriteService(
             context_version_writer=self.context_version_writer,
@@ -1076,7 +1076,7 @@ class ServiceRegistry:
 
     @cached_property
     def body_preparer(self):
-        from backend.services.body_preparer import BodyPreparer
+        from backend.services.context.body_preparer import BodyPreparer
         from backend.services.context.links import configured_self_origins
 
         return BodyPreparer(
@@ -1254,7 +1254,7 @@ class AppContainer:
 
     def get_page_service(self):
         if self.page_service is None:
-            from backend.services.page_service import PageService
+            from backend.services.context.page_service import PageService
 
             self.page_service = PageService(
                 self.db.control_session_factory(),

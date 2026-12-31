@@ -8,7 +8,7 @@ from backend.models.feedback import FeedbackItem
 from backend.models.job import Job
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import SubmitFeedbackRequest, WriteDraftRequest
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.feedback.actor_identities import SYSTEM_FEEDBACK_RESOLVER_ACTOR_ID
 from backend.services.feedback.errors import FeedbackItemNotFoundError
 from backend.services.feedback.resolver_service import (

@@ -3,8 +3,8 @@ from time import perf_counter
 
 import pytest
 
-import backend.services.context_editing as context_editing_module
-import backend.services.page_service as page_service_module
+import backend.services.context.editing as context_editing_module
+import backend.services.context.page_service as page_service_module
 import backend.utils.block_identity as block_identity_module
 from backend.models.context import ContextPageVersion
 from backend.schemas.context_edit import (
@@ -16,7 +16,7 @@ from backend.schemas.context_edit import (
 )
 from backend.schemas.page import BODY_MD_MAX_LENGTH
 from backend.scripts.seed_dev import DEFAULT_WORKSPACE_SLUG
-from backend.services.context_editing import (
+from backend.services.context.editing import (
     ContextEditError,
     EditResolutionContext,
     apply_operations,

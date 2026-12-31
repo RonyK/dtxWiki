@@ -143,7 +143,7 @@ class BlockOperationProvenance:
 class BlockMapEdit:
     """One already-resolved block edit in the previous body's coordinates.
 
-    This is the small, parser-independent hand-off from ``context_editing`` to
+    This is the small, parser-independent hand-off from ``context.editing`` to
     the block-map writer.  Carrying the exact replacement lets the writer
     prove that the candidate body differs only at the declared operations
     before it re-parses touched blocks and their immediate boundaries.

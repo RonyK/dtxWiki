@@ -13,7 +13,7 @@ from backend.models.context import ContextPageVersion
 from backend.models.mcp_chat import McpChatSession, McpChatToolCallArtifact
 from backend.models.mcp_trace import MCPToolCall
 from backend.models.workspace import Workspace
-from backend.services.context_draft_workflow import parents_for
+from backend.services.context.draft_workflow import parents_for
 
 
 def test_merge_tools_publish_and_recover_the_prepared_result(

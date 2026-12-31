@@ -16,10 +16,10 @@ from backend.schemas.agent import AgentPageDraftRequest
 from backend.schemas.context_write import WriteDraftRequest
 from backend.scripts.seed_dev import seed_default_workspace
 from backend.services.agent.page_service import AgentPageService
-from backend.services.context_write_service import ContextWriteService
+from backend.services.context.page_service import PageService
+from backend.services.context.write_service import ContextWriteService
 from backend.services.library.extraction_service import ExtractionService
 from backend.services.library.service import LibraryService
-from backend.services.page_service import PageService
 from backend.services.retrieval.protocol import Retriever as CompatRetriever
 from backend.services.search.service import SearchService
 from backend.services.workspace.tree_service import TreeService

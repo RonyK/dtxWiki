@@ -24,17 +24,17 @@ from backend.services.citation.document_references import (
     document_references_hash,
     read_document_references,
 )
-from backend.services.mcp_chat.mcp_write_idempotency import (
-    execute_idempotent_write,
-    request_fingerprint,
-)
-from backend.services.page_service import (
+from backend.services.context.page_service import (
     PageService,
     _closed_context_draft_conflict,
     _context_combined_draft_conflict,
     _context_draft_closed_reason,
     _editing_revision_conflict,
     _is_closed_publication,
+)
+from backend.services.mcp_chat.mcp_write_idempotency import (
+    execute_idempotent_write,
+    request_fingerprint,
 )
 from backend.services.read.actor_visible_read import (
     context_version_is_visible,
@@ -162,7 +162,7 @@ class CitationService:
                 version.editing_revision += 1
                 version.last_saved_at = utc_now()
                 page.updated_at = utc_now()
-                from backend.services.context_draft_workflow import record_draft_save
+                from backend.services.context.draft_workflow import record_draft_save
 
                 record_draft_save(
                     session,

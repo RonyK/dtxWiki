@@ -42,7 +42,7 @@ from backend.services.context.image_ingest import (
 )
 from backend.services.context.image_validation import validate_context_image
 from backend.services.context.media_upload import ContextMediaUploadService
-from backend.services.page_service import PageService
+from backend.services.context.page_service import PageService
 from backend.tests.integration.test_context_media_api import PNG_BYTES
 
 ACTOR_ID = "00000000-0000-0000-0000-000000000010"

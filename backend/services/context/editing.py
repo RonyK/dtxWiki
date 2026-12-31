@@ -159,7 +159,7 @@ class ResolvedEdit:
     # SCOPE -- up to the entire document when `at` is omitted -- not the
     # target, so leaving this empty there would make every persisted change
     # look untargeted. Empty means "char_start:char_end is the honest target";
-    # callers (context_write_service's outside-target-changed check) must
+    # callers (context.write_service's outside-target-changed check) must
     # fall back to that, not treat an empty tuple as "nothing changed".
     changed_ranges: tuple[tuple[int, int], ...] = ()
     # Set only by replace_text: the text each `changed_ranges` span becomes.
@@ -184,7 +184,7 @@ class ResolvedEdit:
     # them instead of one from each side.
     gap_prefix: str = ""
     # Per-operation receipt detail (backend/schemas/context_write.py's
-    # PatchOperationResolution, via context_write_service). Each is set only by
+    # PatchOperationResolution, via context.write_service). Each is set only by
     # the handler(s) for the operation kind it genuinely applies to -- see
     # each handler below -- so null here means "not applicable to this
     # operation", never "nobody wired it".

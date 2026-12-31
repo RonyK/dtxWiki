@@ -32,7 +32,7 @@ from backend.policy.auth import ActorContext
 from backend.policy.rbac import grant_workspace_membership
 from backend.schemas.mcp.upload_tools import UploadImageToolOutput
 from backend.scripts.seed_dev import seed_default_workspace
-from backend.services.context_version_storage import ContextStorageServiceError
+from backend.services.context.version_storage import ContextStorageServiceError
 from backend.services.mcp_chat.mcp_client_service import runtime_binding_key_for_actor
 from backend.services.mcp_chat.mcp_read_projection import record_served_read
 from backend.tests.conftest import captured_log_messages
@@ -1281,7 +1281,7 @@ def test_upload_ticket_authorization_is_only_in_wire_payload():
                 "authorization": authorization,
                 "expires_at": "2026-12-10T09:10:00Z",
                 "exact_draft_upload": True,
-            }
+            },
         },
     )
     _, capture, wire = runner_module._capture_trace_and_wire_payload(

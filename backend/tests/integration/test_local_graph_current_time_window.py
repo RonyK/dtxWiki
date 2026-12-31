@@ -20,9 +20,9 @@ from backend.models.context import (
 from backend.models.graph import GraphObservation
 from backend.models.workspace import Workspace
 from backend.schemas.graph import GraphQueryPayload
+from backend.services.context.page_service import sync_page_projections
 from backend.services.graph.observation_service import GraphObservationService
 from backend.services.graph.query_service import graph_node_id
-from backend.services.page_service import sync_page_projections
 from backend.tests.conftest import authenticate_test_client_in_workspace
 from backend.tests.utils.context_git import save_then_publish
 from backend.utils.markdown_links import rendered_wikilinks
@@ -776,7 +776,7 @@ def test_rebuilt_reader_links_override_current_but_not_immutable_history(
     # the old projection and immutable evidence, rather than a fake response.
     with monkeypatch.context() as legacy:
         legacy.setattr(
-            "backend.services.page_service.rendered_wikilinks",
+            "backend.services.context.page_service.rendered_wikilinks",
             lambda body, **_kwargs: rendered_wikilinks(body.replace("==", "  ")),
         )
         source = _publish(page_service, "legacy-highlight-source", original_body)

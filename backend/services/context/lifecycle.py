@@ -26,7 +26,7 @@ from backend.repositories.workspace_scoped import get_in_workspace, select_in_wo
 from backend.services.context.media_legacy_cutover import (
     require_no_visible_legacy_media,
 )
-from backend.services.public_page_exposure import (
+from backend.services.context.public_page_exposure import (
     clear_public_page_exposure,
     reconcile_public_exposure_after_publication,
 )
@@ -349,7 +349,7 @@ def effective_metadata_snapshot_records(
     snapshot operation's change set is retained alongside the merged values.
     """
 
-    from backend.services.page_service import page_metadata_patches_for_versions
+    from backend.services.context.page_service import page_metadata_patches_for_versions
 
     snapshots = metadata_snapshot_records(session, page, version_ids)
     patches = page_metadata_patches_for_versions(
@@ -731,7 +731,7 @@ def assert_context_publish_candidate(
         not in {"draft", "closed", "published_snapshot", "superseded_snapshot"}
     ):
         raise StaleContextDraftError()
-    from backend.services.context_draft_workflow import parents_for
+    from backend.services.context.draft_workflow import parents_for
 
     for key in parents_for(session, version):
         parent = get_in_workspace(
@@ -1309,7 +1309,7 @@ def _normalize_context_published_rows(
 ) -> int:
     """Demote old snapshots before promoting one proven canonical head."""
 
-    from backend.services.context_version_storage import (
+    from backend.services.context.version_storage import (
         align_publication,
         prepare_publication,
     )
@@ -1416,7 +1416,7 @@ def record_context_decision(
     preparation/alignment functions below it are storage primitives.
     """
     from backend.services.audit_service import AuditService
-    from backend.services.context_version_storage import (
+    from backend.services.context.version_storage import (
         ContextStorageServiceError,
         align_publication,
         freeze_context_version,
@@ -1566,7 +1566,7 @@ def _apply_context_publication(
     from backend.services.citation.document_references import (
         publish_document_references,
     )
-    from backend.services.context_draft_workflow import metadata_dict, metadata_for
+    from backend.services.context.draft_workflow import metadata_dict, metadata_for
 
     previous_id = page.current_published_version_id
     if previous_id != version.id:

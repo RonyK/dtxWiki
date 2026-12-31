@@ -26,9 +26,9 @@ from backend.policy.trust_boundaries import (
     actor_can_read_restricted_library,
 )
 from backend.schemas.read import RankedResult, SearchFilters
+from backend.services.context.draft_workflow import metadata_for
 from backend.services.context.links import format_stable_url
-from backend.services.context_draft_workflow import metadata_for
-from backend.services.context_visibility import visible_search_version_ids
+from backend.services.context.visibility import visible_search_version_ids
 from backend.services.entity_ref import (
     EntityKind,
     context_page_entity_ref,

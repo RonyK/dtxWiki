@@ -15,7 +15,7 @@ from backend.models.change import ChangeSet
 from backend.models.context import ContextPageVersion
 from backend.models.mcp_chat import McpChatSession
 from backend.policy.auth import ActorContext
-from backend.services.context_write_service import (
+from backend.services.context.write_service import (
     stale_pages_for_conversation,
 )
 from backend.tests.utils.context_git import save_then_publish
