@@ -63,6 +63,16 @@ export function ActionMenu({ children, label, items, disabled = false }: ActionM
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
 
+  // Items can change while the menu is open (the topbar menu drops its phone
+  // choices when the window widens). If the focused item went away, focus fell
+  // back to the page: put it on the first remaining item so keys keep working.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    enabledMenuItems(menuRef.current)[0]?.focus();
+  }, [items, open]);
+
   useEffect(() => {
     if (!open) return undefined;
     const [first] = enabledMenuItems(menuRef.current);
