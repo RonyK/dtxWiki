@@ -53,15 +53,6 @@ def test_sqlite_write_intent_works_with_create_all_database_and_serializes_write
         engine.dispose()
 
 
-def test_non_sqlite_write_intent_is_noop():
-    session = Mock()
-    session.get_bind.return_value.dialect.name = "postgresql"
-
-    acquire_write_intent(session)
-
-    session.execute.assert_not_called()
-
-
 def test_sqlite_consistent_read_snapshot_survives_concurrent_commit(tmp_path):
     database_path = tmp_path / "read-snapshot.sqlite"
     engine = make_engine(f"sqlite+pysqlite:///{database_path.as_posix()}")

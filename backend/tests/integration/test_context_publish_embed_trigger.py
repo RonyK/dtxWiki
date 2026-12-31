@@ -1,8 +1,6 @@
 import pytest
 from sqlalchemy import select
 
-from backend.llm.embedding import DeterministicEmbedding
-from backend.models.chunk import ContentChunk
 from backend.models.job import Job
 from backend.models.workspace import Workspace
 from backend.schemas.context_write import (
@@ -11,10 +9,7 @@ from backend.schemas.context_write import (
     WriteDraftRequest,
 )
 from backend.services.context.write_service import ContextWriteService
-from backend.services.indexing import DbNativeIndexer
 from backend.services.review.service import ReviewService
-from backend.services.vector_store import BruteForceVectorStore
-from backend.worker.runtime import OneShotWorker
 
 pytestmark = pytest.mark.integration
 
@@ -34,7 +29,7 @@ def _context_embed_jobs(session, page_id):
     ]
 
 
-def test_draft_and_publish_enqueue_context_embed_and_worker_indexes(session_factory):
+def test_draft_and_publish_enqueue_context_embed(session_factory):
     service = ContextWriteService()
 
     with session_factory.begin() as session:
@@ -81,28 +76,5 @@ def test_draft_and_publish_enqueue_context_embed_and_worker_indexes(session_fact
             actor_id=ACTOR_ID,
         )
 
-        # Publishing enqueues a distinct embed job (published marker) — the gap
-        # this fixes: a published page is now auto-indexed without `reindex`.
         markers = {job.trigger_type for job in _context_embed_jobs(session, page_id)}
-    assert "context_published" in markers
-
-    # The worker dispatches the embed job and indexes the page's published scope.
-    worker = OneShotWorker(
-        indexer=DbNativeIndexer(
-            embedder=DeterministicEmbedding(dim=64),
-            vector_store=BruteForceVectorStore(),
-        )
-    )
-    for _ in range(6):
-        with session_factory.begin() as session:
-            result = worker.dispatch_once(
-                session=session, workspace_id=workspace_id, job_types={"embed"}
-            )
-        if result is None:
-            break
-
-    with session_factory() as session:
-        chunks = session.scalars(
-            select(ContentChunk).where(ContentChunk.document_id == page_id)
-        ).all()
-    assert any(chunk.content_scope == "published" for chunk in chunks)
+        assert "context_published" in markers

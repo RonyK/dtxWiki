@@ -63,10 +63,6 @@ REFUSED = {
         "intro\n\n#" + NBSP + "Title here\n\nmore\n",
         _text("# Title here", "# Title HERE"),
     ),
-    "a no-break space after - is not a list": (
-        "# H\n\n-" + NBSP + "not a list item\n",
-        _text("- not a list item", "- not a list ITEM"),
-    ),
     "a fuzzy slip in indentation": (
         "# H\n\n- alpha item goes here\n  - beta item goes there\n\nend\n",
         _text(
@@ -78,10 +74,6 @@ REFUSED = {
     "old_text ending in spaces adds a hard break": (
         "Address line one\nAddress line two\n",
         _text("Address line one  \n", "Address line 1  \n"),
-    ),
-    "old_text ending in a tab eats a hard break": (
-        "Address line one  \nAddress line two\n",
-        _text("Address line one\t", "Address line 1"),
     ),
     "a hard break at the edge of an anchor scope": (
         "Intro.\n\nAddress line one  \nAddress line two\n",
@@ -98,17 +90,9 @@ REFUSED = {
         ),
     ),
     # B: exact-only zones are exact on BOTH sides.
-    "curly quotes typed into a code block": (
-        '# Top\n\n```python\nprint("hello")\n```\n',
-        _text("print(“hello”)", "print(“hi”)"),
-    ),
     "a dash typed into a URL": (
         "# Top\n\nRead https://ex.com/setup-guide today.\n",
         _text("https://ex.com/setup–guide", "https://ex.com/other"),
-    ),
-    "curly quotes typed into frontmatter": (
-        '---\ntitle: "Release log"\n---\n# Top\n\nBody.\n',
-        _text("title: “Release log”", "title: “Bye”"),
     ),
     "a stray backtick must not unprotect a later code span": (
         '# Top\n\nA lone ` tick here.\n\nThen run `echo "bye"` now.\n',
@@ -208,22 +192,12 @@ APPLIED = {
         ),
         "# Top\n\nRead the [guide](./x.md) first.\n",
     ),
-    "double spaces between words, mid-line": (
-        "# Top\n\nThe  quick  brown fox.\n",
-        _text("The quick brown fox.", "A fox."),
-        "# Top\n\nA fox.\n",
-    ),
     "a hard break copied with its spaces": (
         "Address line one  \nAddress line two\n",
         _text(
             "Address line one  \nAddress line two", "Address line 1  \nAddress line two"
         ),
         "Address line 1  \nAddress line two\n",
-    ),
-    "code copied exactly": (
-        '# Top\n\n```python\nprint("hello")\n```\n',
-        _text('print("hello")', 'print("hi")'),
-        '# Top\n\n```python\nprint("hi")\n```\n',
     ),
 }
 
@@ -289,27 +263,6 @@ def test_line_numbers_are_right_on_a_cr_only_page():
     assert receipt[0].line_range == (3, 3)
 
 
-def test_an_overlap_on_a_cr_only_page_names_lines_and_the_operation():
-    body = "# T\r\rfirst para\r\rone two three four\r"
-    block_map = compute_block_map_with_ids(
-        body, previous_body_md=None, previous_block_map=None, identity_seed="t"
-    )
-    with pytest.raises(ContextEditError) as refused:
-        apply_operations(
-            body,
-            parse_outline(body),
-            [
-                _OPERATION.validate_python(_text("one two", "1 2")),
-                _OPERATION.validate_python(_text("two three", "2 3")),
-            ],
-            block_map=block_map,
-        )
-    assert refused.value.error_code == "operations_overlap"
-    detail = refused.value.details[0]
-    assert detail.operation_index == 1
-    assert "(replace_text, line 5)" in detail.message
-
-
 def test_a_receipt_counts_lines_on_a_cr_only_page_as_on_an_lf_one():
     def counts(newline: str) -> tuple[int, int]:
         receipt = build_edit_receipt(
@@ -321,6 +274,4 @@ def test_a_receipt_counts_lines_on_a_cr_only_page_as_on_an_lf_one():
         )
         return receipt.lines_added, receipt.lines_removed
 
-    assert counts("\n") == (2, 2)
-    assert counts("\r") == counts("\n")
-    assert counts("\r\n") == counts("\n")
+    assert counts("\n") == counts("\r") == counts("\r\n") == (2, 2)

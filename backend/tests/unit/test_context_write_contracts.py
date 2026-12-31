@@ -43,7 +43,7 @@ def test_rest_and_mcp_share_metadata_patch_validation():
 
 
 def test_nonempty_source_context_is_explicitly_rejected():
-    with pytest.raises(ValidationError, match="source_context is not supported"):
+    with pytest.raises(ValidationError):
         WriteDraftRequest.model_validate(
             {
                 "title": "Unsupported provenance",

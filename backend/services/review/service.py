@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session, aliased
 
 from backend.context_media.ports import ContextMediaRepository
 from backend.domain.context_close_reasons import CLOSE_REASON_REJECTED
-from backend.domain.input_policy import validate_text
 from backend.models.agent import AgentPage, AgentPageVersion
 from backend.models.audit import AuditEvent
 from backend.models.base import utc_now
@@ -362,108 +361,6 @@ class ReviewService:
             next_cursor=_encode_cursor(offset + limit) if len(rows) > limit else None,
             total=total,
             deferred_reconciliation_count=deferred_reconciliation_count,
-        )
-
-    def discard_reconciliations_bulk(
-        self,
-        session: Session,
-        *,
-        workspace_id: UUID,
-        review_item_ids: list[UUID],
-        reason: str,
-        actor_kind: str,
-        actor_id: str,
-    ):
-        if reason is not None:
-            validate_text(reason, field="reason", max_length=2000)
-        from backend.models.context import ContextPage, ContextPageVersion
-        from backend.schemas.context_reconciliation import (
-            ContextReconciliationBulkDiscardResult,
-            ContextReconciliationBulkDiscardSkipped,
-        )
-        from backend.services.context.reconciliation import (
-            discard_reconciliation_branch,
-        )
-
-        discarded: list[UUID] = []
-        skipped: list[ContextReconciliationBulkDiscardSkipped] = []
-        for review_item_id in review_item_ids:
-            review = session.scalar(
-                select(ReviewItem).where(
-                    ReviewItem.workspace_id == workspace_id,
-                    ReviewItem.id == review_item_id,
-                )
-            )
-            if review is None or review.review_type != "context_reconciliation":
-                skipped.append(
-                    ContextReconciliationBulkDiscardSkipped(
-                        review_item_id=review_item_id,
-                        error_code="not_found",
-                    )
-                )
-                continue
-            operation = session.scalar(
-                select(ChangeOperation).where(
-                    ChangeOperation.workspace_id == workspace_id,
-                    ChangeOperation.change_set_id == review.change_set_id,
-                    ChangeOperation.target_type == "context_page",
-                    ChangeOperation.operation == "patch_draft_diverged_manifest",
-                )
-            )
-            version_id = referenced_context_version_id(
-                operation.diff_ref if operation is not None else None
-            )
-            page = (
-                session.scalar(
-                    select(ContextPage).where(
-                        ContextPage.workspace_id == workspace_id,
-                        ContextPage.id == operation.target_id,
-                    )
-                )
-                if operation is not None
-                else None
-            )
-            branch = (
-                session.scalar(
-                    select(ContextPageVersion).where(
-                        ContextPageVersion.workspace_id == workspace_id,
-                        ContextPageVersion.page_id == operation.target_id,
-                        ContextPageVersion.id == version_id,
-                    )
-                )
-                if operation is not None and version_id is not None
-                else None
-            )
-            if page is None or branch is None or branch.page_id != page.id:
-                skipped.append(
-                    ContextReconciliationBulkDiscardSkipped(
-                        review_item_id=review_item_id,
-                        error_code="reconcile_target_invalid",
-                    )
-                )
-                continue
-            try:
-                discard_reconciliation_branch(
-                    session,
-                    page=page,
-                    branch=branch,
-                    reason=reason,
-                    actor_kind=actor_kind,
-                    actor_id=actor_id,
-                    audit_service=self.audit_service,
-                )
-            except ReadValidationError as exc:
-                skipped.append(
-                    ContextReconciliationBulkDiscardSkipped(
-                        review_item_id=review_item_id,
-                        error_code=exc.error_code,
-                    )
-                )
-                continue
-            discarded.append(review_item_id)
-        return ContextReconciliationBulkDiscardResult(
-            discarded_review_item_ids=discarded,
-            skipped=skipped,
         )
 
     def apply_list_visibility(

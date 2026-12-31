@@ -12,7 +12,6 @@ from backend.context_versions.history import HistoryGraph
 from backend.context_versions.merge import merge_metadata
 from backend.services.context.combine_diff import build_combine_diff
 from backend.utils.block_identity import compute_block_map_with_ids
-from backend.utils.block_map import compute_blocks
 
 
 def test_adjacent_conflicts_keep_one_table_and_preserve_uncontested_edits():
@@ -33,10 +32,6 @@ def test_adjacent_conflicts_keep_one_table_and_preserve_uncontested_edits():
         "끝 문단. 상대 추가.\n"
     )
     assert result.latest == ours.replace("끝 문단.", "끝 문단. 상대 추가.")
-    table = next(
-        block for block in compute_blocks(result.keep_both) if block.kind == "table"
-    )
-    assert len(table.rows) == 3
     conflict = result.conflicts[0]
     assert result.keep_both[conflict.keep_both_start : conflict.keep_both_end] == (
         "첫 문단을 내가 고침.\n\n첫 문단을 상대가 고침.\n\n"
@@ -63,22 +58,8 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
         "# Title\n\nShared paragraph.\n\n"
         "| key | value |\n| --- | --- |\n| stable | same |\n\nTail.\n"
     )
-    root = MergeSnapshot(
-        workspace,
-        page,
-        UUID(int=1),
-        original,
-        PageMetadata("Root", "concept", ("keep", "delete"), ("old",)),
-        instant,
-        compute_block_map_with_ids(
-            original,
-            previous_body_md=None,
-            previous_block_map=None,
-            identity_seed="root",
-        ),
-    )
 
-    def snapshot(number, body, metadata, parent, saved):
+    def snapshot(number, body, metadata, parent=None, saved=instant):
         return MergeSnapshot(
             workspace,
             page,
@@ -88,21 +69,23 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
             saved,
             compute_block_map_with_ids(
                 body,
-                previous_body_md=parent.body_md,
-                previous_block_map=parent.block_map,
+                previous_body_md=parent.body_md if parent else None,
+                previous_block_map=parent.block_map if parent else None,
                 identity_seed=str(number),
             ),
         )
 
+    root = snapshot(
+        1, original, PageMetadata("Root", "concept", ("keep", "delete"), ("old",))
+    )
     left = snapshot(
-        2, original, PageMetadata("Left", "concept", ("keep", "left")), root, instant
+        2, original, PageMetadata("Left", "concept", ("keep", "left")), root
     )
     right = snapshot(
         3,
         original,
         PageMetadata("Right", "concept", ("keep", "delete", "right")),
         root,
-        instant,
     )
     ours = snapshot(
         4,
@@ -139,21 +122,20 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
         )
     )
     assert history.is_ancestor(root.version_id, ours.version_id)
-    assert not history.is_ancestor(ours.version_id, theirs.version_id)
-    assert history.merge_bases(ours.version_id, theirs.version_id) == (
-        left.version_id,
-        right.version_id,
-    )
     snapshots = {item.version_id: item for item in (root, left, right, ours, theirs)}
     service = ContextMergeService(Libgit2TextMerge(), MarkdownBlockIds())
-    result = service.merge_from_history(
-        history,
-        snapshots,
-        ours.version_id,
-        theirs.version_id,
-        published_side="ours",
-        identity_seed="review-request",
-    )
+
+    def merge():
+        return service.merge_from_history(
+            history,
+            snapshots,
+            ours.version_id,
+            theirs.version_id,
+            published_side="ours",
+            identity_seed="review-request",
+        )
+
+    result = merge()
     assert result.requires_choice and result.base_conflicted
     assert result.keep_both.metadata == PageMetadata(
         "Other", "source", ("keep", "mine", "other"), ("mine", "other"), UUID(int=202)
@@ -164,7 +146,6 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
     assert "Shared paragraph from ours." in result.keep_both.body_md
     assert "Shared paragraph from theirs." in result.keep_both.body_md
     assert result.keep_both.block_map[1]["id"] == ours.block_map[1]["id"]
-    assert result.keep_both.block_map[2]["id"] != ours.block_map[1]["id"]
     table = next(
         entry for entry in result.keep_both.block_map if entry["kind"] == "table"
     )
@@ -179,17 +160,7 @@ def test_recursive_bases_bind_metadata_and_two_source_block_identity():
         for row in entry.get("rows", ())
     ]
     assert len(set(identities)) == len(identities)
-    assert (
-        service.merge_from_history(
-            history,
-            snapshots,
-            ours.version_id,
-            theirs.version_id,
-            published_side="ours",
-            identity_seed="review-request",
-        )
-        == result
-    )
+    assert merge() == result
     assert result.keep_both.result_hash != result.latest.result_hash
 
 

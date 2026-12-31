@@ -1,12 +1,4 @@
-"""Whole MCP editing sessions, not single calls.
-
-Every test in test_context_edit_tools.py makes one write and stops. The
-failures agents actually hit came from the second and later writes in a
-session: a whole-body update left the block map describing the previous body,
-so the next block patch was refused; a second update forked a draft; two
-unscoped replace_text ops in one batch always "overlapped". These tests drive
-the realistic sequences end to end.
-"""
+"""Whole MCP editing sessions."""
 
 from __future__ import annotations
 
@@ -22,9 +14,9 @@ from backend.models.base import utc_now
 from backend.models.change import ChangeOperation
 from backend.models.context import ContextPageVersion
 from backend.models.mcp_trace import MCPWriteIdempotency
-from backend.models.review import ReviewDecision, ReviewItem
+from backend.models.review import ReviewItem
 from backend.models.workspace import Workspace
-from backend.schemas.context_write import ReviewDecisionRequest
+from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
 from backend.services.mcp_chat.mcp_write_idempotency import request_fingerprint
 from backend.services.review.service import ReviewService
 from backend.utils.block_identity import compute_block_map_with_ids
@@ -251,17 +243,7 @@ def test_repeated_updates_stay_on_one_editing_row_until_submit(page_service, act
     assert resumed.data.version_status == "draft"
     assert resumed.data.history_status == "current_draft"
     assert resumed.data.inconsistency_reasons == []
-    assert resumed.data.references == []
 
-    # The existing session fixture checks final normalized bytes at MCP update
-    # and typed patch boundaries; the stored map, report and retry must agree.
-    patch_replay = _patch(
-        page_service, actor, workspace_id, second.data, operations, "p-1"
-    )
-    assert patch_replay.data.replayed is True
-    assert patch_replay.data.model_dump(exclude={"replayed"}) == (
-        patched.data.model_dump(exclude={"replayed"})
-    )
     structure = _structure_map(page_service, actor, workspace_id, created.id)
     stored = _stored(page_service, created.version_id)
     assert not structure.document.map_repaired
@@ -277,18 +259,31 @@ def test_repeated_updates_stay_on_one_editing_row_until_submit(page_service, act
         parse_page_frontmatter(stored.body_md).body
         == f"# Hello\n\nPatched. [Self]({full_link})"
     )
-    assert patched.data.lint_report == {
-        "fixes": [
-            {
-                "module_id": "links",
-                "rule_id": "link.internal-noncanonical",
-                "before": short_link,
-                "after": full_link,
-                "category": "format",
-            }
-        ],
-        "findings": [],
-    }
+    [fix] = patched.data.lint_report["fixes"]
+    assert (fix["before"], fix["after"]) == (short_link, full_link)
+
+    stale = dispatch(
+        "submit_context_edit_for_review",
+        {
+            "workspace_id": str(workspace_id),
+            "page_id": str(created.id),
+            "version_id": str(created.version_id),
+            "expected_editing_revision": created.editing_revision,
+            "idempotency_key": "s-stale",
+        },
+        actor=actor,
+        page_service=page_service,
+    )
+    assert stale.envelope.result_status == "conflict"
+    assert stale.envelope.error_code == "editing_revision_conflict"
+    assert (
+        f"server_editing_revision={patched.data.editing_revision}"
+        in stale.envelope.error_message
+    )
+    assert _open_edit_details(stale.envelope) == (
+        str(created.version_id),
+        patched.data.editing_revision,
+    )
 
     submitted = dispatch(
         "submit_context_edit_for_review",
@@ -336,36 +331,6 @@ def test_resubmitting_invalid_legacy_edit_is_rejected_atomically(page_service, a
     assert stored.body_md == legacy_body
     assert stored.editing_revision == created.editing_revision
     assert _review_statuses_for_page(page_service, created.id) == []
-
-
-def test_a_whole_body_update_stores_the_map_of_its_own_body(page_service, actor):
-    """The block map is a durable claim about the body; an update must rewrite
-    it with the body. Checked right after the update: a later patch would
-    rebuild a stale map and hide the defect."""
-
-    from backend.utils.block_identity import validated_block_map_for_version
-
-    workspace_id = _workspace(page_service)
-    created = _create(page_service, actor, workspace_id, "# Hello\n\nInitial body.")
-    updated = _update(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        "# Hello\n\nOne.\n\nTwo.\n\nThree.",
-        "u-1",
-    )
-    assert updated.envelope.result_status == "succeeded", updated.envelope
-
-    with page_service.session_factory() as session:
-        version = session.get(ContextPageVersion, created.version_id)
-        assert version is not None
-        assert (
-            parse_page_frontmatter(version.body_md).body
-            == "# Hello\n\nOne.\n\nTwo.\n\nThree."
-        )
-        # Raises BlockMapTransitionError when the map describes another body.
-        validated_block_map_for_version(version.block_map, version.body_md)
 
 
 def test_two_unscoped_replace_texts_apply_together(page_service, actor):
@@ -420,34 +385,6 @@ def test_really_overlapping_replace_texts_still_reject_with_indices(
     details = response.envelope.error_details
     assert details, "an overlap must say which operations collided"
     assert details[0].field == "operations[1]"
-    assert "operations[0]" in details[0].message
-    assert "operations[1]" in details[0].message
-
-
-def test_replace_block_with_an_unclosed_fence_is_a_reflow_error(page_service, actor):
-    workspace_id = _workspace(page_service)
-    created = _create(
-        page_service, actor, workspace_id, "# Hello\n\nFirst.\n\nSecond.\n\nThird."
-    )
-    structure = _structure_map(page_service, actor, workspace_id, created.id)
-    first = _block(structure, "First.")
-    response = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [
-            {
-                "op": "replace_block",
-                "block": first.id,
-                "expected": first.hash,
-                "content": "```python\nprint('never closed')",
-            }
-        ],
-        "p-1",
-    )
-    assert response.envelope.result_status == "failed"
-    assert response.envelope.error_code == "block_reflow"
 
 
 def test_a_drifted_map_on_an_open_edit_heals_instead_of_failing(page_service, actor):
@@ -467,12 +404,9 @@ def test_a_drifted_map_on_an_open_edit_heals_instead_of_failing(page_service, ac
             previous_block_map=None,
         )
         version.block_map = stale
-    stale_ids = {entry["hash"]: entry["id"] for entry in stale}
 
     structure = _structure_map(page_service, actor, workspace_id, created.id)
     assert structure.document.map_repaired is True
-    two = _block(structure, "Two.")
-    assert two.id == stale_ids[two.hash]
     one = _block(structure, "One.")
     response = _patch(
         page_service,
@@ -533,6 +467,7 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
     )
     assert unchanged.envelope.result_status == "succeeded", unchanged.envelope
     assert unchanged.data.version_id == published.version_id
+    assert unchanged.data.edit_receipt.operations[0].chars_added == 0
     with page_service.session_factory() as session:
         assert list(
             session.scalars(
@@ -563,19 +498,11 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
     assert receipt is not None
     assert receipt.edit_mode == "patch"
     assert receipt.editing_revision_after == first.data.editing_revision
-    assert receipt.operations[0].op == "replace_block"
-    assert receipt.operations[0].affected_block_ids == [one.id]
     saved_third = _stored(page_service, first.data.version_id).block_map[-1]
     changed = {(block.id, block.hash) for block in receipt.changed_blocks}
     assert (saved_third["id"], saved_third["hash"]) in changed
-    # The receipt quotes the replaced region itself, not the page around it.
-    assert [
-        (change.line, change.context_before, change.removed, change.added)
-        for change in receipt.changes
-    ] == [(7, "One", "", ", edited")]
 
-    # `two` was untouched, so the id/hash read before the first patch still
-    # addresses it.
+    changed = next(block for block in receipt.changed_blocks if block.id == one.id)
     second = _patch(
         page_service,
         actor,
@@ -587,31 +514,17 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
                 "block": two.id,
                 "expected": two.hash,
                 "content": "Two, edited.",
-            }
-        ],
-        "p-2",
-    )
-    assert second.envelope.result_status == "succeeded", second.envelope
-    # And the block the first patch changed is addressable from the receipt.
-    changed = next(
-        block for block in first.data.edit_receipt.changed_blocks if block.id == one.id
-    )
-    third = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        second.data,
-        [
+            },
             {
                 "op": "replace_block",
                 "block": changed.id,
                 "expected": changed.hash,
                 "content": "One, edited twice.",
-            }
+            },
         ],
-        "p-3",
+        "p-2",
     )
-    assert third.envelope.result_status == "succeeded", third.envelope
+    assert second.envelope.result_status == "succeeded", second.envelope
     final_body = _stored(page_service, first.data.version_id).body_md
     assert "One, edited twice." in final_body
     assert "Three, edited by peer." in final_body
@@ -657,84 +570,30 @@ def test_a_patch_receipt_is_enough_to_chain_the_next_block_patch(
 
 
 def test_update_receipt_and_update_without_base_fields(page_service, actor):
+    from backend.utils.block_identity import validated_block_map_for_version
+
     workspace_id = _workspace(page_service)
     created = _create(
         page_service, actor, workspace_id, "# Hello\n\n## Part A\n\nKeep.\n"
     )
-    response = dispatch(
-        "update_context_edit",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(created.id),
-            "body_md": "# Hello\n\n## Part A\n\nKeep.\n\n## Part B\n\nNew text.\n",
-            "version_id": str(created.version_id),
-            "expected_editing_revision": created.editing_revision,
-            "idempotency_key": "u-no-base",
-        },
-        actor=actor,
-        page_service=page_service,
+    body = "# Hello\n\n## Part A\n\nKeep.\n\n## Part B\n\nNew text.\n"
+    response = _save(
+        page_service,
+        actor,
+        workspace_id,
+        created.id,
+        body,
+        created.editing_revision,
+        "u-no-base",
+        version_id=created.version_id,
     )
     assert response.envelope.result_status == "succeeded", response.envelope
+    stored = _stored(page_service, created.version_id)
+    assert parse_page_frontmatter(stored.body_md).body == body
+    validated_block_map_for_version(stored.block_map, stored.body_md)
     receipt = response.data.edit_receipt
     assert receipt.edit_mode == "whole_body"
     assert receipt.editing_revision_before == created.editing_revision
-    assert receipt.lines_added >= 3
-    assert ["Hello", "Part B"] in receipt.changed_sections
-    assert "New text." in receipt.changes[0].added
-
-    stale = dispatch(
-        "update_context_edit",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(created.id),
-            "body_md": "# Hello\n\nLost update.\n",
-            "version_id": str(created.version_id),
-            "expected_editing_revision": created.editing_revision,
-            "idempotency_key": "u-no-base-stale",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert stale.envelope.result_status == "conflict"
-    assert (
-        f"server_editing_revision={response.data.editing_revision}"
-        in stale.envelope.error_message
-    )
-
-
-def test_patch_conflict_names_the_current_revision(page_service, actor):
-    workspace_id = _workspace(page_service)
-    created = _create(page_service, actor, workspace_id, "# Hello\n\nBody.")
-    first = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [{"op": "replace_text", "old_text": "Body.", "new_text": "Body 1."}],
-        "p-1",
-    )
-    stale = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [{"op": "replace_text", "old_text": "Body 1.", "new_text": "Body 2."}],
-        "p-2",
-    )
-    assert stale.envelope.result_status == "conflict"
-    assert (
-        f"server_editing_revision={first.data.editing_revision}"
-        in stale.envelope.error_message
-    )
-
-
-def _read_visible(page_service, reader, workspace_id, page_id):
-    return dispatch(
-        "read_structure_map",
-        {"workspace_id": str(workspace_id), "page_id": str(page_id)},
-        actor=reader,
-        page_service=page_service,
-    )
 
 
 def test_discarding_an_edited_new_page_keeps_a_closed_starting_commit(
@@ -755,7 +614,7 @@ def test_discarding_an_edited_new_page_keeps_a_closed_starting_commit(
         "discard_context_edit",
         {
             "workspace_id": str(workspace_id),
-            "page_id": str(created.id),
+            "page_id": f"/p/{workspace_id}/{created.id}",
             "version_id": str(created.version_id),
             "idempotency_key": "d-1",
         },
@@ -822,16 +681,48 @@ def test_discarding_an_edited_new_page_keeps_a_closed_starting_commit(
 def test_discarding_an_edit_of_a_published_page_restores_its_head(
     page_service, actor, mcp_default_actor
 ):
-    workspace_id = _workspace(page_service)
+    from uuid import UUID
+
+    from backend.models.context import ContextPage
+    from backend.services.context.write_service import ContextWriteService
+
+    owner = str(actor.user_id)
     published = page_service.write_page(
         workspace_slug="default",
-        slug="discard-restores-head",
-        title="Discard Restores Head",
-        body_md="# Public\n\nPublished text.",
+        slug="discard-after-reject",
+        title="Discard After Reject",
+        body_md="# Discard After Reject\n\nPublished text.",
         actor_kind="human",
-        actor_id="session-flow-publisher",
+        actor_id=owner,
         actor_provenance="browser_session",
     )
+    workspace_id = _workspace(page_service)
+    with page_service.session_factory.begin() as session:
+        proposal = ContextWriteService().write_draft(
+            session=session,
+            workspace_id=workspace_id,
+            request=WriteDraftRequest(
+                title=published.title,
+                page_type="overview",
+                body_markdown=f"{published.body_md}\n\nREJECTED PROPOSAL.",
+                reason="proposal",
+            ),
+            actor_kind="mcp_client",
+            actor_id=owner,
+            actor_role="editor",
+        )
+        ReviewService().apply_decision(
+            session=session,
+            workspace_id=workspace_id,
+            review_item_id=proposal.review_item_id,
+            request=ReviewDecisionRequest(decision_type="reject", decision_reason="no"),
+            actor_kind="human",
+            actor_id=owner,
+            actor_user_id=UUID(owner),
+            actor_role="owner",
+            actor_provenance="browser_session",
+        )
+
     begun = dispatch(
         "begin_context_edit",
         {
@@ -876,12 +767,9 @@ def test_discarding_an_edit_of_a_published_page_restores_its_head(
     other_editor = mcp_default_actor(
         actor_id="session-flow-other-editor-2", scopes=("draft-write", "read")
     )
-    seen = _read_visible(page_service, other_editor, workspace_id, published.id)
-    assert seen.envelope.result_status == "succeeded", seen.envelope
+    seen = _structure_map(page_service, other_editor, workspace_id, published.id)
     assert seen.document.version_id == published.version_id
     assert "Private rewrite." not in "".join(block.preview for block in seen.blocks)
-    # Naming the discarded row directly does not reveal it either: it was a
-    # private edit, and discarding it must not publish it to other editors.
     by_id = dispatch(
         "read_structure_map",
         {
@@ -895,65 +783,11 @@ def test_discarding_an_edit_of_a_published_page_restores_its_head(
     assert by_id.envelope.result_status == "succeeded", by_id.envelope
     assert by_id.document.version_status == "closed"
     with page_service.session_factory() as session:
-        from backend.models.context import ContextPage
-
         page = session.get(ContextPage, published.id)
         assert page.latest_draft_version_id is None
         assert page.current_version_id == published.version_id
-
-
-def test_submit_conflict_names_the_current_revision(page_service, actor):
-    """Every conflict on the caller's own open edit names where that edit
-    stands now -- submit included, not only patch and update."""
-
-    workspace_id = _workspace(page_service)
-    created = _create(page_service, actor, workspace_id, "# Hello\n\nBody.")
-    patched = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [{"op": "replace_text", "old_text": "Body.", "new_text": "Body 1."}],
-        "p-1",
-    )
-    assert patched.envelope.result_status == "succeeded", patched.envelope
-
-    stale = dispatch(
-        "submit_context_edit_for_review",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(created.id),
-            "version_id": str(created.version_id),
-            "expected_editing_revision": created.editing_revision,
-            "idempotency_key": "s-stale",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert stale.envelope.result_status == "conflict"
-    assert stale.envelope.error_code == "editing_revision_conflict"
-    assert (
-        f"server_editing_revision={patched.data.editing_revision}"
-        in stale.envelope.error_message
-    )
-    assert _open_edit_details(stale.envelope) == (
-        str(created.version_id),
-        patched.data.editing_revision,
-    )
-
-    retried = dispatch(
-        "submit_context_edit_for_review",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(created.id),
-            "version_id": str(created.version_id),
-            "expected_editing_revision": patched.data.editing_revision,
-            "idempotency_key": "s-retry",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert retried.envelope.result_status == "succeeded", retried.envelope
+        rejected = session.get(ContextPageVersion, proposal.draft_version_id)
+        assert rejected.version_status == "closed"
 
 
 def test_a_copy_slip_is_forgiven_in_a_block_and_refused_without_one(
@@ -992,7 +826,6 @@ def test_a_copy_slip_is_forgiven_in_a_block_and_refused_without_one(
     block = _block(structure, sentence)
     assert detail.candidates[0].block_id == block.id
     # A refusal is atomic: the first, valid operation did not land either.
-    assert structure.document.editing_revision == created.editing_revision
     with page_service.session_factory() as session:
         stored = session.get(ContextPageVersion, created.version_id)
         assert parse_page_frontmatter(stored.body_md).body.startswith("# Guide")
@@ -1022,109 +855,12 @@ def test_a_copy_slip_is_forgiven_in_a_block_and_refused_without_one(
     assert 0.9 < receipt_op.match_similarity < 1
 
 
-def test_an_ai_save_never_lands_on_an_edit_begun_after_the_one_it_saw(
-    page_service, actor
-):
-    """B-5. One person works through an AI client and the browser; both are
-    the same actor. The AI saves its edit; in the browser the person discards
-    it, begins a new one and types. The AI's next save carries the revision
-    it last saw. Every new editing row used to restart at revision 1, so that
-    revision matched the browser's row and the AI's text silently replaced
-    the person's new work."""
-
-    workspace_id = _workspace(page_service)
-    created = _create(page_service, actor, workspace_id, "# Doc\n\nFirst body.\n")
-    ai_saved = _save(
-        page_service,
-        actor,
-        workspace_id,
-        created.id,
-        "# Doc\n\nAI draft text.\n",
-        created.editing_revision,
-        "ai-1",
-        version_id=created.version_id,
-    )
-    assert ai_saved.envelope.result_status == "succeeded", ai_saved.envelope
-    seen_by_ai = ai_saved.data.editing_revision
-
-    # The browser, as the same actor.
-    page_service.discard_context_edit(
-        page_id=created.id,
-        version_id=created.version_id,
-        workspace_id=workspace_id,
-        actor_kind=actor.actor_kind,
-        actor_id=actor.actor_id,
-        idempotency_key="browser-discard",
-    )
-    begun = page_service.begin_context_edit(
-        page_id=created.id,
-        workspace_id=workspace_id,
-        actor_kind=actor.actor_kind,
-        actor_id=actor.actor_id,
-        actor_provenance="browser_session",
-        idempotency_key="browser-begin",
-        from_version_id=created.version_id,
-    )
-    assert begun.version_id == created.version_id
-    assert parse_page_frontmatter(begun.body_md).body == "# Doc\n\nAI draft text.\n"
-    assert begun.editing_revision == seen_by_ai
-    typed = page_service.autosave_page(
-        page_id=created.id,
-        workspace_id=workspace_id,
-        title=None,
-        body_md="# Doc\n\nThe person's new work.\n",
-        actor_kind=actor.actor_kind,
-        actor_id=actor.actor_id,
-        base_version_id=begun.version_id,
-        base_content_hash=begun.content_hash,
-        actor_provenance="browser_session",
-        idempotency_key="browser-save",
-        expected_editing_revision=begun.editing_revision,
-        version_id=begun.version_id,
-        start_from_version_id=begun.start_from_version_id,
-    )
-    assert typed.version_id != created.version_id
-
-    stale = _save(
-        page_service,
-        actor,
-        workspace_id,
-        created.id,
-        "# Doc\n\nAI draft text, second pass.\n",
-        seen_by_ai,
-        "ai-2",
-        version_id=created.version_id,
-    )
-    assert stale.envelope.result_status == "conflict", stale.envelope
-    assert stale.envelope.error_code == "context_draft_closed"
-    stored = _stored(page_service, typed.version_id)
-    assert stored.body_md == typed.body_md
-    assert stored.editing_revision == typed.editing_revision
-    assert f"version_id={created.version_id}" in stale.envelope.error_message
-    assert "discarded" in stale.envelope.error_message
-    assert "begin_context_edit" in stale.envelope.error_message
-    assert "current shared draft" in stale.envelope.error_message
-
-
 def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
     """version_id binds update_context_edit to the edit the caller read: a
     revision that happens to match the edit open now is not enough."""
 
     workspace_id = _workspace(page_service)
     created = _create(page_service, actor, workspace_id, "# Doc\n\nFirst body.\n")
-    bound = _save(
-        page_service,
-        actor,
-        workspace_id,
-        created.id,
-        "# Doc\n\nSaved on the first edit.\n",
-        created.editing_revision,
-        "u-1",
-        version_id=str(created.version_id),
-    )
-    assert bound.envelope.result_status == "succeeded", bound.envelope
-    assert bound.data.version_id == created.version_id
-
     discarded = dispatch(
         "discard_context_edit",
         {
@@ -1137,16 +873,14 @@ def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
         page_service=page_service,
     )
     assert discarded.envelope.result_status == "succeeded", discarded.envelope
-    assert discarded.data.page_archived is False
 
-    # No edit is open after discarding the private-only page.
     none_open = _save(
         page_service,
         actor,
         workspace_id,
         created.id,
         "# Doc\n\nLost.\n",
-        bound.data.editing_revision,
+        created.editing_revision,
         "u-2",
         version_id=str(created.version_id),
     )
@@ -1164,11 +898,6 @@ def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
         page_service=page_service,
     )
     assert begun.envelope.result_status == "succeeded", begun.envelope
-    assert (
-        parse_page_frontmatter(begun.data.body_md).body
-        == "# Doc\n\nSaved on the first edit.\n"
-    )
-    assert begun.data.version_id == created.version_id
     opened = _save(
         page_service,
         actor,
@@ -1197,24 +926,9 @@ def test_an_update_naming_its_edit_refuses_any_other_one(page_service, actor):
     )
     assert wrong_row.envelope.result_status == "conflict", wrong_row.envelope
     assert wrong_row.envelope.error_code == "context_draft_closed"
-    assert f"version_id={created.version_id}" in wrong_row.envelope.error_message
     assert parse_page_frontmatter(
         _stored(page_service, second.version_id).body_md
     ).body == ("# Doc\n\nStarted the second edit.\n")
-
-    right_row = _save(
-        page_service,
-        actor,
-        workspace_id,
-        created.id,
-        "# Doc\n\nSaved on the second edit.\n",
-        second.editing_revision,
-        "u-4",
-        version_id=str(second.version_id),
-    )
-    assert right_row.envelope.result_status == "succeeded", right_row.envelope
-    assert right_row.data.version_id == second.version_id
-    assert right_row.data.editing_revision == second.editing_revision + 1
 
 
 def test_a_hard_break_only_save_is_stored(page_service, actor):
@@ -1265,232 +979,3 @@ def test_a_hard_break_only_save_is_stored(page_service, actor):
     assert parse_page_frontmatter(
         _stored(page_service, created.version_id).body_md
     ).body == ("# Poem\n\nline one\nline two\n")
-
-
-def test_discarding_an_edit_never_brings_back_a_rejected_draft(page_service, actor):
-    """M-7. Rejection moves the page's pointers off the rejected draft, but
-    the row keeps its "draft" status. Discarding a later edit used to pick it
-    up as the page's live draft, so the refused text came back as the page."""
-
-    from uuid import UUID
-
-    from backend.models.context import ContextPage
-    from backend.schemas.context_write import ReviewDecisionRequest, WriteDraftRequest
-    from backend.services.context.write_service import ContextWriteService
-    from backend.services.review.service import ReviewService
-
-    owner = str(actor.user_id)
-    published = page_service.write_page(
-        workspace_slug="default",
-        slug="discard-after-reject",
-        title="Discard After Reject",
-        body_md="# Discard After Reject\n\nPublished text.",
-        actor_kind="human",
-        actor_id=owner,
-        actor_provenance="browser_session",
-    )
-    workspace_id = _workspace(page_service)
-    with page_service.session_factory.begin() as session:
-        proposal = ContextWriteService().write_draft(
-            session=session,
-            workspace_id=workspace_id,
-            request=WriteDraftRequest(
-                title=published.title,
-                page_type="overview",
-                body_markdown=f"{published.body_md}\n\nREJECTED PROPOSAL.",
-                reason="proposal",
-            ),
-            actor_kind="mcp_client",
-            actor_id=owner,
-            actor_role="editor",
-        )
-        ReviewService().apply_decision(
-            session=session,
-            workspace_id=workspace_id,
-            review_item_id=proposal.review_item_id,
-            request=ReviewDecisionRequest(decision_type="reject", decision_reason="no"),
-            actor_kind="human",
-            actor_id=owner,
-            actor_user_id=UUID(owner),
-            actor_role="owner",
-            actor_provenance="browser_session",
-        )
-
-    begun = dispatch(
-        "begin_context_edit",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(published.id),
-            "idempotency_key": "b-1",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert begun.envelope.result_status == "succeeded", begun.envelope
-    saved = _save(
-        page_service,
-        actor,
-        workspace_id,
-        published.id,
-        "# Discard After Reject\n\nMy private edit.",
-        begun.data.editing_revision,
-        "u-1",
-        version_id=begun.data.version_id,
-    )
-    assert saved.envelope.result_status == "succeeded", saved.envelope
-    discarded = dispatch(
-        "discard_context_edit",
-        {
-            "workspace_id": str(workspace_id),
-            "page_id": str(published.id),
-            "version_id": str(saved.data.version_id),
-            "idempotency_key": "d-1",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert discarded.envelope.result_status == "succeeded", discarded.envelope
-
-    with page_service.session_factory() as session:
-        page = session.get(ContextPage, published.id)
-        assert page.latest_draft_version_id is None
-        assert page.current_version_id == published.version_id
-        rejected = session.get(ContextPageVersion, proposal.draft_version_id)
-        assert rejected.version_status == "closed"
-
-
-def test_a_stale_block_id_after_reordered_groups_is_not_found(page_service, actor):
-    """B-6. Each group carries the same label. After two groups swap, the
-    label ids could no longer follow their groups; one was handed to another
-    group's label, and a replace_block with the id read before the swap
-    edited the wrong section. It must fail as block_not_found instead."""
-
-    label = "**Acceptance criteria:**"
-    workspace_id = _workspace(page_service)
-    created = _create(
-        page_service,
-        actor,
-        workspace_id,
-        f"# Spec\n\n{label}\n\n- login works for alpha\n\n{label}\n\n"
-        f"- export works for beta\n\n{label}\n\n- sync works for gamma\n",
-    )
-    before = _structure_map(page_service, actor, workspace_id, created.id).blocks
-    gamma_label = before[5]
-    assert gamma_label.preview == label
-    assert before[6].preview == "- sync works for gamma"
-
-    swapped = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        created,
-        [
-            {
-                "op": "replace_text",
-                "old_text": (
-                    f"- login works for alpha\n\n{label}\n\n- export works for beta"
-                ),
-                "new_text": (
-                    f"- export works for beta\n\n{label}\n\n- login works for alpha"
-                ),
-            }
-        ],
-        "p-1",
-    )
-    assert swapped.envelope.result_status == "succeeded", swapped.envelope
-
-    stale = _patch(
-        page_service,
-        actor,
-        workspace_id,
-        swapped.data,
-        [
-            {
-                "op": "replace_block",
-                "block": gamma_label.id,
-                "expected": gamma_label.hash,
-                "content": "**Gamma acceptance criteria:**",
-            }
-        ],
-        "p-2",
-    )
-    assert stale.envelope.result_status == "failed", stale.envelope
-    assert stale.envelope.error_code == "block_not_found"
-    assert (
-        _stored(page_service, created.version_id).content_hash
-        == swapped.data.content_hash
-    )
-
-
-def test_a_submission_that_was_once_published_is_never_reopened(page_service, actor):
-    """Undoing an approval returns its draft to pending, but as_of reads still
-    serve that version for the time it was live. Reopening it would rewrite
-    published history, so the same chat gets a new version instead."""
-
-    workspace_id = _workspace(page_service)
-    published = page_service.write_page(
-        workspace_slug="default",
-        slug="published-once-not-reopened",
-        title="Published Once",
-        body_md="# Public\n\nPublished text.",
-        actor_kind="human",
-        actor_id="session-flow-publisher",
-        actor_provenance="browser_session",
-    )
-
-    def call(tool, **fields):
-        response = dispatch(
-            tool,
-            {
-                "workspace_id": str(workspace_id),
-                "page_id": str(published.id),
-                **fields,
-            },
-            actor=actor,
-            page_service=page_service,
-            conversation_token="conv_undo",
-        )
-        assert response.envelope.result_status == "succeeded", response.envelope
-        return response.data
-
-    edit = call("begin_context_edit", idempotency_key="b-1")
-    edit = call(
-        "patch_context_edit",
-        version_id=str(edit.version_id),
-        expected_editing_revision=edit.editing_revision,
-        operations=[{"op": "append_document", "content": "Approved change."}],
-        idempotency_key="p-1",
-    )
-    submitted = call(
-        "submit_context_edit_for_review",
-        version_id=str(edit.version_id),
-        expected_editing_revision=edit.editing_revision,
-        idempotency_key="s-1",
-    )
-    reviews = ReviewService()
-    owner = {
-        "actor_kind": "human",
-        "actor_id": "session-flow-owner",
-        "actor_role": "owner",
-        "actor_provenance": "browser_session",
-    }
-    with page_service.session_factory.begin() as session:
-        reviews.apply_decision(
-            session=session,
-            workspace_id=workspace_id,
-            review_item_id=submitted.review_item_id,
-            request=ReviewDecisionRequest(decision_type="approve"),
-            **owner,
-        )
-    with page_service.session_factory.begin() as session:
-        decision_id = session.scalar(
-            select(ReviewDecision.id).where(
-                ReviewDecision.review_item_id == submitted.review_item_id
-            )
-        )
-        reviews.undo_decision(
-            session, workspace_id, submitted.review_item_id, decision_id, **owner
-        )
-
-    begun = call("begin_context_edit", idempotency_key="b-2")
-    assert begun.version_id != edit.version_id

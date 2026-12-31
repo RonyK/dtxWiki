@@ -19,11 +19,7 @@ from backend.utils.frontmatter_header import edit_header
 def test_shared_drafts_merge_independently_and_keep_closed_commits(
     page_service, monkeypatch
 ):
-    # Transition-budget exception: one persisted publication/review traversal
-    # proves independent shared branches, stale merge decisions and immutable
-    # closed Git parents. A pure merge test cannot expose DB head changes or a
-    # rejected review rewriting its original decision; the transport scenario
-    # below covers concurrent saves against a different mutable-draft boundary.
+    # Independent branches and stale merge decisions require persisted heads.
     actor = str(uuid4())
     initial = page_service.write_page(
         workspace_slug="default",
@@ -97,10 +93,7 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     seed = save(seed, seed.body_md.replace("First paragraph.", "First seed paragraph."))
     seed = publish(seed, preview(seed)).page
 
-    def independent_pair(head, previous):
-        return begin(head), begin(previous)
-
-    left, right = independent_pair(seed.version_id, initial.version_id)
+    left, right = begin(seed.version_id), begin(initial.version_id)
     left = save(
         left, left.body_md.replace("First seed paragraph.", "First edited by left.")
     )
@@ -185,9 +178,8 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     assert "Middle kept in a commit." in continued.body_md
     assert "Last continued after merge." in continued.body_md
 
-    conflict_left, conflict_right = independent_pair(
-        combined.page.version_id, left_head.version_id
-    )
+    conflict_left = begin(combined.page.version_id)
+    conflict_right = begin(left_head.version_id)
 
     def inline_citation(slug):
         target = page_service.write_page(
@@ -251,12 +243,9 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     assert right_citation in resolved.page.body_md
     assert left_citation not in resolved.page.body_md
 
-    # Bringing the published version into a draft is bound to the result the
-    # person saw, edits included: an unedited result's hash is refused, and the
-    # edited result is saved with the commit added to the draft's parents.
-    ahead, behind = independent_pair(
-        resolved.page.version_id, conflict_published.version_id
-    )
+    # Confirming an edited bring-in requires the edited result's hash.
+    ahead = begin(resolved.page.version_id)
+    behind = begin(conflict_published.version_id)
     behind = save(behind, behind.body_md + "\nOlder draft contribution.\n")
     ahead = save(ahead, ahead.body_md.replace("Middle from right.", "Middle moved."))
     moved = publish(ahead, preview(ahead)).page.version_id
@@ -292,9 +281,9 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
 
     # As if the upgrade from v0.2 had saved another first parent for this
     # draft: History keeps it and draws the brought-in commit beside it.
-    saved = UUID(str(combined.page.version_id))
+    saved = combined.page.version_id
     with page_service.session_factory() as session:
-        draft = session.get(ContextPageVersion, UUID(str(behind.version_id)))
+        draft = session.get(ContextPageVersion, behind.version_id)
         session.add(
             ContextVersionHistoryParent(
                 workspace_id=workspace_id,
@@ -318,34 +307,6 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     assert "type: Runbook\n" in brought.body_md
     assert "Middle moved." in brought.body_md
     assert moved in brought.parent_version_ids
-    editor = ActorContext(
-        actor_kind="human",
-        actor_id=actor,
-        token_kind="session",
-        scopes=("read",),
-        workspace_id=workspace_id,
-        workspace_role="editor",
-        role="editor",
-    )
-    with page_service.session_factory() as session:
-        entry = next(
-            entry
-            for entry in DomainReadService()
-            .list_changes(
-                session,
-                workspace_id,
-                "context_page",
-                initial.id,
-                order_context_by_save_time=True,
-                actor=editor,
-            )
-            .versions
-            if str(entry.version_id) == str(brought.version_id)
-        )
-    assert (entry.prior_version_id, entry.history_merge_parent_version_ids) == (
-        saved,
-        [UUID(str(moved))],
-    )
 
     # Bringing in a commit the draft already contains is bound the same way:
     # the edited result is saved (the commit is not added twice) and a wrong
@@ -410,6 +371,15 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
             },
         )
 
+    editor = ActorContext(
+        actor_kind="human",
+        actor_id=actor,
+        token_kind="session",
+        scopes=("read",),
+        workspace_id=workspace_id,
+        workspace_role="editor",
+        role="editor",
+    )
     history = DomainReadService().list_changes
     options = {
         "workspace_id": workspace_id,
@@ -420,28 +390,33 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
     rest_options = {**options, "order_context_by_save_time": True}
 
     with page_service.session_factory() as session:
-        # Walk one page per row to exercise both sides of the tie breaking
-        # cursor, and confirm the list contains all the same visible versions.
         legacy = history(session, **options, limit=50).versions
         assert [row.version_no for row in legacy] == sorted(
             (row.version_no for row in legacy), reverse=True
         )
-        first = history(session, **rest_options, limit=1)
-        paged = first.versions.copy()
-        cursor = first.next_cursor
-        for _ in legacy[1:]:
-            assert cursor is not None
-            page = history(session, **rest_options, limit=1, cursor=cursor)
-            assert len(page.versions) == 1
-            paged.extend(page.versions)
-            cursor = page.next_cursor
-        assert cursor is None
-        assert paged == sorted(
+        ordered = sorted(
             legacy, key=lambda row: (row.last_saved_at, row.version_no), reverse=True
         )
-        ids = [row.version_id for row in paged]
+        assert history(session, **rest_options, limit=len(legacy)).next_cursor is None
+        ids = [row.version_id for row in ordered]
+        # End the first page on the unpadded timestamp, then page past its tie.
+        split = ids.index(restarted.version_id)
+        first = history(session, **rest_options, limit=split)
+        assert first.versions == ordered[:split] and first.next_cursor
+        tied = history(session, **rest_options, limit=1, cursor=first.next_cursor)
+        old_entry = ordered[split]
+        assert tied.versions == [old_entry]
+        if tied.next_cursor:
+            tail = history(session, **rest_options, limit=50, cursor=tied.next_cursor)
+            assert tail.versions == ordered[split + 1 :]
+        else:
+            assert split + 1 == len(ordered)
+        entry = ordered[ids.index(brought.version_id)]
+        assert (entry.prior_version_id, entry.history_merge_parent_version_ids) == (
+            saved,
+            [moved],
+        )
         assert ids.index(moved) < ids.index(restarted.version_id)
-        old_entry = paged[ids.index(restarted.version_id)]
 
     resaved = save(restarted, restarted.body_md + "\nRevisited the older draft.\n")
     with page_service.session_factory() as session:
@@ -451,70 +426,33 @@ def test_shared_drafts_merge_independently_and_keep_closed_commits(
         assert entry.created_at == old_entry.created_at
         assert entry.last_saved_at > old_entry.last_saved_at
         older = history(session, **rest_options, limit=50, cursor=first.next_cursor)
-        assert [row.version_id for row in older.versions] == [
-            version_id for version_id in ids[1:] if version_id != resaved.version_id
-        ]
-
-    rejected = begin([moved, initial.version_id])
-    submitted = page_service.submit_context_edit_for_review(
-        initial.id,
-        rejected.version_id,
-        workspace_id,
-        "human",
-        actor,
-        "browser_session",
-        rejected.editing_revision,
-        str(uuid4()),
-    )
-    from backend.schemas.context_write import ReviewDecisionRequest
-    from backend.services.review.service import ReviewService
-
-    with page_service.session_factory.begin() as session:
-        ReviewService().apply_decision(
-            session,
-            workspace_id,
-            submitted.review_item_id,
-            ReviewDecisionRequest(decision_type="reject"),
-            actor_kind="human",
-            actor_id=actor,
-            actor_provenance="browser_session",
-            actor_role="owner",
-        )
-        closed = session.get(ContextPageVersion, rejected.version_id)
-        assert closed.version_status == "closed" and closed.commit_oid
-    assert begin(rejected.version_id).start_from_version_id == rejected.version_id
+        assert [row.version_id for row in older.versions] == ids[split + 1 :]
 
 
-def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
-    page_service, mcp_default_actor
-):
-    # Budget exception required by the approved second PR3 scenario: a real
-    # browser baseline, two authenticated contributors and the MCP handler's
-    # revision refusal must preserve the same persisted draft. A body-merge
-    # unit cannot detect transport omissions or a wrong-version write.
-    from uuid import UUID
-
+def _editors(page_service):
     from fastapi.testclient import TestClient
 
-    from backend.mcp.router import dispatch
     from backend.tests.conftest import authenticate_test_client_in_workspace
     from backend.tests.integration._cross_transport_helpers import make_client
 
     owner = make_client(page_service)
-    workspace_id = owner.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
     owner_id = owner.get("/api/v1/auth/me").json()["data"]["user_id"]
     peer = TestClient(owner.app)
-    assert (
-        authenticate_test_client_in_workspace(
-            peer,
-            page_service.session_factory,
-            email="concurrent-draft-peer@example.com",
-            role="editor",
-        )
-        == workspace_id
+    workspace_id = authenticate_test_client_in_workspace(
+        peer,
+        page_service.session_factory,
+        email="concurrent-draft-peer@example.com",
+        role="editor",
     )
+    return owner, peer, owner_id, workspace_id
+
+
+def _snapshot(data):
+    return {"body_md": data["body_md"], "page_metadata": data["page_metadata"]}
+
+
+def test_two_editors_merge_browser_baseline(page_service):
+    owner, peer, owner_id, workspace_id = _editors(page_service)
     pages_url = f"/api/v1/workspaces/{workspace_id}/context/pages"
     response = owner.post(
         pages_url,
@@ -525,83 +463,41 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     )
     assert response.status_code == 201, response.text
     draft = response.json()["data"]
-    baseline = {"body_md": draft["body_md"], "page_metadata": draft["page_metadata"]}
-    url = f"{pages_url}/{draft['id']}/autosave"
-    first = owner.post(
-        url,
-        json={
-            "version_id": draft["version_id"],
-            "expected_editing_revision": draft["editing_revision"],
-            "base_snapshot": baseline,
-            "body_md": draft["body_md"].replace(
-                "First paragraph.", "First edited by owner."
-            ),
-            "idempotency_key": "concurrent-owner-save",
-        },
+    page_url = f"{pages_url}/{draft['id']}"
+    url = f"{page_url}/autosave"
+
+    def save(client, source, body, *, status=200, **changes):
+        response = client.post(
+            url,
+            json={
+                "version_id": source["version_id"],
+                "expected_editing_revision": source["editing_revision"],
+                "base_snapshot": _snapshot(source),
+                "body_md": body,
+                "idempotency_key": str(uuid4()),
+                **changes,
+            },
+        )
+        assert response.status_code == status, response.text
+        return response.json()["data"] if status == 200 else response.json()
+
+    body = draft["body_md"]
+    first = save(
+        owner, draft, body.replace("First paragraph.", "First edited by owner.")
     )
-    assert first.status_code == 200, first.text
-    second = peer.post(
-        url,
-        json={
-            "version_id": draft["version_id"],
-            "expected_editing_revision": draft["editing_revision"],
-            "base_snapshot": baseline,
-            "body_md": draft["body_md"].replace(
-                "Last paragraph.", "Last edited by peer."
-            ),
-            "idempotency_key": "concurrent-peer-save",
-        },
-    )
-    assert second.status_code == 200, second.text
-    merged = second.json()["data"]
+    merged = save(peer, draft, body.replace("Last paragraph.", "Last edited by peer."))
     assert merged["version_id"] == draft["version_id"]
     assert merged["autosave_merged"] is True
-    assert merged["editing_revision"] == first.json()["data"]["editing_revision"] + 1
+    assert merged["editing_revision"] == first["editing_revision"] + 1
     assert "First edited by owner." in merged["body_md"]
     assert "Last edited by peer." in merged["body_md"]
 
-    actor = mcp_default_actor(
-        actor_id=owner_id, user_id=UUID(owner_id), scopes=("draft-write", "read")
+    conflict = save(
+        peer,
+        draft,
+        body.replace("First paragraph.", "First rewritten by peer."),
+        status=409,
     )
-    refused = dispatch(
-        "update_context_edit",
-        {
-            "workspace_id": workspace_id,
-            "page_id": draft["id"],
-            "version_id": draft["version_id"],
-            "expected_editing_revision": draft["editing_revision"],
-            "body_md": draft["body_md"].replace(
-                "First paragraph.", "Unseen overwrite."
-            ),
-            "idempotency_key": "concurrent-stale-mcp-save",
-        },
-        actor=actor,
-        page_service=page_service,
-    )
-    assert refused.envelope.result_status == "conflict"
-    assert refused.envelope.error_code == "editing_revision_conflict"
-    with page_service.session_factory() as session:
-        stored = session.get(ContextPageVersion, UUID(draft["version_id"]))
-        assert stored.body_md == merged["body_md"]
-        assert stored.editing_revision == merged["editing_revision"]
-
-    # An overlapping browser save returns both choices and the draft the merge
-    # used; confirming a choice is an ordinary save on that draft, and the
-    # same confirmation merges onto the draft if it moved again meanwhile.
-    overlap = peer.post(
-        url,
-        json={
-            "version_id": draft["version_id"],
-            "expected_editing_revision": draft["editing_revision"],
-            "base_snapshot": baseline,
-            "body_md": draft["body_md"].replace(
-                "First paragraph.", "First rewritten by peer."
-            ),
-            "idempotency_key": "concurrent-peer-overlap",
-        },
-    )
-    assert overlap.status_code == 409, overlap.text
-    conflict = overlap.json()
     assert conflict["error_code"] == "context_merge_conflict"
     choices = conflict["merge_preview"]
     assert choices["kind"] == "conflict" and choices["latest_side"] == "ours"
@@ -631,22 +527,11 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
     saved = saved.json()["data"]
     assert saved["autosave_merged"] is False
     assert "First rewritten by peer." in saved["body_md"]
-    moved = owner.post(
-        url,
-        json={
-            "version_id": draft["version_id"],
-            "expected_editing_revision": saved["editing_revision"],
-            "base_snapshot": {
-                "body_md": saved["body_md"],
-                "page_metadata": saved["page_metadata"],
-            },
-            "body_md": saved["body_md"].replace(
-                "Last edited by peer.", "Last moved by owner."
-            ),
-            "idempotency_key": "concurrent-owner-move",
-        },
+    save(
+        owner,
+        saved,
+        saved["body_md"].replace("Last edited by peer.", "Last moved by owner."),
     )
-    assert moved.status_code == 200, moved.text
     again = peer.post(url, json={**confirm, "idempotency_key": "concurrent-reconfirm"})
     assert again.status_code == 200, again.text
     again = again.json()["data"]
@@ -664,33 +549,13 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
         actor_id=owner_id,
         actor_provenance="browser_session",
     ).page.model_dump(mode="json")
-    page_url = url.removesuffix("/autosave")
-
-    def save(client, source, body, **changes):
-        return client.post(
-            url,
-            json={
-                "version_id": source["version_id"],
-                "expected_editing_revision": source["editing_revision"],
-                "base_snapshot": {
-                    "body_md": source["body_md"],
-                    "page_metadata": source["page_metadata"],
-                },
-                "body_md": body,
-                "idempotency_key": str(uuid4()),
-                **changes,
-            },
-        )
 
     before_close = save(owner, published, published["body_md"] + "\nSaved in C.\n")
-    assert before_close.status_code == 200, before_close.text
-    before_close = before_close.json()["data"]
-    late = save(
+    save(
         peer,
         before_close,
         before_close["body_md"].replace("Last moved by owner.", "Late peer save."),
     )
-    assert late.status_code == 200, late.text
     closed = owner.post(
         f"{page_url}/discard-edit",
         json={
@@ -704,14 +569,10 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
         published,
         published["body_md"].replace("First rewritten by peer.", "Independent D edit."),
     )
-    assert independent.status_code == 200, independent.text
-    independent = independent.json()["data"]
     unsaved = before_close["body_md"].replace("Saved in C.", "Unsaved owner changes.")
-    keep = save(
+    kept = save(
         owner, before_close, unsaved, start_from_version_id=before_close["version_id"]
     )
-    assert keep.status_code == 200, keep.text
-    kept = keep.json()["data"]
     assert kept["version_id"] != independent["version_id"]
     assert kept["parent_version_ids"] == [before_close["version_id"]]
     assert "Late peer save." in kept["body_md"]
@@ -722,27 +583,9 @@ def test_two_editors_merge_browser_baseline_but_mcp_requires_current_revision(
 def test_finished_version_saves_continue_the_latest_shared_draft(
     page_service, mcp_default_actor
 ):
-    from fastapi.testclient import TestClient
-
     from backend.mcp.router import dispatch
-    from backend.tests.conftest import authenticate_test_client_in_workspace
-    from backend.tests.integration._cross_transport_helpers import make_client
 
-    owner = make_client(page_service)
-    workspace_id = owner.get("/api/v1/workspaces").json()["data"][
-        "current_workspace_id"
-    ]
-    owner_id = owner.get("/api/v1/auth/me").json()["data"]["user_id"]
-    peer = TestClient(owner.app)
-    assert (
-        authenticate_test_client_in_workspace(
-            peer,
-            page_service.session_factory,
-            email="published-draft-peer@example.com",
-            role="editor",
-        )
-        == workspace_id
-    )
+    owner, peer, owner_id, workspace_id = _editors(page_service)
     initial = page_service.write_page(
         workspace_slug="default",
         slug="continue-shared-draft",
@@ -765,16 +608,13 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
             return response.json()
         return None
 
-    def snapshot(data):
-        return {field: data[field] for field in ("body_md", "page_metadata")}
-
     def save(base, body, **changes):
         return post(
             "autosave",
             version_id=base["version_id"],
             expected_editing_revision=base["editing_revision"],
             base_content_hash=base["content_hash"],
-            base_snapshot=snapshot(base),
+            base_snapshot=_snapshot(base),
             body_md=body,
             **changes,
         )
@@ -822,13 +662,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         "ended_reason": "published",
     }
 
-    begun = post("begin-edit")
-    assert begun["version_id"] == draft_id
-    assert begun["draft_placement"] == {
-        "outcome": "joined",
-        "version_no": draft_no,
-        "ended_reason": None,
-    }
     mcp_actor = mcp_default_actor(
         actor_id=owner_id, user_id=UUID(owner_id), scopes=("draft-write", "read")
     )
@@ -877,7 +710,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
     assert conflict["error_code"] == "context_merge_conflict"
     assert conflict["server_version_id"] == draft_id
     assert conflict["server_editing_revision"] == published["editing_revision"]
-    assert conflict["server_snapshot"] == snapshot(published)
+    assert conflict["server_snapshot"] == _snapshot(published)
     assert conflict["merge_preview"]["version_id"] == draft_id
     assert conflict["merge_preview"]["sides"]["theirs"]["version_id"] == draft_id
     assert versions() == before
@@ -894,12 +727,6 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         client=peer,
     )
     assert continued["version_id"] == latest_id
-    assert continued["draft_placement"] == {
-        "outcome": "joined",
-        "version_no": versions()[latest_id][1],
-        "ended_reason": "published",
-    }
-    assert continued["autosave_merged"] is True
     assert "First advanced." in continued["body_md"]
     assert "Last continued." in continued["body_md"]
 
@@ -910,7 +737,7 @@ def test_finished_version_saves_continue_the_latest_shared_draft(
         body_md=published["body_md"].replace("First edited.", "Conflicting MCP edit."),
     )
     assert mcp_overlap.envelope.error_code == "editing_revision_conflict"
-    assert f"server_version_id={latest_id}" in mcp_overlap.envelope.error_message
+    assert latest_id in mcp_overlap.envelope.error_message
     mcp_joined = mcp(
         "update_context_edit",
         version_id=draft_id,

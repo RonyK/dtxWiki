@@ -138,19 +138,6 @@ class BodyPreparer:
         )
         return PreparedBody(markdown, content_hash(markdown), findings=findings)
 
-    def auto_approval_matches(
-        self, base_body: str, new_body: str, ctx: WriteContext
-    ) -> bool:
-        prepared = self.prepare(
-            BodyInput(base_body),
-            replace(
-                ctx,
-                source_version=ctx.source_version or ctx.version,
-                link_source="published",
-            ),
-        )
-        return prepared.body == new_body and self.auto_approval_allowed(prepared, ctx)
-
     def auto_approval_allowed(self, prepared: PreparedBody, ctx: WriteContext) -> bool:
         """Judge the actual prepared changes; never rerun a transformation."""
         policy = self.policy_factory(ctx.workspace)

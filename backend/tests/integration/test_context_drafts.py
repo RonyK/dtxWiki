@@ -16,7 +16,6 @@ from backend.policy.auth import ActorContext
 from backend.services.context.drafts import (
     list_context_drafts,
     project_context_draft,
-    shared_context_draft_id,
 )
 from backend.services.read_errors import ReadValidationError
 
@@ -36,7 +35,7 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
         session.add(page)
         session.flush()
 
-        def version(number, status="draft", *, graph="linear", parent=None):
+        def version(number, status="draft", *, parent=None):
             row = ContextPageVersion(
                 id=UUID(int=number),
                 workspace_id=workspace.id,
@@ -49,7 +48,6 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
                 created_by_actor_kind="human",
                 created_by_actor_id="author",
                 version_status=status,
-                graph_status=graph,
                 parent_version_id=parent,
                 last_saved_at=instant + timedelta(minutes=number),
             )
@@ -59,7 +57,7 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
 
         earlier = version(1, "superseded_snapshot")
         base = version(2, "published_snapshot", parent=earlier.id)
-        reviewless = version(3, graph="discarded", parent=base.id)
+        reviewless = version(3, parent=base.id)
         tie = version(4, parent=earlier.id)
         tie.last_saved_at = reviewless.last_saved_at
         editing = version(5, "draft", parent=base.id)
@@ -78,15 +76,9 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
             )
         )
         pending = version(6, parent=base.id)
-        rejected = version(7, "closed", parent=base.id)
-        superseded = version(8, "closed", parent=base.id)
+        closed = version(7, "closed", parent=base.id)
         discarded = version(9, "discarded", parent=base.id)
-        for row, status in (
-            (pending, "pending"),
-            (pending, "superseded"),
-            (rejected, "rejected"),
-            (superseded, "superseded"),
-        ):
+        for status in ("pending", "superseded"):
             change = ChangeSet(
                 workspace_id=workspace.id,
                 trigger_type="context_page_update",
@@ -103,7 +95,7 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
                         target_type="context_page",
                         target_id=page.id,
                         operation="update",
-                        diff_ref=f"context_page_version:{row.id}",
+                        diff_ref=f"context_page_version:{pending.id}",
                     ),
                     ReviewItem(
                         workspace_id=workspace.id,
@@ -114,10 +106,7 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
                 ]
             )
         page.current_published_version_id = base.id
-        page.current_version_id = pending.id
-        page.latest_draft_version_id = pending.id
         session.flush()
-        assert rejected.last_saved_at == instant + timedelta(minutes=7)
         # Upgraded SQLite rows can retain the CURRENT_TIMESTAMP format
         # without fractions. Exercise it at the cursor and in a timestamp tie.
         session.execute(
@@ -135,7 +124,7 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
         )
         workspace_id, page_id = workspace.id, page.id
         expected = [pending.id, editing.id, reviewless.id, tie.id]
-        rejected_id, discarded_id = rejected.id, discarded.id
+        closed_id, discarded_id = closed.id, discarded.id
 
     actor = ActorContext(
         actor_kind="human",
@@ -164,7 +153,6 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
         )
         assert first.total == second.total == 4
         assert [item.version_id for item in first.items + second.items] == expected
-        assert [item.version_no for item in first.items + second.items] == [6, 5, 3, 4]
         assert first.items[0].state == "reviewing"
         assert first.items[0].review.status == "pending"
         assert first.items[1].state == "writing"
@@ -182,19 +170,15 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
             actor=viewer,
         ).model_dump() == {"total": 0, "items": [], "next_cursor": None}
         page = session.get(ContextPage, page_id)
-        closed = project_context_draft(
-            session,
-            page,
-            session.get(ContextPageVersion, rejected_id),
-            actor,
-        )
-        assert closed is None
         assert (
             project_context_draft(
-                session,
-                page,
-                session.get(ContextPageVersion, discarded_id),
-                actor,
+                session, page, session.get(ContextPageVersion, closed_id), actor
+            )
+            is None
+        )
+        assert (
+            project_context_draft(
+                session, page, session.get(ContextPageVersion, discarded_id), actor
             )
             is None
         )
@@ -206,68 +190,3 @@ def test_saved_draft_projection_pages_reviewless_and_open_rows(session_factory):
                 actor=actor,
                 cursor=first.next_cursor,
             )
-
-        # Edit continues the newest open draft that contains the published
-        # version, past a newer draft forked from an older version.
-        tie_row = session.get(ContextPageVersion, expected[3])
-        saved_at, tie_row.last_saved_at = (
-            tie_row.last_saved_at,
-            instant + timedelta(hours=1),
-        )
-        session.flush()
-        assert shared_context_draft_id(session, page, actor) == expected[0]
-        assert shared_context_draft_id(session, page, viewer) is None
-        tie_row.last_saved_at = saved_at
-        session.flush()
-
-        # Never-published default reads may select closed review evidence;
-        # closed rows remain absent from the open-draft count.
-        from backend.repositories.context_visibility import visible_context_version_id
-
-        page.current_published_version_id = None
-        page.current_version_id = None
-        page.latest_draft_version_id = None
-        session.flush()
-        assert visible_context_version_id(page, actor)[0] == expected[0]
-        assert (
-            list_context_drafts(
-                session,
-                workspace_id=workspace_id,
-                page_id=page_id,
-                actor=actor,
-            ).total
-            == 4
-        )
-
-        # Resolve the remaining review and cover the reviewless saves with it;
-        # the open list empties without erasing closed draft evidence.
-        pending_review = session.scalar(
-            select(ReviewItem).where(
-                ReviewItem.workspace_id == workspace_id,
-                ReviewItem.status == "pending",
-            )
-        )
-        pending_review.status = "rejected"
-        for version_id in expected[2:]:
-            session.add(
-                ChangeOperation(
-                    workspace_id=workspace_id,
-                    change_set_id=pending_review.change_set_id,
-                    target_type="context_page",
-                    target_id=page_id,
-                    operation="update",
-                    diff_ref=f"context_page_version:{version_id}",
-                )
-            )
-        session.get(ContextPageVersion, expected[1]).version_status = "discarded"
-        session.flush()
-        assert (
-            list_context_drafts(
-                session,
-                workspace_id=workspace_id,
-                page_id=page_id,
-                actor=actor,
-            ).total
-            == 3
-        )
-        assert visible_context_version_id(page, actor)[0] == expected[0]

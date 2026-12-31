@@ -346,19 +346,6 @@ def list_context_drafts(session, *, workspace_id, page_id, actor, limit=5, curso
     return _project_open_drafts(session, page, actor, limit=limit, boundary=boundary)
 
 
-def shared_context_draft_id(session, page, actor) -> UUID | None:
-    """The default Edit draft for actors allowed to discover the page's drafts."""
-    from backend.services.read.actor_visible_read import context_page_visible
-
-    if not actor_can_read_drafts(actor) or not context_page_visible(
-        page, actor, workspace_id=page.workspace_id
-    ):
-        return None
-    return load_draft_slots(session, page).default_draft_of(
-        page.current_published_version_id
-    )
-
-
 class ContextDraftSlots:
     """Default drafts keyed by direct parent, with None as the page's root."""
 
