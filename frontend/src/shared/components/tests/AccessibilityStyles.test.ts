@@ -277,7 +277,8 @@ describe("cross-route accessibility styles", () => {
     expect(selectRule, "expected a bare `select` rule in 01-base.css").toBeTruthy();
     const body = selectRule![2];
     expect(body).toMatch(/appearance:\s*none/);
-    expect(body).toContain("background-image: url(");
+    expect(body).toContain("background-image: var(--select-chevron)");
+    expect(styles("themes/light.css")).toContain("--select-chevron: url(");
     expect(body).toContain("border: 1px solid var(--border)");
   });
 

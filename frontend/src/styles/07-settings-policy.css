@@ -3404,22 +3404,22 @@ input[type="checkbox"].switch-control:checked::before {
   color: var(--context-strong);
 }
 .count-chip-writes[data-intensity="1"] {
-  border-color: color-mix(in srgb, var(--context) 26%, var(--border));
-  background: color-mix(in srgb, var(--context) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--context-tint) 26%, var(--border));
+  background: color-mix(in srgb, var(--context-tint) 9%, var(--surface));
 }
 .count-chip-writes[data-intensity="2"] {
-  border-color: color-mix(in srgb, var(--context) 38%, var(--border));
-  background: color-mix(in srgb, var(--context) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--context-tint) 38%, var(--border));
+  background: color-mix(in srgb, var(--context-tint) 16%, var(--surface));
 }
 .count-chip-writes[data-intensity="3"] {
-  border-color: color-mix(in srgb, var(--context) 50%, var(--border));
-  background: color-mix(in srgb, var(--context) 24%, var(--surface));
-  color: var(--context-strong);
+  border-color: color-mix(in srgb, var(--context-tint) 50%, var(--border));
+  background: color-mix(in srgb, var(--context-tint) 24%, var(--surface));
+  color: var(--context-deep);
 }
 .count-chip-writes[data-intensity="4"] {
-  border-color: color-mix(in srgb, var(--context) 64%, var(--border));
-  background: color-mix(in srgb, var(--context) 34%, var(--surface));
-  color: var(--context-strong);
+  border-color: color-mix(in srgb, var(--context-tint) 64%, var(--border));
+  background: color-mix(in srgb, var(--context-tint) 34%, var(--surface));
+  color: var(--context-deep);
 }
 
 .status-pill-ok {
@@ -3685,9 +3685,9 @@ input[type="checkbox"].switch-control:checked::before {
     padding-inline: 0 10px;
   }
 
-  /* Inbox, settings and account move to the drawer; the language and theme
-     pickers stay in the bar. */
-  .topbar-actions .icon-button:not(.primary):not(.language-toggle):not(.theme-menu .icon-button) {
+  /* Only the primary action and the language and theme pickers stay in the
+     bar. */
+  .topbar-actions .icon-button:not(.primary):not(.language-toggle):not(.preference-menu .icon-button) {
     display: none;
   }
 

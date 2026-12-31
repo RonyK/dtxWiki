@@ -237,13 +237,16 @@ test.describe("Workspace Knowledge Map real-API 2k (opt-in)", () => {
       // Exercise map continuity in the viewport's language, then preserve the
       // original EN reader/history/keyboard journey below.
       const mapLanguage = viewport.width === 390 ? "ko" : "en";
+      // On phones the language is one choice in the topbar's language and theme menu.
       if (mapLanguage === "ko") {
-        await page.getByRole("button", { name: "Switch language to 한국어" }).click();
+        await page.getByRole("button", { name: /^Language and theme/ }).click();
+        await page.getByRole("menuitemradio", { name: "한국어" }).click();
         await expect(page.locator("html")).toHaveAttribute("lang", "ko");
       }
       await expectRealMapContinuity(page, scene, testInfo, mapLanguage);
       if (mapLanguage === "ko") {
-        await page.getByRole("button", { name: /English.*언어 변경/ }).click();
+        await page.getByRole("button", { name: /^언어와 테마/ }).click();
+        await page.getByRole("menuitemradio", { name: "English" }).click();
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
       }
 

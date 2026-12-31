@@ -14,6 +14,10 @@
   --surface-active: #243045;
   --border: #2a3648;
   --border-strong: #3b4a60;
+  /* The outline of an unchecked radio or choice. */
+  --control-outline: #64748b;
+  /* The native select's arrow (an image, so its colour is written in). */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23b6c2d2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
   --backdrop: rgb(0 0 0 / 55%);
 
   /* Text */
@@ -32,6 +36,9 @@
   --context-fill: #2e2257;
   --context-border: #4c3a85;
   --context-strong: #c4b5fd;
+  /* Graded count tints mix --context-tint; the strongest carry --context-deep text. */
+  --context-tint: #a78bfa;
+  --context-deep: #ddd6fe;
   --agent: #f59e0b;
   --agent-soft: #2a1d0b;
   --agent-fill: #4a2f0a;
@@ -105,6 +112,8 @@
   --syntax-invalid: #ff6b6b;
   --editor-selection: #34405a;
   --editor-active-line: #ffffff0d;
+  --editor-search-match: #72a1ff59;
+  --editor-search-match-selected: #6199ff2f;
 
   /* Vendor logos keep a white plate: they are drawn for a light page. */
   --logo-plate: #ffffff;
@@ -149,4 +158,5 @@
   --graph-highlight: #a78bfa;
   --graph-selection: #f8fafc;
   --graph-ink: #e5e7eb;
+  --graph-removed: #f87171;
 }

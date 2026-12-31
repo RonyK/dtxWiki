@@ -59,13 +59,31 @@
   padding-inline: 0 16px;
 }
 
-/* The theme menu's trigger is one more topbar icon button, not the 44px
-   row-action trigger the shared menu uses elsewhere. */
-.theme-menu .action-menu__trigger {
+/* The language and theme menu's trigger is one more topbar icon button, not
+   the 44px row-action trigger the shared menu uses elsewhere. */
+.preference-menu .action-menu__trigger {
   width: auto;
   min-width: 0;
   height: auto;
   padding: 8px 10px;
+}
+
+/* On phones one trigger shows both the language and the theme icon, packed
+   into the same 44px a single topbar icon button takes. */
+.preference-menu .action-menu__trigger:has(svg + svg) {
+  gap: 2px;
+  padding-inline: 4px;
+}
+
+/* A shell menu, like Create and the workspace switcher: above the search
+   results, which stay open when focus tabs on to the topbar actions. */
+.preference-menu .action-menu__panel {
+  z-index: var(--z-navigation-overlay);
+}
+
+/* Language names have no icon: keep them in line with the theme names. */
+.preference-menu .action-menu__item > span:only-child {
+  grid-column: 2;
 }
 
 .topbar-search {

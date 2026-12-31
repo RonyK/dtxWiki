@@ -56,7 +56,7 @@ export * from "./StatusBanner";
 export * from "./StatusPill";
 export * from "./Switch";
 export * from "./TabbedInspector";
-export * from "./ThemeMenu";
+export * from "./TopbarPreferences";
 export * from "./TreeIndexPreview";
 export * from "./TreeNodeActionDialogs";
 export * from "./TreeNodeContextMenu";

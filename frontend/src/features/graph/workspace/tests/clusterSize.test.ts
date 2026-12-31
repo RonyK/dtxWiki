@@ -10,7 +10,7 @@ const tokens: GraphVisualTokens = {
   surface: "#ffffff",
   node: { context: "#7c3aed", library: "#0f9f8f", agent: "#2563eb", conversation: "#ea580c", folder: "#64748b" },
   edge: withActionEdgeColors({ link: "#64748b", citation: "#0f9f8f", coAccess: "#ea580c", membership: "#94a3b8", action: "#7c3aed" }),
-  highlight: "#7c3aed", selection: "#0f172a", ink: "#0f172a",
+  highlight: "#7c3aed", selection: "#0f172a", ink: "#0f172a", removed: "#dc2626",
 };
 const CLUSTER = 2;
 

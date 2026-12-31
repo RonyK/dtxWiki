@@ -1372,7 +1372,7 @@
 
 .context-merge-side.is-included {
   border-style: dashed;
-  border-color: var(--border-strong);
+  border-color: var(--control-outline);
 }
 
 .context-merge-side.is-selected {
@@ -1404,7 +1404,7 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
-  border: 2px solid var(--border-strong);
+  border: 2px solid var(--control-outline);
   border-radius: 50%;
   background: var(--surface);
 }

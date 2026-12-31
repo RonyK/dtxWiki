@@ -51,6 +51,11 @@
       "en": "English",
       "ko": "한국어"
     },
+    "preferences": {
+      "label": "언어와 테마: {{language}}, {{theme}}",
+      "language": "언어",
+      "theme": "테마"
+    },
     "theme": {
       "label": "테마: {{theme}}",
       "light": "라이트",

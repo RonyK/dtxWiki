@@ -378,6 +378,17 @@ a.lint-target-chip:focus-visible {
   box-shadow: inset 0 0 0 2px var(--info);
 }
 
+/* Items with a group form one labelled choice; a rule separates the groups. */
+.action-menu__group {
+  display: grid;
+}
+
+.action-menu__group + .action-menu__group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
 /* A choice menu (items with `selected`) marks the current choice. */
 .action-menu__item[aria-checked="true"] {
   background: var(--surface-subtle);

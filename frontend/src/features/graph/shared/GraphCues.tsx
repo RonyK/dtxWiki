@@ -2,7 +2,7 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 
 import {
   GRAPH_EDGE_ENDPOINTS, GRAPH_EDGE_ENDPOINT_SIZE_PX, GRAPH_EDGE_PATTERN, GRAPH_EDGE_TRIANGLE_SIZE_PX, GRAPH_EDGE_WIDTH_PX,
-  GRAPH_NODE_VISUALS, GRAPH_REMOVED_EDGE_COLOR, GRAPH_REMOVED_EDGE_PATTERN,
+  GRAPH_NODE_VISUALS, GRAPH_REMOVED_EDGE_PATTERN,
   type GraphEdgeVisualKind, type GraphNodeColorKey, type GraphNodeVisualKind,
 } from "./graphTokens";
 import {
@@ -11,24 +11,24 @@ import {
 } from "./nodeShapes";
 
 const NODE_COLOR_VARIABLE: Record<GraphNodeColorKey, string> = {
-  context: "var(--graph-node-context, #7c3aed)",
-  library: "var(--graph-node-library, #0f9f8f)",
-  agent: "var(--graph-node-agent, #d97706)",
-  conversation: "var(--graph-node-conversation, #0284c7)",
-  folder: "var(--graph-node-folder, #64748b)",
+  context: "var(--graph-node-context)",
+  library: "var(--graph-node-library)",
+  agent: "var(--graph-node-agent)",
+  conversation: "var(--graph-node-conversation)",
+  folder: "var(--graph-node-folder)",
 };
 const EDGE_COLOR_VARIABLE: Record<GraphEdgeVisualKind, string> = {
-  link: "var(--graph-edge-link, #64748b)",
-  citation: "var(--graph-edge-citation, #0f9f8f)",
-  coAccess: "var(--graph-edge-co-access, #0284c7)",
-  membership: "var(--graph-edge-membership, #8391a7)",
-  actionWrite: "var(--graph-edge-action, #94a3b8)",
-  actionCite: "var(--graph-edge-action, #94a3b8)",
-  actionRead: "var(--graph-edge-action, #94a3b8)",
-  actionReference: "var(--graph-edge-action, #94a3b8)",
-  action: "var(--graph-edge-action, #94a3b8)",
+  link: "var(--graph-edge-link)",
+  citation: "var(--graph-edge-citation)",
+  coAccess: "var(--graph-edge-co-access)",
+  membership: "var(--graph-edge-membership)",
+  actionWrite: "var(--graph-edge-action)",
+  actionCite: "var(--graph-edge-action)",
+  actionRead: "var(--graph-edge-action)",
+  actionReference: "var(--graph-edge-action)",
+  action: "var(--graph-edge-action)",
 };
-const SURFACE_VARIABLE = "var(--graph-surface, #ffffff)";
+const SURFACE_VARIABLE = "var(--graph-surface)";
 
 /** SVG presentation attributes cannot resolve var(); route those through style. */
 function paint(property: "fill" | "stroke", color: string): { style?: CSSProperties; fill?: string; stroke?: string } {
@@ -161,8 +161,8 @@ export function GraphEdgeCue({ kind, color, width = 28, className }: {
   const pattern = kind === "removed" ? GRAPH_REMOVED_EDGE_PATTERN
     : kind === "other" ? [2, 2] : GRAPH_EDGE_PATTERN[kind];
   const strokeWidth = GRAPH_EDGE_WIDTH_PX;
-  const stroke = color ?? (kind === "removed" ? GRAPH_REMOVED_EDGE_COLOR
-    : kind === "other" ? "var(--ink-muted, #475569)" : EDGE_COLOR_VARIABLE[kind]);
+  const stroke = color ?? (kind === "removed" ? "var(--graph-removed)"
+    : kind === "other" ? "var(--ink-muted)" : EDGE_COLOR_VARIABLE[kind]);
   const endpoints = kind !== "removed" && kind !== "other" ? GRAPH_EDGE_ENDPOINTS[kind] : null;
   const filled = endpoints?.target === "filled-triangle";
   const arrow = endpoints !== null && endpoints.target !== "none";
