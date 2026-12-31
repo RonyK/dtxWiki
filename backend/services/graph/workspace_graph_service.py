@@ -16,13 +16,14 @@ import hmac
 import json
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import batched
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session, aliased
 
 from backend.models.agent import AgentPage, AgentPageVersion
@@ -466,6 +467,22 @@ class _ReplayResult:
     folded_count: int = 0
 
 
+@contextmanager
+def _whole_workspace_read_plan(session: Session) -> Iterator[None]:
+    """Keep PostgreSQL from pairing every row with every row.
+
+    Until ANALYZE has seen a new workspace, the planner expects one row for it
+    and nests full workspace scans, so 1,000 documents took over 20 seconds.
+    These statements read whole workspaces, so they gain nothing from nesting.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        yield
+        return
+    session.execute(text("SET LOCAL enable_nestloop = off"))
+    yield
+    session.execute(text("SET LOCAL enable_nestloop TO DEFAULT"))
+
+
 class WorkspaceGraphService:
     """Build a bounded Workspace scene from one captured visible universe."""
 
@@ -491,15 +508,16 @@ class WorkspaceGraphService:
         # head joins and are checked against these captured IDs. A concurrent
         # publication can therefore omit a relation for this response, but it
         # cannot mix an old-head document with a new-head relation.
-        documents = self._load_documents(session, workspace_id, actor)
-        tree = self._attach_tree_placements(session, workspace_id, documents)
-        # Revision and freshness describe the whole actor-visible published
-        # document/relation universe, not one lens/filter scene. Applying a
-        # filter therefore preserves viewport/pin state while any visible
-        # content or authored relation change invalidates expansion cursors.
-        revision_relations = self._load_relation_universe(
-            session, workspace_id, documents
-        )
+        with _whole_workspace_read_plan(session):
+            documents = self._load_documents(session, workspace_id, actor)
+            tree = self._attach_tree_placements(session, workspace_id, documents)
+            # Revision and freshness describe the whole actor-visible published
+            # document/relation universe, not one lens/filter scene. Applying a
+            # filter therefore preserves viewport/pin state while any visible
+            # content or authored relation change invalidates expansion cursors.
+            revision_relations = self._load_relation_universe(
+                session, workspace_id, documents
+            )
         graph_revision = self._graph_revision(documents, revision_relations)
         generated_at = self._generated_at(documents, revision_relations)
 
@@ -674,8 +692,22 @@ class WorkspaceGraphService:
         # has never been projected falls back to its legacy current pointer
         # (mirrors get_canonical_library_version, which library_item_visible
         # below then re-checks per actor).
-        item_heads = session.execute(
-            select(
+        item_statement = (
+            join_in_workspace(
+                select_in_workspace(LibraryItem, workspace_id=workspace_id),
+                LibraryItem,
+                LibraryItemVersion,
+                workspace_id=workspace_id,
+                on=and_(
+                    LibraryItemVersion.id
+                    == func.coalesce(
+                        LibraryItem.current_ready_version_id,
+                        LibraryItem.current_version_id,
+                    ),
+                    LibraryItemVersion.library_item_id == LibraryItem.id,
+                ),
+            )
+            .with_only_columns(
                 LibraryItem.id,
                 LibraryItem.workspace_id,
                 LibraryItem.lifecycle_status,
@@ -688,18 +720,6 @@ class WorkspaceGraphService:
                 LibraryItemVersion.processing_status,
                 LibraryItemVersion.updated_at,
                 LibraryItemVersion.selected_conversion_attempt_id,
-            )
-            .join(
-                LibraryItemVersion,
-                LibraryItemVersion.id
-                == func.coalesce(
-                    LibraryItem.current_ready_version_id,
-                    LibraryItem.current_version_id,
-                ),
-            )
-            .where(
-                LibraryItem.workspace_id == workspace_id,
-                LibraryItemVersion.library_item_id == LibraryItem.id,
             )
             .order_by(LibraryItem.id)
         )
@@ -716,7 +736,7 @@ class WorkspaceGraphService:
             processing_status,
             updated_at,
             selected_conversion_attempt_id,
-        ) in item_heads:
+        ) in session.execute(item_statement):
             if not library_item_visible(
                 _LibraryVisibilityItem(
                     item_workspace_id,
