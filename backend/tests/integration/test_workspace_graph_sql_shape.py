@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.bootstrap import resolve_alembic_ini, resolve_migrations_dir
@@ -82,7 +82,13 @@ def _postgres_url() -> str | None:
     return value if value and value.startswith("postgresql") else None
 
 
-def _assert_query_parameter_count_is_constant_at_scale(session_factory) -> None:
+# Capacity guard, run by Release checks. The PR lane keeps the <= 32 bind
+# parameter bound on every relation branch and the body-free projection in
+# the knowledge-40 shape tests below.
+@pytest.mark.release_scale
+def test_workspace_graph_query_parameter_count_is_constant_at_scale(
+    session_factory,
+) -> None:
     service = WorkspaceGraphService(cursor_secret="sql-shape-scale-secret")
     engine = session_factory.kw["bind"]
     maxima: list[int] = []
@@ -124,22 +130,12 @@ def _assert_query_parameter_count_is_constant_at_scale(session_factory) -> None:
     assert len(set(statement_counts)) == 1
 
 
-# Capacity guard, run by Release checks. The PR lane keeps the <= 32 bind
-# parameter bound on every relation branch and the body-free projection in
-# the knowledge-40 shape tests below.
-@pytest.mark.release_scale
-def test_workspace_graph_query_parameter_count_is_constant_at_scale(
-    session_factory,
-) -> None:
-    _assert_query_parameter_count_is_constant_at_scale(session_factory)
-
-
 @pytest.mark.xdist_group("postgres")
 @pytest.mark.skipif(
     _postgres_url() is None,
     reason="requires a dedicated PostgreSQL migration test database",
 )
-def test_workspace_graph_query_parameter_count_is_constant_on_postgres() -> None:
+def test_workspace_graph_query_stays_fast_before_analyze_on_postgres() -> None:
     database_url = _postgres_url()
     assert database_url is not None
     engine = create_engine(database_url)
@@ -154,7 +150,33 @@ def test_workspace_graph_query_parameter_count_is_constant_on_postgres() -> None
             bind=engine,
             expire_on_commit=False,
         )
-        _assert_query_parameter_count_is_constant_at_scale(postgres_session_factory)
+        # Statistics that predate a workspace make the planner expect one row
+        # for it. Nested full scans then exceed the timeout many times over.
+        with postgres_session_factory.begin() as session:
+            build_knowledge_40(session, corpus_key="sql-shape-analyzed")
+        with engine.begin() as connection:
+            connection.execute(text("ANALYZE"))
+        # One transaction, so automatic ANALYZE cannot see the new rows.
+        with postgres_session_factory.begin() as session:
+            corpus = build_synthetic_workspace(
+                session,
+                documents=1_000,
+                profile="synthetic",
+                seed=260917,
+                workspace_index=0,
+                restricted_library_pct=0,
+                corpus_key="sql-shape-new-workspace",
+            )
+            session.execute(text("SET LOCAL statement_timeout = '10s'"))
+            payload = WorkspaceGraphService(
+                cursor_secret="sql-shape-plan-secret"
+            ).query(
+                session,
+                corpus.workspace_id,
+                request=WorkspaceGraphOverviewRequest(),
+                actor=corpus_actor(corpus, role="owner"),
+            )
+        assert payload.counts.candidate_documents == 1_000
     finally:
         drop_reflected_postgres_metadata(engine)
         engine.dispose()

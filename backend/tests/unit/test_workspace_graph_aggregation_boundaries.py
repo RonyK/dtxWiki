@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -44,6 +45,11 @@ def _ring_relations(documents: dict, count: int) -> list:
 
 def _service(monkeypatch, documents: dict, relations: list):
     service = graph.WorkspaceGraphService(cursor_secret="boundary-test-secret")
+    monkeypatch.setattr(
+        graph,
+        "_whole_workspace_read_plan",
+        lambda _session: nullcontext(),
+    )
     monkeypatch.setattr(service, "_load_documents", lambda *_args: dict(documents))
     monkeypatch.setattr(
         service,
